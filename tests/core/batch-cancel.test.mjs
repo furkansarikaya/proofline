@@ -4,11 +4,11 @@
 // (nothing removed, the files named) until the user says to discard it (`--discard-changes`).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AB as AB0, batchApprove, bnew, binstall, fakes, fakeRun, g, gOk, has, mkdirSync, mkdtempSync, mktask, path, put, readdirSync, rmSync, tmpdir, wtp } from './batch-lib.mjs';
+import { tempDir } from '../lib/tempdir.mjs';
+import { AB as AB0, batchApprove, bnew, binstall, fakes, fakeRun, g, gOk, has, mkdirSync, mktask, path, put, readdirSync, rmSync, wtp } from './batch-lib.mjs';
 
 /** The temp folder of this file's evidence worktrees (TMPDIR of every control-plane call, so parallel files never share a verify-<ID> name). */
-const TMP = mkdtempSync(path.join(tmpdir(), 'batch-cancel-'));
-process.on('exit', () => { rmSync(TMP, { recursive: true, force: true }); });
+const TMP = tempDir('batch-cancel-');
 /** @param {ReturnType<typeof fakes>} F @param {string} dir @param {string[]} args */
 const AB = (F, dir, args) => AB0(F, dir, args, { env: { TMPDIR: TMP } });
 
