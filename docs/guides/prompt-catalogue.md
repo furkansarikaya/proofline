@@ -96,6 +96,7 @@ plain words. `proofline help` lists every subcommand. Turkish translation (this 
 | Answer the pre-flight questions in the summary | `Q1 a, Q2 b` or `all recommended` (never for the list of expected known issues), or click an option where the lead opens the runtime's option picker for a question (A381; the approval itself is always typed) |
 | Continue after an interruption | `/proofline batch` |
 | The morning table, from records only | `proofline batch status` |
+| Cancel the batch and clean up its runs, worktrees and batch files (other tasks are not touched; uncommitted work is named and kept until you say to discard it) | `cancel the batch and clean up` |
 
 Details: [night mode](../concepts/night-mode.md).
 

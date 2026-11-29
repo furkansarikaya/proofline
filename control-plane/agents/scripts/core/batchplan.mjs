@@ -12,6 +12,7 @@ import { requestApproval, requireLead, shown } from './approve.mjs';
 import { BATCH_EXC_HEADING } from './exceptionsapproval.mjs';
 import { exceptionLineHash, exceptionLineIssues, exceptionLines } from './testreview.mjs';
 import { fail } from './errors.mjs';
+import { git } from './git.mjs';
 import { sha256File, sha256 as sha256Text } from './hash.mjs';
 import { isFile } from './paths.mjs';
 import { PathKinds } from './pathkind.mjs';
@@ -93,17 +94,31 @@ function prioOf(text) {
   }
   return 2;
 }
-/** `lint_paths FILE`: the repository-looking paths a task names in backticks, sorted and unique. @param {string} text */
-function lintPaths(text) {
+/**
+ * `lint_paths FILE`: the repository paths a task names in backticks, sorted and unique. Issue 370 item 6: a page address is not a path of the repository (a URL or a
+ * host path `//cdn.example.com/x.js`, `example.com/page` whose first segment looks like a host name and is no folder of the repository, a route `/login` or `/api/users`
+ * whose path under the root does not exist: a leading `/` names a repository file only when that file exists), nor is a build output (a path git ignores, such as
+ * `dist/app.js` under a `dist/` line of .gitignore; one `git check-ignore` for all names). A repository path that does not exist yet still counts (a new file).
+ * @param {Context} ctx @param {string} text
+ */
+function lintPaths(ctx, text) {
   /** @type {Set<string>} */ const out = new Set();
   for (const l of lt(text)) {
     for (const m of l.matchAll(/`[^` ]*`/g)) {
       const p = m[0].replace(/`/g, '');
       if (!/^[A-Za-z0-9_./@-]+$/.test(p)) continue;
-      if (/:\/\/|^-|^[.]+$/.test(p)) continue;
+      if (/:\/\/|^-|^[.]+$|^\/\//.test(p)) continue;
       if (!(/\//.test(p) || /[.][A-Za-z][A-Za-z0-9]{0,4}$/.test(p))) continue;
+      if (p.startsWith('/') && !existsSync(`${ctx.root}${p}`)) continue;
+      const head = p.split('/')[0];
+      if (p.includes('/') && /^[A-Za-z0-9-]+([.][A-Za-z0-9-]+)*[.][A-Za-z]{2,}$/.test(head) && !existsSync(`${ctx.root}/${head}`)) continue;
       out.add(p);
     }
+  }
+  const all = [...out];
+  if (all.length > 0) {
+    const r = git(ctx, ['check-ignore', '--', ...all.map((p) => p.replace(/^\/+/, ''))]);
+    if (r.status === 0) for (const ig of r.out.split('\n')) for (const p of all) if (ig !== '' && p.replace(/^\/+/, '') === ig) out.delete(p);
   }
   return [...out].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
@@ -228,7 +243,7 @@ const VAGUE = /(^|[^a-z])(better|nicer|improve[sd]?|faster|good|clean(er)?|appro
 function lintTask(ctx, pk, id, file, cls) {
   /** @type {string[][]} */ const out = [];
   const text = rd(file);
-  const paths = lintPaths(text);
+  const paths = lintPaths(ctx, text);
   const kinds = paths.map((p) => [pk.testOrFixture(p) ? 'test' : pk.pathKind(p), p]);   // A364: a test or fixture path is neither code nor content for the limit
   const code = kinds.filter((k) => k[0] === 'code').length;
   const cont = kinds.filter((k) => k[0] === 'content').length;
