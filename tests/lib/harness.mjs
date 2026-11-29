@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { storePrompt } from '../../control-plane/agents/scripts/core/capture.mjs';
 import { copyTree, pruneThrottled, removeTree, touchUse } from './prune.mjs';
+import { guardConfigWrite, initTarget, markCreated } from './gitconfig-guard.mjs';
 import { removeAtExit } from './tempdir.mjs';
 
 export const repo = path.resolve(import.meta.dirname, '..', '..');
@@ -39,9 +40,17 @@ export function cleanEnv(extra = {}) {
 /** @param {import('node:child_process').SpawnSyncReturns<string>} r @returns {Result} */
 const result = (r) => ({ status: r.status, out: r.stdout ?? '', err: r.stderr ?? '', text: (r.stdout ?? '') + (r.stderr ?? '') });
 
-/** git in a directory, as the fixture identity; stdout without the trailing newlines. @param {string} dir @param {string[]} args */
+/**
+ * git in a directory, as the fixture identity; stdout without the trailing newlines. A `git init` marks the new repository as created by the test, and a local configuration
+ * write in a repository without that marker throws, naming it (A389, tests/lib/gitconfig-guard.mjs): a folder without a repository of its own never lends its config write to the
+ * repository above it (the checkout). @param {string} dir @param {string[]} args
+ */
 export function git(dir, args) {
-  const r = spawnSync('git', args, { cwd: dir, env: cleanEnv({}), encoding: 'utf8' });
+  const env = cleanEnv({});
+  guardConfigWrite(dir, args, env);
+  const r = spawnSync('git', args, { cwd: dir, env, encoding: 'utf8' });
+  const made = r.status === 0 ? initTarget(dir, args) : null;   // only the repository this init created (its directory operand, else DIR), never a parent
+  if (made !== null) markCreated(made, env);
   return r.stdout.replace(/\n+$/, '');
 }
 /** Commit everything. @param {string} dir @param {string} msg */
@@ -272,7 +281,7 @@ export function contentKey(paths, root = repo) {
   return h.digest('hex').slice(0, 20);
 }
 /** Everything a template and the tests around it read from the checkout: the whole control plane, the adapters and their generator, the roles and the skills, the stubs and the harness itself. */
-export const templateInputs = () => [agentsSrc, path.join(repo, 'adapters'), path.join(repo, 'roles'), path.join(repo, 'skills'), stubs, import.meta.filename, path.join(import.meta.dirname, 'verbs.mjs'), path.join(import.meta.dirname, 'recipe.mjs')];
+export const templateInputs = () => [agentsSrc, path.join(repo, 'adapters'), path.join(repo, 'roles'), path.join(repo, 'skills'), stubs, import.meta.filename, path.join(import.meta.dirname, 'gitconfig-guard.mjs'), path.join(import.meta.dirname, 'verbs.mjs'), path.join(import.meta.dirname, 'recipe.mjs')];
 /** @type {string | undefined} */ let codeKeyCache;
 /** The content hash of everything a template is made of (see `templateInputs`); computed once per process. */
 export function codeKey() {

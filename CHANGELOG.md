@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.210 — 2026-11-29
+
+- Fix (A389, #376): the task file of a tracker-sourced run (the `--batch-copy` copy of a night batch, or a single tracker task imported on stdin) is named in `.git/info/exclude` when the run starts, so it stays on disk but untracked and ignored and never reaches the delivery commit; markdown-source tasks stay tracked. `proofline doctor` warns (`identity:`) when a repository-local `user.name` differs from the global one, naming both. The tests' `git` helpers refuse a local `git config` write in a repository the test did not create (`tests/lib/gitconfig-guard.mjs`, decided by a marker their `git init` writes), naming the repository and leaving its config unchanged; the PreToolUse hook refuses a role's local `git config` write into the project's repository (a repository the role made under `$TMPDIR` stays allowed).
+
 ## 0.0.209 — 2026-11-29
 
 - Fix (A388, #379 items 1-4, AC-5): `exploit-proof`'s findings validator accepts the evidence worktree the role texts prescribe (`verify-<ID>[.<focus>]`) next to `exploit-proof-<slug>`; the hook's `proofline config` check reads a data here-document body line by line, so a test or findings file whose text names `proofline` and `config` on different lines is written even when a later command runs it; the GitHub adapter verifies a completion-report comment with characters above U+007F; the implementer's edit hook allows the `## Sibling tests` paths of the frozen plan; the lead's launch of `qa` or `verifier` waits while the other of the same run still runs (both build in the task tree); the language check skips tool output under `reviews/<skill>/<focus>/evidence/`.

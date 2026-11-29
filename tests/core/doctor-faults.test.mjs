@@ -79,6 +79,18 @@ test('faults: an unset core.hooksPath, a forbidden identity, unwired Claude hook
   assert.ok(none.out.includes('\ndoctor: 1 FAIL, 0 WARN\n'), none.out);
 });
 
+test('identity (A389): a repository-local user.name that differs from the global one is a WARN line naming both; an equal or no local name prints none', async () => {
+  const other = sb.copy('di-foo'); git(other, ['config', '--local', 'user.name', 'foo']);
+  const same = sb.copy('di-same');   // mkrepo sets the local name Dev, the sandbox's global name is Dev too
+  const none = sb.copy('di-none'); git(none, ['config', '--local', '--unset', 'user.name']);
+  const [ro, rs, rn] = await Promise.all([doctorAsync(other), doctorAsync(same), doctorAsync(none)]);
+  const warnOf = (/** @type {string} */ out) => out.split('\n').filter((l) => l.startsWith('WARN identity:'));
+  assert.deepEqual(warnOf(ro.out), ["WARN identity: the repository-local user.name 'foo' differs from the global user.name 'Dev'; every commit in this repository is authored as 'foo'. If you did not set it (a test or a tool can), restore the global one: git config --local --unset user.name"], ro.out);
+  assert.equal(ro.status, 0, 'a warning does not fail doctor');
+  assert.deepEqual(warnOf(rs.out), [], rs.out);
+  assert.deepEqual(warnOf(rn.out), [], rn.out);
+});
+
 test('manifest: a missing non-critical file is a WARN with exit 0, a missing critical file or folder is a FAIL naming it', async () => {
   const d6 = sb.copy('d6'); rmSync(`${d6}/.agents/PROTOCOL.md`);
   const crit = ['.agents/scripts/dispatch.sh', '.agents/owns.conf', '.agents/tools.conf', '.agents/roles.conf', '.agents/githooks/pre-push', '.agents/skills/proofline-lead'];

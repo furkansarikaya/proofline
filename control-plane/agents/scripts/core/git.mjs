@@ -1,6 +1,8 @@
 // @ts-check
 // The git queries of the control plane. Every call goes through proc.mjs (counted); output is kept as byte strings (latin1) so that
 // quoted paths and byte order are what the shell saw. `git -C <root>` with LC_ALL=C, like agent.sh.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { unsupported } from './errors.mjs';
 import { blankNames, hermeticEnv } from './hgit.mjs';
 import { hooksOff } from './hooksoff.mjs';
@@ -61,6 +63,27 @@ export function trackedPaths(ctx) {
   const base = ctx.ctpBase;
   if (base === '') return statusLists(ctx).tracked;
   return sortUnique(nonEmpty(git(ctx, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', base]).out));
+}
+
+/**
+ * Keep one untracked file out of every commit (A389): an anchored, escaped line for PATH (relative to the root, a byte string) in the repository's `info/exclude`
+ * (the common git folder, so the main tree and every worktree see it), written once. Returns '' when git now ignores the file, else the reason it does not
+ * (no repository, an unwritable exclude file, a negation in a .gitignore that wins over info/exclude). A tracked file is never touched: an ignore rule does not apply to it.
+ * @param {Context} ctx @param {string} rel @returns {string}
+ */
+export function excludeLocalFile(ctx, rel) {
+  const r = git(ctx, ['rev-parse', '--path-format=absolute', '--git-path', 'info/exclude']);
+  const f = r.out.replace(/\n+$/, '');
+  if (r.status !== 0 || f === '') return 'not a git repository';
+  const line = `/${rel.replace(/[\\*?[]/g, (c) => `\\${c}`).replace(/ $/, '\\ ')}`;
+  try {
+    const have = existsSync(f) ? readFileSync(f, 'latin1') : '';
+    if (!have.split('\n').includes(line)) {
+      mkdirSync(path.dirname(f), { recursive: true });
+      appendFileSync(f, Buffer.from(`${have === '' || have.endsWith('\n') ? '' : '\n'}# proofline: a task file of a tracker-sourced run stays local (A389)\n${line}\n`, 'latin1'));
+    }
+  } catch (e) { return `${f} could not be written (${/** @type {Error} */ (e).message})`; }
+  return git(ctx, ['check-ignore', '-q', '--', rel]).status === 0 ? '' : 'a .gitignore rule un-ignores it';
 }
 
 /** `current_untracked_paths` @param {Context} ctx @returns {string[]} */
