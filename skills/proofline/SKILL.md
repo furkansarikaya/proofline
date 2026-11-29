@@ -5,7 +5,7 @@ argument-hint: "[init|upgrade|doctor|config|status|queue|clean|run <TASK>|resume
 license: MIT
 disable-model-invocation: true
 metadata:
-  version: "0.0.214"
+  version: "0.0.215"
 ---
 
 # proofline
@@ -39,7 +39,7 @@ with "proofline is not installed here".
 | `$ARGUMENTS` | Do |
 |---|---|
 | (empty), `status` | Run the CLI `status`; show the active run and its state in one short block. |
-| `init` | Ask the user (one message, defaults in brackets): runtimes [the installed ones], lead / worker / reviewer runtime [claude], model profile [balanced], task adapter [markdown], protected branches [none], push needs approval [true], forbidden commit identities [none]. Then run the CLI `init --yes` with the matching flags (`--runtimes`, `--lead`, `--worker`, `--reviewers`, `--profile`, `--task-adapter`, `--protected-branches`, `--push-approval`, `--forbidden-identity`, repeatable). Run `init --dry-run` first when the project already has `AGENTS.md`, `CLAUDE.md` or `.claude/settings.json`, show the plan, and continue on the user's yes. Finish with `doctor`. A tracker adapter: say that delivery closes the issue and `tasks.status_map` maps the states (docs/concepts/task-sources.md). |
+| `init` | Ask the user (one message, defaults in brackets): runtimes [the installed ones], lead / worker / reviewer runtime [claude], model profile [balanced], task adapter [markdown], protected branches [none], push needs approval [true], forbidden commit identities [none]. Then run the CLI `init --yes` with the matching flags (`--runtimes`, `--lead`, `--worker`, `--reviewers`, `--profile`, `--task-adapter`, `--protected-branches`, `--push-approval`, `--forbidden-identity`, repeatable). Run `init --dry-run` first when the project already has `AGENTS.md`, `CLAUDE.md` or `.claude/settings.json`, show the plan, and continue on the user's yes. Finish with `doctor`. A tracker adapter: say that delivery closes the issue and `tasks.status_map` maps the states (docs/concepts/task-sources.md); `mcp`: `A mcp-result`. |
 | `upgrade` | CLI `upgrade --check`, show it, then `upgrade` on the user's yes. Say what a refusal waits for. Report every conflict (a file you modified, with its `.proofline-new` copy) and stop; merging is the user's call. |
 | `doctor` | CLI `doctor`; relay PASS / WARN / FAIL lines unchanged and name the fix for each FAIL. `doctor --commands` finds the empty `commands.build|test|lint`, proves each by one run and proposes them in one question; after the user's "approve commands" run `doctor --apply-commands` (unproven commands are never written; A200). `doctor --scale` proposes `timeouts.scale`; after "approve scale" run `doctor --apply-scale`. `doctor` shows the hosting platform and merge rule. A WARN that no CI check runs stays visible: `proofline merge` then verifies locally ("verified locally, no CI"); a batch is not refused. |
 | `queue` | CLI `queue`. |

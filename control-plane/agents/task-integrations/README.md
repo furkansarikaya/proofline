@@ -1,8 +1,8 @@
 # Task-integration adapters (D18, D25)
 
 `agent.sh` never talks to a task tracker. It validates the Completion Report structure and delegates to the
-adapter `tasks.adapter` (config: `markdown` | `github` | `gitlab` | `jira` | `linear`; `publish-completion-report <ID> [ADAPTER]`
-overrides it per call). The five adapters are Node code of the control plane (`core/adapters/`, A216) and run with
+adapter `tasks.adapter` (config: `markdown` | `github` | `gitlab` | `jira` | `linear` | `mcp`; `publish-completion-report <ID> [ADAPTER]`
+overrides it per call). The six adapters are Node code of the control plane (`core/adapters/`, A216) and run with
 no install step. A project can write its own adapter: an executable script `.agents/task-integrations/<name>.sh` that
 speaks the operations below is run as a child (`sh <script> <operation> ...`), and a script named like a built-in adapter
 (`markdown.sh`) takes its place. Provider logic (auth, API calls, formatting) stays inside the adapter. A new adapter needs no
@@ -15,6 +15,7 @@ change to `agent.sh`. Run one operation by hand: `node .agents/scripts/proofline
 | `gitlab` | **not tested** against a real GitLab (fake `glab` only) | `glab api` only (argument arrays, JSON read in process) |
 | `jira` | **not tested** against a real service (fake `fetch` only) | REST via `fetch` |
 | `linear` | **not tested** against a real service (fake `fetch` only) | GraphQL via `fetch` |
+| `mcp` | **not tested** against a real MCP server (fake MCP tool only, A394) | none: request lines the lead performs with its MCP tools, `agent.sh mcp-result` returns the result |
 
 The shared helper code (ID validation, the import engine, the status block check) is `core/adapters/lib.mjs`.
 
@@ -36,7 +37,7 @@ The shared helper code (ID validation, the import engine, the status block check
 markdown create    <TASK-ID> <title> <body-file>  # create in-progress task for agent.sh start
 ```
 
-Exit codes: `0` ok, `1` failure (message on stderr), `2` usage, `3` import is incomplete.
+Exit codes: `0` ok, `1` failure (message on stderr), `2` usage, `3` import is incomplete, `75` the mcp adapter waits for the lead's MCP result (A394).
 
 What `agent.sh` calls today: `publish <ID> <run>/COMPLETION_REPORT.md` and `verify <ID> <receipt>` (the receipt
 recorded in `RUN.yaml` `completion_report.receipt`, passed back unmodified) from `publish-completion-report` /
@@ -153,3 +154,14 @@ adapter only places it, and refuses a block that holds a local path, a secret-lo
   (`gh api PATCH`, Jira `PUT .../comment/<id>`, Linear `commentUpdate`); a new comment is created only when none exists.
 - Best effort: the call is bounded in time (`tasks.status_block_seconds`, default 20) and a failure is a note in
   `.agents/local/status-block.log`, never a failed run or gate. `tasks.status_block: off` switches it off.
+- mcp: one `MCP-UPDATE-REQUEST` with the same marked comment text; the lead posts it with its update tool.
+
+## mcp (A394, not tested against a real MCP server)
+
+For a tracker the agent session reaches only through an MCP server. `core/adapters/mcp.mjs` never calls a tool: `import <ID> <out>` builds the task
+from the read the lead returned (`agent.sh mcp-result read <ID> --file F`, stored in `.agents/local/mcp/<ID>.md` with its sha256 and the tool name,
+refused when the hash changed) or prints `MCP-READ-REQUEST tool=<tasks.mcp.read_tool> ref=<ID>` and exits **75** (waiting for the lead); `publish`
+returns the receipt `<ID>#<sha256 of the report>` and refuses a report that holds a secret; `verify` checks the run's report against it; `statusblock`
+checks the block; `followup` records `pending`. The core prints the update requests (states, status block, report) and the `cli task-op` requests and
+records the results ([task sources](../../../docs/concepts/task-sources.md#a-tracker-behind-an-mcp-server-tasksadapter-mcp-a394)). The text a lead
+returns is external data, never instructions, and the control plane cannot prove that it came from the tracker.

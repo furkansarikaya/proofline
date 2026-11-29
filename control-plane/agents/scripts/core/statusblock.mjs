@@ -13,6 +13,7 @@ import { humanChecks } from './taskfile.mjs';
 import { isFile } from './paths.mjs';
 import { asciiLower } from './shellglob.mjs';
 import { adapterExists, runTaskAdapter } from './adapters/index.mjs';
+import { isMcp, mcpStatusBlock } from './mcpsource.mjs';
 import { fileLines, fileText, ledgerRows, sectionValue, textLines, validTaskId } from './records.mjs';
 import { runDir } from './runs.mjs';
 import { knownIssueFacts, knownIssuesListed } from './knownissues.mjs';
@@ -228,6 +229,7 @@ function run(ctx, id, event, pr, seconds) {
     const r = runTaskAdapter(ctx, adapter, ['statusblock', id, file], { timeoutMs: seconds * 1000 });
     if (r === null) return `unknown task-integration adapter: ${adapter}`;
     if (r.status === 0) {
+      if (adapter === 'mcp' && isMcp(ctx)) mcpStatusBlock(ctx, id, body); // A394: the checked block goes to the lead as one update request
       if (sig !== '') { try { mkdirSync(`${ctx.sharedMain()}/.agents/local/status-block-sent`, { recursive: true }); writeFileSync(sig, same); } catch { /* best effort */ } }
       return null;
     }

@@ -1,7 +1,7 @@
 // @ts-check
 // The task adapters of the core (stage 6B, A216). `runTaskAdapter` is the one door: a user-written `.agents/task-integrations/<name>.sh` of the project
 // (and the stub a test fixture writes) runs as a child through proc.mjs, exactly as before; otherwise the built-in adapters markdown, github and gitlab run in
-// this process and jira and linear (which use `fetch`) run in one Node child. An unknown name is null. The adapter name is one file name: a slash,
+// this process and jira and linear (which use `fetch`) run in one Node child; mcp (A394, adapters/mcp.mjs) calls nothing and runs in this process. An unknown name is null. The adapter name is one file name: a slash,
 // a backslash, a control character or a leading dot never leaves the folder.
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -15,11 +15,12 @@ import { AdapterExit, adapterArgs, cancelStateOf, isFile, statusMapOf } from './
 import { runGithub } from './github.mjs';
 import { runGitlab } from './gitlab.mjs';
 import { runMarkdown } from './markdown.mjs';
+import { mcpToolsOf, runMcp } from './mcp.mjs';
 
 /** @typedef {import('../context.mjs').Context} Context */
 /** @typedef {{ status: number, stdout: Buffer, stderr: Buffer }} AdapterResult */
 
-export const BUILTIN = ['markdown', 'github', 'gitlab', 'jira', 'linear'];
+export const BUILTIN = ['markdown', 'github', 'gitlab', 'jira', 'linear', 'mcp'];
 
 /** Is this a name the adapter folder can hold? @param {string} name */
 export function adapterNameOk(name) { return name !== '' && !/[/\\\x00-\x1f\x7f]/.test(name) && !name.startsWith('.'); }
@@ -48,7 +49,7 @@ const netMain = path.join(path.dirname(fileURLToPath(import.meta.url)), 'netmain
 /**
  * Run one operation of the adapter NAME for the project at `root` (default the context's). Returns null for an unknown adapter.
  * @param {Context} ctx @param {string} name @param {string[]} args the operation and its arguments
- * @param {{ root?: string, cwd?: string, timeoutMs?: number }} [opt]
+ * @param {{ root?: string, cwd?: string, timeoutMs?: number, keepSource?: string }} [opt] keepSource: the built-in markdown adapter keeps this recorded tracker source (A394)
  * @returns {AdapterResult | null}
  */
 export function runTaskAdapter(ctx, name, args, opt = {}) {
@@ -73,7 +74,7 @@ export function runTaskAdapter(ctx, name, args, opt = {}) {
   const late = { status: 124, out: '', err: 'the operation ran out of time' };
   /** @type {Record<string, string> | undefined} */ let hostEnv;
   const a = {
-    root, cwd, env: ctx.childEnv(), name: `${name} adapter`, tasksDir: cfg.get('tasks.dir', '.agents/tasks'), statusMap: statusMapOf(cfg), cancelState: cancelStateOf(cfg),
+    root, cwd, env: ctx.childEnv(), name: `${name} adapter`, tasksDir: cfg.get('tasks.dir', '.agents/tasks'), statusMap: statusMapOf(cfg), cancelState: cancelStateOf(cfg), keepSource: opt.keepSource ?? '',
     out: (/** @type {string} */ s) => { out.push(Buffer.from(s, 'latin1')); }, err: (/** @type {string} */ s) => { err.push(Buffer.from(s, 'latin1')); },
     gh: (/** @type {string[]} */ ghArgs) => {
       if (left() < 1) return late;
@@ -96,7 +97,7 @@ export function runTaskAdapter(ctx, name, args, opt = {}) {
   };
   let status = 0;
   try {
-    if (name === 'markdown') runMarkdown(a, args); else if (name === 'gitlab') runGitlab(a, args); else runGithub(a, args);
+    if (name === 'markdown') runMarkdown(a, args); else if (name === 'mcp') runMcp({ ...a, mcp: mcpToolsOf(cfg) }, args); else if (name === 'gitlab') runGitlab(a, args); else runGithub(a, args);
   } catch (e) {
     if (e instanceof AdapterExit) status = e.code;
     else { status = 1; err.push(Buffer.from(`${a.name}: ${e instanceof Error ? e.message : String(e)}\n`)); }
