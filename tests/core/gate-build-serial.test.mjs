@@ -27,6 +27,23 @@ test('a running qa holds the verifier launch of the same run; a reviewer still s
   allowed('verifier after the qa stopped', launch(d, 'proofline:proofline-verifier'));
 });
 
+test('two launches in one lead message (no SubagentStart between): the first one holds the second, reviewers still start; its start and stop clear the hold', () => {
+  const d = copyOf(base);
+  allowed('the first launch, qa', launch(d, 'proofline:proofline-qa'));
+  const out = launch(d, 'proofline:proofline-verifier');
+  denied('the second launch, verifier, in the same message', out, 'the verifier is not launched');
+  assert.match(out, /qa of run LC was launched/);
+  assert.match(out, /pending-LC-tree/);
+  allowed('a second qa focus in the same message', launch(d, 'proofline:proofline-qa'));
+  allowed('a reviewer in the same message', launch(d, 'proofline:proofline-reviewer'));
+  allowed('the security reviewer in the same message', launch(d, 'proofline:proofline-security-reviewer'));
+  subStart(d, 'proofline-qa', 'q1');
+  denied('verifier while the started qa runs', launch(d, 'proofline:proofline-verifier'), 'the verifier is not launched');
+  subStop(d, 'proofline-qa', 'q1', true);
+  allowed('verifier after the qa stopped', launch(d, 'proofline:proofline-verifier'));
+  denied('qa in the same message as that verifier', launch(d, 'proofline-qa'), 'the qa is not launched');
+});
+
 test('a running verifier holds the qa launch; a marker of another run does not', () => {
   const d = copyOf(base);
   subStart(d, 'proofline-verifier', 'v1');

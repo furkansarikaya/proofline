@@ -55,8 +55,8 @@ visual check; SECRETS, SECURITY, the reviews of the tier, QA with its plain visu
 Gates run in parallel except where one reads another's output: `VERIFY` waits for the `QA` visual focus when the
 run has one (`next` does not offer it earlier, `decide` and `record` refuse it), and `QA` and `VERIFY` of one run are launched
 one after the other, never together (A388): both build and test the project in the task tree, and two builds writing one output
-folder made a determinism check fail on a clean tree. The hook refuses the lead's launch of one while the other still runs (its
-SubagentStart marker is open) and says to wait for its result; reviewers work in evidence worktrees and stay parallel. The build record is made before the
+folder made a determinism check fail on a clean tree. The hook refuses the lead's launch of one while the other still runs or was
+launched in the same message (its SubagentStart or pending-launch marker is open) and says to wait for its result; reviewers work in evidence worktrees and stay parallel. The build record is made before the
 review wave, at `handoff IMPLEMENTED`; if it is missing, `next` lists it first.
 The build record runs in a clean export that holds no git-ignored file, so no `.env*`. A project whose tests need a
 secret-free env file names it in `verification.env_files` in `.agents/config.yaml` (space-separated project-relative names,

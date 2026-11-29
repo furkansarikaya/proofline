@@ -17,12 +17,26 @@ test('handoff DONE: a Turkish string in reviews/test-trust/tests/evidence/assert
   finishDone(d);
 });
 
+/** @param {string} d */
+const doneRefused = (d) => {
+  must(d, ['knowledge-done', 'LC', 'not_applicable', 'nothing durable changed in this synthetic test run']);
+  writeReport(d);
+  must(d, ['publish-completion-report', 'LC', 'markdown']);
+  return A(d, ['handoff', 'LC', 'DONE']);
+};
+
 test('handoff DONE: the same string in reviews/test-trust/tests/REPORT.md is still refused', () => {
   const d = copyOf(base);
   mkdirSync(`${d}/${EV}`, { recursive: true });
   writeFileSync(`${d}/${EV}/REPORT.md`, `# Test review\n\nThe home test checks: ${TR}\n`);
-  must(d, ['knowledge-done', 'LC', 'not_applicable', 'nothing durable changed in this synthetic test run']);
-  writeReport(d);
-  must(d, ['publish-completion-report', 'LC', 'markdown']);
-  refused(A(d, ['handoff', 'LC', 'DONE']), 'a Turkish report passed DONE', 'language: run artifacts are English');
+  refused(doneRefused(d), 'a Turkish report passed DONE', 'language: run artifacts are English');
+});
+
+test('handoff DONE: an evidence folder directly under reviews/<skill>/ (no focus folder) is still checked', () => {
+  const d = copyOf(base);
+  mkdirSync(`${d}/.agents/runs/LC/reviews/contract-proof/evidence`, { recursive: true });
+  writeFileSync(`${d}/.agents/runs/LC/reviews/contract-proof/evidence/x.json`, `${JSON.stringify({ text: TR })}\n`);
+  const r = doneRefused(d);
+  refused(r, 'reviews/contract-proof/evidence/x.json passed DONE', 'language: run artifacts are English');
+  refused(r, 'the refusal does not name the file', 'reviews/contract-proof/evidence/x.json');
 });

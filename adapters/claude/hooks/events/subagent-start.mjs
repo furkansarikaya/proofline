@@ -2,6 +2,7 @@
 // SubagentStart: register a proofline specialist (its submission token, the implementer's and designer's write window) and tell it its role.
 import { cmdSubst, jesc, nlToSpace } from '../lib/text.mjs';
 import { append, mkdirp, put } from '../lib/fsx.mjs';
+import { clearPending } from '../guards/launch.mjs';
 
 /** @param {import('../lib/context.mjs').HookContext} ctx */
 export async function handle(ctx) {
@@ -17,6 +18,7 @@ export async function handle(ctx) {
   }
   try { put(`${localDir}/submissions/${aidf}.started`, `${stp}\n${Math.floor(Date.now() / 1000)}\n`); } catch { /* the shell hook ignored this too */ }
   try { put(`${localDir}/submissions/${aidf}.run`, `${act} ${prole}\n`); } catch { /* the control plane then cannot name this specialist */ }
+  clearPending(localDir, act, prole);   // A388: the launch has started; its `.started` marker holds the other tree builder from now on
   if (prole === 'implementer' || prole === 'designer') {
     const r = await ctx.agent(['window-open', act, prole]);
     if (r.status === 0) {
