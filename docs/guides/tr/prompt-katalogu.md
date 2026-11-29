@@ -1,6 +1,6 @@
 # Prompt kataloğu
 
-<!-- translated-from: docs/guides/prompt-catalogue.md; blob: 1c97060c84bf8f08dfef3c572c0cc1030a5b12f3 -->
+<!-- translated-from: docs/guides/prompt-catalogue.md; blob: 7dee8724d13429d97e6da3a819fa9f5036ddc2a6 -->
 
 Bu belge, [prompt-catalogue.md](../prompt-catalogue.md) İngilizce sayfasının Türkçe çevirisidir; çevirinin izlediği İngilizce metnin git blob kimliği dosya başındaki `translated-from` satırındadır. İngilizce sürüm esastır, çeviri geride kalabilir (CI bunu uyarı olarak bildirir).
 
@@ -100,6 +100,7 @@ Ajan oturumuna yapıştırabileceğin prompt'lar. Claude Code'da `/proofline <al
 | Özetteki ön kontrol sorularını cevapla | `Q1 a, Q2 b` veya `all recommended` (beklenen bilinen sorunlar listesi için asla); lead bir soru için runtime'ın seçenek penceresini açtığında bir seçeneğe tıkla (A381; onayın kendisi her zaman yazılır) |
 | Bir kesintiden sonra devam et | `/proofline batch` |
 | Sabah tablosu, yalnızca kayıtlardan | `proofline batch status` |
+| Batch'i iptal et; run'larını, worktree'lerini ve batch dosyalarını temizle (başka task'lara dokunulmaz; commit edilmemiş iş adıyla gösterilir ve sen silinsin diyene kadar kalır) | `batch'i iptal et ve temizle` |
 
 Ayrıntılar: [night mode](../../concepts/night-mode.md).
 
