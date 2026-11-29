@@ -35,7 +35,7 @@ const OPEN = Object.freeze([
   /^risk\.[a-z_]+(\.(check|flag|design_role|paths|content|words))?$/,
   /^execution_policy\.(classes\.[A-Z]+|(repeat_model_cap|lead_base_model)\.[a-z][a-z0-9_-]*|providers\.[a-z][a-z0-9_-]*(\.(models|efforts))?)$/,
   /^hook\.[a-z_]+_timeout_seconds$/,
-  /^tasks\.status_map(\.(todo|in-progress|review|done|parked))?$/,
+  /^tasks\.status_map(\.(todo|in-progress|review|done|parked|cancelled))?$/,
   /^design_docs\.design\.(shared|surfaces(\.[A-Za-z0-9_-]+(\.(doc|paths|mode))?)?)$/,
 ]);
 

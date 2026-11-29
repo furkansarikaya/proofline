@@ -10,7 +10,7 @@ import { Config } from '../config.mjs';
 import { posixForm } from '../pathin.mjs';
 import { cleanToolEnv, detectPlatform, platformEnv, resolveTool } from '../platform.mjs';
 import * as proc from '../proc.mjs';
-import { AdapterExit, isFile, statusMapOf } from './lib.mjs';
+import { AdapterExit, adapterArgs, cancelStateOf, isFile, statusMapOf } from './lib.mjs';
 import { runGithub } from './github.mjs';
 import { runGitlab } from './gitlab.mjs';
 import { runMarkdown } from './markdown.mjs';
@@ -61,14 +61,14 @@ export function runTaskAdapter(ctx, name, args, opt = {}) {
   }
   if (!BUILTIN.includes(name)) return null;
   if (name === 'jira' || name === 'linear') {
-    const r = proc.run(process.execPath, [netMain, root, name, ...args], { cwd, env: ctx.childEnv(), input: '', stdio: ['pipe', 'pipe', 'pipe'], timeoutMs: opt.timeoutMs });
+    const r = proc.run(process.execPath, [netMain, root, name, ...adapterArgs(args, true)], { cwd, env: ctx.childEnv(), input: '', stdio: ['pipe', 'pipe', 'pipe'], timeoutMs: opt.timeoutMs });
     return { status: r.status, stdout: r.stdout, stderr: r.stderr };
   }
   /** @type {Buffer[]} */ const out = []; /** @type {Buffer[]} */ const err = [];
   const cfg = Config.load(`${root}/.agents/config.yaml`);
   /** @type {Record<string, string> | undefined} */ let hostEnv;
   const a = {
-    root, cwd, env: ctx.childEnv(), name: `${name} adapter`, tasksDir: cfg.get('tasks.dir', '.agents/tasks'), statusMap: statusMapOf(cfg),
+    root, cwd, env: ctx.childEnv(), name: `${name} adapter`, tasksDir: cfg.get('tasks.dir', '.agents/tasks'), statusMap: statusMapOf(cfg), cancelState: cancelStateOf(cfg),
     out: (/** @type {string} */ s) => { out.push(Buffer.from(s, 'latin1')); }, err: (/** @type {string} */ s) => { err.push(Buffer.from(s, 'latin1')); },
     gh: (/** @type {string[]} */ ghArgs) => {
       const t = resolveTool(ctx, 'gh');

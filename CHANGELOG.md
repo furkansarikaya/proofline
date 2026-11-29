@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.214 — 2026-11-29
+
+- Feature (A393, #378 AC-8, AC-9): the GitHub, GitLab, Jira and Linear adapters gain `create`, `edit`, `comments` and `cancel` in their operation table, and `node .agents/scripts/proofline-core.mjs cli task-op create|edit|comments|cancel|reopen` runs them for the lead: a new task becomes an issue (`created <ID>`; Jira needs `JIRA_PROJECT_KEY`, Linear `LINEAR_TEAM_KEY`), its text is edited and it is cancelled (GitHub closed as not planned, GitLab closed, Jira and Linear the new `tasks.status_map.cancelled`, Linear by default its first canceled state) or reopened on the user's request, and its comments are printed as fenced external data with a sha256. The issue is only the one the run recorded; every failure is one warning naming the issue and a `tracker-state` ledger row, exit 0. Tried against fakes only.
+
 ## 0.0.213 — 2026-11-29
 
 - Feature (A392, #379 AC-7, AC-8, AC-12): `worker-evidence GREEN pass` of a measured run refuses a command that is neither the project test command the run started with nor a plan-listed `## Verification commands` entry, with the rule in the message and nothing written (the IMPLEMENTED handoff keeps the same check, one shared function, for a record the recorder never saw); `agent.sh refreeze <ID> <AMENDMENT> --rebind-qa` rewrites only the QA plan's `Plan sha256:` line when the amendment changes only free text (Architecture, Tests, Sibling tests, Risk, Assumptions, Test exceptions, Test review budget), compared with a sealed `qa-bind` ledger row every freeze writes (digests of TASK.md, the criterion ids and every other PLAN.md section), and still runs the `verify-qa-plan` coverage check; any other change, no record of this version or a run without gates is refused, and a refreeze that fails after the rebind restores the QA plan; a runtime failover records the cost of the attempt that failed (ledger note `failed_duration_s`, `failed_tokens_*`, `failed_turns`, and a metrics `dispatch` record with `result: failover`), and the step's own record counts its duration and retries from the failover on; insights counts the failover record's cost but not as a dispatch of its own.

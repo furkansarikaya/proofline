@@ -4,11 +4,13 @@
 // put into a request header and nowhere else: no argument list, no log, no error message ever holds it, and an HTTP failure reports only the status.
 //   jira:   JIRA_BASE_URL (https), JIRA_EMAIL, JIRA_API_TOKEN       the task ID is the issue key
 //   linear: LINEAR_API_KEY (and LINEAR_API_URL, https only)         the task ID is the issue identifier
+//   create (A393) needs the project or team: JIRA_PROJECT_KEY (PROJ), LINEAR_TEAM_KEY (ENG)
+//   create <title> <body-file> [labels] | edit <ID> <title|-> <body-file|-> | comments <ID> | cancel <ID>   (A393, both)
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { MAP_STATES, MAX_STEPS, STATUS_STATES, checkId, die, importEngine, isFile, printSteps, readText, sha, statusCheck, statusComment, usage } from './lib.mjs';
+import { MAP_STATES, MAX_STEPS, STATUS_STATES, checkId, commentsText, die, importEngine, isFile, labelList, printSteps, readText, sha, statusCheck, statusComment, taskText, usage } from './lib.mjs';
 import { latin1Buf } from '../wirebytes.mjs';
-import { asciiLower } from '../shellglob.mjs';
+import { asciiLower, asciiUpper } from '../shellglob.mjs';
 
 /** @typedef {import('./lib.mjs').Adapter} Adapter */
 
@@ -56,13 +58,32 @@ function finish(a, id, state, r, word) {
   a.out(`${word}\n`);
 }
 
+/**
+ * The arguments of `create` and `edit` (A393), checked before any request: a title without control characters, the text of a file without a secret.
+ * @param {Adapter} a @param {string} title @param {string} file `-` keeps it (edit) @returns {{ title?: string, body?: string }}
+ */
+function taskArgs(a, title, file) {
+  /** @type {{ title?: string, body?: string }} */ const w = {};
+  if (title !== '-') { if (title.trim() === '' || /[\x00-\x1f\x7f]/.test(title)) die(a, 'the title is empty or holds a control character'); w.title = title; }
+  if (file !== '-') w.body = taskText(a, file);
+  return w;
+}
+
+/** The output of a create, an edit or a cancel (A393). @param {Adapter} a @param {string} id @param {string} what @param {Moved} r @param {string} word */
+function done(a, id, what, r, word) {
+  printSteps(a, r);
+  if (r.skipped) { a.err(`${a.name}: ${id}: ${r.skipped}; nothing was changed\n`); a.out('skipped\n'); return; }
+  if (!r.ok) die(a, `could not ${what} ${id}: ${r.why ?? 'the tracker refused'}`);
+  a.out(`${word}\n`);
+}
+
 // ---- Jira -----------------------------------------------------------------------------------------------------------------------
 
 /** @param {Adapter} a @param {string[]} argv */
 export async function runJira(a, argv) {
   const op = argv[0] ?? '';
   const n = argv.length;
-  if (!['import', 'publish', 'verify', 'followup', 'status', 'statusblock', 'close', 'reopen'].includes(op)) usage(a, 'jira.sh <import|publish|verify|followup|status|statusblock|close|reopen> ...');
+  if (!['import', 'publish', 'verify', 'followup', 'status', 'statusblock', 'close', 'reopen', 'create', 'edit', 'comments', 'cancel'].includes(op)) usage(a, 'jira.sh <import|publish|verify|followup|status|statusblock|close|reopen|create|edit|comments|cancel> ...');
   const keyOk = (/** @type {string} */ k) => { checkId(a, k); if (!/^[A-Z].*-[0-9]/s.test(k)) die(a, `not a Jira issue key (expected PROJ-123): ${k}`); };
   const base = a.env.JIRA_BASE_URL ?? ''; const email = a.env.JIRA_EMAIL ?? ''; const token = a.env.JIRA_API_TOKEN ?? '';
   const ready = () => {
@@ -100,7 +121,7 @@ export async function runJira(a, argv) {
    */
   const walk = async (key, state) => {
     /** @type {Moved} */ const r = { ok: false, steps: [], notes: [] };
-    const target = map[state] ?? DEFAULT[state];
+    const target = state === 'cancelled' ? (a.cancelState || undefined) : map[state] ?? DEFAULT[state];
     if (target === undefined) return { ...r, skipped: `no tracker state is mapped for ${state} (set tasks.status_map.${state})` };
     const line = MAP_STATES.filter((s) => s !== 'parked').map((s) => lc(map[s] ?? DEFAULT[s] ?? '')).filter((s) => s !== '');
     const ti = line.indexOf(lc(target));
@@ -135,7 +156,10 @@ export async function runJira(a, argv) {
     }
     return { ...r, why: `${target} was not reached in ${MAX_STEPS} steps` };
   };
-  /** The tracker operations of Jira (A390), the table #378 extends. Without tasks.status_map a state change is the transition named like the state, as before. */
+  /**
+   * The tracker operations of Jira (A390, A393; the same entries as github.mjs). Without tasks.status_map a state change is the transition named like the state, as
+   * before. `cancel` walks to tasks.status_map.cancelled (a state or transition name); without it the cancel is skipped with a warning (no state is guessed).
+   */
   const ops = {
     /** @param {string} key @param {string} state @returns {Promise<Moved>} */
     setState: async (key, state) => {
@@ -147,9 +171,61 @@ export async function runJira(a, argv) {
     close: (key) => ops.setState(key, 'done'),
     /** @param {string} key @param {string} state @returns {Promise<Moved>} */
     reopen: (key, state) => ops.setState(key, state),
+    /** @param {string} key @returns {Promise<Moved>} */
+    cancel: (key) => walk(key, 'cancelled'),
+    /** A393: a new issue (type Task) of JIRA_PROJECT_KEY; its key, or ''. @param {string} project @param {{ title?: string, body?: string }} w @param {string[]} labels */
+    create: async (project, w, labels) => {
+      try {
+        const c = await api('POST', '/rest/api/3/issue', { fields: { project: { key: project }, summary: utf8(w.title ?? ''), issuetype: { name: 'Task' }, description: adf(utf8(w.body ?? '')), ...(labels.length > 0 ? { labels: labels.map((l) => utf8(l).replace(/[ \t]+/g, '-')) } : {}) } });
+        return /^[A-Z][A-Z0-9_]*-[0-9]+$/.test(String(c?.key ?? '')) ? String(c.key) : '';
+      } catch { return ''; }
+    },
+    /** A393: a new summary and/or description. @param {string} key @param {{ title?: string, body?: string }} w @returns {Promise<Moved>} */
+    edit: async (key, w) => {
+      try { await api('PUT', `/rest/api/3/issue/${key}`, { fields: { ...(w.title !== undefined ? { summary: utf8(w.title) } : {}), ...(w.body !== undefined ? { description: adf(utf8(w.body)) } : {}) } }); } catch { return { ok: false, steps: [], notes: [], why: 'the tracker refused the edit' }; }
+      return { ok: true, steps: [`edited ${[w.title !== undefined ? 'title' : '', w.body !== undefined ? 'body' : ''].filter((x) => x !== '').join(' and ')}`], notes: [] };
+    },
+    /** A393: every comment as byte strings (API v2 gives the body as text), or null. @param {string} key */
+    comments: async (key) => {
+      try { return arr((await api('GET', `/rest/api/2/issue/${key}/comment?maxResults=1000&orderBy=created`))?.comments).map((c) => ({ author: bs(c?.author?.displayName ?? c?.author?.accountId), created: bs(c?.created), body: bs(typeof c?.body === 'string' ? c.body : JSON.stringify(c?.body ?? '')) })); } catch { return null; }
+    },
   };
   const id = argv[1];
   switch (op) {
+    case 'create': {
+      if (n !== 3 && n !== 4) usage(a, 'jira.sh create <title> <body-file> [label,label...]');
+      const w = taskArgs(a, argv[1], argv[2]);
+      ready();
+      const project = a.env.JIRA_PROJECT_KEY ?? '';
+      if (!/^[A-Z][A-Z0-9_]*$/.test(project)) die(a, 'JIRA_PROJECT_KEY must be set to the key of the project the new issue goes to (PROJ)');
+      const key = await ops.create(project, w, labelList(argv[3]));
+      if (key === '') die(a, 'could not create the issue');
+      a.out(`${key}\n`);
+      return;
+    }
+    case 'edit': {
+      if (n !== 4) usage(a, 'jira.sh edit <KEY-N> <title|-> <body-file|->');
+      keyOk(id);
+      const w = taskArgs(a, argv[2], argv[3]);
+      if (w.title === undefined && w.body === undefined) usage(a, 'jira.sh edit <KEY-N> <title|-> <body-file|->  (at least one of the two)');
+      ready();
+      done(a, id, 'edit', await ops.edit(id, w), 'edited');
+      return;
+    }
+    case 'comments': {
+      if (n !== 2) usage(a, 'jira.sh comments <KEY-N>');
+      keyOk(id); ready();
+      const list = await ops.comments(id);
+      if (list === null) die(a, `the comments of ${id} could not be read`);
+      a.out(commentsText(id, list));
+      return;
+    }
+    case 'cancel': {
+      if (n !== 2) usage(a, 'jira.sh cancel <KEY-N>');
+      keyOk(id); ready();
+      done(a, id, 'cancel', await ops.cancel(id), 'cancelled');
+      return;
+    }
     case 'close': {
       if (n !== 2) usage(a, 'jira.sh close <KEY-N>');
       keyOk(id); ready();
@@ -255,7 +331,7 @@ export async function runJira(a, argv) {
 export async function runLinear(a, argv) {
   const op = argv[0] ?? '';
   const n = argv.length;
-  if (!['import', 'publish', 'verify', 'followup', 'status', 'statusblock', 'close', 'reopen'].includes(op)) usage(a, 'linear.sh <import|publish|verify|followup|status|statusblock|close|reopen> ...');
+  if (!['import', 'publish', 'verify', 'followup', 'status', 'statusblock', 'close', 'reopen', 'create', 'edit', 'comments', 'cancel'].includes(op)) usage(a, 'linear.sh <import|publish|verify|followup|status|statusblock|close|reopen|create|edit|comments|cancel> ...');
   const keyOk = (/** @type {string} */ k) => { checkId(a, k); if (!/^[A-Za-z].*-[0-9]/s.test(k)) die(a, `not a Linear issue identifier (expected TEAM-123): ${k}`); };
   const key = a.env.LINEAR_API_KEY ?? '';
   const url = a.env.LINEAR_API_URL || 'https://api.linear.app/graphql'; // an empty value is unset (the shell's :-)
@@ -293,21 +369,27 @@ export async function runLinear(a, argv) {
    */
   const moveTo = async (id, state) => {
     /** @type {Moved} */ const r = { ok: false, steps: [], notes: [] };
-    if (map[state] === undefined && TYPES[state] === undefined) return { ...r, skipped: `no tracker state is mapped for ${state} (set tasks.status_map.${state})` };
+    // A393: `cancelled` is the cancel's own key (tasks.status_map.cancelled), else the first state of type canceled
+    const want = state === 'cancelled' ? (a.cancelState || undefined) : map[state];
+    const type = state === 'cancelled' ? 'canceled' : TYPES[state];
+    if (want === undefined && type === undefined) return { ...r, skipped: `no tracker state is mapped for ${state} (set tasks.status_map.${state})` };
     let q;
     try { q = await gql('query($id:String!){issue(id:$id){state{id name} team{states{nodes{id name type position}}}}}', { id }); } catch { return { ...r, why: 'its workflow states could not be read' }; }
     const nodes = arr(q?.data?.issue?.team?.states?.nodes).slice().sort((x, y) => Number(x?.position ?? 0) - Number(y?.position ?? 0));
     const cur = q?.data?.issue?.state ?? {};
-    const hit = map[state] !== undefined ? nodes.find((x) => lc(x?.name) === lc(map[state])) : nodes.find((x) => x?.type === TYPES[state]);
-    if (!hit?.id) return { ...r, why: map[state] !== undefined ? `the team has no workflow state named ${map[state]}` : `the team has no ${TYPES[state]} state` };
+    const hit = want !== undefined ? nodes.find((x) => lc(x?.name) === lc(want)) : nodes.find((x) => x?.type === type);
+    if (!hit?.id) return { ...r, why: want !== undefined ? `the team has no workflow state named ${want}` : `the team has no ${type} state` };
     if (String(cur.id ?? '') === String(hit.id)) return { ...r, ok: true };
     const curName = String(cur.name ?? '');
-    if (curName !== '' && !Object.values(map).map(lc).includes(lc(curName))) r.notes.push(`unmapped: ${curName}`);
+    if (mapped && curName !== '' && !Object.values(map).map(lc).includes(lc(curName))) r.notes.push(`unmapped: ${curName}`);
     try { await gql('mutation($id:String!,$s:String!){issueUpdate(id:$id,input:{stateId:$s}){success}}', { id, s: hit.id }); } catch { return { ...r, why: `setting ${String(hit.name ?? '')} was refused` }; }
     r.steps.push(`${curName} -> ${String(hit.name ?? '')}`);
     return { ...r, ok: true };
   };
-  /** The tracker operations of Linear (A390), the table #378 extends. Without tasks.status_map a state change is the first state of the default type, as before. */
+  /**
+   * The tracker operations of Linear (A390, A393; the same entries as github.mjs). Without tasks.status_map a state change is the first state of the default type, as
+   * before; `cancel` sets tasks.status_map.cancelled, else the team's first state of type canceled. Every value goes in as a GraphQL variable.
+   */
   const ops = {
     /** @param {string} id @param {string} state @returns {Promise<Moved>} */
     setState: async (id, state) => {
@@ -319,9 +401,71 @@ export async function runLinear(a, argv) {
     close: (id) => ops.setState(id, 'done'),
     /** @param {string} id @param {string} state @returns {Promise<Moved>} */
     reopen: (id, state) => ops.setState(id, state),
+    /** @param {string} id @returns {Promise<Moved>} */
+    cancel: (id) => moveTo(id, 'cancelled'),
+    /** A393: a new issue of the team LINEAR_TEAM_KEY; its identifier, or ''. A label the team does not have is left out with a warning. @param {string} teamKey @param {{ title?: string, body?: string }} w @param {string[]} labels */
+    create: async (teamKey, w, labels) => {
+      let team;
+      try { team = arr((await gql('query($k:String!){teams(filter:{key:{eq:$k}}){nodes{id labels{nodes{id name}}}}}', { k: teamKey }))?.data?.teams?.nodes)[0]; } catch { return ''; }
+      if (!team?.id) return '';
+      const have = arr(team.labels?.nodes);
+      /** @type {string[]} */ const ids = [];
+      for (const l of labels) { const hit = have.find((x) => lc(x?.name) === lc(utf8(l))); if (hit?.id) ids.push(String(hit.id)); else a.err(`${a.name}: the team has no label named ${l}; it was left out\n`); }
+      try {
+        const c = await gql('mutation($in:IssueCreateInput!){issueCreate(input:$in){issue{identifier}}}', { in: { teamId: String(team.id), title: utf8(w.title ?? ''), description: utf8(w.body ?? ''), ...(ids.length > 0 ? { labelIds: ids } : {}) } });
+        const k = String(c?.data?.issueCreate?.issue?.identifier ?? '');
+        return /^[A-Za-z][A-Za-z0-9]*-[0-9]+$/.test(k) ? k : '';
+      } catch { return ''; }
+    },
+    /** A393: a new title and/or description. @param {string} id @param {{ title?: string, body?: string }} w @returns {Promise<Moved>} */
+    edit: async (id, w) => {
+      try { await gql('mutation($id:String!,$in:IssueUpdateInput!){issueUpdate(id:$id,input:$in){success}}', { id, in: { ...(w.title !== undefined ? { title: utf8(w.title) } : {}), ...(w.body !== undefined ? { description: utf8(w.body) } : {}) } }); } catch { return { ok: false, steps: [], notes: [], why: 'the tracker refused the edit' }; }
+      return { ok: true, steps: [`edited ${[w.title !== undefined ? 'title' : '', w.body !== undefined ? 'body' : ''].filter((x) => x !== '').join(' and ')}`], notes: [] };
+    },
+    /** A393: the comments as byte strings, oldest first, or null. @param {string} id */
+    comments: async (id) => {
+      try {
+        const r = await gql('query($id:String!){issue(id:$id){comments(first:250){nodes{body createdAt user{name}}}}}', { id });
+        return arr(r?.data?.issue?.comments?.nodes).map((c) => ({ author: bs(c?.user?.name), created: bs(c?.createdAt), body: bs(c?.body) })).sort((x, y) => (x.created < y.created ? -1 : x.created > y.created ? 1 : 0));
+      } catch { return null; }
+    },
   };
   const id = argv[1];
   switch (op) {
+    case 'create': {
+      if (n !== 3 && n !== 4) usage(a, 'linear.sh create <title> <body-file> [label,label...]');
+      const w = taskArgs(a, argv[1], argv[2]);
+      ready();
+      const team = a.env.LINEAR_TEAM_KEY ?? '';
+      if (!/^[A-Za-z][A-Za-z0-9]*$/.test(team)) die(a, 'LINEAR_TEAM_KEY must be set to the key of the team the new issue goes to (ENG)');
+      const key = await ops.create(team, w, labelList(argv[3]));
+      if (key === '') die(a, 'could not create the issue');
+      a.out(`${asciiUpper(key)}\n`);
+      return;
+    }
+    case 'edit': {
+      if (n !== 4) usage(a, 'linear.sh edit <TEAM-N> <title|-> <body-file|->');
+      keyOk(id);
+      const w = taskArgs(a, argv[2], argv[3]);
+      if (w.title === undefined && w.body === undefined) usage(a, 'linear.sh edit <TEAM-N> <title|-> <body-file|->  (at least one of the two)');
+      ready();
+      done(a, id, 'edit', await ops.edit(id, w), 'edited');
+      return;
+    }
+    case 'comments': {
+      if (n !== 2) usage(a, 'linear.sh comments <TEAM-N>');
+      keyOk(id); ready();
+      const list = await ops.comments(id);
+      if (list === null) die(a, `the comments of ${id} could not be read`);
+      a.out(commentsText(id, list));
+      return;
+    }
+    case 'cancel': {
+      if (n !== 2) usage(a, 'linear.sh cancel <TEAM-N>');
+      keyOk(id); ready();
+      done(a, id, 'cancel', await ops.cancel(id), 'cancelled');
+      return;
+    }
     case 'close': {
       if (n !== 2) usage(a, 'linear.sh close <TEAM-N>');
       keyOk(id); ready();

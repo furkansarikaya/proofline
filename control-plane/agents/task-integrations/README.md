@@ -29,6 +29,10 @@ The shared helper code (ID validation, the import engine, the status block check
 <adapter> close    <TASK-ID>                      # github, gitlab, jira, linear: done (+ close the issue as completed), A390
 <adapter> reopen   <TASK-ID> <state>              # github, gitlab, jira, linear: reopen a closed issue and set STATE, A390
 <adapter> statusblock <TASK-ID> <block-file>       # the one live status block of the task, created or replaced in place (A202)
+<adapter> create   <title> <body-file> [labels]   # github, gitlab, jira, linear: a new issue; prints its task ID (A393)
+<adapter> edit     <TASK-ID> <title|-> <body-file|->  # github, gitlab, jira, linear: new title and/or body (A393)
+<adapter> comments <TASK-ID>                      # github, gitlab, jira, linear: the comments as external data (A393)
+<adapter> cancel   <TASK-ID>                      # github, gitlab, jira, linear: closed as not planned / tasks.status_map.cancelled (A393)
 markdown create    <TASK-ID> <title> <body-file>  # create in-progress task for agent.sh start
 ```
 

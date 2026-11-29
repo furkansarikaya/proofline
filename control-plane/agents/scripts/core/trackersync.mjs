@@ -6,9 +6,10 @@
 // `## Context` section of the run's TASK.md, written by the import): a run whose source names another issue is never sent anything. Best effort in every way: bounded in
 // time, a failure is one warning line naming the issue, nothing is thrown, the caller's exit code is unchanged; what was done (each step of a walk) is a ledger row.
 // A project's own adapter script and the markdown adapter are never sent these operations (their contract is unchanged).
+// A393 (issue #378): `cli task-op` (taskOpCommand) sends the other operations a tracker task needs (create, edit, comments, cancel, reopen) through the same guarded door.
 import { readFileSync } from 'node:fs';
 import { runTaskAdapter, userScript } from './adapters/index.mjs';
-import { recordedSource, statusMapOf } from './adapters/lib.mjs';
+import { STATUS_STATES, adapterArgs, recordedSource, statusMapOf } from './adapters/lib.mjs';
 import { ledgerAppend } from './lock.mjs';
 import { asciiUpper } from './shellglob.mjs';
 import { runDir } from './runs.mjs';
@@ -61,6 +62,57 @@ export function trackerOperation(adapter, mapped, event, id) {
 /** One line of text, bounded. @param {string} s */
 const line = (s) => s.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 300);
 
+/** The limit of one tracker call in seconds (tasks.status_block_seconds, scaled). @param {Context} ctx */
+function callSeconds(ctx) {
+  const cfg = ctx.config();
+  let max = cfg.get('tasks.status_block_seconds', '20');
+  if (!/^[0-9]{1,3}$/.test(max)) max = '20';
+  return tmScaled(cfg, Math.min(300, Math.max(1, Number(max))), 1, 900);
+}
+
+/** The built-in tracker adapter of the project, or '' (markdown, a project's own script). @param {Context} ctx */
+function trackerAdapter(ctx) {
+  const adapter = ctx.config().get('tasks.adapter', 'markdown');
+  return TRACKERS.includes(adapter) && userScript(ctx.root, adapter) === '' ? adapter : '';
+}
+
+/**
+ * One operation of a run's issue (A390, A393): sent only when the run's recorded source names ID (recordedRef), bounded in time; a refusal or a failure is one warning
+ * naming the issue and a `tracker-state` ledger row (`from=<what> to=<result>`), never a throw. Returns the adapter's stdout when it succeeded, else null.
+ * @param {Context} ctx @param {string} adapter @param {string} id @param {string} what the event or operation (ledger `from=`) @param {string[]} args
+ * @param {string} dir the run folder @param {string} task the run's TASK.md @param {{ run?: typeof runTaskAdapter }} opt
+ * @returns {string | null}
+ */
+function sendOp(ctx, adapter, id, what, args, dir, task, opt) {
+  /** @param {string} s */
+  const warn = (s) => { try { ctx.err(`warning: ${id}: ${s}; the run goes on\n`); } catch { /* best effort */ } };
+  /** @param {string} to @param {string} detail */
+  const record = (to, detail) => { try { ledgerAppend(dir, ctx.role, 'tracker-state', what, to, `${adapter} ${args.join(' ')}${detail !== '' ? `: ${detail}` : ''}`); } catch { /* a record, not a gate */ } };
+  if (recordedRef(adapter, task) !== id) {
+    warn(`the tracker state was not changed (${what}): the recorded source of the run does not name the ${adapter} issue ${id}`);
+    record('refused', 'the recorded source names another issue');
+    return null;
+  }
+  const secs = callSeconds(ctx);
+  const r = (opt.run ?? runTaskAdapter)(ctx, adapter, args, { timeoutMs: secs * 1000 });
+  if (r === null) return null;
+  const raw = r.stdout.toString('latin1');
+  const out = raw.split('\n').map(line).filter((l) => l !== '');
+  const err = r.stderr.toString('latin1').split('\n').map(line).filter((l) => l !== '');
+  const steps = out.filter((l) => l.startsWith('step: ') || l.startsWith('unmapped: '));
+  if (r.status === 0) {
+    for (const e of err.slice(0, 3)) warn(e);
+    // the comments are data: only their first line (count and sha256) is recorded
+    const result = what === 'comments' ? 'read' : out.length > 0 ? out[out.length - 1].replace(/\s.*/, '') : 'done';
+    record(result, [...(what === 'comments' ? out.slice(0, 1) : steps), ...err.slice(0, 3)].join('; '));
+    return raw;
+  }
+  const why = err.length > 0 ? err[err.length - 1] : r.status > 128 ? `the ${adapter} adapter timed out after ${secs}s (${what})` : `the ${adapter} adapter failed (${what}, exit ${r.status})`;
+  warn(why);
+  record('failed', [...steps, why].join('; '));
+  return null;
+}
+
 /**
  * The lifecycle hook. EVENT: start | review | parked | done | reopen | cancel. `opt.dir` is the run folder when it is not where runDir finds it (a batch cancel reads the
  * worktree's), `opt.run` replaces the adapter door (tests).
@@ -68,42 +120,65 @@ const line = (s) => s.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 300);
  * @param {{ dir?: string, run?: typeof runTaskAdapter }} [opt]
  */
 export function trackerSync(ctx, id, event, opt = {}) {
-  /** @param {string} s */
-  const warn = (s) => { try { ctx.err(`warning: ${id}: ${s}; the run goes on\n`); } catch { /* best effort */ } };
   try {
-    const cfg = ctx.config();
-    const adapter = cfg.get('tasks.adapter', 'markdown');
-    if (!TRACKERS.includes(adapter) || userScript(ctx.root, adapter) !== '') return;
-    const args = trackerOperation(adapter, Object.keys(statusMapOf(cfg)).length > 0, event, id);
+    const adapter = trackerAdapter(ctx);
+    if (adapter === '') return;
+    const args = trackerOperation(adapter, Object.keys(statusMapOf(ctx.config())).length > 0, event, id);
     if (args === null) return;
     const dir = opt.dir ?? runDir(ctx, id);
     let task = '';
     try { task = readFileSync(`${dir}/TASK.md`, 'latin1'); } catch { task = ''; }
     if (!fromTracker(adapter, task)) return;
-    /** @param {string} to @param {string} detail */
-    const record = (to, detail) => { try { ledgerAppend(dir, ctx.role, 'tracker-state', event, to, `${adapter} ${args.join(' ')}${detail !== '' ? `: ${detail}` : ''}`); } catch { /* a record, not a gate */ } };
-    if (recordedRef(adapter, task) !== id) {
-      warn(`the tracker state was not changed (${event}): the recorded source of the run does not name the ${adapter} issue ${id}`);
-      record('refused', 'the recorded source names another issue');
-      return;
-    }
-    let max = cfg.get('tasks.status_block_seconds', '20');
-    if (!/^[0-9]{1,3}$/.test(max)) max = '20';
-    const secs = tmScaled(cfg, Math.min(300, Math.max(1, Number(max))), 1, 900);
-    const r = (opt.run ?? runTaskAdapter)(ctx, adapter, args, { timeoutMs: secs * 1000 });
-    if (r === null) return;
-    const out = r.stdout.toString('latin1').split('\n').map(line).filter((l) => l !== '');
-    const err = r.stderr.toString('latin1').split('\n').map(line).filter((l) => l !== '');
-    const steps = out.filter((l) => l.startsWith('step: ') || l.startsWith('unmapped: '));
-    if (r.status === 0) {
-      for (const e of err.slice(0, 3)) warn(e);
-      record(out.length > 0 ? out[out.length - 1].replace(/\s.*/, '') : 'done', [...steps, ...err.slice(0, 3)].join('; '));
-      return;
-    }
-    const why = err.length > 0 ? err[err.length - 1] : r.status > 128 ? `the ${adapter} adapter timed out after ${secs}s (${event})` : `the ${adapter} adapter failed (${event}, exit ${r.status})`;
-    warn(why);
-    record('failed', [...steps, why].join('; '));
+    sendOp(ctx, adapter, id, event, args, dir, task, opt);
   } catch (e) {
-    warn(`the tracker state was not changed (${event}): ${e instanceof Error ? line(e.message) : 'failed'}`);
+    try { ctx.err(`warning: ${id}: the tracker state was not changed (${event}): ${e instanceof Error ? line(e.message) : 'failed'}; the run goes on\n`); } catch { /* best effort */ }
   }
+}
+
+export const TASK_OPS = Object.freeze(['create', 'edit', 'comments', 'cancel', 'reopen']);
+const TASK_OP_USAGE = 'usage: proofline-core cli task-op create <title> <body-file> [label,label...] | edit <ID> <title|-> <body-file|-> | comments <ID> | cancel <ID> | reopen <ID> [state]';
+
+/**
+ * `cli task-op` (A393, issue #378 AC-8, AC-9): the tracker operations a task needs beyond the lifecycle's, for a project whose tasks.adapter is github, gitlab, jira or
+ * linear. `create` makes a new issue from the task author's text and prints `created <ID>` (no run exists yet: a failure exits 1 and names the cause); `edit`, `comments`,
+ * `cancel` and `reopen` act on the issue of a run, ID only from that run's recorded source (recordedRef), and a refusal or a failure is one warning naming the issue and
+ * a ledger row, exit 0 (the run goes on). `comments` prints the issue's comments as external data. Usage errors exit 2.
+ * @param {Context} ctx @param {string[]} args @param {{ run?: typeof runTaskAdapter }} [opt]
+ */
+export function taskOpCommand(ctx, args, opt = {}) {
+  const op = args[0] ?? '';
+  const usageFail = () => { ctx.err(`${TASK_OP_USAGE}\n`); return 2; };
+  if (!TASK_OPS.includes(op)) return usageFail();
+  if (ctx.role !== 'lead' && !(op === 'create' && ctx.role === 'task_author')) { ctx.err(`task-op ${op} is denied for ${ctx.role} (the lead${op === 'create' ? ' or the task author' : ''} only)\n`); return 1; }
+  const adapter = trackerAdapter(ctx);
+  if (adapter === '') { ctx.err(`task-op needs tasks.adapter github, gitlab, jira or linear (built in); this project's adapter is ${ctx.config().get('tasks.adapter', 'markdown')}: nothing was sent\n`); return 1; }
+  if (op === 'create') {
+    if (args.length !== 3 && args.length !== 4) return usageFail();
+    const r = (opt.run ?? runTaskAdapter)(ctx, adapter, adapterArgs(['create', ...args.slice(1)]), { timeoutMs: callSeconds(ctx) * 1000 });
+    const out = r === null ? [] : r.stdout.toString('latin1').split('\n').map(line).filter((l) => l !== '');
+    const err = r === null ? [] : r.stderr.toString('latin1').split('\n').map(line).filter((l) => l !== '');
+    const ref = out.length > 0 ? out[out.length - 1] : '';
+    if (r === null || r.status !== 0 || !/^[A-Za-z][A-Za-z0-9_]*-[0-9]+$/.test(ref)) {
+      ctx.err(`warning: task-op create: ${err.length > 0 ? err[err.length - 1] : `the ${adapter} adapter failed`}; no issue was created\n`);
+      return 1;
+    }
+    for (const e of err.slice(0, 3)) ctx.err(`warning: ${ref}: ${e}\n`);
+    ctx.out(`created ${ref}\n`);
+    return 0;
+  }
+  const id = args[1] ?? '';
+  const rest = args.slice(2);
+  const want = { edit: 2, comments: 0, cancel: 0, reopen: -1 }[op];
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id) || (want >= 0 ? rest.length !== want : rest.length > 1)) return usageFail();
+  const state = op === 'reopen' ? rest[0] ?? 'todo' : '';
+  if (op === 'reopen' && !STATUS_STATES.includes(state)) { ctx.err(`unknown state: ${state} (${STATUS_STATES.join('|')})\n`); return 2; }
+  const dir = runDir(ctx, id);
+  let task = '';
+  try { task = readFileSync(`${dir}/TASK.md`, 'latin1'); } catch { task = ''; }
+  if (task === '') { ctx.err(`warning: ${id}: task-op ${op} needs the run of ${id} (its recorded source names the issue); nothing was sent; the run goes on\n`); return 0; }
+  try { /** @type {{ acquire?: (p: string) => void } | null} */ (ctx.locks)?.acquire?.(`${dir}/.lock`); } catch (e) { ctx.err(`warning: ${id}: task-op ${op}: ${e instanceof Error ? line(e.message) : 'the run lock was not taken'}; nothing was sent; the run goes on\n`); return 0; }
+  const sent = op === 'reopen' ? ['reopen', id, state] : adapterArgs([op, id, ...rest]);
+  const raw = sendOp(ctx, adapter, id, op, sent, dir, task, opt);
+  if (raw !== null) ctx.out(op === 'comments' ? raw : raw.split('\n').map(line).filter((l) => l !== '').map((l) => `${l}\n`).join(''));
+  return 0;
 }

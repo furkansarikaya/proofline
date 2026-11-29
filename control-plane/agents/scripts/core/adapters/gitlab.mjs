@@ -4,10 +4,11 @@
 // written to the adapter contract and to the GitLab REST API v4, tested with a fake glab. The task ID of a run is GL-<issue iid>.
 //   import <N|#N|GL-N|group/project#N> <out> | publish <GL-N> <report> | verify <GL-N> <receipt|report> | followup <GL-N> <waiver-file>
 //   status <GL-N> <backlog|todo|in-progress|review|done|parked> | statusblock <GL-N> <block-file> | close <GL-N> | reopen <GL-N> <state>
+//   create <title> <body-file> [labels] | edit <GL-N> <title|-> <body-file|-> | comments <GL-N> | cancel <GL-N>   (A393)
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { STATUS_STATES, die, importEngine, isFile, printSteps, readText, recordedIssue, sha, statusCheck, statusComment, usage } from './lib.mjs';
+import { STATUS_STATES, commentsText, die, importEngine, isFile, labelList, printSteps, readText, recordedIssue, sha, statusCheck, statusComment, taskText, usage } from './lib.mjs';
 import { latin1Buf } from '../wirebytes.mjs';
 import { asciiLower } from '../shellglob.mjs';
 import { commentMarkerStart, reportComment } from './comment.mjs';
@@ -26,8 +27,11 @@ const arr = (/** @type {unknown} */ x) => (Array.isArray(x) ? x : []);
 export function runGitlab(a, argv) {
   const op = argv[0] ?? '';
   const n = argv.length;
-  if (!['import', 'publish', 'verify', 'followup', 'status', 'statusblock', 'close', 'reopen'].includes(op)) usage(a, 'gitlab <import|publish|verify|followup|status|statusblock|close|reopen> ...');
+  if (!['import', 'publish', 'verify', 'followup', 'status', 'statusblock', 'close', 'reopen', 'create', 'edit', 'comments', 'cancel'].includes(op)) usage(a, 'gitlab <import|publish|verify|followup|status|statusblock|close|reopen|create|edit|comments|cancel> ...');
   const map = a.statusMap ?? {};
+  const cancelLabel = a.cancelState ?? '';
+  const ours = (/** @type {string} */ l) => l.startsWith('proofline:') || Object.values(map).includes(l) || (cancelLabel !== '' && l === cancelLabel);
+  const js = (/** @type {string} */ t) => Buffer.from(t, 'latin1').toString('utf8'); // a byte string as the text glab takes in an argument
   let proj = ':id'; // glab fills :id with the project of the current remote
   /** @param {string[]} args @returns {ToolResult} */
   const api = (args) => a.glab(['api', ...args]) ?? { status: 127, out: '', err: '' };
@@ -60,7 +64,7 @@ export function runGitlab(a, argv) {
     if (asciiLower(own) !== asciiLower(src.repo)) die(a, `${id} came from an issue of ${src.repo}, this project is ${own}; nothing was posted`);
   };
   /**
-   * The tracker operations of GitLab (A390), the table #378 extends: exactly one state label (the mapped one, else `proofline:<state>`; only `proofline:` labels and
+   * The tracker operations of GitLab (A390, A393; the same entries as github.mjs: setState, close, reopen, create, edit, comments, cancel): exactly one state label (the mapped one, else `proofline:<state>`; only `proofline:` labels and
    * labels the map names are removed), close and reopen through `state_event`, each only when the issue is not already so. Changes are pushed to `steps`.
    */
   const ops = {
@@ -72,7 +76,7 @@ export function runGitlab(a, argv) {
       const j = get(issue(iid));
       if (!j) return false;
       const have = arr(j.labels).map(String);
-      const rm = have.filter((l) => (l.startsWith('proofline:') || Object.values(map).includes(l)) && l !== want);
+      const rm = have.filter((l) => ours(l) && l !== want);
       if (have.includes(want) && rm.length === 0) return true;
       const ok = api(['-X', 'PUT', issue(iid), '-f', `add_labels=${want}`, ...(rm.length > 0 ? ['-f', `remove_labels=${rm.join(',')}`] : [])]).status === 0;
       if (ok) ops.steps.push(`label ${rm.length > 0 ? rm.join(',') : '-'} -> ${want}`);
@@ -91,6 +95,35 @@ export function runGitlab(a, argv) {
     close: (iid) => ops.stateEvent(iid, 'close'),
     /** @param {string} iid @returns {boolean} */
     reopen: (iid) => ops.stateEvent(iid, 'reopen'),
+    /** A393: a new issue of this project; its iid, or null. @param {string} title @param {string} bodyFile @param {string[]} labels */
+    create(title, bodyFile, labels) {
+      const r = api(['-X', 'POST', 'projects/:id/issues', '-f', `title=${js(title)}`, '-F', `description=@${bodyFile}`, ...(labels.length > 0 ? ['-f', `labels=${js(labels.join(','))}`] : [])]);
+      const iid = r.status === 0 ? String(parse(r.out)?.iid ?? '') : '';
+      if (!/^[0-9]+$/.test(iid)) return null;
+      ops.steps.push(`created ${iid}`);
+      return iid;
+    },
+    /** A393: a new title and/or description (a file). @param {string} iid @param {{ title?: string, bodyFile?: string }} what */
+    edit(iid, what) {
+      const ok = api(['-X', 'PUT', issue(iid), ...(what.title !== undefined ? ['-f', `title=${js(what.title)}`] : []), ...(what.bodyFile !== undefined ? ['-F', `description=@${what.bodyFile}`] : [])]).status === 0;
+      if (ok) ops.steps.push(`edited ${[what.title !== undefined ? 'title' : '', what.bodyFile !== undefined ? 'body' : ''].filter((x) => x !== '').join(' and ')}`);
+      return ok;
+    },
+    /** A393: the notes people wrote (system notes left out), oldest first, as byte strings. @param {string} iid */
+    comments: (iid) => notesOf(iid).filter((c) => c?.system !== true).map((c) => ({ author: u8(c?.author?.username), created: u8(c?.created_at), body: u8(c?.body) })),
+    /** A393: closed (GitLab has no close reason); proofline's state labels go, the cancelled label of the map is set when there is one. @param {string} iid */
+    cancel(iid) {
+      if (!ops.stateEvent(iid, 'close')) return false;
+      const j = get(issue(iid));
+      if (!j) return false;
+      const have = arr(j.labels).map(String);
+      const rm = have.filter((l) => ours(l) && l !== cancelLabel);
+      const add = cancelLabel !== '' && !have.includes(cancelLabel);
+      if (rm.length === 0 && !add) return true;
+      const ok = api(['-X', 'PUT', issue(iid), ...(add ? ['-f', `add_labels=${cancelLabel}`] : []), ...(rm.length > 0 ? ['-f', `remove_labels=${rm.join(',')}`] : [])]).status === 0;
+      if (ok) ops.steps.push(`label ${rm.length > 0 ? rm.join(',') : '-'} -> ${add ? cancelLabel : '-'}`);
+      return ok;
+    },
   };
   const setState = ops.setState;
   let viewerName = /** @type {string | null | undefined} */ (undefined);
@@ -226,6 +259,56 @@ export function runGitlab(a, argv) {
       if (!opened) die(a, `issue ${iid} could not be reopened`);
       if (!labelled) die(a, `issue ${iid} was reopened, but its labels could not be updated`);
       a.out(`${argv[2]}\n`);
+      return;
+    }
+    case 'create': {
+      // A393: the task author's new task as a new issue of this project; prints its task id
+      if (n !== 3 && n !== 4) usage(a, 'gitlab create <title> <body-file> [label,label...]');
+      if (argv[1].trim() === '' || /[\x00-\x1f\x7f]/.test(argv[1])) die(a, 'the title is empty or holds a control character');
+      taskText(a, argv[2]);
+      ready();
+      const iid = ops.create(argv[1], argv[2], labelList(argv[3]));
+      if (iid === null) die(a, 'could not create the issue');
+      a.out(`GL-${iid}\n`);
+      return;
+    }
+    case 'edit': {
+      // A393: only on request: a new title, a new description, or both; `-` keeps one
+      if (n !== 4) usage(a, 'gitlab edit <GL-N> <title|-> <body-file|->');
+      const id = argv[1];
+      const iid = idNumber(id);
+      const what = /** @type {{ title?: string, bodyFile?: string }} */ ({});
+      if (argv[2] !== '-') { if (argv[2].trim() === '' || /[\x00-\x1f\x7f]/.test(argv[2])) die(a, 'the title is empty or holds a control character'); what.title = argv[2]; }
+      if (argv[3] !== '-') { taskText(a, argv[3]); what.bodyFile = argv[3]; }
+      if (what.title === undefined && what.bodyFile === undefined) usage(a, 'gitlab edit <GL-N> <title|-> <body-file|->  (at least one of the two)');
+      ready();
+      sourceProjectCheck(id);
+      const ok = ops.edit(iid, what);
+      printSteps(a, ops);
+      if (!ok) die(a, `issue ${iid} could not be edited`);
+      a.out('edited\n');
+      return;
+    }
+    case 'comments': {
+      if (n !== 2) usage(a, 'gitlab comments <GL-N>');
+      const id = argv[1];
+      const iid = idNumber(id);
+      ready();
+      sourceProjectCheck(id);
+      if (!get(issue(iid))) die(a, `the comments of issue ${iid} could not be read`);
+      a.out(commentsText(id, ops.comments(iid)));
+      return;
+    }
+    case 'cancel': {
+      if (n !== 2) usage(a, 'gitlab cancel <GL-N>');
+      const id = argv[1];
+      const iid = idNumber(id);
+      ready();
+      sourceProjectCheck(id);
+      const ok = ops.cancel(iid);
+      printSteps(a, ops);
+      if (!ok) die(a, `issue ${iid} could not be cancelled`);
+      a.out('cancelled\n');
       return;
     }
     default: { // status
