@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.206 — 2026-11-29
+
+- Change (A385, #370 item 3; supersedes the refusal of A161): night mode works with GitHub, GitLab, Jira and Linear task sources. `batch-plan <issue...>` pulls each named issue once through `tasks.adapter`'s `import` into `.agents/local/batch/tasks/<ID>.md`; the sha256 of each copy is in `tasks.tsv` and in the summary the user approves; a started run of an approved batch must use `start <ID> --batch-copy`, which refuses a changed copy, and a start without it is refused while the batch is approved. New built-in `gitlab` adapter (`glab api` only, task id `GL-<iid>`, all notes paged). Continuing a batch accepts the reference as typed (`12`, `#12`, `GH-12`, a URL).
+
 ## 0.0.205 — 2026-11-29
 
 - Change (A384, #370 items 4-6): (4) `agent.sh cleanup --batch [--discard-changes]` cancels the batch in force and removes only that batch's run worktrees, run records (archived), `verify-<ID>` evidence worktrees, assignments, deliver folders and batch files; another task's records are never touched; work in no commit (uncommitted, git-ignored files other than the dependency folders, a commit no branch holds) stops it, with the files named, until the lead adds `--discard-changes` after the user said so. (5) A closed question of a run (a specialist's NEEDS_INPUT, the lead's `ask`) gets `ask=` and `ask-codex=` blocks, one picker call for up to four questions, recorded as `answered_by: user`, `source: ui` under the checks of A367. (6) The batch pre-flight no longer counts page addresses, routes and git-ignored build outputs in backticks as scope paths.

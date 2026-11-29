@@ -156,8 +156,14 @@ merge time, park reason and the pending question of each parked task, then the f
 
 ## Limits that are decisions
 
-- Night mode runs markdown task files only: the order and the classes are read from the task files, not from network calls. Import
-  other tasks with `/proofline task`; `batch-plan` says so.
+- A tracker as the task source (`tasks.adapter: github`, `gitlab`, `jira`, `linear`, or an adapter script of your own, issue #370) is read ONCE, when the batch is
+  planned: `/proofline batch <issue reference...>` pulls each named issue through the adapter's `import` into `.agents/local/batch/tasks/<ID>.md`, and the summary
+  lists each copy's sha256 under "Task copies", so your "approve batch" is bound to that exact text. The night run starts each task from its copy
+  (`agent.sh start <ID> --batch-copy`, which refuses a copy whose sha256 is not the listed one; while the batch is approved, a start of that task without `--batch-copy`, from stdin or a task file, is refused) and never reads the issue again; an edit of the issue after the plan is
+  not seen until you plan again (`--replace`). An issue that lacks required task fields is left out with the fields named; an issue that cannot be read refuses the
+  whole plan and nothing is written. `all` is refused for a tracker: name the issues. The run still posts its status block and completion report to the issue as a
+  normal run does, so a batch needs the network that the agents need anyway. The class and `depends_on` come from the issue's `## Suggested class` and front matter
+  like a task file; an issue without a class is left out (fail closed).
 - One session works a batch. `batch-next` records the session in `batch/owner`; a second live session is told `NEXT: wait (owned by pid N)`, and a dead owner is taken over. Without a findable session process there is no guard.
 - Where you merge yourself (platform other, a local bare origin, Bitbucket, a missing tool) the task waits as `awaiting merge` after the push. Merge the branch into origin's main (for example `git push origin <branch>:main`), then `/proofline batch`: `batch-next` says `NEXT: deliver <ID> merged`, `agent.sh deliver-merged <ID>` proves the merge from git (the delivered commit is on origin/main, or every delivered file has the same content there), records it, brings a clean checkout back to an up-to-date main (a dirty tree or another branch is left alone, one line says so) and removes the run and its worktree, and the batch goes on with the next task. A merge git cannot prove is never recorded.
 - A pull request that was opened but has no merge record (the session died after the merge, or you merged by hand) is read from the platform: merged leads to `deliver-step <ID> cleanup <PR>`, which records the merge; open stays parked; an unreadable state is said in the park reason.

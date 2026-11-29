@@ -34,8 +34,8 @@ runs the same check (design-sync) on tasks that touch these contracts. Locations
 
 ## 3. Pick a task adapter
 
-`markdown` (default) is tested; `github` (via `gh`) is tested against a fake `gh`; `jira` and `linear` follow the adapter contract and
-are labelled "not tested" (a fake `fetch` only, no real service; [task integrations](../../control-plane/agents/task-integrations/README.md)). Set it at `init` (`--task-adapter`) or in `tasks.adapter`. See [task templates](task-templates.md).
+`markdown` (default) is tested; `github` (via `gh`) is tested against a fake `gh`; `gitlab` (via `glab`), `jira` and `linear` follow the adapter contract and
+are labelled "not tested" (a fake `glab` or `fetch` only, no real service; [task integrations](../../control-plane/agents/task-integrations/README.md)). Set it at `init` (`--task-adapter`) or in `tasks.adapter`. See [task templates](task-templates.md).
 
 ## 4. Start small
 

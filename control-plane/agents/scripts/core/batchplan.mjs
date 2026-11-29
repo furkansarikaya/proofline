@@ -4,7 +4,9 @@
 // The same approved batch that is not finished is continued instead (nothing written, no new approval); --replace plans anew.
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
-import { appendFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { BUILTIN, adapterExists, runTaskAdapter } from './adapters/index.mjs';
 import { batchApproval, sharedDirOf } from './approvals.mjs';
 import { requestApproval, requireLead, shown } from './approve.mjs';
 import { BATCH_EXC_HEADING } from './exceptionsapproval.mjs';
@@ -316,7 +318,9 @@ const tabRows = (out) => lt(out).map((l) => l.split('\t'));
 export function batchPlan(ctx, argv) {
   requireLead(ctx);
   mkdirSync(`${ctx.root}/.agents/local`, { recursive: true });
-  const rc = plan(ctx, argv);
+  const stage = { dir: '' };
+  let rc;
+  try { rc = plan(ctx, argv, stage); } finally { if (stage.dir !== '') rmSync(stage.dir, { recursive: true, force: true }); }
   if (rc === 3) return 0; // the same approved batch continues: no new plan, no new approval
   requestApproval(ctx, '-', 'batch');
   return 0;
@@ -378,10 +382,68 @@ const die = (m) => fail(`batch: ${m}`);
 /** @param {string} s */
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** @param {Context} ctx @param {string[]} argv @returns {number} 0, or 3 when the approved batch is continued */
-function plan(ctx, argv) {
+/**
+ * Issue #370 (supersedes the A161 refusal): with a tracker as the task source, every named issue is pulled NOW, through the adapter's `import`, into a staging folder;
+ * the plan reads these copies like task files and, once it is written, they move to `.agents/local/batch/tasks/<ID>.md` with `tasks.tsv` (id, sha256, adapter). The summary
+ * lists each copy's sha256, so the user's approval is bound to the exact text, and the night run starts from the copy (`agent.sh start <ID> --batch-copy`), never from the
+ * tracker. An issue that lacks required fields is left out with the fields named; an issue that cannot be read refuses the whole plan (nothing is written).
+ * @param {Context} ctx @param {string} adapter @param {string[]} refs @param {string} stage an empty folder
+ * @returns {{ ids: string[], copies: Map<string, string>, out: string[] }} copies: id -> sha256; out: the "Not in this batch" lines of the incomplete issues
+ */
+function pullTasks(ctx, adapter, refs, stage) {
+  /** @type {string[]} */ const ids = []; /** @type {Map<string, string>} */ const copies = new Map(); /** @type {string[]} */ const out = [];
+  for (const ref of refs) {
+    if (ref === 'run' || ref === 'status' || ref === '') die(`'${ref}' is a reserved word, not a task ID`);
+    if (/[\x00-\x20\x7f]/.test(ref)) die(`invalid issue reference: ${shown(ref)}`);
+    const tmp = `${stage}/.in.md`;
+    rmSync(tmp, { force: true });
+    const r = runTaskAdapter(ctx, adapter, ['import', ref, tmp], { timeoutMs: 120000 }) ?? { status: 127, stdout: Buffer.alloc(0), stderr: Buffer.from(`no task adapter named ${adapter}\n`) };
+    if (r.status === 3) {
+      const miss = textLines(r.stdout.toString('latin1')).filter((l) => l.startsWith('MISSING ')).map((l) => l.slice(8));
+      out.push(`- ${ref}: the issue lacks required task fields (${miss.join(', ')}); complete it on the tracker (or with /proofline task --import) and plan again`);
+      continue;
+    }
+    if (r.status !== 0 || !isFile(tmp)) {
+      if (r.stderr.length) ctx.err(r.stderr.toString('latin1'));
+      die(`could not pull ${ref} through the ${adapter} adapter (exit ${r.status}); the batch is refused and nothing was written. Fix the cause (the reference, network, the tool's login or the token in your environment) and plan again`);
+    }
+    const text = rd(tmp);
+    const m = /^# Task: ([A-Za-z0-9][A-Za-z0-9_-]*) /.exec(lt(text)[0] ?? '');
+    if (!m) die(`the ${adapter} adapter wrote no '# Task: <ID>' line for ${ref}; nothing was written`);
+    const id = m[1];
+    if (copies.has(id)) continue;
+    renameSync(tmp, `${stage}/${id}.md`);
+    copies.set(id, sha256File(`${stage}/${id}.md`));
+    ids.push(id);
+  }
+  return { ids, copies, out };
+}
+
+/**
+ * The task id of the batch copy an issue reference names, read from the copies alone (no tracker call): the id itself, the issue URL of its `Source:` line, `N` or `#N`
+ * for a GH-N or GL-N copy, `owner/repo#N` (`group/project#N`) when its URL holds that path and number. A reference no copy matches is returned as it is.
+ * @param {string} bd @param {string} ref
+ */
+function copyIdOf(bd, ref) {
+  for (const f of mdFiles(`${bd}/tasks`)) {
+    const id = path.basename(f, '.md');
+    if (ref === id) return id;
+    const url = (/^Source: [^ ]+ (https:\/\/\S+)$/m.exec(rd(f)) ?? [])[1] ?? '';
+    if (url !== '' && ref === url) return id;
+    const num = (/^(?:GH|GL)-([0-9]+)$/.exec(id) ?? [])[1];
+    if (num === undefined) continue;
+    if (ref === num || ref === `#${num}`) return id;
+    const m = /^([A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+)#([0-9]+)$/.exec(ref);
+    if (m && m[2] === num && asciiLower(url).includes(`/${asciiLower(m[1])}/`)) return id;
+  }
+  return ref;
+}
+
+/** @param {Context} ctx @param {string[]} argv @param {{ dir: string }} stage the staging folder of the pulled copies, made here and removed by the caller @returns {number} 0, or 3 when the approved batch is continued */
+function plan(ctx, argv, stage) {
   const adapter = ctx.config().get('tasks.adapter', 'markdown');
-  if (adapter !== 'markdown') die(`night mode runs markdown task files only, but tasks.adapter is ${adapter} (a design decision, A161: the order and the classes are read from the task files, not from network calls). Next step: set tasks.adapter to markdown in .agents/config.yaml, import each task with '/proofline task <issue reference>' (it writes <tasks.dir>/<ID>.md with its Suggested class and depends_on), then run '/proofline batch <ID...>' again`);
+  const remote = adapter !== 'markdown';
+  if (remote && !adapterExists(ctx.root, adapter)) die(`tasks.adapter is ${adapter}, and there is no adapter of that name (built-in: ${BUILTIN.join(', ')}; or .agents/task-integrations/${adapter}.sh)`);
   let repl = false;
   /** @type {string[]} */ const args = [];
   for (const a of argv) {
@@ -394,7 +456,7 @@ function plan(ctx, argv) {
   const allIds = () => [...new Set([...mdFiles(`${td}/todo`), ...mdFiles(td)].map(tid))].sort();
   // the same approved batch, not finished: continue it instead of planning a new one (a new plan has a new summary and needs a new approval)
   if (!repl && isFile(`${bd}/order.tsv`) && batchApproval(ctx) !== null && deriveState(ctx) === 'approved') {
-    const sel = args.join(' ') === 'all' ? allIds() : args.join(' ').split(' ').filter((x) => x !== '');
+    const sel = (args.join(' ') === 'all' ? allIds() : args.join(' ').split(' ').filter((x) => x !== '')).map((a) => (remote ? copyIdOf(bd, a) : a));
     const order = textLines(rd(`${bd}/order.tsv`));
     const summary = textLines(rd(`${bd}/SUMMARY.md`));
     let outside = '';
@@ -406,7 +468,17 @@ function plan(ctx, argv) {
   }
   if (args.length === 0) die('usage: agent.sh batch-plan [--replace] <ID...|all> (no task IDs: only to continue an approved batch)');
   /** @type {string[]} */ let sel = [];
-  if (args[0] === 'all') {
+  /** @type {Map<string, string>} */ let copies = new Map();
+  /** @type {string[]} */ let pulledOut = [];
+  /** the task file the plan reads: the pulled copy of a tracker task, else the queued file of tasks.dir. @param {string} id */
+  const tf = (id) => (remote ? (copies.has(id) ? `${stage.dir}/${id}.md` : null) : tfile(td, id));
+  if (remote) {
+    if (args.includes('all')) die(`'all' reads the task files of tasks.dir; with tasks.adapter ${adapter} name the issues: /proofline batch <issue reference...> (each is pulled into a local copy now, and the night run works from that copy)`);
+    stage.dir = mkdtempSync(path.join(tmpdir(), 'proofline-batch-pull.'));
+    const p = pullTasks(ctx, adapter, args, stage.dir);
+    sel = p.ids; copies = p.copies; pulledOut = p.out;
+    if (sel.length === 0) { for (const l of pulledOut) ctx.err(`${l}\n`); die('no issue could be pulled as a complete task; nothing was written'); }
+  } else if (args[0] === 'all') {
     if (args.length !== 1) die("'all' stands alone");
     sel = allIds();
   } else {
@@ -421,7 +493,7 @@ function plan(ctx, argv) {
   const done = new Set(mdFiles(`${td}/done`).map(tid));
   /** @type {Array<{ id: string, cls: string, dep: string, title: string, pri: number }>} */
   const info = sel.map((id) => {
-    const f = /** @type {string} */ (tfile(td, id));
+    const f = /** @type {string} */ (tf(id));
     const text = rd(f);
     const first = lt(text)[0] ?? '';
     const t = /^# Task: *[^ ]* *[-â\u0080\u0094]* */.exec(first);
@@ -431,7 +503,7 @@ function plan(ctx, argv) {
   {
     /** @type {Map<string, string>} */ const alias = new Map();
     for (const f of mdFiles(`${td}/done`)) alias.set(path.basename(f, '.md'), tid(f));
-    for (const id of sel) alias.set(path.basename(/** @type {string} */ (tfile(td, id)), '.md'), id);
+    for (const id of sel) alias.set(path.basename(/** @type {string} */ (tf(id)), '.md'), id);
     for (const x of info) {
       if (x.dep === '-') continue;
       x.dep = x.dep.split(',').map((v) => (sel.includes(v) || done.has(v) ? v : (alias.get(v) ?? v))).filter((v, i, a) => a.indexOf(v) === i && v !== x.id).join(',') || '-';
@@ -485,7 +557,7 @@ function plan(ctx, argv) {
   {
     /** @type {string[]} */ const bad = [];
     for (const x of kept) {
-      for (const i of exceptionLineIssues(rd(/** @type {string} */ (tfile(td, x.id))))) {
+      for (const i of exceptionLineIssues(rd(/** @type {string} */ (tf(x.id))))) {
         const cut = i.text.length > 80 ? `${shown(i.text.slice(0, 80))} [cut at 80 of ${i.text.length} bytes]` : shown(i.text);
         bad.push(`  task ${x.id}, line ${i.line} of its task file, ## Test exceptions: ${i.reason}: ${cut}\n`);
       }
@@ -518,13 +590,13 @@ function plan(ctx, argv) {
   if (existsSync(`${bd}/state.tsv`) || nonEmpty(`${bd}/merged.tsv`) || existsSync(`${bd}/ci.tsv`) || existsSync(`${bd}/answers.tsv`)) {
     const hd = `${bd}/history/${isFile(`${bd}/SUMMARY.md`) ? bid(ctx) : 'previous'}`;
     mkdirSync(hd, { recursive: true });
-    for (const f of ['SUMMARY.md', 'order.tsv', 'state.tsv', 'merged.tsv', 'ci.tsv', 'lint.tsv', 'answers.tsv', 'paths.tsv', 'accept.tsv', 'scopes.tsv', 'suggestions.tsv']) if (existsSync(`${bd}/${f}`)) renameSync(`${bd}/${f}`, `${hd}/${f}`);
+    for (const f of ['SUMMARY.md', 'order.tsv', 'state.tsv', 'merged.tsv', 'ci.tsv', 'lint.tsv', 'answers.tsv', 'paths.tsv', 'accept.tsv', 'scopes.tsv', 'suggestions.tsv', 'tasks.tsv', 'tasks']) if (existsSync(`${bd}/${f}`)) renameSync(`${bd}/${f}`, `${hd}/${f}`);
   }
   const cap = ctx.config().get('batch.mutation_budget_cap', '40');
   // A200: plan-lint and the commands proposal, before the summary (the approval is bound to the summary's hash, so to both)
   const pk = new PathKinds(ctx);
   /** @type {string[][]} */ const raw = [];
-  for (const x of kept) raw.push(...lintTask(ctx, pk, x.id, /** @type {string} */ (tfile(td, x.id)), x.cls));
+  for (const x of kept) raw.push(...lintTask(ctx, pk, x.id, /** @type {string} */ (tf(x.id)), x.cls));
   // lint_known (A202, item 27): blocking findings that runs on this machine recorded, whose run did not touch the place and that are not on the user's known-issues list
   const cand = tabRows(agentCall(ctx, ['known-issue-candidates']).out).slice(0, 8);
   for (const c of cand) {
@@ -544,9 +616,9 @@ function plan(ctx, argv) {
   // A200: the code paths each task names (content and document paths are left out): a task that shares one with an earlier task that is not merged waits for it
   /** @type {string[]} */ const pathRows = [];
   // A355: only the files of each task's scope list (`## Expected scope`); an extension, an address or a document the Context names shares nothing
-  for (const x of kept) for (const p of scopeList(rd(/** @type {string} */ (tfile(td, x.id))))) if (pk.pathKind(p) === 'code') pathRows.push(`${x.id}\t${p}`);
+  for (const x of kept) for (const p of scopeList(rd(/** @type {string} */ (tf(x.id))))) if (pk.pathKind(p) === 'code') pathRows.push(`${x.id}\t${p}`);
   /** @type {Map<string, string>} the scope binding of each task of this plan */
-  const bindings = new Map(kept.map((x) => [x.id, scopeBinding(rd(/** @type {string} */ (tfile(td, x.id))))]));
+  const bindings = new Map(kept.map((x) => [x.id, scopeBinding(rd(/** @type {string} */ (tf(x.id))))]));
   const lintRows = raw.map((r, i) => ['Q' + (i + 1), ...r]);
   const carried = carryAnswers(ctx, prev, lintRows, bindings);
   const pf = `${sharedDirOf(ctx, 'commands')}/PROPOSAL.tsv`;
@@ -563,6 +635,12 @@ function plan(ctx, argv) {
   o('One approval of this summary stands in for the approvals listed below, for the tasks in the table and for nothing else.\nThe batch id is the first 12 hex digits of the sha256 of this file; the approval is bound to that hash.\n\n');
   o('## Order (one task at a time, in this session: run it, deliver it, and only when it is merged the next one; each task in a git worktree of its own)\n\n| # | task | title | class | depends_on |\n|---|------|-------|-------|------------|\n');
   orderList.forEach((x, i) => o(`| ${i + 1} | ${x.id} | ${kept.find((k) => k.id === x.id)?.title} | ${x.cls} | ${x.dep} |\n`));
+  // issue #370: the copies pulled from the tracker, each bound to this summary (and so to the approval) by its sha256; the section exists only for a tracker source
+  if (remote) {
+    o(`\n## Task copies (pulled from ${adapter} now; the night run works from them)\n\n`);
+    o(`Each task was read from the tracker once, now, into .agents/local/batch/tasks/<ID>.md. The night run starts each task from its copy (agent.sh start <ID> --batch-copy) and never reads the issue again; a copy whose sha256 is not the one below is refused. An edit of the issue after this plan is not seen: plan again (--replace) to take it.\n\n`);
+    for (const x of orderList) o(`- task copy ${x.id} sha256:${copies.get(x.id)}\n`);
+  }
   o('\n## What the approval covers, per task\n\n');
   o('- plan: the freeze of the plan (kind plan), after classification and the usual checks\n');
   o('- delivery: commit, push, pull request, merge only when CI is green and every gate passed (proofline merge), cleanup\n');
@@ -590,7 +668,7 @@ function plan(ctx, argv) {
   {
     /** @type {string[]} */ const rows = [];
     for (const x of orderList) {
-      const lines = exceptionLines(rd(/** @type {string} */ (tfile(td, x.id)))); // every line is valid here (checked above, same parser)
+      const lines = exceptionLines(rd(/** @type {string} */ (tf(x.id)))); // every line is valid here (checked above, same parser)
       if (lines.length === 0) continue;
       for (const l of lines) rows.push(`- test exception ${x.id} ${exceptionLineHash(l)}: ${shown(l)}\n`);
     }
@@ -608,7 +686,7 @@ function plan(ctx, argv) {
   // A377 (issue 338 U4): a task with fewer than 3 or more than 6 criteria gets a WARNING line; the section exists only when one does, so a batch of in-range tasks writes the summary it always wrote
   {
     /** @type {string[]} */ const rows = [];
-    for (const x of orderList) { const w = criteriaCountWarning(criteriaCount(rd(/** @type {string} */ (tfile(td, x.id))))); if (w !== '') rows.push(`- WARNING: ${x.id}: ${w}\n`); }
+    for (const x of orderList) { const w = criteriaCountWarning(criteriaCount(rd(/** @type {string} */ (tf(x.id))))); if (w !== '') rows.push(`- WARNING: ${x.id}: ${w}\n`); }
     if (rows.length > 0) { o('\n## Acceptance criteria count (A377)\n\n'); for (const r of rows) o(r); }
   }
   o('\n## Verification commands (A200)\n\n');
@@ -638,7 +716,7 @@ function plan(ctx, argv) {
       if (perm.network || perm.localServer) o('- WARNING: a permission is ON: a Codex worker can reach the network or listen on loopback in every task of this batch; your approval of this batch does not change it, and it is not part of what the approval covers\n');
       if (onCodex.includes('implementer')) {
         for (const x of orderList) {
-          const w = preflightWarning(perm, sandboxNeeds(rd(/** @type {string} */ (tfile(td, x.id)))));
+          const w = preflightWarning(perm, sandboxNeeds(rd(/** @type {string} */ (tf(x.id)))));
           if (w !== '') o(`- WARNING: ${x.id}: ${w}\n`);
         }
       }
@@ -654,7 +732,7 @@ function plan(ctx, argv) {
   o('- a destructive or single_step data change, a rule promotion, sending the friction report, a new fix-round budget\n');
   o('- a mutation budget above the cap, and any CRITICAL task\n');
   o('\n## Not in this batch\n\n');
-  if (info.some((x) => ex.has(x.id))) for (const x of info) { if (ex.has(x.id)) o(`- ${x.id}: ${ex.get(x.id)}\n`); } else o('- none\n');
+  if (info.some((x) => ex.has(x.id)) || pulledOut.length > 0) { for (const x of info) { if (ex.has(x.id)) o(`- ${x.id}: ${ex.get(x.id)}\n`); } for (const l of pulledOut) o(`${l}\n`); } else o('- none\n');
   o('\n## Keep the computer awake and this session open\n\n');
   o(`The batch runs in THIS session, task after task; there is no background process. It stops when the session closes, a usage limit is hit or the computer sleeps. ${PLUG_LINE}\n`);
   o('On macOS the session offers to start caffeinate -i -w <this session\'s pid>, which keeps the Mac awake exactly as long as the session lives (agent.sh batch-awake).\n');
@@ -666,6 +744,13 @@ function plan(ctx, argv) {
   put('paths.tsv', pathRows.map((r) => `${r}\n`).join(''));
   put('accept.tsv', accept.map((r) => `${r.join('\t')}\n`).join(''));
   put('scopes.tsv', [...bindings].filter((b) => b[1] !== '').map((b) => `${b[0]}\t${b[1]}\n`).join(''));
+  // the copies of a tracker source (an unworked plan is simply replaced, a markdown plan keeps none)
+  rmSync(`${bd}/tasks`, { recursive: true, force: true }); rmSync(`${bd}/tasks.tsv`, { force: true });
+  if (remote) {
+    mkdirSync(`${bd}/tasks`, { recursive: true });
+    for (const x of orderList) writeFileSync(`${bd}/tasks/${x.id}.md`, readFileSync(`${stage.dir}/${x.id}.md`));
+    put('tasks.tsv', orderList.map((x) => `${x.id}\t${copies.get(x.id)}\t${adapter}\n`).join(''));
+  }
   // A381: the session that plans the batch is the one that asks its pre-flight questions; a selection in the option UI of another session records nothing
   {
     let sess = '';

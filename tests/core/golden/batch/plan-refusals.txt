@@ -59,4 +59,4 @@ batch: usage: agent.sh batch-plan [--replace] <ID...|all> (no task IDs: only to 
 --- exit 1
 --- stdout
 --- stderr
-batch: night mode runs markdown task files only, but tasks.adapter is github (a design decision, A161: the order and the classes are read from the task files, not from network calls). Next step: set tasks.adapter to markdown in .agents/config.yaml, import each task with '/proofline task <issue reference>' (it writes <tasks.dir>/<ID>.md with its Suggested class and depends_on), then run '/proofline batch <ID...>' again
+batch: 'all' reads the task files of tasks.dir; with tasks.adapter github name the issues: /proofline batch <issue reference...> (each is pulled into a local copy now, and the night run works from that copy)

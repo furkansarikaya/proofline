@@ -702,7 +702,7 @@ export function cmdInit(c, args) {
     if (!rts.includes(rt)) throw new CliDie(`runtime ${rt} is used by --role ${r} but not in --runtimes (${runtimes})`);
   }
   const profile = pick(opt.profile, 'Model profile (max, balanced, economy)', 'profile', 'balanced', 'max|balanced|economy');
-  const adapter = pick(opt.adapter, 'Task adapter (markdown, github, jira, linear)', 'tasks.adapter', 'markdown', 'markdown|github|jira|linear');
+  const adapter = pick(opt.adapter, 'Task adapter (markdown, github, gitlab, jira, linear)', 'tasks.adapter', 'markdown', 'markdown|github|gitlab|jira|linear');
   const push = pick(opt.push, 'Pushes need your approval (true, false)', 'git.push_requires_approval', 'true', 'true|false');
   const protectedBranches = haveProtected ? opt.protected : ask('Protected branches, space separated (empty: none)', cfg.get('git.protected_branches', ''));
   const forbidden = opt.forbidden !== '' ? opt.forbidden : ask('Forbidden commit identities, space separated patterns (empty: none)', cfg.get('git.forbidden_identities', ''));

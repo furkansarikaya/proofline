@@ -190,7 +190,7 @@ function slugCli(ctx, args) {
 
 /**
  * `cli task-adapter <adapter> <operation> <args...>` (the former `sh .agents/task-integrations/<adapter>.sh <operation> ...`): one operation of a task adapter of the
- * project (markdown, github, jira, linear, or a script of the project's own). Its output and exit code are the adapter's (0 ok, 1 failure, 2 usage, 3 import incomplete).
+ * project (markdown, github, gitlab, jira, linear, or a script of the project's own). Its output and exit code are the adapter's (0 ok, 1 failure, 2 usage, 3 import incomplete).
  * @param {Context} ctx @param {string[]} args
  */
 function taskAdapterCli(ctx, args) {
