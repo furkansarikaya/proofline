@@ -94,7 +94,7 @@ const OTHERS = ['proofline status', 'proofline doctor --config', 'git config use
   'D=.agents; node $D/scripts/pro*.mjs debt page', 'command node pro*.mjs', 'echo {} {x} {', '[ -f x ] && ls', 'ls proofline-*.md conf*.yaml', '[[ -f x ]] && ls', 'ls [ab]*.md',
   'grep -E "[[:space:]]+" docs/x.md', 'ls */config.yaml', 'cat .git/conf*', 'ls */*'];
 const DENIED = /names proofline (and|or) config/;
-/** A383 (issue 370): commands that only mention both words in one piece of text: a commit message, a pull request title or body, one echo argument, a data here-document body */
+/** A384 (issue 370): commands that only mention both words in one piece of text: a commit message, a pull request title or body, one echo argument, a data here-document body */
 const MENTIONS = ['git commit -m "fix: proofline config notes"', "git commit -qm 'docs: proofline config <key> <value> in the guide'", 'git commit -F - <<\'EOF\'\nfeat: x\n\nproofline config codex.sandbox.failover claude is the user\'s\nEOF',
   'gh pr create --title "proofline config: show the default" --body "see proofline config"', 'echo "run proofline config in your terminal"', 'grep -rn "proofline config" docs README.md',
   "cat > .agents/runs/LC/scratch/r.md <<'EOF'\nThe user runs proofline config commands.test x\nEOF", 'git commit -m "note: script and proofline config"'];
@@ -118,7 +118,7 @@ test('configCommandVerdict: every set spelling is refused for a specialist and f
   }
   // a mention of both words as words outside the plain form fails closed too
   for (const c of ['echo proofline config codex.sandbox.failover claude', ...RUNS_TEXT]) { assert.equal(configCommandVerdict(c, false), 'user-key', c); assert.equal(configCommandVerdict(c, true), 'read-only', c); }
-  // A383 (issue 370): text that only mentions them (a commit message, a title, one argument, a data here-document) runs no proofline config: not refused
+  // A384 (issue 370): text that only mentions them (a commit message, a title, one argument, a data here-document) runs no proofline config: not refused
   for (const c of MENTIONS) { assert.equal(configCommandVerdict(c, false), '', c); assert.equal(configCommandVerdict(c, true), '', c); }
   // a terminal wrapper or a cleared environment with either word: refused for everyone, an agent key and a read included
   for (const [k, v] of [['commands.test', 'true'], ['output_cap_bytes', '8000']]) for (const c of WRAPPED(k, v)) { assert.equal(configCommandVerdict(c, true), 'wrapper', c); assert.equal(configCommandVerdict(c, false), 'wrapper', c); }

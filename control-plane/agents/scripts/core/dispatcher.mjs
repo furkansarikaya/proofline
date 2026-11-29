@@ -34,7 +34,7 @@ import { closeSync, copyFileSync, existsSync, mkdirSync, lstatSync, mkdtempSync,
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ProfileRefused, gitFolderGrants, worktreeGrants } from './codexprofile.mjs';
+import { ProfileRefused, gitEntries, gitFolderGrants, worktreeGrants } from './codexprofile.mjs';
 import { profileNetworkArgs, sandboxBlockLines, sandboxPermission } from './codexsandbox.mjs';
 import { bytes } from './config.mjs';
 import { Context } from './context.mjs';
@@ -341,7 +341,7 @@ class Dispatcher {
       if (submissions >= 2) {
         let hint = '';
         if (this.rt === 'codex' && dt.worktreeSandboxRefusal(this.logText())) {
-          hint = '; the Codex sandbox refused a git worktree or git metadata write (A383: a Codex worker writes the git folder except its config and hooks, so an evidence worktree under $TMPDIR works; a refusal here is a path outside the workspace, $TMPDIR and the git folder): run this role with --runtime claude';
+          hint = '; the Codex sandbox refused a git worktree or git metadata write (A384: a Codex worker writes what git needs for a commit and a new worktree, never its config, hooks or commondir, so an evidence worktree under $TMPDIR works; a refusal here is a path outside the workspace, $TMPDIR and the git folder): run this role with --runtime claude';
         }
         throw this.blocked(`no valid submission from ${this.role} after one retry${err === '' ? '' : ` (last rejection: ${err})`}${hint}; nothing recorded`);
       }
@@ -417,10 +417,16 @@ class Dispatcher {
       if (e instanceof ProfileRefused) throw (this.role ? this.blocked(e.message) : this.die(e.message));   // a worktree whose git folders are not where its path says (A263): no profile, the dispatch stops
       throw e;
     }
-    // A383 (parity with a Claude worker): git's own folder is writable, as git is for a Claude worker (commit, an evidence worktree, its admin folder); its config and hooks stay
-    // read-only (the hook refuses both for a Claude worker too: they would turn the git hooks off). The main tree: the workspace's own `.git` folder; a run worktree: the main tree's
+    // A384 (parity with a Claude worker): what git writes for a commit, a ref and an evidence worktree is writable, as git is for a Claude worker; the config, hooks, commondir,
+    // config.worktree, info and modules are not (the hook refuses them for a Claude worker too: they would turn the git hooks off). The main tree: the workspace's own `.git`; a run worktree: the main tree's
     const plainDir = (/** @type {string} */ p) => { try { return lstatSync(p).isDirectory(); } catch { return false; } };
-    if (abs === '') { if (plainDir(`${root}/.git`)) rules += ',".git"="write",".git/config"="read",".git/hooks"="read"'; } else abs += gitFolderGrants(abs, plainDir);
+    const list = (/** @type {string} */ d) => { try { return readdirSync(d); } catch { return []; } };
+    try {
+      if (abs === '') { if (plainDir(`${root}/.git`)) rules += gitEntries('.git', list(`${root}/.git/worktrees`)); } else abs += gitFolderGrants(abs, plainDir, list);
+    } catch (e) {
+      if (e instanceof ProfileRefused) throw (this.role ? this.blocked(e.message) : this.die(e.message));
+      throw e;
+    }
     if ((rules + abs).includes('\\')) throw this.die('a path with a backslash cannot be placed in the Codex permission profile');
     return ['-c', 'default_permissions="proofline-worker"', '-c', 'permissions.proofline-worker.extends=":workspace"', '-c', `permissions.proofline-worker.filesystem={":workspace_roots"={${rules}}${abs}}`, ...profileNetworkArgs()];
   }

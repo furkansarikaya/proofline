@@ -737,12 +737,12 @@ class Doctor {
     this.doctorCodexSandbox(used);
   }
 
-  /** A372, A383: the Codex worker permission (the failover; network and a loopback server are always on, as for a Claude worker), shown whenever Codex is used or a key is set. @param {string} used */
+  /** A372, A384: the Codex worker permission (the failover; network and a loopback server are always on, as for a Claude worker), shown whenever Codex is used or a key is set. @param {string} used */
   doctorCodexSandbox(used) {
     const p = sandboxPermission(this.cfg);
     if (!used.includes(' codex ') && !p.failover && p.invalid.length === 0 && p.retired.length === 0) return;
     this.pass(`codex sandbox: ${permissionLine(p)}`);
-    if (p.retired.length > 0) this.warn(`codex sandbox: ${p.retired.join(' and ')} no longer change anything (A383: a Codex worker always has network and a loopback test server, as a Claude worker does); delete ${p.retired.length > 1 ? 'these lines' : 'this line'} from .agents/config.yaml`);
+    if (p.retired.length > 0) this.warn(`codex sandbox: ${p.retired.join(' and ')} no longer change anything (A384: a Codex worker always has network and a loopback test server, as a Claude worker does); delete ${p.retired.length > 1 ? 'these lines' : 'this line'} from .agents/config.yaml`);
     for (const m of p.invalid) this.warn(`codex sandbox: ${m}`);
   }
 

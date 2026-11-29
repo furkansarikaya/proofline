@@ -1,5 +1,5 @@
 // @ts-check
-// A383 (issue 370): the PreToolUse hook refused legitimate work because a rule matched words anywhere in the command text: a commit message, a pull request title, a data
+// A384 (issue 370): the PreToolUse hook refused legitimate work because a rule matched words anywhere in the command text: a commit message, a pull request title, a data
 // here-document body that only NAMED what the rule guards (the dispatch marker, a test seam, a self-test switch, `git stash`, `rm -rf /tmp/x`, `proofline config`).
 // Such text is data for git, gh, cat or grep and never runs. The rules now read the command without it; every spelling that sets, runs or reads the guarded thing is still
 // refused, and a search that names a seam or a switch stays refused on purpose (a model has no use for it outside proofline's own repository). The hook only
@@ -15,6 +15,7 @@ const hookDir = dirname(nodeHook);
 const { buildContext, finish } = await import(pathToFileURL(join(hookDir, 'lib/context.mjs')).href);
 const { handle } = await import(pathToFileURL(join(hookDir, 'events/pretool.mjs')).href);
 const { inertMessages } = await import(pathToFileURL(join(hookDir, 'guards/bash.mjs')).href);
+const { withoutDataBodies } = await import(pathToFileURL(join(hookDir, 'guards/readonly-git.mjs')).href);
 
 let template = '';
 let base = '';
@@ -41,7 +42,7 @@ const REV = /** @type {const} */ (['reviewer', { agent_type: 'proofline-reviewer
 const P = 'PROOF' + 'LINE_';
 const DISP = `${P}DISPATCH`; const SELF = `${P}SELF` + 'TEST'; const SEAM = `${P}TEST`; const PROBE = `${P}PROBE_ROOT`;
 
-/** each was refused before A383 for the role named; each only mentions the guarded word */
+/** each was refused before A384 for the role named; each only mentions the guarded word */
 const MENTIONS = /** @type {Array<[string, ReadonlyArray<typeof LEAD | typeof IMPL | typeof REV>]>} */ ([
   [`git commit -m "docs: explain ${DISP}"`, [LEAD, IMPL, REV]],
   ['git commit -m "fix: nonce-based check"', [LEAD, IMPL, REV]],
@@ -61,7 +62,15 @@ const MENTIONS = /** @type {Array<[string, ReadonlyArray<typeof LEAD | typeof IM
   [`git tag -a v1 -m "${SEAM} gone"`, [LEAD]],
   [`git commit -F - <<'EOF'\nfix: ${DISP} and ${SELF} docs\n\nnode .agents/scripts/proofline-core.mjs\nEOF`, [LEAD, IMPL]],
   [`cat > .agents/runs/LC/scratch/r.md <<'EOF'\n${SEAM} seam and ${SELF}\nEOF`, [LEAD, IMPL]],
+  [`cat > .agents/runs/LC/scratch/r.md <<'EOF'\n${DISP} docs\nEOF\ncat .agents/runs/LC/scratch/r.md`, [LEAD, IMPL]],
 ]);
+
+/** review round 1: a data here-document whose file the same command then RUNS is a program, not data: its body is still read */
+const BODY_RUN = [
+  `cat > x.sh <<'EOF'\n${DISP}=1 true\nEOF\nsh x.sh`, `cat > x.sh <<'EOF'\nexport ${SEAM}_X=1\nEOF\nchmod +x x.sh && ./x.sh`, `tee f <<'EOF'\nexport ${SEAM}_X=1\nEOF\n. f`,
+  `tee -a lib.sh <<'EOF'\n${SELF}=1 true\nEOF\nsource ./lib.sh`, `cat > x.mjs <<'EOF'\nprocess.env.${DISP} = '1'\nEOF\nnode x.mjs`, `cat >> s/x.sh <<'EOF'\n${DISP}=1 true\nEOF\nbash < s/x.sh`,
+  `cat <<'EOF' > x.py\nimport os; os.environ['${DISP}'] = '1'\nEOF\npython3 x.py`,
+];
 
 /** each sets, runs or reads what the rule guards (or hides text from the lexer): still refused for the lead and the implementer */
 const STILL_REFUSED = [
@@ -70,21 +79,28 @@ const STILL_REFUSED = [
   `git commit -m "$(env ${DISP}=1 true)"`, `git commit -m "x" && ${DISP}=1 true`, `git commit -m 'x' # '; ${DISP}=1 true '`, `git commit -m "a\\" ; ${DISP}=1 true ; echo \\""`,
   `git commit -m 'x'; eval "${DISP}=1"`, `grep x f > out; ${DISP}=1 true`, `grep ${SEAM} f | sh`, `git log --output=/tmp/x --grep ${DISP}`,
   `echo "${DISP}=1" >> .env`, `git commit -m "$${DISP}"`,
-  // kept on purpose (A383 narrowed only text no program reads): a search that names a seam, the marker or a switch
+  // kept on purpose (A384 narrowed only text no program reads): a search that names a seam, the marker or a switch
   `git log --grep "${DISP}"`, `grep -rn "${SEAM}" tests`, `grep -n "${SELF}" adapters/x.mjs`, `rg ${PROBE} docs`,
 ];
 
-test('A383: a commit message, a title or a data here-document body that only names a guarded word is not refused (each was before)', async () => {
+test('A384: a commit message, a title or a data here-document body that only names a guarded word is not refused (each was before)', async () => {
   for (const [c, roles] of MENTIONS) for (const [name, who, env] of roles) {
     const r = await pre(c, who, env);
     assert.equal(r, null, `[${name}] ${c}: ${r}`);
   }
 });
 
-test('A383: every spelling that sets, runs or reads the guarded thing is still refused', async () => {
+test('A384: every spelling that sets, runs or reads the guarded thing is still refused', async () => {
   for (const c of STILL_REFUSED) for (const [name, who, env] of [LEAD, IMPL]) {
     const r = await pre(c, who, env);
     assert.ok(r !== null, `[${name}] ${c} was allowed`);
+  }
+});
+
+test('A384 review round 1: a data here-document body is still read when the same command runs the file it wrote (sh, ., source, an interpreter, the file as command word, bash < file)', async () => {
+  for (const c of BODY_RUN) {
+    assert.equal(withoutDataBodies(c), c, `the body of ${JSON.stringify(c)} was dropped`);
+    for (const [name, who, env] of [LEAD, IMPL]) assert.ok((await pre(c, who, env)) !== null, `[${name}] ${c} was allowed`);
   }
 });
 

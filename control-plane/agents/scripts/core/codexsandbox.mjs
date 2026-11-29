@@ -1,6 +1,6 @@
 // @ts-check
-// The Codex worker's network and the hand-over of a sandbox-stopped Codex implementer (A372, narrowed by A383). A Codex worker runs under the profile `proofline-worker`
-// (codexprofile.mjs, dispatcher.mjs `codexProfileArgs`). A383 (issue 370, parity): a Codex worker gets no more restrictions than a Claude worker. The proofline hooks run in
+// The Codex worker's network and the hand-over of a sandbox-stopped Codex implementer (A372, narrowed by A384). A Codex worker runs under the profile `proofline-worker`
+// (codexprofile.mjs, dispatcher.mjs `codexProfileArgs`). A384 (issue 370, parity): a Codex worker gets no more restrictions than a Claude worker. The proofline hooks run in
 // both runtimes and they are the tripwire for honest mistakes (approvals come only from the user's message, SECRETS and SECURITY are not exemptable, the author never reviews,
 // evidence comes from deterministic commands); the sandbox does not add a boundary of its own that a Claude worker does not have. A Claude worker reaches the network and starts
 // a loopback test server, so the profile always grants outbound network and a loopback listener; the two A372 keys `codex.sandbox.network` and `codex.sandbox.local_server`
@@ -12,7 +12,7 @@ import { roleGroup } from './execpolicy.mjs';
 /** @typedef {{ failover: boolean, invalid: string[], retired: string[] }} SandboxPermission */
 
 export const SANDBOX_KEYS = /** @type {const} */ (['codex.sandbox.failover']);
-/** A383: the keys of A372 that no longer change anything (a Codex worker always has network and a loopback listener) */
+/** A384: the keys of A372 that no longer change anything (a Codex worker always has network and a loopback listener) */
 export const RETIRED_SANDBOX_KEYS = /** @type {const} */ (['codex.sandbox.network', 'codex.sandbox.local_server']);
 const ROLES = ['task_author', 'explorer', 'architect', 'data_architect', 'designer', 'qa', 'implementer', 'reviewer', 'security_reviewer', 'verifier'];
 
@@ -30,7 +30,7 @@ export function permissionLine(p) {
   return `codex network and local server: on (as for a Claude worker), failover to the Claude implementer on a sandbox block: ${p.failover ? 'ON' : 'off'}`;
 }
 
-/** The `-c` arguments of the network table of the Codex profile: always on (A383), as a Claude worker has network and may listen on loopback. @returns {string[]} */
+/** The `-c` arguments of the network table of the Codex profile: always on (A384), as a Claude worker has network and may listen on loopback. @returns {string[]} */
 export function profileNetworkArgs() {
   return ['-c', 'permissions.proofline-worker.network.enabled=true', '-c', 'permissions.proofline-worker.network.allow_local_binding=true'];
 }

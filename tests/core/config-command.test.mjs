@@ -196,7 +196,7 @@ test('show and list: the value, the default and who sets it; showing a user key 
   const d = project('canonical_branch: main\ngit:\n  branch_prefix: t/\ncodex:\n  sandbox:\n    failover: claude\ncommands:\n  test:\n    - a\n    - b\n');
   const s = cli(d, ['codex.sandbox.failover'], LEAD);
   assert.equal(s.status, 0, s.err);
-  assert.equal(s.out, 'codex.sandbox.failover: claude\ndefault: off\nset by: you only (the Codex sandbox failover is your decision (A372, A383))\n');
+  assert.equal(s.out, 'codex.sandbox.failover: claude\ndefault: off\nset by: you only (the Codex sandbox failover is your decision (A372, A384))\n');
   assert.match(cli(d, ['output_cap_bytes']).out, /^output_cap_bytes: not in your file, the default applies\ndefault: 6000\nset by: you, or the lead through proofline config\n$/);
   assert.match(cli(d, ['commands.test']).out, /^commands\.test: a; b\n/);
   assert.equal(cli(d, ['nope.key']).status, 1);

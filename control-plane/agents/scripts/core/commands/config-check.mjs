@@ -73,7 +73,7 @@ export function checkConfigLines(lines) {
     if (k === 'risk.unsupported') en(k, v, 'block|report');
     if (top === 'validation' && k !== 'validation' && !/^validation\.(entry_words|entry_candidates|entry_input|entry_new|entry_output|entry_skip|code_patterns)$/.test(k)) bad(`unknown validation key: ${k} (want validation.entry_words, entry_candidates, entry_input, entry_new, entry_output, entry_skip or code_patterns)`);
     if (top === 'codex' && k !== 'codex' && k !== 'codex.sandbox') {
-      if (k === 'codex.sandbox.network' || k === 'codex.sandbox.local_server') en(k, v, 'on|off');   // A383: retired, accepted from an older file (doctor says they do nothing)
+      if (k === 'codex.sandbox.network' || k === 'codex.sandbox.local_server') en(k, v, 'on|off');   // A384: retired, accepted from an older file (doctor says they do nothing)
       else if (k === 'codex.sandbox.failover') en(k, v, 'claude|off');
       else bad(`unknown codex key: ${k} (want codex.sandbox.failover)`);
     }

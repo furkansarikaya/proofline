@@ -23,7 +23,7 @@ runtime:
 output_cap_bytes: 6000
 # What happens when a specialist's runtime fails or is out of quota (D7): auto | ask | off.
 failover: auto
-# Codex worker sandbox (A372, A383): a Codex worker has the reach of a Claude worker (the project workspace, the git folder except its config and hooks, $TMPDIR for
+# Codex worker sandbox (A372, A384): a Codex worker has the reach of a Claude worker (the project workspace, the git folder for commits and worktrees but never its config, hooks or commondir, $TMPDIR for
 # evidence worktrees, outbound network and a loopback test server); the proofline hooks guard both runtimes the same way. Your decision, written by you in this file; init and
 # upgrade never change a value. Anything but `claude` reads as off. (`network` and `local_server` of A372 are retired: they no longer change anything.)
 #   failover: claude hands a Codex implementer that the sandbox stopped to the Claude implementer (reason sandbox_block); off parks it BLOCKED with the guidance.
