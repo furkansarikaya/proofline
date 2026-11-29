@@ -157,7 +157,7 @@ First run and re-run: fill in the target (type, original name, slug, `<base>`, `
 
 ### 3. Size check
 
-Follow [TARGET.md](references/TARGET.md#4-size-check). If the change exceeds the limits, put the breakdown and the two options into the checkpoint content; the wait TARGET.md asks for is the checkpoint's wait, not a separate question. Inside a run an oversized change is `RESULT: BLOCKED`, `BLOCKED_REASON: size decision needed: <n files, m lines> exceeds the limits; continue in risk order or narrow the scope`.
+Follow [TARGET.md](references/TARGET.md#4-size-check). Over the limits, the breakdown and the two options go into the checkpoint (its wait is TARGET.md's wait). Inside a run an oversized change is `RESULT: BLOCKED`, `BLOCKED_REASON: size decision needed: <n files, m lines> counted; <k files, j lines> of tests, fixtures and run files not counted; continue in risk order or narrow the scope`.
 
 ### 4. Claims
 
