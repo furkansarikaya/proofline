@@ -7,7 +7,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { STATUS_STATES, commentsText, die, importEngine, isFile, labelList, printSteps, readText, recordedIssue, sha, statusCheck, statusComment, taskText, usage } from './lib.mjs';
+import { STATUS_STATES, commentsText, die, importEngine, isFile, labelList, printSteps, readText, recordedIssue, requireRun, sha, statusCheck, statusComment, taskText, typedText, usage } from './lib.mjs';
 import { latin1Buf } from '../wirebytes.mjs';
 import { asciiLower } from '../shellglob.mjs';
 import { commentMarkerStart, reportComment } from './comment.mjs';
@@ -71,9 +71,20 @@ export function githubOps(ghr, map, cancelLabel = '') {
       if (ok) steps.push('closed -> open');
       return ok;
     },
-    /** A393: a new issue; its number, or null. @param {string} title @param {string} bodyFile @param {string[]} labels */
-    create(title, bodyFile, labels) {
-      const r = ghr(['issue', 'create', '--title', js(title), '--body-file', bodyFile, ...labels.flatMap((l) => ['--label', js(l)])]);
+    /**
+     * A393: a new issue; its number, or null. A label the repository does not have is left out and named in `dropped` (review REV-2: gh refuses the whole create for it).
+     * @param {string} title @param {string} bodyFile @param {string[]} labels @param {string[]} [dropped]
+     */
+    create(title, bodyFile, labels, dropped = []) {
+      let use = labels;
+      if (labels.length > 0) {
+        const l = ghr(['label', 'list', '--json', 'name', '--limit', '1000']);
+        const have = l.status === 0 ? parse(l.out) : undefined;
+        const names = Array.isArray(have) ? have.map((/** @type {any} */ x) => asciiLower(u8(x?.name))) : [];
+        use = labels.filter((x) => names.includes(asciiLower(x)));
+        dropped.push(...labels.filter((x) => !use.includes(x)));
+      }
+      const r = ghr(['issue', 'create', '--title', js(title), '--body-file', bodyFile, ...use.flatMap((l) => ['--label', js(l)])]);
       const m = r.status === 0 ? /\/issues\/([0-9]+)[ \t\r]*$/m.exec(r.out) : null;
       if (m) steps.push(`created ${m[1]}`);
       return m ? m[1] : null;
@@ -84,12 +95,12 @@ export function githubOps(ghr, map, cancelLabel = '') {
       if (ok) steps.push(`edited ${[what.title !== undefined ? 'title' : '', what.bodyFile !== undefined ? 'body' : ''].filter((x) => x !== '').join(' and ')}`);
       return ok;
     },
-    /** A393: every comment, oldest first, as byte strings; null when they cannot be read. @param {string} num */
-    comments(num) {
+    /** A393: every comment, oldest first, as byte strings (`own`: written by LOGIN, the account gh is logged in as); null when they cannot be read. @param {string} num @param {string | null} login */
+    comments(num, login) {
       const v = ghr(['issue', 'view', num, '--json', 'comments']);
       const j = v.status === 0 ? parse(v.out) : undefined;
       if (!j || !Array.isArray(j.comments)) return null;
-      return j.comments.map((/** @type {any} */ c) => ({ author: u8(c?.author?.login), created: u8(c?.createdAt), body: u8(c?.body) }));
+      return j.comments.map((/** @type {any} */ c) => ({ author: u8(c?.author?.login), created: u8(c?.createdAt), body: u8(c?.body), own: login !== null && String(c?.author?.login ?? '') === login }));
     },
     /** A393: closed as not planned; the state labels of proofline go (the cancelled label of the map is set when there is one). @param {string} num */
     cancel(num) {
@@ -293,6 +304,7 @@ export function runGithub(a, argv) {
       const id = argv[1];
       const num = idNumber(id);
       if (!STATUS_STATES.includes(argv[2])) die(a, `unknown status: ${argv[2]} (${STATUS_STATES.join('|')})`);
+      requireRun(a, 'github', id); // A393 review SEC-1: only the issue a run recorded
       ready();
       sourceRepoCheck(id);
       const opened = ops.reopen(num);
@@ -308,8 +320,11 @@ export function runGithub(a, argv) {
       if (n !== 3 && n !== 4) usage(a, 'github.sh create <title> <body-file> [label,label...]');
       if (argv[1].trim() === '' || /[\x00-\x1f\x7f]/.test(argv[1])) die(a, 'the title is empty or holds a control character');
       taskText(a, argv[2]);
+      typedText(a, [argv[1], ...labelList(argv[3])]);
       ready();
-      const num = ops.create(argv[1], argv[2], labelList(argv[3]));
+      /** @type {string[]} */ const dropped = [];
+      const num = ops.create(argv[1], argv[2], labelList(argv[3]), dropped);
+      for (const l of dropped) a.err(`${a.name}: the repository has no label named ${l}; it was left out\n`);
       if (num === null) die(a, 'could not create the issue');
       a.out(`GH-${num}\n`);
       return;
@@ -320,9 +335,10 @@ export function runGithub(a, argv) {
       const id = argv[1];
       const num = idNumber(id);
       const what = /** @type {{ title?: string, bodyFile?: string }} */ ({});
-      if (argv[2] !== '-') { if (argv[2].trim() === '' || /[\x00-\x1f\x7f]/.test(argv[2])) die(a, 'the title is empty or holds a control character'); what.title = argv[2]; }
+      if (argv[2] !== '-') { if (argv[2].trim() === '' || /[\x00-\x1f\x7f]/.test(argv[2])) die(a, 'the title is empty or holds a control character'); typedText(a, [argv[2]]); what.title = argv[2]; }
       if (argv[3] !== '-') { taskText(a, argv[3]); what.bodyFile = argv[3]; }
       if (what.title === undefined && what.bodyFile === undefined) usage(a, 'github.sh edit <GH-N> <title|-> <body-file|->  (at least one of the two)');
+      requireRun(a, 'github', id);
       ready();
       sourceRepoCheck(id);
       const ok = ops.edit(num, what);
@@ -335,9 +351,10 @@ export function runGithub(a, argv) {
       if (n !== 2) usage(a, 'github.sh comments <GH-N>');
       const id = argv[1];
       const num = idNumber(id);
+      requireRun(a, 'github', id);
       ready();
       sourceRepoCheck(id);
-      const list = ops.comments(num);
+      const list = ops.comments(num, viewer());
       if (list === null) die(a, `the comments of issue ${num} could not be read`);
       a.out(commentsText(id, list));
       return;
@@ -347,6 +364,7 @@ export function runGithub(a, argv) {
       if (n !== 2) usage(a, 'github.sh cancel <GH-N>');
       const id = argv[1];
       const num = idNumber(id);
+      requireRun(a, 'github', id);
       ready();
       sourceRepoCheck(id);
       const ok = ops.cancel(num);

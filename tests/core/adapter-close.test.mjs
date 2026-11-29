@@ -14,7 +14,7 @@ import { runJira, runLinear } from '../../control-plane/agents/scripts/core/adap
 import { Config, configLines } from '../../control-plane/agents/scripts/core/config.mjs';
 import { recordedRef, trackerSync } from '../../control-plane/agents/scripts/core/trackersync.mjs';
 import { tempDir } from '../lib/tempdir.mjs';
-import { LADDER, adapterEnv, fakeGh, fakeGlab, fakeJira, fakeLinear } from './tracker-fakes.mjs';
+import { LADDER, adapterEnv, fakeGh, fakeGlab, fakeJira, fakeLinear, withRuns } from './tracker-fakes.mjs';
 import { repo } from './helpers.mjs';
 
 test('AC-1 GitHub close: exactly one `issue close 42 --reason completed`, the proofline labels end as exactly proofline:done, a second close sends none', async () => {
@@ -63,7 +63,9 @@ test('AC-3 a close that fails exits 1 with one line naming the issue and saying 
 });
 
 test('AC-10 reopen: GitHub `issue reopen`, GitLab state_event=reopen, Jira and Linear back through the mapped state; an open issue is not reopened again', async () => {
-  const { run } = adapterEnv();
+  // A393 (review SEC-1): reopen acts only on the issue a run recorded, so every project here has the runs of the fakes' issues
+  const { root, run } = adapterEnv();
+  withRuns(root);
   const g = fakeGh(); g.st.labels = ['proofline:done']; g.st.state = 'CLOSED';
   const r = await run(runGithub, { gh: g.gh }, ['reopen', 'GH-42', 'in-progress'], 'github adapter');
   assert.equal(r.code, 0, r.err);
@@ -81,15 +83,18 @@ test('AC-10 reopen: GitHub `issue reopen`, GitLab state_event=reopen, Jira and L
   assert.deepEqual(l.st.labels, ['proofline:todo']);
   const map = { todo: 'To Do', 'in-progress': 'In Progress', review: 'In Review', done: 'Done' };
   const m = adapterEnv(map);
+  withRuns(m.root);
   const j = fakeJira(LADDER, 'Done');
   assert.equal((await m.run(runJira, { fetch: j.f }, ['reopen', 'PROJ-1', 'todo'], 'jira adapter')).code, 0);
   assert.equal(j.st.status, 'To Do');
   const n = fakeLinear('Done');
-  assert.equal((await adapterEnv({ todo: 'Todo' }).run(runLinear, { fetch: n.f }, ['reopen', 'ENG-1', 'todo'], 'linear adapter')).code, 0);
+  const lm = adapterEnv({ todo: 'Todo' }); withRuns(lm.root);
+  assert.equal((await lm.run(runLinear, { fetch: n.f }, ['reopen', 'ENG-1', 'todo'], 'linear adapter')).code, 0);
   assert.equal(n.name(), 'Todo');
   // without a map Jira and Linear use their default names (To Do, the first unstarted state)
   const n2 = fakeLinear('Done');
-  assert.equal((await adapterEnv().run(runLinear, { fetch: n2.f }, ['reopen', 'ENG-1', 'todo'], 'linear adapter')).code, 0);
+  const l0 = adapterEnv(); withRuns(l0.root);
+  assert.equal((await l0.run(runLinear, { fetch: n2.f }, ['reopen', 'ENG-1', 'todo'], 'linear adapter')).code, 0);
   assert.equal(n2.name(), 'Todo');
 });
 
@@ -231,7 +236,8 @@ test('SEC-1 a forged Source line in the issue text (before the Context section, 
 
 test('REV-2 a new run on a closed issue reopens it and sets in-progress, with and without a map (GitHub and GitLab)', async () => {
   for (const map of [undefined, { 'in-progress': 'status:doing' }]) {
-    const { run } = adapterEnv(map);
+    const { root, run } = adapterEnv(map);
+    withRuns(root);
     const g = fakeGh(); g.st.labels = ['proofline:done']; g.st.state = 'CLOSED';
     assert.equal((await run(runGithub, { gh: g.gh }, ['reopen', 'GH-42', 'in-progress'], 'github adapter')).code, 0);
     assert.equal(g.st.state, 'OPEN');

@@ -8,7 +8,7 @@
 //   create <title> <body-file> [labels] | edit <ID> <title|-> <body-file|-> | comments <ID> | cancel <ID>   (A393, both)
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { MAP_STATES, MAX_STEPS, STATUS_STATES, checkId, commentsText, die, importEngine, isFile, labelList, printSteps, readText, sha, statusCheck, statusComment, taskText, usage } from './lib.mjs';
+import { MAP_STATES, MAX_STEPS, STATUS_STATES, checkId, commentsText, die, importEngine, isFile, labelList, printSteps, readText, requireRun, sha, statusCheck, statusComment, taskText, typedText, usage } from './lib.mjs';
 import { latin1Buf } from '../wirebytes.mjs';
 import { asciiLower, asciiUpper } from '../shellglob.mjs';
 
@@ -64,7 +64,7 @@ function finish(a, id, state, r, word) {
  */
 function taskArgs(a, title, file) {
   /** @type {{ title?: string, body?: string }} */ const w = {};
-  if (title !== '-') { if (title.trim() === '' || /[\x00-\x1f\x7f]/.test(title)) die(a, 'the title is empty or holds a control character'); w.title = title; }
+  if (title !== '-') { if (title.trim() === '' || /[\x00-\x1f\x7f]/.test(title)) die(a, 'the title is empty or holds a control character'); typedText(a, [title]); w.title = title; }
   if (file !== '-') w.body = taskText(a, file);
   return w;
 }
@@ -185,9 +185,11 @@ export async function runJira(a, argv) {
       try { await api('PUT', `/rest/api/3/issue/${key}`, { fields: { ...(w.title !== undefined ? { summary: utf8(w.title) } : {}), ...(w.body !== undefined ? { description: adf(utf8(w.body)) } : {}) } }); } catch { return { ok: false, steps: [], notes: [], why: 'the tracker refused the edit' }; }
       return { ok: true, steps: [`edited ${[w.title !== undefined ? 'title' : '', w.body !== undefined ? 'body' : ''].filter((x) => x !== '').join(' and ')}`], notes: [] };
     },
-    /** A393: every comment as byte strings (API v2 gives the body as text), or null. @param {string} key */
+    /** A393: every comment as byte strings (API v2 gives the body as text; `own`: written by the account of JIRA_EMAIL, `myself`), or null. @param {string} key */
     comments: async (key) => {
-      try { return arr((await api('GET', `/rest/api/2/issue/${key}/comment?maxResults=1000&orderBy=created`))?.comments).map((c) => ({ author: bs(c?.author?.displayName ?? c?.author?.accountId), created: bs(c?.created), body: bs(typeof c?.body === 'string' ? c.body : JSON.stringify(c?.body ?? '')) })); } catch { return null; }
+      let me = '';
+      try { me = String((await api('GET', '/rest/api/3/myself'))?.accountId ?? ''); } catch { me = ''; }
+      try { return arr((await api('GET', `/rest/api/2/issue/${key}/comment?maxResults=1000&orderBy=created`))?.comments).map((c) => ({ author: bs(c?.author?.displayName ?? c?.author?.accountId), created: bs(c?.created), body: bs(typeof c?.body === 'string' ? c.body : JSON.stringify(c?.body ?? '')), own: me !== '' && String(c?.author?.accountId ?? '') === me })); } catch { return null; }
     },
   };
   const id = argv[1];
@@ -195,6 +197,7 @@ export async function runJira(a, argv) {
     case 'create': {
       if (n !== 3 && n !== 4) usage(a, 'jira.sh create <title> <body-file> [label,label...]');
       const w = taskArgs(a, argv[1], argv[2]);
+      typedText(a, labelList(argv[3]));
       ready();
       const project = a.env.JIRA_PROJECT_KEY ?? '';
       if (!/^[A-Z][A-Z0-9_]*$/.test(project)) die(a, 'JIRA_PROJECT_KEY must be set to the key of the project the new issue goes to (PROJ)');
@@ -208,13 +211,14 @@ export async function runJira(a, argv) {
       keyOk(id);
       const w = taskArgs(a, argv[2], argv[3]);
       if (w.title === undefined && w.body === undefined) usage(a, 'jira.sh edit <KEY-N> <title|-> <body-file|->  (at least one of the two)');
+      requireRun(a, 'jira', id);
       ready();
       done(a, id, 'edit', await ops.edit(id, w), 'edited');
       return;
     }
     case 'comments': {
       if (n !== 2) usage(a, 'jira.sh comments <KEY-N>');
-      keyOk(id); ready();
+      keyOk(id); requireRun(a, 'jira', id); ready();
       const list = await ops.comments(id);
       if (list === null) die(a, `the comments of ${id} could not be read`);
       a.out(commentsText(id, list));
@@ -222,7 +226,7 @@ export async function runJira(a, argv) {
     }
     case 'cancel': {
       if (n !== 2) usage(a, 'jira.sh cancel <KEY-N>');
-      keyOk(id); ready();
+      keyOk(id); requireRun(a, 'jira', id); ready();
       done(a, id, 'cancel', await ops.cancel(id), 'cancelled');
       return;
     }
@@ -235,6 +239,7 @@ export async function runJira(a, argv) {
     case 'reopen': {
       if (n !== 3) usage(a, 'jira.sh reopen <KEY-N> <state>');
       keyOk(id);
+      requireRun(a, 'jira', id); // A393 review SEC-1: only the issue a run recorded
       if (!STATUS_STATES.includes(argv[2])) die(a, `unknown status: ${argv[2]} (${STATUS_STATES.join('|')})`);
       ready();
       finish(a, id, argv[2], await ops.reopen(id, argv[2]), argv[2]);
@@ -425,8 +430,9 @@ export async function runLinear(a, argv) {
     /** A393: the comments as byte strings, oldest first, or null. @param {string} id */
     comments: async (id) => {
       try {
-        const r = await gql('query($id:String!){issue(id:$id){comments(first:250){nodes{body createdAt user{name}}}}}', { id });
-        return arr(r?.data?.issue?.comments?.nodes).map((c) => ({ author: bs(c?.user?.name), created: bs(c?.createdAt), body: bs(c?.body) })).sort((x, y) => (x.created < y.created ? -1 : x.created > y.created ? 1 : 0));
+        const r = await gql('query($id:String!){viewer{id} issue(id:$id){comments(first:250){nodes{body createdAt user{id name}}}}}', { id });
+        const me = String(r?.data?.viewer?.id ?? '');
+        return arr(r?.data?.issue?.comments?.nodes).map((c) => ({ author: bs(c?.user?.name), created: bs(c?.createdAt), body: bs(c?.body), own: me !== '' && String(c?.user?.id ?? '') === me })).sort((x, y) => (x.created < y.created ? -1 : x.created > y.created ? 1 : 0));
       } catch { return null; }
     },
   };
@@ -435,6 +441,7 @@ export async function runLinear(a, argv) {
     case 'create': {
       if (n !== 3 && n !== 4) usage(a, 'linear.sh create <title> <body-file> [label,label...]');
       const w = taskArgs(a, argv[1], argv[2]);
+      typedText(a, labelList(argv[3]));
       ready();
       const team = a.env.LINEAR_TEAM_KEY ?? '';
       if (!/^[A-Za-z][A-Za-z0-9]*$/.test(team)) die(a, 'LINEAR_TEAM_KEY must be set to the key of the team the new issue goes to (ENG)');
@@ -448,13 +455,14 @@ export async function runLinear(a, argv) {
       keyOk(id);
       const w = taskArgs(a, argv[2], argv[3]);
       if (w.title === undefined && w.body === undefined) usage(a, 'linear.sh edit <TEAM-N> <title|-> <body-file|->  (at least one of the two)');
+      requireRun(a, 'linear', id);
       ready();
       done(a, id, 'edit', await ops.edit(id, w), 'edited');
       return;
     }
     case 'comments': {
       if (n !== 2) usage(a, 'linear.sh comments <TEAM-N>');
-      keyOk(id); ready();
+      keyOk(id); requireRun(a, 'linear', id); ready();
       const list = await ops.comments(id);
       if (list === null) die(a, `the comments of ${id} could not be read`);
       a.out(commentsText(id, list));
@@ -462,7 +470,7 @@ export async function runLinear(a, argv) {
     }
     case 'cancel': {
       if (n !== 2) usage(a, 'linear.sh cancel <TEAM-N>');
-      keyOk(id); ready();
+      keyOk(id); requireRun(a, 'linear', id); ready();
       done(a, id, 'cancel', await ops.cancel(id), 'cancelled');
       return;
     }
@@ -475,6 +483,7 @@ export async function runLinear(a, argv) {
     case 'reopen': {
       if (n !== 3) usage(a, 'linear.sh reopen <TEAM-N> <state>');
       keyOk(id);
+      requireRun(a, 'linear', id); // A393 review SEC-1: only the issue a run recorded
       if (!STATUS_STATES.includes(argv[2])) die(a, `unknown status: ${argv[2]} (${STATUS_STATES.join('|')})`);
       ready();
       finish(a, id, argv[2], await ops.reopen(id, argv[2]), argv[2]);

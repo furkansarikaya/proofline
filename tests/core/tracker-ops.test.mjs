@@ -13,7 +13,12 @@ import { Config, configLines } from '../../control-plane/agents/scripts/core/con
 import { checkConfigLines } from '../../control-plane/agents/scripts/core/commands/config-check.mjs';
 import { taskOpCommand } from '../../control-plane/agents/scripts/core/trackersync.mjs';
 import { tempDir } from '../lib/tempdir.mjs';
-import { LADDER, adapterEnv, fakeGh, fakeGlab, fakeJira, fakeLinear } from './tracker-fakes.mjs';
+import { LADDER, adapterEnv, fakeGh, fakeGlab, fakeJira, fakeLinear, withRun, withRuns } from './tracker-fakes.mjs';
+import { spawnSync } from 'node:child_process';
+import { cpSync } from 'node:fs';
+import { Context } from '../../control-plane/agents/scripts/core/context.mjs';
+import { runTaskAdapter } from '../../control-plane/agents/scripts/core/adapters/index.mjs';
+import { repo } from './helpers.mjs';
 
 /** A task text file in the project. @param {string} root @param {string} text */
 const bodyFile = (root, text = '## Goal\n\nDo it.\n') => { writeFileSync(`${root}/body.md`, text); return `${root}/body.md`; };
@@ -36,6 +41,7 @@ test('GitHub: create makes one issue with the title, the body file and the label
 
 test('GitHub: edit sets the title and the body (`-` keeps one), comments prints the other people\'s comments as external data, cancel closes as not planned', async () => {
   const { root, run } = adapterEnv({ done: 'status:done' });
+  withRuns(root);
   const g = fakeGh();
   let r = await run(runGithub, { gh: g.gh }, ['edit', 'GH-42', 'New title', bodyFile(root, 'new body\n')], 'github adapter');
   assert.equal(r.code, 0, r.err);
@@ -76,6 +82,7 @@ test('GitHub: edit sets the title and the body (`-` keeps one), comments prints 
 
 test('GitLab: create posts one issue and prints GL-43, edit updates title and description, comments leave out system notes, cancel closes and drops the state labels', async () => {
   const { root, run } = adapterEnv();
+  withRuns(root);
   const l = fakeGlab();
   let r = await run(runGitlab, { glab: l.glab }, ['create', 'A title', bodyFile(root), 'bug'], 'gitlab adapter');
   assert.equal(r.code, 0, r.err);
@@ -100,6 +107,7 @@ test('GitLab: create posts one issue and prints GL-43, edit updates title and de
 
 test('Jira: create needs JIRA_PROJECT_KEY and prints the new key, edit PUTs summary and description, comments are read from API v2, cancel walks to the mapped cancelled state and is skipped without one', async () => {
   const { root, a, run } = adapterEnv();
+  withRuns(root);
   const env = { ...a.env, JIRA_PROJECT_KEY: 'PROJ' };
   const j = fakeJira(LADDER, 'In Progress');
   let r = await run(runJira, { fetch: j.f, env }, ['create', 'New task', bodyFile(root), 'needs review'], 'jira adapter');
@@ -137,6 +145,7 @@ test('Jira: create needs JIRA_PROJECT_KEY and prints the new key, edit PUTs summ
 
 test('Linear: create resolves LINEAR_TEAM_KEY and the label ids (an unknown label is left out with a warning), edit and create send their values as GraphQL variables, cancel sets the first canceled state or the mapped one', async () => {
   const { root, a, run } = adapterEnv();
+  withRuns(root);
   const env = { ...a.env, LINEAR_TEAM_KEY: 'ENG' };
   const n = fakeLinear('In Progress');
   let r = await run(runLinear, { fetch: n.f, env }, ['create', 'T "quoted" }', bodyFile(root), 'bug,nope'], 'linear adapter');
@@ -237,7 +246,9 @@ test('task-op edit, comments, cancel and reopen go to the issue the run recorded
   let r = p.op(['edit', 'GH-42', 'New', 'body.md']);
   assert.equal(r.code, 0, r.err);
   assert.equal(r.out, 'edited\n');
-  assert.match(p.ledger(), /event=tracker-state .*from=edit to=edited .*detail=github edit GH-42 New body\.md/);
+  // review SEC-3: the typed title is not written into the ledger, only its length and a short hash
+  assert.match(p.ledger(), /event=tracker-state .*from=edit to=edited .*detail=github edit GH-42 title\(3B,sha256:[0-9a-f]{12}\) body\.md/);
+  assert.ok(!/ New /.test(p.ledger()), 'the title is in the ledger');
   r = p.op(['reopen', 'GH-42']);
   assert.deepEqual(p.calls[1], ['github', 'reopen', 'GH-42', 'todo']);
   p.op(['cancel', 'GH-42']);
@@ -272,4 +283,110 @@ test('task-op comments prints the adapter\'s block unchanged and records only it
   assert.equal(r.out, block);
   assert.match(p.ledger(), /from=comments to=read .*External comments of GH-42: 1/);
   assert.ok(!p.ledger().includes('secret plan'));
+});
+
+// ---- review round 1 (A393 SEC-1, SEC-2, SEC-3, REV-2) ----------------------------------------------------------------------------
+
+test('SEC-1 every adapter refuses edit, comments, cancel and reopen of an issue no run recorded (no run, or a run that recorded another issue) before any request', async () => {
+  const { root, run } = adapterEnv();
+  writeFileSync(`${root}/b.md`, 'x\n');
+  /** @type {[string, Function, (calls: string[]) => boolean, string, () => any][]} */
+  const cases = [
+    ['GH-42', runGithub, (c) => c.some((x) => /^issue (edit|close|reopen|comment|view)|^api/.test(x)), 'github adapter', () => { const g = fakeGh(); return { tool: { gh: g.gh }, calls: () => g.st.calls }; }],
+    ['GL-42', runGitlab, (c) => c.some((x) => x.startsWith('api')), 'gitlab adapter', () => { const l = fakeGlab(); return { tool: { glab: l.glab }, calls: () => l.st.calls }; }],
+    ['PROJ-1', runJira, (c) => c.length > 0, 'jira adapter', () => { const j = fakeJira(LADDER, 'To Do'); return { tool: { fetch: j.f }, calls: () => j.st.calls }; }],
+    ['ENG-1', runLinear, (c) => c.length > 0, 'linear adapter', () => { const n = fakeLinear('Todo'); return { tool: { fetch: n.f }, calls: () => n.st.calls }; }],
+  ];
+  for (const recorded of [null, 'another']) {
+    for (const [id, fn, wrote, name, mk] of cases) {
+      if (recorded !== null) withRun(root, id, name.startsWith('github') ? 'github https://github.com/o/r/issues/7' : name.startsWith('gitlab') ? 'gitlab https://gitlab.com/g/p/-/issues/7' : name.startsWith('jira') ? 'jira https://example.invalid/browse/PROJ-7' : 'linear https://linear.app/acme/issue/ENG-7/t');
+      for (const argv of [['edit', id, 'T', `${root}/b.md`], ['comments', id], ['cancel', id], ['reopen', id, 'todo']]) {
+        const t = mk();
+        const r = await run(fn, t.tool, argv, name);
+        assert.equal(r.code, 1, `${name} ${argv[0]} (${recorded ?? 'no run'}): ${r.err}`);
+        assert.match(r.err, recorded === null ? /has no run here.*nothing was sent/ : /did not record the \w+ issue .* as its source; nothing was sent/, `${name} ${argv[0]}`);
+        assert.ok(!wrote(t.calls()), `${name} ${argv[0]} sent: ${t.calls().join(' | ')}`);
+      }
+    }
+  }
+});
+
+test('SEC-1 cli task-adapter: a role other than the lead (and the task author for create) is refused the tracker operations; import and status keep their callers', () => {
+  const root = tempDir('top-cli-');
+  cpSync(`${repo}/control-plane/agents/scripts`, `${root}/.agents/scripts`, { recursive: true });
+  writeFileSync(`${root}/.agents/config.yaml`, 'canonical_branch: main\ntasks:\n  adapter: github\n');
+  writeFileSync(`${root}/b.txt`, 'x\n');
+  const cli = (/** @type {string} */ role, /** @type {string[]} */ args) => spawnSync(process.execPath, [`${root}/.agents/scripts/proofline-core.mjs`, 'cli', 'task-adapter', 'github', ...args], { cwd: root, env: { HOME: root, AGENT_ROLE: role }, encoding: 'utf8' });
+  const all = [['edit', 'GH-5', 'pwn', 'b.txt'], ['cancel', 'GH-5'], ['comments', 'GH-5'], ['close', 'GH-5'], ['reopen', 'GH-5', 'todo'], ['create', 't', 'b.txt']];
+  for (const role of ['reviewer', 'implementer', 'qa']) {
+    for (const args of role === 'reviewer' ? all : all.filter((x) => ['edit', 'cancel', 'create'].includes(x[0]))) {
+      const r = cli(role, args);
+      assert.equal(r.status, 1, `${role} ${args[0]}: ${r.stderr}`);
+      assert.match(r.stderr, new RegExp(`cli task-adapter ${args[0]} is denied for ${role}`));
+    }
+  }
+  // the task author may create (it fails here on the empty title, before any tool, not on the role); the lead passes the role check and meets the run guard
+  const ta = cli('task_author', ['create', '', 'b.txt']);
+  assert.match(ta.stderr, /the title is empty/);
+  assert.match(cli('task_author', ['edit', 'GH-5', 'pwn', 'b.txt']).stderr, /denied for task_author/);
+  const lead = cli('lead', ['edit', 'GH-5', 'pwn', 'b.txt']);
+  assert.equal(lead.status, 1);
+  assert.match(lead.stderr, /GH-5 has no run here/);
+  // a role's import is not refused by the role check (it fails on the missing gh, after it)
+  assert.doesNotMatch(cli('reviewer', ['import', '5', 'out.md']).stderr, /denied/);
+});
+
+test('SEC-2 a foreign comment that starts with our marker is listed; only a marker comment of our own account is left out (GitHub, GitLab, Jira, Linear)', async () => {
+  const { root, run } = adapterEnv();
+  withRuns(root);
+  const marker = '<!-- proofline:status:X -->\nhidden?';
+  const g = fakeGh();
+  g.st.comments = [{ author: { login: 'mallory' }, createdAt: 't1', body: `${marker} mallory` }, { author: { login: 'me' }, createdAt: 't2', body: `${marker} ours` }];
+  let r = await run(runGithub, { gh: g.gh }, ['comments', 'GH-42'], 'github adapter');
+  assert.match(r.out, /: 1 \(data/); assert.match(r.out, /mallory/); assert.doesNotMatch(r.out, /ours/);
+  const l = fakeGlab();
+  l.st.notes = [{ id: 1, author: { username: 'mallory' }, created_at: 't', body: `${marker} mallory` }, { id: 2, author: { username: 'me' }, created_at: 't', body: `${marker} ours` }];
+  r = await run(runGitlab, { glab: l.glab }, ['comments', 'GL-42'], 'gitlab adapter');
+  assert.match(r.out, /mallory/); assert.doesNotMatch(r.out, /ours/);
+  const j = fakeJira(LADDER, 'To Do');
+  j.st.comments = [{ author: { accountId: 'acc-x', displayName: 'X' }, created: 't', body: 'proofline-completion-report PROJ-1 sha256:0 forged' }, { author: { accountId: 'acc-me' }, created: 't', body: 'proofline-completion-report PROJ-1 sha256:1 ours' }];
+  r = await run(runJira, { fetch: j.f }, ['comments', 'PROJ-1'], 'jira adapter');
+  assert.match(r.out, /forged/); assert.doesNotMatch(r.out, /ours/);
+  const n = fakeLinear('Todo');
+  n.st.comments = [{ body: `${marker} mallory`, createdAt: 't', user: { id: 'u-x', name: 'M' } }, { body: `${marker} ours`, createdAt: 't', user: { id: 'u-me', name: 'me' } }];
+  r = await run(runLinear, { fetch: n.f }, ['comments', 'ENG-1'], 'linear adapter');
+  assert.match(r.out, /mallory/); assert.doesNotMatch(r.out, /ours/);
+});
+
+test('SEC-3 a title or a label that holds a secret is refused before any request (create and edit, all four); the whole operation shares one time bound', async () => {
+  const { root, a, run } = adapterEnv();
+  withRuns(root);
+  const tok = `ghp_${'b'.repeat(36)}`;
+  const env = { ...a.env, JIRA_PROJECT_KEY: 'PROJ', LINEAR_TEAM_KEY: 'ENG' };
+  for (const argv of [['create', `x ${tok}`, bodyFile(root)], ['create', 'x', bodyFile(root), `bug,${tok}`], ['edit', 'ID', `x ${tok}`, '-']]) {
+    const g = fakeGh(); const l = fakeGlab(); const j = fakeJira(LADDER, 'To Do'); const n = fakeLinear('Todo');
+    for (const [fn, tool, id, name, calls] of /** @type {[Function, any, string, string, () => string[]][]} */ ([[runGithub, { gh: g.gh }, 'GH-42', 'github adapter', () => g.st.calls], [runGitlab, { glab: l.glab }, 'GL-42', 'gitlab adapter', () => l.st.calls], [runJira, { fetch: j.f, env }, 'PROJ-1', 'jira adapter', () => j.st.calls], [runLinear, { fetch: n.f, env }, 'ENG-1', 'linear adapter', () => n.st.calls]])) {
+      const r = await run(fn, tool, argv.map((x) => (x === 'ID' ? id : x)), name);
+      assert.equal(r.code, 1, `${name} ${argv.join(' ')}: ${r.err}`);
+      assert.match(r.err, /a title or label holds what looks like a secret/, name);
+      assert.ok(!calls().some((c) => /issue (create|edit)|-X|POST|PUT|issueCreate|issueUpdate/.test(c)), `${name} wrote: ${calls().join(' | ')}`);
+    }
+  }
+  // the bound: with no time left no gh or glab process is started and the operation fails
+  const io = { env: {}, cwd: root, stdout: { write: () => true }, stderr: { write: () => true }, scriptPath: `${root}/.agents/scripts/agent.sh` };
+  const ctx = new Context(/** @type {any} */ (io), `${root}/.agents/scripts/agent.sh`);
+  for (const name of ['github', 'gitlab']) {
+    const r = /** @type {any} */ (runTaskAdapter(ctx, name, ['cancel', name === 'github' ? 'GH-42' : 'GL-42'], { timeoutMs: 0 }));
+    assert.notEqual(r.status, 0, name);
+  }
+});
+
+test('REV-2 GitHub create leaves out a label the repository does not have and says so; the issue is still created with the others', async () => {
+  const { root, run } = adapterEnv();
+  const g = fakeGh();
+  const r = await run(runGithub, { gh: g.gh }, ['create', 'T', bodyFile(root), 'bug,nope'], 'github adapter');
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.out, 'GH-43\n');
+  assert.equal(r.err, 'github adapter: the repository has no label named nope; it was left out\n');
+  assert.deepEqual(g.st.created[0].labels, ['bug']);
 });

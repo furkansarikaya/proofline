@@ -7,11 +7,11 @@
 // time, a failure is one warning line naming the issue, nothing is thrown, the caller's exit code is unchanged; what was done (each step of a walk) is a ledger row.
 // A project's own adapter script and the markdown adapter are never sent these operations (their contract is unchanged).
 // A393 (issue #378): `cli task-op` (taskOpCommand) sends the other operations a tracker task needs (create, edit, comments, cancel, reopen) through the same guarded door.
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { runTaskAdapter, userScript } from './adapters/index.mjs';
-import { STATUS_STATES, adapterArgs, recordedSource, statusMapOf } from './adapters/lib.mjs';
+import { STATUS_STATES, adapterArgs, recordedKey, recordedSource, statusMapOf } from './adapters/lib.mjs';
 import { ledgerAppend } from './lock.mjs';
-import { asciiUpper } from './shellglob.mjs';
 import { runDir } from './runs.mjs';
 import { tmScaled } from './timeouts.mjs';
 
@@ -19,23 +19,8 @@ import { tmScaled } from './timeouts.mjs';
 
 export const TRACKERS = Object.freeze(['github', 'gitlab', 'jira', 'linear']);
 
-/**
- * The task ID of the issue the run's task text was imported from, or null: the first non-empty line after the first `## Context` heading outside a code fence must be
- * the importer's `Source: <adapter> <url>` line (an issue's own text comes later or inside a fence, and cannot take its place).
- * @param {string} adapter @param {string} text the run's TASK.md
- * @returns {string | null}
- */
-export function recordedRef(adapter, text) {
-  const s = recordedSource(text);
-  if (s === null || s.tracker !== adapter) return null;
-  const url = s.url;
-  let r;
-  if (adapter === 'github' && (r = /^https:\/\/[^/]+\/[^/]+\/[^/]+\/issues\/([0-9]+)$/.exec(url))) return `GH-${r[1]}`;
-  if (adapter === 'gitlab' && (r = /^https:\/\/[^/]+\/.+\/-\/issues\/([0-9]+)$/.exec(url))) return `GL-${r[1]}`;
-  if (adapter === 'jira' && (r = /^https:\/\/[^/]+\/browse\/([A-Z][A-Z0-9_]*-[0-9]+)$/.exec(url))) return r[1];
-  if (adapter === 'linear' && (r = /^https:\/\/[^/]+\/[^/]+\/issue\/([A-Za-z][A-Za-z0-9]*-[0-9]+)(\/[^/]*)?$/.exec(url))) return asciiUpper(r[1]);
-  return null;
-}
+/** The task ID the run's recorded source names (A390; adapters/lib.mjs since A393, where the adapters' own run guard reads it too). */
+export const recordedRef = recordedKey;
 
 /** Does the run's task come from ADAPTER at all (its recorded source names it)? @param {string} adapter @param {string} text */
 const fromTracker = (adapter, text) => recordedSource(text)?.tracker === adapter;
@@ -62,6 +47,15 @@ export function trackerOperation(adapter, mapped, event, id) {
 /** One line of text, bounded. @param {string} s */
 const line = (s) => s.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 300);
 
+/**
+ * The arguments as the ledger keeps them (A393 review SEC-3): the typed title of `edit` is text a person wrote, so only its length and a short sha256 are recorded.
+ * @param {string[]} args
+ */
+function ledgerArgs(args) {
+  if (args[0] !== 'edit' || args[2] === undefined || args[2] === '-') return args;
+  return args.map((x, i) => (i === 2 ? `title(${Buffer.byteLength(x, 'latin1')}B,sha256:${createHash('sha256').update(Buffer.from(x, 'latin1')).digest('hex').slice(0, 12)})` : x));
+}
+
 /** The limit of one tracker call in seconds (tasks.status_block_seconds, scaled). @param {Context} ctx */
 function callSeconds(ctx) {
   const cfg = ctx.config();
@@ -87,7 +81,7 @@ function sendOp(ctx, adapter, id, what, args, dir, task, opt) {
   /** @param {string} s */
   const warn = (s) => { try { ctx.err(`warning: ${id}: ${s}; the run goes on\n`); } catch { /* best effort */ } };
   /** @param {string} to @param {string} detail */
-  const record = (to, detail) => { try { ledgerAppend(dir, ctx.role, 'tracker-state', what, to, `${adapter} ${args.join(' ')}${detail !== '' ? `: ${detail}` : ''}`); } catch { /* a record, not a gate */ } };
+  const record = (to, detail) => { try { ledgerAppend(dir, ctx.role, 'tracker-state', what, to, `${adapter} ${ledgerArgs(args).join(' ')}${detail !== '' ? `: ${detail}` : ''}`); } catch { /* a record, not a gate */ } };
   if (recordedRef(adapter, task) !== id) {
     warn(`the tracker state was not changed (${what}): the recorded source of the run does not name the ${adapter} issue ${id}`);
     record('refused', 'the recorded source names another issue');

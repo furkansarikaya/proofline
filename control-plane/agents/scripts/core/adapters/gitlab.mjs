@@ -8,7 +8,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { STATUS_STATES, commentsText, die, importEngine, isFile, labelList, printSteps, readText, recordedIssue, sha, statusCheck, statusComment, taskText, usage } from './lib.mjs';
+import { STATUS_STATES, commentsText, die, importEngine, isFile, labelList, printSteps, readText, recordedIssue, requireRun, sha, statusCheck, statusComment, taskText, typedText, usage } from './lib.mjs';
 import { latin1Buf } from '../wirebytes.mjs';
 import { asciiLower } from '../shellglob.mjs';
 import { commentMarkerStart, reportComment } from './comment.mjs';
@@ -110,7 +110,7 @@ export function runGitlab(a, argv) {
       return ok;
     },
     /** A393: the notes people wrote (system notes left out), oldest first, as byte strings. @param {string} iid */
-    comments: (iid) => notesOf(iid).filter((c) => c?.system !== true).map((c) => ({ author: u8(c?.author?.username), created: u8(c?.created_at), body: u8(c?.body) })),
+    comments: (iid) => notesOf(iid).filter((c) => c?.system !== true).map((c) => ({ author: u8(c?.author?.username), created: u8(c?.created_at), body: u8(c?.body), own: mine(c) })),
     /** A393: closed (GitLab has no close reason); proofline's state labels go, the cancelled label of the map is set when there is one. @param {string} iid */
     cancel(iid) {
       if (!ops.stateEvent(iid, 'close')) return false;
@@ -251,6 +251,7 @@ export function runGitlab(a, argv) {
       const id = argv[1];
       const iid = idNumber(id);
       if (!STATUS_STATES.includes(argv[2])) die(a, `unknown status: ${argv[2]} (${STATUS_STATES.join('|')})`);
+      requireRun(a, 'gitlab', id); // A393 review SEC-1: only the issue a run recorded
       ready();
       sourceProjectCheck(id);
       const opened = ops.reopen(iid);
@@ -266,6 +267,7 @@ export function runGitlab(a, argv) {
       if (n !== 3 && n !== 4) usage(a, 'gitlab create <title> <body-file> [label,label...]');
       if (argv[1].trim() === '' || /[\x00-\x1f\x7f]/.test(argv[1])) die(a, 'the title is empty or holds a control character');
       taskText(a, argv[2]);
+      typedText(a, [argv[1], ...labelList(argv[3])]);
       ready();
       const iid = ops.create(argv[1], argv[2], labelList(argv[3]));
       if (iid === null) die(a, 'could not create the issue');
@@ -278,9 +280,10 @@ export function runGitlab(a, argv) {
       const id = argv[1];
       const iid = idNumber(id);
       const what = /** @type {{ title?: string, bodyFile?: string }} */ ({});
-      if (argv[2] !== '-') { if (argv[2].trim() === '' || /[\x00-\x1f\x7f]/.test(argv[2])) die(a, 'the title is empty or holds a control character'); what.title = argv[2]; }
+      if (argv[2] !== '-') { if (argv[2].trim() === '' || /[\x00-\x1f\x7f]/.test(argv[2])) die(a, 'the title is empty or holds a control character'); typedText(a, [argv[2]]); what.title = argv[2]; }
       if (argv[3] !== '-') { taskText(a, argv[3]); what.bodyFile = argv[3]; }
       if (what.title === undefined && what.bodyFile === undefined) usage(a, 'gitlab edit <GL-N> <title|-> <body-file|->  (at least one of the two)');
+      requireRun(a, 'gitlab', id);
       ready();
       sourceProjectCheck(id);
       const ok = ops.edit(iid, what);
@@ -293,6 +296,7 @@ export function runGitlab(a, argv) {
       if (n !== 2) usage(a, 'gitlab comments <GL-N>');
       const id = argv[1];
       const iid = idNumber(id);
+      requireRun(a, 'gitlab', id);
       ready();
       sourceProjectCheck(id);
       if (!get(issue(iid))) die(a, `the comments of issue ${iid} could not be read`);
@@ -303,6 +307,7 @@ export function runGitlab(a, argv) {
       if (n !== 2) usage(a, 'gitlab cancel <GL-N>');
       const id = argv[1];
       const iid = idNumber(id);
+      requireRun(a, 'gitlab', id);
       ready();
       sourceProjectCheck(id);
       const ok = ops.cancel(iid);

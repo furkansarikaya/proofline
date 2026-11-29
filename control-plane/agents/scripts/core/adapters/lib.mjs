@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { asciiLower } from '../shellglob.mjs';
+import { asciiLower, asciiUpper } from '../shellglob.mjs';
 import { latin1Buf } from '../wirebytes.mjs';
 import { textHoldsSecret } from '../secretscan.mjs';
 
@@ -56,12 +56,13 @@ export const MAX_COMMENT_BYTES = 20000;
  * The text of the `comments` operation (A393, issue #378): the comments of an issue as EXTERNAL DATA, the way an import labels issue text. The first line names the
  * issue, the count and the sha256 of everything that follows; each comment is a `### Comment <n>` line with its author, its time and the sha256 of its body, then the
  * body inside a fence longer than any backtick run in it (a body cannot close the fence). proofline's own comments (the status block, the completion report) are left
- * out, control characters other than a line break and a tab are dropped, a body is cut at MAX_COMMENT_BYTES and at most MAX_COMMENTS are printed (oldest first).
- * @param {string} id @param {{ author: string, created: string, body: string }[]} list byte strings
+ * out only when they start with our marker AND the tracker account of this adapter wrote them (`own`; review SEC-2: a foreign comment cannot hide itself behind the
+ * marker); control characters other than a line break and a tab are dropped, a body is cut at MAX_COMMENT_BYTES and at most MAX_COMMENTS are printed (oldest first).
+ * @param {string} id @param {{ author: string, created: string, body: string, own?: boolean }[]} list byte strings
  */
 export function commentsText(id, list) {
   const one = (/** @type {string} */ s) => s.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 120);
-  const theirs = list.filter((c) => !/^(<!-- proofline:|proofline-completion-report )/.test(c.body));
+  const theirs = list.filter((c) => !(c.own === true && /^(<!-- proofline:|proofline-completion-report )/.test(c.body)));
   const shown = theirs.slice(0, MAX_COMMENTS);
   let body = '';
   shown.forEach((c, i) => {
@@ -117,6 +118,42 @@ export function recordedSource(text) {
   for (i++; i < ls.length && ls[i].trim() === ''; i++) { /* blank lines */ }
   const m = i < ls.length ? /^Source: ([a-z]+) (\S+)[ \t\r]*$/.exec(ls[i]) : null;
   return m ? { tracker: m[1], url: m[2] } : null;
+}
+
+/**
+ * The task ID of the issue the run's task text was imported from, or null (A390): the anchored `Source: <adapter> <url>` line of recordedSource, its URL in the form the
+ * importer of ADAPTER writes. @param {string} adapter @param {string} text the run's TASK.md @returns {string | null}
+ */
+export function recordedKey(adapter, text) {
+  const s = recordedSource(text);
+  if (s === null || s.tracker !== adapter) return null;
+  const url = s.url;
+  let r;
+  if (adapter === 'github' && (r = /^https:\/\/[^/]+\/[^/]+\/[^/]+\/issues\/([0-9]+)$/.exec(url))) return `GH-${r[1]}`;
+  if (adapter === 'gitlab' && (r = /^https:\/\/[^/]+\/.+\/-\/issues\/([0-9]+)$/.exec(url))) return `GL-${r[1]}`;
+  if (adapter === 'jira' && (r = /^https:\/\/[^/]+\/browse\/([A-Z][A-Z0-9_]*-[0-9]+)$/.exec(url))) return r[1];
+  if (adapter === 'linear' && (r = /^https:\/\/[^/]+\/[^/]+\/issue\/([A-Za-z][A-Za-z0-9]*-[0-9]+)(\/[^/]*)?$/.exec(url))) return asciiUpper(r[1]);
+  return null;
+}
+
+/**
+ * A393 (review SEC-1): `edit`, `comments`, `cancel` and `reopen` act only on the issue of an existing run whose recorded source names ID; anything else (no run, no
+ * tracker source, another issue) is refused before any request, for every adapter. @param {Adapter} a @param {string} adapter @param {string} id
+ */
+export function requireRun(a, adapter, id) {
+  const t = readText(`${a.root}/.agents/runs/${id}/TASK.md`);
+  if (t === null) die(a, `${id} has no run here, so its issue cannot be told from a recorded source; nothing was sent`);
+  if (recordedKey(adapter, t) !== id) die(a, `the run of ${id} did not record the ${adapter} issue ${id} as its source; nothing was sent`);
+}
+
+/**
+ * A393 (review SEC-3): a typed title or label goes to the tracker as it is: no control character, no secret. @param {Adapter} a @param {string[]} texts
+ */
+export function typedText(a, texts) {
+  for (const t of texts) {
+    if (/[\x00-\x1f\x7f]/.test(t)) die(a, 'a title or label holds a control character; nothing was written to the tracker');
+    if (textHoldsSecret(t)) die(a, 'a title or label holds what looks like a secret (a key, a token or a private key); nothing was written to the tracker');
+  }
 }
 
 /**
