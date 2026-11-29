@@ -44,6 +44,36 @@ export function statusMapOf(cfg) {
 }
 
 /**
+ * The source a run's task was imported from (A390): the first non-empty line after the first `## Context` heading outside a code fence must be the importer's
+ * `Source: <tracker> <url>` line. An issue's own text comes before it (the Goal) or later, and a look-alike inside a fence or elsewhere never takes its place.
+ * @param {string} text the run's TASK.md @returns {{ tracker: string, url: string } | null}
+ */
+export function recordedSource(text) {
+  const ls = text.split('\n');
+  let fence = false;
+  let i = 0;
+  for (; i < ls.length; i++) {
+    if (/^[ \t]*(```|~~~)/.test(ls[i])) fence = !fence;
+    else if (!fence && /^## Context[ \t\r]*$/.test(ls[i])) break;
+  }
+  for (i++; i < ls.length && ls[i].trim() === ''; i++) { /* blank lines */ }
+  const m = i < ls.length ? /^Source: ([a-z]+) (\S+)[ \t\r]*$/.exec(ls[i]) : null;
+  return m ? { tracker: m[1], url: m[2] } : null;
+}
+
+/**
+ * The repository (owner/repo, GitHub) or project path (GitLab) and the issue number the run's recorded source names, or null when the run's TASK.md has no recorded
+ * source of TRACKER (A390, A369).
+ * @param {string} tracker 'github' | 'gitlab' @param {string | null} text @returns {{ repo: string, num: string } | null}
+ */
+export function recordedIssue(tracker, text) {
+  const s = text === null ? null : recordedSource(text);
+  if (s === null || s.tracker !== tracker) return null;
+  const m = tracker === 'github' ? /^https:\/\/[^/]+\/([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+)\/issues\/([0-9]+)$/.exec(s.url) : /^https:\/\/[^/]+\/(\S+?)\/-\/issues\/([0-9]+)$/.exec(s.url);
+  return m ? { repo: m[1], num: m[2] } : { repo: '', num: '' };
+}
+
+/**
  * The lines a state change prints (A390): `unmapped: <state>` when the tracker's state was not one the map or the defaults name, one `step: <from> -> <to>` per change
  * applied, then the state asked for (or `skipped`). The core records them in the run's ledger.
  * @param {Adapter} a @param {{ notes?: string[], steps: string[] }} r

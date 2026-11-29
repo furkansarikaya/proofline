@@ -8,7 +8,7 @@
 // A project's own adapter script and the markdown adapter are never sent these operations (their contract is unchanged).
 import { readFileSync } from 'node:fs';
 import { runTaskAdapter, userScript } from './adapters/index.mjs';
-import { statusMapOf } from './adapters/lib.mjs';
+import { recordedSource, statusMapOf } from './adapters/lib.mjs';
 import { ledgerAppend } from './lock.mjs';
 import { runDir } from './runs.mjs';
 import { tmScaled } from './timeouts.mjs';
@@ -24,17 +24,9 @@ export const TRACKERS = Object.freeze(['github', 'gitlab', 'jira', 'linear']);
  * @returns {string | null}
  */
 export function recordedRef(adapter, text) {
-  const lines = text.split('\n');
-  let fence = false;
-  let i = 0;
-  for (; i < lines.length; i++) {
-    if (/^[ \t]*(```|~~~)/.test(lines[i])) fence = !fence;
-    else if (!fence && /^## Context[ \t\r]*$/.test(lines[i])) break;
-  }
-  for (i++; i < lines.length && lines[i].trim() === ''; i++) { /* blank lines */ }
-  const m = i < lines.length ? /^Source: ([a-z]+) (\S+)[ \t\r]*$/.exec(lines[i]) : null;
-  if (!m || m[1] !== adapter) return null;
-  const url = m[2];
+  const s = recordedSource(text);
+  if (s === null || s.tracker !== adapter) return null;
+  const url = s.url;
   let r;
   if (adapter === 'github' && (r = /^https:\/\/[^/]+\/[^/]+\/[^/]+\/issues\/([0-9]+)$/.exec(url))) return `GH-${r[1]}`;
   if (adapter === 'gitlab' && (r = /^https:\/\/[^/]+\/.+\/-\/issues\/([0-9]+)$/.exec(url))) return `GL-${r[1]}`;
@@ -43,21 +35,24 @@ export function recordedRef(adapter, text) {
   return null;
 }
 
-/** Does the run's task come from ADAPTER at all (a Source line of it opens the Context)? @param {string} adapter @param {string} text */
-const fromTracker = (adapter, text) => new RegExp(`^## Context[ \\t\\r]*\\n+Source: ${adapter} `, 'm').test(text);
+/** Does the run's task come from ADAPTER at all (its recorded source names it)? @param {string} adapter @param {string} text */
+const fromTracker = (adapter, text) => recordedSource(text)?.tracker === adapter;
 
 /**
  * What EVENT sends to the adapter, or null for nothing.
  * @param {string} adapter @param {boolean} mapped @param {string} event @param {string} id @returns {string[] | null}
  */
 export function trackerOperation(adapter, mapped, event, id) {
+  const labels = adapter === 'github' || adapter === 'gitlab';
   switch (event) {
-    case 'start': return mapped ? ['status', id, 'in-progress'] : null;
+    // review REV-2: a new run on an issue that is already closed reopens it (GitHub, GitLab always; Jira and Linear with a map)
+    case 'start': return mapped || labels ? ['reopen', id, 'in-progress'] : null;
     case 'review': return mapped ? ['status', id, 'review'] : null;
-    case 'parked': return mapped ? ['status', id, 'parked'] : null;
-    case 'done': return mapped || adapter === 'github' || adapter === 'gitlab' ? ['close', id] : null;
+    // review REV-1: a terminated run is not delivered: the tracker goes to the mapped parked state, or back to todo (a publish may have set done already)
+    case 'parked': return ['reopen', id, mapped ? 'parked' : 'todo'];
+    case 'done': return mapped || labels ? ['close', id] : null;
     case 'reopen': return ['reopen', id, 'in-progress'];
-    case 'cancel': return ['reopen', id, 'todo'];
+    case 'cancel': case 'abandon': return ['reopen', id, 'todo'];
     default: return null;
   }
 }

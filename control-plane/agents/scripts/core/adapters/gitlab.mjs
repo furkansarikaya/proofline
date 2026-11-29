@@ -7,7 +7,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { STATUS_STATES, die, importEngine, isFile, printSteps, readText, sha, statusCheck, statusComment, usage } from './lib.mjs';
+import { STATUS_STATES, die, importEngine, isFile, printSteps, readText, recordedIssue, sha, statusCheck, statusComment, usage } from './lib.mjs';
 import { latin1Buf } from '../wirebytes.mjs';
 import { commentMarkerStart, reportComment } from './comment.mjs';
 import { textHoldsSecret } from '../secretscan.mjs';
@@ -50,12 +50,13 @@ export function runGitlab(a, argv) {
   const issue = (/** @type {string} */ iid) => `projects/${proj}/issues/${iid}`;
   /** a run imported from another project's issue is never reported on this project's issue of the same number (as github, A369). @param {string} id */
   const sourceProjectCheck = (id) => {
-    const t = readText(`${a.root}/.agents/runs/${id}/TASK.md`);
-    const m = t === null ? null : /^Source: gitlab https:\/\/[^/\s]+\/(\S+?)\/-\/issues\//m.exec(t);
-    if (!m) return;
+    // A390 (review SEC-1): the anchored first line of the run's `## Context` section only (recordedSource); its project AND its number must match
+    const src = recordedIssue('gitlab', readText(`${a.root}/.agents/runs/${id}/TASK.md`));
+    if (src === null) return;
+    if (src.repo === '' || `GL-${src.num}` !== id) die(a, `${id} is not the issue its run recorded as its source (${src.repo !== '' ? `${src.repo}#${src.num}` : 'an unreadable source line'}); nothing was posted or changed`);
     const own = String(get('projects/:id')?.path_with_namespace ?? '');
-    if (own === '') die(a, `cannot tell this project's GitLab project, and ${id} came from ${m[1]}; nothing was posted`);
-    if (own.toLowerCase() !== m[1].toLowerCase()) die(a, `${id} came from an issue of ${m[1]}, this project is ${own}; nothing was posted`);
+    if (own === '') die(a, `cannot tell this project's GitLab project, and ${id} came from ${src.repo}; nothing was posted`);
+    if (own.toLowerCase() !== src.repo.toLowerCase()) die(a, `${id} came from an issue of ${src.repo}, this project is ${own}; nothing was posted`);
   };
   /**
    * The tracker operations of GitLab (A390), the table #378 extends: exactly one state label (the mapped one, else `proofline:<state>`; only `proofline:` labels and
@@ -192,6 +193,7 @@ export function runGitlab(a, argv) {
       const iid = idNumber(id);
       const block = statusCheck(a, id, argv[2]);
       ready();
+      sourceProjectCheck(id);
       upsertNote(iid, `<!-- proofline:status:${id} -->`, statusComment(id, block));
       return;
     }
@@ -230,6 +232,7 @@ export function runGitlab(a, argv) {
       const iid = idNumber(argv[1]);
       if (!STATUS_STATES.includes(argv[2])) die(a, `unknown status: ${argv[2]} (${STATUS_STATES.join('|')})`);
       ready();
+      sourceProjectCheck(argv[1]);
       if (!setState(iid, argv[2])) die(a, `could not update labels on issue ${iid}`);
       if (Object.keys(map).length > 0) printSteps(a, ops);
       a.out(`${argv[2]}\n`);

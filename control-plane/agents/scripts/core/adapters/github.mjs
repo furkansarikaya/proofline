@@ -6,7 +6,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { STATUS_STATES, die, importEngine, isFile, printSteps, readText, sha, statusCheck, statusComment, usage } from './lib.mjs';
+import { STATUS_STATES, die, importEngine, isFile, printSteps, readText, recordedIssue, sha, statusCheck, statusComment, usage } from './lib.mjs';
 import { latin1Buf } from '../wirebytes.mjs';
 import { commentMarkerStart, reportComment } from './comment.mjs';
 import { textHoldsSecret } from '../secretscan.mjs';
@@ -101,14 +101,16 @@ export function runGithub(a, argv) {
   /** the run task ID (GH-<n> only). @param {string} id */
   const idNumber = (id) => { if (!/^GH-[0-9]/.test(id)) die(a, `task id must be GH-<issue number>: ${id}`); return ref(id); };
   /** A369: a run that came from another repository's issue is never reported on this project's issue of the same number. @param {string} id */
+  // A390 (review SEC-1): the source is the anchored first line of the run's `## Context` section (recordedSource), never the first look-alike anywhere in the
+  // file (the issue's own text, the Goal, comes before it); its repository AND its number must be this project's and this run's
   const sourceRepoCheck = (id) => {
-    const t = readText(`${a.root}/.agents/runs/${id}/TASK.md`);
-    const m = t === null ? null : /^Source: github https:\/\/github\.com\/([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+)\/issues\//m.exec(t);
-    if (!m) return;
+    const src = recordedIssue('github', readText(`${a.root}/.agents/runs/${id}/TASK.md`));
+    if (src === null) return;
+    if (src.repo === '' || `GH-${src.num}` !== id) die(a, `${id} is not the issue its run recorded as its source (${src.repo !== '' ? `${src.repo}#${src.num}` : 'an unreadable source line'}); nothing was posted or changed`);
     const r = a.gh(['repo', 'view', '--json', 'nameWithOwner']);
     const own = r !== null && r.status === 0 ? String(parse(r.out)?.nameWithOwner ?? '') : '';
-    if (own === '') die(a, `cannot tell this project's repository, and ${id} came from ${m[1]}; nothing was posted`);
-    if (own.toLowerCase() !== m[1].toLowerCase()) die(a, `${id} came from an issue of ${m[1]}, this project's repository is ${own}; nothing was posted`);
+    if (own === '') die(a, `cannot tell this project's repository, and ${id} came from ${src.repo}; nothing was posted`);
+    if (own.toLowerCase() !== src.repo.toLowerCase()) die(a, `${id} came from an issue of ${src.repo}, this project's repository is ${own}; nothing was posted`);
   };
   const ops = githubOps(ghr, map);
   const setState = ops.setState;
@@ -222,6 +224,7 @@ export function runGithub(a, argv) {
       const num = idNumber(id);
       const block = statusCheck(a, id, argv[2]);
       ready();
+      sourceRepoCheck(id);
       // the marker is the first line of our comment: the newest comment that starts with it is edited in place; comment anew only when there is none
       upsertComment(num, id, `<!-- proofline:status:${id} -->`, statusComment(id, block));
       return;
@@ -261,6 +264,7 @@ export function runGithub(a, argv) {
       const num = idNumber(argv[1]);
       if (!STATUS_STATES.includes(argv[2])) die(a, `unknown status: ${argv[2]} (${STATUS_STATES.join('|')})`);
       ready();
+      sourceRepoCheck(argv[1]);
       if (!setState(num, argv[2])) die(a, `could not update labels on issue ${num}`);
       if (Object.keys(map).length > 0) printSteps(a, ops);
       a.out(`${argv[2]}\n`);
