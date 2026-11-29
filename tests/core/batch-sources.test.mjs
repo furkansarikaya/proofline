@@ -13,6 +13,7 @@ import { A, AB, batchApprove, bnew, binstall, fakes, has, lines, mkdirSync, next
 import { AdapterExit } from '../../control-plane/agents/scripts/core/adapters/lib.mjs';
 import { runGitlab } from '../../control-plane/agents/scripts/core/adapters/gitlab.mjs';
 
+const noShim = process.platform === 'win32' ? 'a shell-script gh or glab in a temp folder is refused by design on Windows (only a real executable outside temp folders runs, A252)' : false;
 const bdir = (/** @type {string} */ dir) => `${dir}/.agents/local/batch`;
 const sha = (/** @type {string} */ t) => createHash('sha256').update(Buffer.from(t, 'utf8')).digest('hex');
 const ISSUE = (/** @type {string} */ goal, ac = true) => ['## Goal', '', goal, '', ...(ac ? ['## Acceptance criteria', '', '- it works', '- it still works', '- nothing else breaks', ''] : []), '## Out of scope', '', '- other', '',
@@ -45,7 +46,7 @@ function project(name) {
   return dir;
 }
 
-test('github: batch-plan pulls the issues into local copies bound to the summary; the night run starts from the copy, never reads the issue again, and refuses a changed copy', () => {
+test('github: batch-plan pulls the issues into local copies bound to the summary; the night run starts from the copy, never reads the issue again, and refuses a changed copy', { skip: noShim }, () => {
   const F = fakes(); const T = trackers(); const dir = project('github'); binstall(dir, { remote: false });
   const env = { PATH: `${T.bin}:${F.env.PATH}` };
   T.gh(12, 'Lookup default', ISSUE('Return the default for an empty key.'));
@@ -97,7 +98,7 @@ test('github: batch-plan pulls the issues into local copies bound to the summary
   assert.equal(T.calls('gh').filter((l) => l.startsWith('issue view') && l.includes('title,url,body')).length, reads, 'the night run read the issue again');
 });
 
-test('a tracker source: "all" is refused (name the issues), an unreachable issue refuses the whole plan and writes nothing, a markdown re-plan drops old copies', () => {
+test('a tracker source: "all" is refused (name the issues), an unreachable issue refuses the whole plan and writes nothing, a markdown re-plan drops old copies', { skip: noShim }, () => {
   const F = fakes(); const T = trackers(); const dir = project('github'); binstall(dir, { remote: false });
   const env = { PATH: `${T.bin}:${F.env.PATH}` };
   const all = AB(F, dir, ['batch-plan', 'all'], { env });
@@ -116,7 +117,7 @@ test('a tracker source: "all" is refused (name the issues), an unreachable issue
   assert.ok(!summaryOf(dir).includes('task copy'));
 });
 
-test('gitlab: batch-plan pulls through glab (task id GL-<iid>) into a bound local copy', () => {
+test('gitlab: batch-plan pulls through glab (task id GL-<iid>) into a bound local copy', { skip: noShim }, () => {
   const F = fakes(); const T = trackers(); const dir = project('gitlab'); binstall(dir, { remote: false });
   const env = { PATH: `${T.bin}:${F.env.PATH}` };
   T.glab(7, 'Fix the parser', ISSUE('The parser accepts a trailing comma.'));
