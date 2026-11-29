@@ -665,7 +665,7 @@ test('A396: a fresh GitHub repository without the proofline labels: the first la
   assert.equal(s2.err.split('\n').filter((l) => l.startsWith('warning:')).length, 1, s2.text);
 });
 
-test('A396: a file of a worktree run written into the main tree is moved out by the cleanup; the same issue then starts again and its merged branch is reused', () => {
+test('A396: a file of a worktree run written into the main tree is moved out by the cleanup; its merged local branch is removed with the worktree; the same issue then starts again', () => {
   const { dir: main, f } = fromTpl('github-wt');
   const tools = { gh: f.gh };
   const wt = path.join(main, '.agents/local/worktrees/GH-42');
@@ -679,20 +679,21 @@ test('A396: a file of a worktree run written into the main tree is moved out by 
   G(wt, ['-c', 'core.hooksPath=/dev/null', 'commit', '-qam', 'the delivered change']);
   mkdirSync(path.join(main, '.agents/local/batch'), { recursive: true });
   writeFileSync(path.join(main, '.agents/local/batch/merged.tsv'), 'GH-42\t7\t1\n');
+  // the pull request is merged on the platform (a merge commit) and the main tree has pulled it: the run's local branch holds nothing main lacks
+  G(main, ['-c', 'core.hooksPath=/dev/null', 'merge', '--no-ff', '-q', '-m', 'Merge pull request #7', branch]);
   const c = M(wt, ['cleanup', 'GH-42'], { tools });
+  assert.match(c.out, new RegExp(`^branch removed: ${branch.replace(/[./]/g, '\\$&')} \\(every commit of it is on main\\)$`, 'm'), c.text);
+  assert.equal(spawnSync('git', ['rev-parse', '-q', '--verify', `refs/heads/${branch}`], { cwd: main, env: cleanEnv() }).status, 1, 'the merged branch stayed');
   assert.match(c.out, /^note: \.agents\/runs\/GH-42 in the main tree \(VERIFY\.md scratch\/notes\.txt\), files of this run written outside its worktree, was moved to \.agents\/local\/archive\/GH-42\/leftover-[0-9TZ.]+\/$/m, c.text);
   assert.match(c.out, /^worktree removed: GH-42$/m, c.text);
   assert.ok(!existsSync(path.join(main, '.agents/runs/GH-42')), 'the leftover stayed in the main tree');
   const kept = readdirSync(path.join(main, '.agents/local/archive/GH-42')).filter((n) => n.startsWith('leftover-'));
   assert.equal(readFileSync(path.join(main, '.agents/local/archive/GH-42', kept[0], 'VERIFY.md'), 'utf8'), '# Verification: GH-42\n', 'the leftover was not kept');
-  // the pull request is merged on the platform (a merge commit), and the main tree pulls it: the run's local branch holds nothing main lacks
-  G(main, ['-c', 'core.hooksPath=/dev/null', 'merge', '--no-ff', '-q', '-m', 'Merge pull request #7', branch]);
   const again = importStart(main, 'github', 'GH-42', tools);
   assert.equal(again.status, 0, again.text);
   M(main, ['classify', 'GH-42', 'STANDARD'], { tools });
   const b = M(main, ['branch', 'GH-42'], { tools });
-  assert.match(b.out, new RegExp(`^note: ${branch.replace(/[./]/g, '\\$&')}, the branch of an earlier run of GH-42, holds no commit that main lacks; it was moved to the base [0-9a-f]{40}$`, 'm'), b.text);
-  assert.match(b.out, /^task branch established: GH-42 /m);
+  assert.match(b.out, new RegExp(`^task branch established: GH-42 ${branch.replace(/[./]/g, '\\$&')}$`, 'm'), b.text);
   assert.equal(G(main, ['rev-parse', 'HEAD']), G(main, ['rev-parse', 'main']), 'the task branch does not start at the base');
 });
 
@@ -710,6 +711,8 @@ test('A396: a leftover in the main tree that is not provably the run\'s (a link 
     const c = M(wt, ['cleanup', 'GH-42'], { tools: { gh: f.gh } });
     assert.match(c.out, new RegExp(`^note: .*\\.agents/runs/GH-42 is kept \\(${what === 'link' ? 'it holds a link' : 'git tracks a file in it'}`, 'm'), `${what}: ${c.text}`);
     assert.ok(existsSync(path.join(main, '.agents/runs/GH-42/VERIFY.md')), `${what}: the file was moved`);
+    // main never got the commit (a squash or rebase merge looks the same here): the branch stays, and the note names the command for after the check on the pull request
+    assert.match(c.out, /^note: the local branch proofline\/GH-42-\S+ of GH-42 is kept: it holds commits main lacks .*Once you have verified on the pull request that it is merged: git branch -D proofline\/GH-42-\S+$/m, `${what}: ${c.text}`);
   }
 });
 

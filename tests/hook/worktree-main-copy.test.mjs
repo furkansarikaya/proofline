@@ -11,6 +11,8 @@ import { handle } from '../../adapters/claude/hooks/events/pretool.mjs';
 import { buildTemplate, copyProject, cleanEnv, readFileSync, writeFileSync, rmSync, spawnSync, join, existsSync } from './harness.mjs';
 
 let template = ''; let base = ''; let main = ''; let wt = '';
+/** A path or a message in one separator form: Windows paths reach the message both as typed (backslashes) and as the hook spells them (forward slashes). @param {string} s */
+const toPosix = (s) => s.replace(/\\/g, '/');
 before(() => {
   template = buildTemplate({ run: false });
   base = tempDir('hook-mc-');
@@ -46,7 +48,7 @@ test('A396: a write into the main tree\'s .agents/runs/<ID>/ of a run that lives
   for (const [project, cwd] of [[main, wt], [wt, wt], [main, main]]) {
     for (const tool of ['Write', 'Edit']) {
       const why = await verdict(project, cwd, tool, stray, 'proofline-verifier');
-      assert.ok(why !== null && why.includes(`the run T-2 lives in its worktree: write ${wt}/.agents/runs/T-2/VERIFY.md instead`), `${tool} from ${cwd === wt ? 'worktree' : 'main'} (project ${project === wt ? 'worktree' : 'main'}): ${why}`);
+      assert.ok(why !== null && toPosix(why).includes(toPosix(`the run T-2 lives in its worktree: write ${wt}/.agents/runs/T-2/VERIFY.md instead`)), `${tool} from ${cwd === wt ? 'worktree' : 'main'} (project ${project === wt ? 'worktree' : 'main'}): ${why}`);
     }
   }
   // the lead of the main session too, with no run active in the main tree

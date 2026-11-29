@@ -241,7 +241,7 @@ export function leaveFolder(dir, main, platform = process.platform, cwd = () => 
  * older than the nonce of this delivery's summary. There is no file, flag, lock or environment value that says "merged" (A215).
  * @param {Context} ctx @param {string} id @param {boolean} terminal @param {boolean} [mergeProved] @param {string} [source] the run's recorded tracker source (`<tracker> <url>`, A395), '' for none
  */
-function cleanupWorktree(ctx, id, terminal, mergeProved = false, source = '') {
+function cleanupWorktree(ctx, id, terminal, mergeProved = false, source = '', branch = { task: '', canonical: '' }) {
   const main = ctx.sharedMain();
   if (terminal || main === ctx.root) return;
   let p;
@@ -286,6 +286,32 @@ function cleanupWorktree(ctx, id, terminal, mergeProved = false, source = '') {
   if (rm.status === 0) { try { rmSync(entryRecordPath(main, id), { force: true }); } catch { /* none */ } }   // A263: the record of its git folder goes with it
   if (rm.status === 0 && pr && pr.status === 0) ctx.out(`worktree removed: ${id}\n`);
   else ctx.out(`note: the worktree ${p} could not be removed; agent.sh worktree-remove ${id} in the main working tree does it\n`);
+  if (rm.status === 0) dropMergedBranch(ctx, main, id, branch.task, branch.canonical);
+}
+
+/**
+ * A396: after the merge of a run in its worktree is proved and the worktree is gone, its local task branch goes too when every commit of it is on the canonical branch
+ * (`git merge-base --is-ancestor <tip> <canonical>`, then the safe `git branch -d`, never forced; git refuses a branch checked out in a worktree). Left behind, it made
+ * `agent.sh branch` refuse the next run of the same task. A squash or rebase merge leaves commits the canonical branch lacks: the branch stays and the note names the command
+ * to run once the merge is verified on the pull request. Never throws.
+ * @param {Context} ctx @param {string} main @param {string} id @param {string} tb @param {string} canonical
+ */
+function dropMergedBranch(ctx, main, id, tb, canonical) {
+  if (tb === '' || tb === 'PENDING' || canonical === '' || canonical === 'PENDING' || !/^[A-Za-z0-9._/-]+$/.test(tb) || tb.startsWith('-') || !/^[A-Za-z0-9._/-]+$/.test(canonical) || tb === canonical) return;
+  try {
+    // the worktree that was the working folder is gone: git runs in the main tree
+    const g = (/** @type {string[]} */ a) => hgit(ctx, main, a, { cwd: main });
+    const at = (/** @type {string} */ b) => { const r = g(['rev-parse', '-q', '--verify', `refs/heads/${b}`]); return r.status === 0 ? r.stdout.toString('latin1').trim() : ''; };
+    const tip = at(tb);
+    if (tip === '' || at(canonical) === '') return;
+    const kept = `note: the local branch ${tb} of ${id} is kept`;
+    if (g(['merge-base', '--is-ancestor', tip, `refs/heads/${canonical}`]).status !== 0) {
+      ctx.out(`${kept}: it holds commits ${canonical} lacks (a squash or rebase merge, or ${canonical} is not up to date here). Once you have verified on the pull request that it is merged: git branch -D ${tb}\n`);
+      return;
+    }
+    if (g(['branch', '-d', tb]).status === 0) ctx.out(`branch removed: ${tb} (every commit of it is on ${canonical})\n`);
+    else ctx.out(`${kept}: git branch -d refused it (checked out somewhere, or not merged into its upstream); once the merge is verified: git branch -D ${tb}\n`);
+  } catch { /* a courtesy */ }
 }
 
 /**
@@ -376,6 +402,7 @@ export function cleanupRun(ctx, id, mergeProved = false) {
   if (term && !mergeProved) trackerSync(ctx, id, 'abandon', { dir });
   const rs = recordedSource(fileText(ctx, `${dir}/TASK.md`) ?? ''); // A395: read before the run goes (its worktree's task copy is told by it)
   const source = rs !== null && rs.tracker !== 'markdown' ? `${rs.tracker} ${rs.url}` : '';
+  const branch = { task: sectionValue(ctx, dir, 'repository', 'task_branch'), canonical: sectionValue(ctx, dir, 'repository', 'canonical_branch') }; // A396: read before the run goes
   archiveRun(ctx, id, dir);
   const marker = `${ctx.root}/${ctx.config().get('active_run_file', '.agents/local/ACTIVE_RUN')}`;
   if (isFile(marker) && textLines(fileText(ctx, marker) ?? '').filter((l) => !/^[ \t\n\v\f\r]*$/.test(l)).join('\n') === id) writeFileSync(marker, '');
@@ -387,6 +414,6 @@ export function cleanupRun(ctx, id, mergeProved = false) {
   const empty = pruneEmptyRunFolders(`${ctx.root}/.agents/runs`);
   if (empty.length > 0) ctx.out(`removed empty run folders: ${empty.join(' ')}\n`);
   retireMainLeftover(ctx, id);
-  cleanupWorktree(ctx, id, term, mergeProved, source);
+  cleanupWorktree(ctx, id, term, mergeProved, source, branch);
   return 0;
 }
