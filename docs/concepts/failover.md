@@ -23,6 +23,7 @@ runtimes are installed.
 
 - Switching happens only at step boundaries.
 - The switch and its reason are written to the ledger and shown in the completion report.
+- The cost of the attempt that failed (for example a Codex reviewer at `reason=limit`) is kept: the ledger's `failover` note names its duration, tokens and turns, and the metrics get a `dispatch` record of its own with `result: failover` (A392; `null` when the runtime reported no number, see [metrics](metrics.md)).
 - With `ask`, `dispatch.sh` asks you through the standard question mechanism first.
 - With `off`, a failing runtime blocks the step.
 

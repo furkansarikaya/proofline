@@ -8,7 +8,7 @@ import path from 'node:path';
 import { before, test } from 'node:test';
 import { ledgerAppend } from '../../control-plane/agents/scripts/core/lock.mjs';
 import { testCmdPin } from '../../control-plane/agents/scripts/core/testmeasure.mjs';
-import { A, accepted, must, project, refused, wclose, wev, wopen } from '../lib/harness.mjs';
+import { A, accepted, must, plantGreen, project, refused, wclose, wev, wopen } from '../lib/harness.mjs';
 import { PLAN, RUN, SCRIPT, ledger, setMode } from './evidence-repair-lib.mjs';
 
 // the cold build of the project template (after any change of the code) is paid here, outside every test's budget (A311)
@@ -30,8 +30,14 @@ function ready(mode, claim = '', script = SCRIPT, more = {}) {
   appendFileSync(path.join(b, 'impl_test.txt'), `test: lookup returns the stored value\n${more.testText ?? ''}`);
   wev(b, 'RED', 'fail');
   appendFileSync(path.join(b, 'impl.txt'), 'impl: lookup returns the stored value\n');
-  must(b, ['worker-evidence', 'LC', 'GREEN', 'pass'], { role: 'implementer', input: `command: ${RUN}\ntarget: impl.txt,impl_test.txt\ntest_durations: slow one=5.5\n` });
-  if (claim !== '') must(b, ['worker-evidence', 'LC', 'GREEN', 'pass'], { role: 'implementer', input: `command: ${claim}\ntarget: impl.txt,impl_test.txt\ntest_durations: fast one=1\n` });
+  // the implementer's GREEN is made with the plan-listed command (A392: the recorder refuses any other one)
+  const listed = /## Verification commands\n\n- `([^`]+)`/.exec(more.plan ?? PLAN)?.[1] ?? RUN;
+  must(b, ['worker-evidence', 'LC', 'GREEN', 'pass'], { role: 'implementer', input: `command: ${listed}\ntarget: impl.txt,impl_test.txt\ntest_durations: slow one=5.5\n` });
+  if (claim !== '') {
+    // A392: an unlisted command is refused at record time; the handoff must still judge one an older version recorded, so it is planted as such a file
+    refused(A(b, ['worker-evidence', 'LC', 'GREEN', 'pass'], { role: 'implementer', input: `command: ${claim}\ntarget: impl.txt,impl_test.txt\ntest_durations: fast one=1\n` }), 'an unlisted GREEN command at record time', 'GREEN evidence rejected (rule A392');
+    plantGreen(b, claim, 'fast one=1');
+  }
   wclose(b, w);
   return b;
 }

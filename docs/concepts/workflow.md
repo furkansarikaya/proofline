@@ -32,6 +32,7 @@ starts with `destructive: yes` makes the task CRITICAL at freeze.
 `PLAN.md` carries a YAML `scope:` listing every file the change may touch, each tied to an acceptance
 criterion. Freezing hashes the task contract and the plan. Changing scope afterwards needs an amendment and a
 refreeze (and a `scope` approval when paths are added or a line of the plan's `## Test exceptions` is added, changed or removed, A284). A line of that section clears a finding only with your approval of that exact line (A285, gates.md).
+A refreeze needs a QA plan that cites the amended plan. When the amendment changes no acceptance criterion (PLAN.md `## Behavior`, the scope's `criteria:` ids, TASK.md `## Acceptance criteria`) and no `## Contracts` line, `agent.sh refreeze <ID> <AMENDMENT> --rebind-qa` rewrites only the QA plan's `Plan sha256:` line instead of a new QA dispatch: every freeze records those parts in the sealed ledger (`qa-bind`), the refreeze compares, and the coverage check of `verify-qa-plan` still runs on the rebound file. A changed part, or a QA plan that cites a plan no freeze recorded, is refused and the QA plan is re-derived as before (A392).
 
 ### Assumptions
 

@@ -465,6 +465,22 @@ export function wev(dir, phase, res, o = {}) {
   const role = o.role === undefined ? 'implementer' : o.role;
   return must(dir, ['worker-evidence', 'LC', phase, res], { input, ...(role ? { role } : {}) });
 }
+/**
+ * A GREEN record with a command the recorder refuses (A392: neither plan-listed nor the pinned test command), written into the evidence folder the way an older version wrote it, or a hand edit does:
+ * the newest RED record of the run with its header turned into GREEN pass, the given command and durations, under the next GREEN number. The IMPLEMENTED handoff and REVIEW_TESTS must still judge such a file.
+ * @param {string} dir @param {string} command @param {string} durations `name=ms; name=ms` @returns {string} the file name (`GREEN-<n>.yaml`)
+ */
+export function plantGreen(dir, command, durations) {
+  const ev = path.join(dir, '.agents/runs/LC/worker-evidence');
+  const num = (/** @type {string} */ p, /** @type {string} */ n) => Number(n.slice(p.length + 1, -'.yaml'.length));
+  const names = readdirSync(ev);
+  const red = names.filter((n) => /^RED-[0-9]+\.yaml$/.test(n)).sort((a, b) => num('RED', b) - num('RED', a))[0];
+  if (red === undefined) throw new Error('plantGreen: no RED record to start from');
+  const seq = 1 + Math.max(0, ...names.filter((n) => /^GREEN-[0-9]+\.yaml$/.test(n)).map((n) => num('GREEN', n)));
+  const text = readFileSync(path.join(ev, red), 'utf8').split('\n').filter((l) => !l.startsWith('expected_failure:')).map((l) => (l === 'phase: "RED"' ? 'phase: "GREEN"' : l === 'result: "fail"' ? 'result: "pass"' : l.startsWith('command: ') ? `command: ${command}` : l.startsWith('target: ') ? `${l}\ntest_durations: ${durations}` : l)).join('\n');
+  writeFileSync(path.join(ev, `GREEN-${seq}.yaml`), text);
+  return `GREEN-${seq}.yaml`;
+}
 /** Orchestrated: a window, the line appended to the file, the worker's evidence, close. @param {string} dir @param {string} phase @param {string} res @param {string} file @param {string} line */
 export function worker(dir, phase, res, file, line) {
   const w = wopen(dir); appendFileSync(path.join(dir, file), `${line}\n`); wev(dir, phase, res); wclose(dir, w);

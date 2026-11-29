@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.213 — 2026-11-29
+
+- Feature (A392, #379 AC-7, AC-8, AC-12): `worker-evidence GREEN pass` of a measured run refuses a command that is neither the project test command the run started with nor a plan-listed `## Verification commands` entry, with the rule in the message and nothing written (the IMPLEMENTED handoff keeps the same check, one shared function, for a record the recorder never saw); `agent.sh refreeze <ID> <AMENDMENT> --rebind-qa` rewrites only the QA plan's `Plan sha256:` line when the amendment changes no acceptance criterion (PLAN.md `## Behavior`, the scope's criterion ids, TASK.md `## Acceptance criteria`) and no `## Contracts` line, compared with a sealed `qa-bind` ledger row every freeze writes, and still runs the `verify-qa-plan` coverage check; any change, or no record, is refused and the QA plan is re-derived as before; a runtime failover records the cost of the attempt that failed (ledger note `failed_duration_s`, `failed_tokens_*`, `failed_turns`, and a metrics `dispatch` record with `result: failover`), and the step's own record counts from the failover on.
+
 ## 0.0.212 — 2026-11-29
 
 - Feature (A391, #379 AC-6, AC-9, AC-11): a test-data fixture (under `fixtures/`, `testdata/`, `__snapshots__/`, `__fixtures__/`, not program source) is outside the read-set of REVIEW_PLAN and REVIEW_RULES, so a fix round of tests and fixtures only keeps their pass (REVIEW_TESTS, SECRETS and SECURITY run again; a product change re-runs all); the proof-review size limit (800 lines, 30 files) counts no tests, fixtures or `.agents/` files, which stay in the review; a plan with `visual_proof: none` whose diff touches no stylesheet, style block, class, style or layout line needs no QA visual focus (in doubt it stays required).

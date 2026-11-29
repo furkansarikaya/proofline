@@ -387,6 +387,35 @@ export function recordedTestPin(ctx, id) {
   return m ? m[1] : null;
 }
 
+/**
+ * THE rule of the GREEN command (A275, A336, A392), shared by the recorder (`worker-evidence GREEN pass` refuses at record time) and the IMPLEMENTED handoff (`measureRun` blocks a record that still
+ * carries such a command: one an older version wrote, or a file written by hand), so the two cannot disagree. In a run that carries the measurement stamp a GREEN command is allowed only when it is the
+ * project test command the run started with (its hash is on the sealed `test-cmd-pin` row) or an entry of the frozen plan's `## Verification commands`; a configured build or lint command never counts.
+ * A run without the stamp accepts what `reproduceAllowed` names; there the handoff only notes another command and the recorder refuses nothing.
+ * @param {Context} ctx @param {string} id
+ * @returns {{ stamped: boolean, allowed: (command: string) => boolean, refusal: (command: string, tail?: string, lead?: string) => string }}
+ */
+export function greenCommandRule(ctx, id) {
+  const stamped = measureRequired(ctx, id);
+  // a measured run is measured on the plan-listed Verification commands OR the project's own configured test command (it runs the real suite, so it runs the new tests); a configured build, lint or other command never runs the new tests, so being configured is not enough for those
+  const pin = stamped ? recordedTestPin(ctx, id) : null;
+  const pinned = new Set((pin ?? '').split(',').filter((h) => h !== ''));
+  const live = ctx.config().cmds('commands.test').filter((c) => c !== '');
+  const changed = stamped && pin !== null && testCmdPin(live) !== pin;
+  const configuredTests = changed || pin === null ? [] : live; // a run without a pin accepts plan-listed commands only, so it must not be told to use the project test command; a message names the project test command only while it is still the pinned one
+  const listed = new Set(stamped ? planVerificationCommands(ctx, id) : []);
+  const legacy = new Set(stamped ? [] : reproduceAllowed(ctx, id));
+  const allowed = (/** @type {string} */ c) => (stamped ? pinned.has(cmdHash(c)) || listed.has(c) : legacy.has(c));
+  const refusal = (/** @type {string} */ c, tail = '', lead = '') => {
+    const doThis = lead + (configuredTests.length > 0 || (pinned.size > 0 && !changed && pin !== null)
+      ? `re-record GREEN with the project test command (${configuredTests.length > 0 ? configuredTests.map((t) => `\`${t}\``).join(' or ') : 'the commands.test the run started with'}) or a command the plan lists under ## Verification commands; no plan amendment is needed for that`
+      : "no test command is configured (commands.test) and the plan lists none for this command, so a plan amendment and a refreeze must list the narrow command that runs the new or changed tests in ## Verification commands");
+    const note = changed ? ` (commands.test changed since the run started${live.length > 0 ? ` to \`${live.join('` or `')}\`` : ''}; only the command the run started with counts)` : '';
+    return `the GREEN command \`${c}\` is neither an entry of the plan's ## Verification commands nor the configured test command (a configured build or lint command does not count: it does not run the new tests)${tail}${note}: ${doThis}`;
+  };
+  return { stamped, allowed, refusal };
+}
+
 // ---- the control plane's own GREEN (A358, issue 338 B9) ---------------------------------------------------------------------------------
 
 /** The token of one content and one plan: the task patch, the plan-listed Verification commands and the plan-named tests (sorted). A `green-control` row of the sealed ledger carries it. @param {Context} ctx @param {string} id @param {string} patch */
@@ -438,17 +467,9 @@ export function measureRun(ctx, id, opt = {}) {
   /** @type {string[]} */ let ran = [];
   /** @type {string[]} */ const blockers = [];
   if (opt.runner) {
-    const stamped = measureRequired(ctx, id);
-    // a measured run is measured on the plan-listed Verification commands OR the project's own configured test command (it runs the real suite, so it runs the new tests); a configured build, lint or other command never runs the new tests, so being configured is not enough for those
-    const pin = stamped ? recordedTestPin(ctx, id) : null;
-    const pinned = new Set((pin ?? '').split(',').filter((h) => h !== ''));
-    const live = ctx.config().cmds('commands.test').filter((c) => c !== '');
-    const changed = stamped && pin !== null && testCmdPin(live) !== pin;
-    const configuredTests = changed || pin === null ? [] : live; // a run without a pin accepts plan-listed commands only, so it must not be told to use the project test command // names the project test command in a message, only when it is still the pinned one
-    const isPinned = (/** @type {string} */ c) => pinned.has(cmdHash(c));
-    const listed = new Set(stamped ? planVerificationCommands(ctx, id) : []);
-    const legacy = new Set(stamped ? [] : reproduceAllowed(ctx, id));
-    const allowed = { has: (/** @type {string} */ c) => (stamped ? isPinned(c) || listed.has(c) : legacy.has(c)) };
+    const rule = greenCommandRule(ctx, id);
+    const stamped = rule.stamped;
+    const allowed = { has: rule.allowed };
     const cmds = [...new Set(greens.map((g) => g.command).filter((c) => c !== ''))];
     const todo = cmds.filter((c) => allowed.has(c));
     // a command that is not allowed is SUPERSEDED (noted, never a block) when later GREEN records with an allowed command give a duration to every test it claimed (A336, the one rule `supersededGreens`
@@ -465,11 +486,7 @@ export function measureRun(ctx, id, opt = {}) {
         const why = uncovered.length > 0
           ? `no later accepted record with an allowed command covers these tests of it: ${uncovered.map((n) => `"${n}"`).join(', ')}; record a GREEN with a plan-listed or project test command that reports durations for these tests. In detail: `
           : '';
-        const doThis = why + (configuredTests.length > 0 || (pinned.size > 0 && !changed && pin !== null)
-          ? `re-record GREEN with the project test command (${configuredTests.length > 0 ? configuredTests.map((t) => `\`${t}\``).join(' or ') : 'the commands.test the run started with'}) or a command the plan lists under ## Verification commands; no plan amendment is needed for that`
-          : "no test command is configured (commands.test) and the plan lists none for this command, so a plan amendment and a refreeze must list the narrow command that runs the new or changed tests in ## Verification commands");
-        const note = changed ? ` (commands.test changed since the run started${live.length > 0 ? ` to \`${live.join('` or `')}\`` : ''}; only the command the run started with counts)` : '';
-        blockers.push(`the GREEN command \`${c}\` is neither an entry of the plan's ## Verification commands nor the configured test command (a configured build or lint command does not count: it does not run the new tests), so it cannot be run twice${note}: ${doThis}`);
+        blockers.push(rule.refusal(c, ', so it cannot be run twice', why));
       } else notRun.push(c);
     }
     if (todo.length > 0) {

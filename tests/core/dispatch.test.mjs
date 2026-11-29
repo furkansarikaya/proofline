@@ -385,6 +385,17 @@ describe('metrics (A80): one record per dispatch, from the runtime\'s own output
   fakeTest('after a Codex to Claude failover the record carries Claude\'s numbers only and one retry', async () => {
     assert.match(await rec(['LC', 'reviewer', '--runtime', 'codex'], { FAKE_CODEX: 'limittok', FAKE_CLAUDE: 'usage' }), /"runtime":"claude".*"tokens_in":120,"tokens_out":30,"tokens_total":150,"turns":4,"retries":1,.*"result":"submitted"/);
   });
+  fakeTest('A392 (issue 379 AC-12): the cost of the Codex attempt that hit reason=limit is recorded: a dispatch record of its own (result failover) and the failover ledger note name its runtime, duration and tokens', async () => {
+    await rec(['LC', 'reviewer', '--runtime', 'codex'], { FAKE_CODEX: 'limittok', FAKE_CLAUDE: 'usage' });
+    const m = metrics(fx);
+    assert.equal(m.length, 2, 'one record for the failed attempt, one for the step');
+    assert.match(m[0], /"role":"reviewer","focus":null,"gate":null,"runtime":"codex","model":"[a-z0-9.-]+","duration_s":\d+,"tokens_in":null,"tokens_out":null,"tokens_total":52623,"turns":null,"retries":0,.*"result":"failover"/);
+    assert.match(m[1], /"runtime":"claude".*"tokens_total":150,.*"result":"submitted"/);
+    assert.match(ledger(fx), /failover from=codex to=claude reason=limit worker=reviewer failed_duration_s=\d+ failed_tokens_in=null failed_tokens_out=null failed_tokens_total=52623 failed_turns=null/);
+    // a failed runtime that reported nothing has null numbers, never an estimate
+    await rec(['LC', 'reviewer', '--runtime', 'codex'], { FAKE_CODEX: 'limit', FAKE_CLAUDE: 'usage' });
+    assert.match(metrics(fx)[0], /"runtime":"codex",.*"tokens_total":null,"turns":null,.*"result":"failover"/);
+  });
   fakeTest('a resubmitted dispatch counts one retry; a failed one is recorded with result failed', async () => {
     assert.match(await rec(['LC', 'reviewer', '--runtime', 'codex'], { FAKE_CODEX: 'late' }), /"retries":1,.*"result":"submitted"/);
     assert.match(await rec(['LC', 'implementer'], { FAKE_CODEX: 'fail' }), /"result":"failed"/);
