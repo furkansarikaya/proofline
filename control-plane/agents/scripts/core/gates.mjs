@@ -17,6 +17,7 @@ import { knownControlArtifact, runDir } from './runs.mjs';
 import { findingBatchAccepted, findingKnownIssue, findingStandingWaived } from './knownissues.mjs';
 import { findingStandingMeasured } from './standingmeasure.mjs';
 import { pathMatches } from './scope.mjs';
+import { EXECUTABLE_CODE_DEFAULT } from './pathkind.mjs';
 import { parseReviewBudget, reviewLoopClock, reviewMinutesUsed } from './testreviewbudget.mjs';
 import { now } from './clock.mjs';
 import { designSurfacePaths, strictTestPath, uiPathHit, ecosystemSets, pipelineClassValid, pipelineClass, pipelineDeclared, pipelineNeeds, riskGateFocuses, riskNames, riskPaths, tierEffective } from './signals.mjs';
@@ -130,10 +131,47 @@ const NARROW_READERS = ['REVIEW_PLAN', 'REVIEW_RULES', 'REVIEW_DATA', 'SECURITY'
  */
 function outsideReadSet(ctx, dir, gate, p) {
   if (!NARROW_READERS.includes(gate)) return false;
-  if (!testCodePath(ctx, p)) return false;
+  const test = testCodePath(ctx, p);
+  if (!test && !(FIXTURE_READERS.includes(gate) && fixtureDataPath(ctx, p))) return false;
   const k = planPathClaim(ctx, dir, p);
   if (k !== '' && k !== 'test') return false;
   return !(gate === 'SECURITY' && new RegExp(SECURITY_TEST_WORDS, 'i').test(p));
+}
+
+/** A391 (issue 379 AC-6): the gates that do not read test-data fixtures either. REVIEW_DATA and SECURITY keep reading them (a fixture can hold a schema sample or a credential). */
+const FIXTURE_READERS = ['REVIEW_PLAN', 'REVIEW_RULES'];
+
+/** A391: the extensions of inert test data, an ALLOWLIST: every other extension, and an extensionless or hidden file, is read. No markup, script, notebook, stub, archive, SVG or configuration format. */
+const TEST_DATA_EXT = ['json', 'txt', 'csv', 'tsv', 'snap', 'golden', 'xml', 'bin', 'png', 'jpg', 'jpeg', 'gif', 'webp'];
+/** A391: a word in a file name that makes the file read whatever its extension: a manifest, lock, configuration, settings, environment, schema or contract file, or a secret. */
+const TEST_DATA_NAME_DENY = 'lock|config|setting|require|constrain|depend|package|composer|openapi|swagger|schema|env|cred|key';
+/** A391: folders that are test data wherever they are, and the test roots a `fixtures/` folder must sit under (a bare `fixtures/` elsewhere is seed data, such as a web framework's app fixtures, and is read). */
+const TEST_DATA_DIRS = ['testdata', '__snapshots__', '__fixtures__'];
+const TEST_ROOTS = ['tests', 'test', '__tests__', 'spec'];
+
+/**
+ * A391: a test-data fixture, decided by an allowlist; in doubt the file is read (Core invariant 6). Compared lower-cased: the path has no empty, `.` or `..` segment and no backslash; one of its folders is
+ * `testdata/`, `__snapshots__/` or `__fixtures__/`, or a `fixtures/` folder below a test root (`tests/`, `test/`, `__tests__/`, `spec/`); the file name is not hidden, its extension is in TEST_DATA_EXT and it
+ * carries no word of TEST_DATA_NAME_DENY; `review.executable_code` does not name it; it is no risky, dependency or `review.risky_paths` path; ecosystem data is loaded.
+ * @param {Context} ctx @param {string} p
+ */
+export function fixtureDataPath(ctx, p) {
+  const l = asciiLower(p);
+  if (l.includes('\\')) return false;
+  const segs = l.split('/');
+  if (segs.some((x) => x === '' || x === '.' || x === '..')) return false;
+  const dirs = segs.slice(0, -1);
+  const name = segs[segs.length - 1] ?? '';
+  const fx = dirs.indexOf('fixtures');
+  const located = dirs.some((x) => TEST_DATA_DIRS.includes(x)) || (fx > 0 && dirs.slice(0, fx).some((x) => TEST_ROOTS.includes(x)));
+  if (!located || name.startsWith('.') || !name.includes('.')) return false;
+  if (!TEST_DATA_EXT.includes(name.slice(name.lastIndexOf('.') + 1)) || new RegExp(`${TEST_DATA_NAME_DENY}|${SECURITY_TEST_WORDS}`).test(name)) return false;
+  const exe = ctx.config().get('review.executable_code', EXECUTABLE_CODE_DEFAULT);
+  if (pathMatches(p, exe) || pathMatches(l, exe)) return false;
+  const eco = ecosystemSets(ctx);
+  if (!eco.loaded) return false;
+  const risky = `${eco.risky} ${eco.dependency} ${ctx.config().get('review.risky_paths', '')}`;
+  return !pathMatches(p, risky) && !pathMatches(l, asciiLower(risky));
 }
 
 /**

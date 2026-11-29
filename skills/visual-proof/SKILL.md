@@ -4,7 +4,7 @@ description: Visual proof of a UI change with the browser tooling the project or
 license: MIT
 disable-model-invocation: true
 metadata:
-  version: "0.0.211"
+  version: "0.0.212"
 ---
 
 # visual-proof
@@ -98,7 +98,8 @@ judged aspects apply to the screenshots and never close the gate alone. Details:
   TASK.md --list-visual-proof` prints `{"schema":"ui-design.visual-proof/1","required":["AC-1","AC-3"]}` with
   the same ids and `design/ui.json` `criteria[]` names their screens and evidence targets. Read the PLAN
   line; use the list and the criteria as the measurement targets. Each marked id is a `required: true`
-  criterion in the config and the report.
+  criterion in the config and the report. Inside a proofline run, a `none` plan whose diff touches no style or
+  layout rule gets no visual focus at all (A391; the control plane decides from the diff, in doubt it stays).
 - **Output for verify-proof.** `report.json` `criteria[]` gives each criterion `proven` (at least one passing
   measurement and no failing one), `failed` or `unproven`. A marked criterion that is `unproven`, or has no
   report, is unproven: verify-proof writes its AC row `MISSING` unless the row cites `visual-proof: <AC-n>

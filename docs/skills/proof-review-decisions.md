@@ -47,7 +47,7 @@ It is a sibling of [test-trust](https://github.com/furkansarikaya/test-trust) an
 ### Scope
 
 6. **Out of scope:** style, naming, formatting, "you might consider…" suggestions, refactoring suggestions that do not fix a bug, and micro-performance comments. No separate security or performance sweep; but a security or performance problem that can be proven with a concrete input is reported like any other bug.
-10. **Large changes.** When counting changed lines, exclude lockfiles, generated files, vendored code, and snapshots. If the remainder exceeds 800 lines or 30 files, show the breakdown and offer to narrow the scope (by directory or commit) or to continue in priority order. The intent check is always complete (it is cheap). The bug hunt is ordered by risk: logic changed without test changes, deleted code, error handling, concurrency, public APIs first. The report states clearly what was not reviewed.
+10. **Large changes.** When counting changed lines, exclude lockfiles, generated files, vendored code, and snapshots; tests, fixtures and `.agents/` run files are reviewed but not counted against the limits (A391, the A364 scope-limit rule). If the remainder exceeds 800 lines or 30 files, show the breakdown and offer to narrow the scope (by directory or commit) or to continue in priority order. The intent check is always complete (it is cheap). The bug hunt is ordered by risk: logic changed without test changes, deleted code, error handling, concurrency, public APIs first. The report states clearly what was not reviewed.
 
 ### Output
 
