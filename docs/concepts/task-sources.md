@@ -1,6 +1,6 @@
 # Task sources
 
-Where a task comes from and where its completion report goes. A GitHub issue is the recommended source: the issue stays what people wrote, and the report is one comment under it. Jira and Linear are supported only against fakes ([task integrations](../../control-plane/agents/task-integrations/README.md)); running proofline remotely when an issue gets a label is deferred ([out of scope](../../.out-of-scope/deferred.md)).
+Where a task comes from and where its completion report goes. A GitHub issue is the recommended source: the issue stays what people wrote, and the report is one comment under it. GitLab, Jira and Linear are supported only against fakes ([task integrations](../../control-plane/agents/task-integrations/README.md)); running proofline remotely when an issue gets a label is deferred ([out of scope](../../.out-of-scope/deferred.md)).
 
 ## GitHub issues (recommended)
 
@@ -34,6 +34,14 @@ Changed: <the one-line summary of the report>
 ```
 
 Explorers, `batch-plan`, the `depends_on` reader and the task validator are not affected: they read the task file, which stays small, and the block between the markers is outside the task's frozen contract as before. `proofline trace` follows the pointer. Tasks finished earlier keep their inline report; `verify-completion-report` still accepts it.
+
+## GitLab issues (not tested against a real GitLab)
+
+`tasks.adapter: gitlab` uses only `glab api` (log in once with `glab auth login`, or export `GITLAB_TOKEN`; proofline never reads or stores the token). The task id is `GL-<iid>`; a reference is `N`, `#N`, `GL-N` or `group/project#N`. It does what the GitHub adapter does: the report is one note on the issue, edited in place, refused whole when it holds a secret, with every mention broken; one `proofline:<state>` label follows the run. For a self-hosted GitLab set `git.platform: gitlab` and `git.platform_host`. It was tested against a fake `glab` only.
+
+## Night mode with a tracker
+
+`/proofline batch <issue reference...>` pulls each issue once, when the batch is planned, into `.agents/local/batch/tasks/<ID>.md` and binds its sha256 to the summary you approve; the night run starts from that copy and never reads the issue text again ([night mode](night-mode.md#limits-that-are-decisions)).
 
 ## Other trackers
 

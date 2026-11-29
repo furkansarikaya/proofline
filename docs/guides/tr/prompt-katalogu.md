@@ -96,6 +96,7 @@ Ajan oturumuna yapıştırabileceğin prompt'lar. Claude Code'da `/proofline <al
 | Amaç | Prompt |
 |---|---|
 | Batch'i planla: tek özet, bağımlılık sırasıyla | `/proofline batch TASK-001 TASK-002` veya `/proofline batch all` |
+| Tracker issue'larından batch planla (her issue planlanırken bir kez yerel kopyaya çekilir) | `/proofline batch 12 13` (GitHub), `/proofline batch GL-7` (GitLab), `/proofline batch PROJ-4` (Jira) |
 | Özetin tamamını onayla (task'larının plan ve teslim onayları, başka hiçbir şey) | `approve batch` |
 | Özetteki ön kontrol sorularını cevapla | `Q1 a, Q2 b` veya `all recommended` (beklenen bilinen sorunlar listesi için asla); lead bir soru için runtime'ın seçenek penceresini açtığında bir seçeneğe tıkla (A381; onayın kendisi her zaman yazılır) |
 | Bir kesintiden sonra devam et | `/proofline batch` |

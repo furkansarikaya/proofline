@@ -109,7 +109,7 @@ export function checkConfigLines(lines) {
     else if (k === 'git.platform') en(k, v, 'github|gitlab|azure|bitbucket|other');
     else if (k === 'git.platform_host') { if (v !== '' && !/^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/.test(v)) bad(`git.platform_host is a bare host name such as gitlab.company.com (no scheme, port, path or spaces): ${v}`); }
     else if (k === 'git.commit_trailer' || /^git\.commit_trailer\.[0-9]+$/.test(k)) { if (v !== '') trailerItems.push(v); }
-    else if (k === 'tasks.adapter') en(k, v, 'markdown|github|jira|linear');
+    else if (k === 'tasks.adapter') en(k, v, 'markdown|github|gitlab|jira|linear');
     else if (top === 'design_docs' && P(2) === 'design' && P(3) !== '') {
       if (P(3) === 'shared' && P(4) === '') { if (/^\//.test(v) || REL_UP.test(v)) bad(`${k} must be project-relative: ${v}`); }
       else if (P(3) === 'surfaces' && P(4) === '') hs = true;

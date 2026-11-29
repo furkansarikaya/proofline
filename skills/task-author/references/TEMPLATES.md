@@ -5,7 +5,7 @@ One canonical format (`TASK.md`), one template per target. A template says how t
 ## Where templates live
 
 1. `<project>/.agents/templates/tasks/<target>.md` - user-editable; **wins** when present. A team defines required fields and custom sections here once.
-2. `<skill-dir>/assets/templates/<target>.md` - bundled defaults for `markdown`, `github`, `jira`, `linear`.
+2. `<skill-dir>/assets/templates/<target>.md` - bundled defaults for `markdown`, `github`, `gitlab`, `jira`, `linear`.
 
 `scripts/validate-task.mjs --resolve-template <target> --root <project>` prints the path in use.
 
@@ -32,6 +32,7 @@ Bundled mappings:
 |---|---|
 | markdown | the canonical sections as `##` headings |
 | github | markdown body with the canonical sections, plus `## Labels` (the adapter turns them into issue labels) |
+| gitlab | the same as github (markdown description plus `## Labels`) |
 | jira | Summary (title), Description (goal), canonical sections, Labels, Components |
 | linear | canonical sections plus Labels |
 

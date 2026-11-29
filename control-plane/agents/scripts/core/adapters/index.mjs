@@ -1,6 +1,6 @@
 // @ts-check
 // The task adapters of the core (stage 6B, A216). `runTaskAdapter` is the one door: a user-written `.agents/task-integrations/<name>.sh` of the project
-// (and the stub a test fixture writes) runs as a child through proc.mjs, exactly as before; otherwise the built-in adapters markdown and github run in
+// (and the stub a test fixture writes) runs as a child through proc.mjs, exactly as before; otherwise the built-in adapters markdown, github and gitlab run in
 // this process and jira and linear (which use `fetch`) run in one Node child. An unknown name is null. The adapter name is one file name: a slash,
 // a backslash, a control character or a leading dot never leaves the folder.
 import { existsSync } from 'node:fs';
@@ -12,12 +12,13 @@ import { cleanToolEnv, detectPlatform, platformEnv, resolveTool } from '../platf
 import * as proc from '../proc.mjs';
 import { AdapterExit, isFile } from './lib.mjs';
 import { runGithub } from './github.mjs';
+import { runGitlab } from './gitlab.mjs';
 import { runMarkdown } from './markdown.mjs';
 
 /** @typedef {import('../context.mjs').Context} Context */
 /** @typedef {{ status: number, stdout: Buffer, stderr: Buffer }} AdapterResult */
 
-export const BUILTIN = ['markdown', 'github', 'jira', 'linear'];
+export const BUILTIN = ['markdown', 'github', 'gitlab', 'jira', 'linear'];
 
 /** Is this a name the adapter folder can hold? @param {string} name */
 export function adapterNameOk(name) { return name !== '' && !/[/\\\x00-\x1f\x7f]/.test(name) && !name.startsWith('.'); }
@@ -77,10 +78,18 @@ export function runTaskAdapter(ctx, name, args, opt = {}) {
       const r = proc.run(t.path, ghArgs, { cwd, env: { ...cleanToolEnv(ctx), ...hostEnv }, input: '', stdio: ['pipe', 'pipe', 'pipe'], timeoutMs: 120000 });
       return r.started ? { status: r.status, out: r.stdout.toString('utf8'), err: r.stderr.toString('utf8') } : null;
     },
+    glab: (/** @type {string[]} */ glArgs) => {
+      const t = resolveTool(ctx, 'glab');
+      if ('unreadable' in t) return null;
+      // a self-hosted GitLab: GITLAB_HOST comes from git.platform_host, as for the delivery (A186); the token stays glab's own (its config or GITLAB_TOKEN of the user's environment)
+      hostEnv ??= platformEnv(detectPlatform(ctx));
+      const r = proc.run(t.path, glArgs, { cwd, env: { ...cleanToolEnv(ctx), ...hostEnv }, input: '', stdio: ['pipe', 'pipe', 'pipe'], timeoutMs: 120000 });
+      return r.started ? { status: r.status, out: r.stdout.toString('utf8'), err: r.stderr.toString('utf8') } : null;
+    },
   };
   let status = 0;
   try {
-    if (name === 'markdown') runMarkdown(a, args); else runGithub(a, args);
+    if (name === 'markdown') runMarkdown(a, args); else if (name === 'gitlab') runGitlab(a, args); else runGithub(a, args);
   } catch (e) {
     if (e instanceof AdapterExit) status = e.code;
     else { status = 1; err.push(Buffer.from(`${a.name}: ${e instanceof Error ? e.message : String(e)}\n`)); }

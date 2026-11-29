@@ -40,7 +40,7 @@ Output is the canonical `TASK.md`. It is the contract that planning, QA and veri
 
 Interactive session: the lead applies this skill and intent-grill itself (standalone), talking to the user directly. Team mode (a dispatched `task_author`) is for headless use (`dispatch.sh`) and imports that need no questions.
 
-Targets: `markdown` (default), `github`, `jira`, `linear` (the last two follow the template contract, untested against live trackers).
+Targets: `markdown` (default), `github`, `gitlab`, `jira`, `linear` (the last three follow the template contract, untested against live trackers).
 
 ## Flow
 
