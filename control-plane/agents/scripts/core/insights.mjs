@@ -170,6 +170,9 @@ export function insightsReport(events, opt) {
   const { only } = opt;
   const SEP = '\x1c';
   /** @type {Map<string, number>} */ const C = new Map();
+  // A392: the dispatches each group counts; a `failover` record (the attempt an automatic failover replaced) adds its cost and its coverage to C, S and N but is not a dispatch of its own
+  /** @type {Map<string, number>} */ const DC = new Map();
+  let isDispatch = true;
   /** @type {Map<string, number>} */ const S = new Map();
   /** @type {Map<string, number>} */ const N = new Map();
   const g0 = (/** @type {Map<string, number>} */ m, /** @type {string} */ k) => m.get(k) ?? 0;
@@ -185,6 +188,7 @@ export function insightsReport(events, opt) {
   /** @param {string} g @param {string} key @param {string[]} w */
   const add = (g, key, ...w) => {
     C.set(key2(g, key), g0(C, key2(g, key)) + 1);
+    if (isDispatch) DC.set(key2(g, key), g0(DC, key2(g, key)) + 1);
     for (let i = 1; i <= 5; i++) { const v = w[i - 1] ?? ''; if (isnum(v)) { S.set(key3(g, key, i), g0(S, key3(g, key, i)) + Number(v)); N.set(key3(g, key, i), g0(N, key3(g, key, i)) + 1); } }
   };
   const cell = (/** @type {string} */ g, /** @type {string} */ key, /** @type {number} */ i) => {
@@ -223,7 +227,9 @@ export function insightsReport(events, opt) {
       if (ro === '') ro = 'n/a';
       if (kd === 'dispatch') {
         const d = jv(j, 'duration_s'); const ti = jv(j, 'tokens_in'); const to = jv(j, 'tokens_out'); const tt = jv(j, 'tokens_total'); const re = jv(j, 'retries');
+        isDispatch = jv(j, 'result') !== 'failover';
         add('run', t, d, ti, to, re, tt); add('rm', `${ro}|${mo}`, d, ti, to, re, tt); add('model', mo, d, ti, to, re, tt); add('all', 'all', d, ti, to, re, tt);
+        isDispatch = true;
         rmSeen.add(`${ro}|${mo}`); mdSeen.add(mo);
       } else if (kd === 'run') {
         if (hasrun.has(t)) { dupruns++; continue; }
@@ -371,23 +377,23 @@ export function insightsReport(events, opt) {
     for (let i = 0; i < nr; i++) {
       const r = rl[i];
       P(printf('%s{"run":"%s","result":%s,"duration_s":%s,"dispatches":%d,"tokens_in":%s,"tokens_in_reported":%d,"tokens_out":%s,"tokens_out_reported":%d,"tokens_total":%s,"tokens_total_reported":%d,"retries":%s,"delegations":%s,"fix_rounds":%s}',
-        i > 0 ? ',' : '', jesc(r), hasrun.has(r) && (rres.get(r) ?? '') !== '' ? `"${jesc(rres.get(r) ?? '')}"` : 'null', isnum(rdur.get(r) ?? '') ? (rdur.get(r) ?? '') : 'null', g0(C, key2('run', r)),
+        i > 0 ? ',' : '', jesc(r), hasrun.has(r) && (rres.get(r) ?? '') !== '' ? `"${jesc(rres.get(r) ?? '')}"` : 'null', isnum(rdur.get(r) ?? '') ? (rdur.get(r) ?? '') : 'null', g0(DC, key2('run', r)),
         jcell('run', r, 2), nn('run', r, 2), jcell('run', r, 3), nn('run', r, 3), jcell('run', r, 5), nn('run', r, 5), jcell('run', r, 4), isnum(rdel.get(r) ?? '') ? (rdel.get(r) ?? '') : 'null', isnum(rfix.get(r) ?? '') ? (rfix.get(r) ?? '') : 'null'));
     }
     P('],\n "by_role_model":[');
     for (let i = 0; i < nm; i++) {
       const k = rml[i]; const q = k.split('|');
       P(printf('%s{"role":"%s","model":"%s","dispatches":%d,"duration_s":%s,"tokens_in":%s,"tokens_in_reported":%d,"tokens_out":%s,"tokens_out_reported":%d,"tokens_total":%s,"tokens_total_reported":%d,"retries":%s}',
-        i > 0 ? ',' : '', jesc(q[0]), jesc(q[1] ?? ''), g0(C, key2('rm', k)), jcell('rm', k, 1), jcell('rm', k, 2), nn('rm', k, 2), jcell('rm', k, 3), nn('rm', k, 3), jcell('rm', k, 5), nn('rm', k, 5), jcell('rm', k, 4)));
+        i > 0 ? ',' : '', jesc(q[0]), jesc(q[1] ?? ''), g0(DC, key2('rm', k)), jcell('rm', k, 1), jcell('rm', k, 2), nn('rm', k, 2), jcell('rm', k, 3), nn('rm', k, 3), jcell('rm', k, 5), nn('rm', k, 5), jcell('rm', k, 4)));
     }
     P('],\n "by_model":[');
     for (let i = 0; i < nd; i++) {
       const k = mdl[i];
       P(printf('%s{"model":"%s","dispatches":%d,"duration_s":%s,"tokens_in":%s,"tokens_in_reported":%d,"tokens_out":%s,"tokens_out_reported":%d,"tokens_total":%s,"tokens_total_reported":%d,"retries":%s}',
-        i > 0 ? ',' : '', jesc(k), g0(C, key2('model', k)), jcell('model', k, 1), jcell('model', k, 2), nn('model', k, 2), jcell('model', k, 3), nn('model', k, 3), jcell('model', k, 5), nn('model', k, 5), jcell('model', k, 4)));
+        i > 0 ? ',' : '', jesc(k), g0(DC, key2('model', k)), jcell('model', k, 1), jcell('model', k, 2), nn('model', k, 2), jcell('model', k, 3), nn('model', k, 3), jcell('model', k, 5), nn('model', k, 5), jcell('model', k, 4)));
     }
     P(printf('],\n "totals":{"dispatches":%d,"dispatch_duration_s":%s,"tokens_in":%s,"tokens_in_reported":%d,"tokens_out":%s,"tokens_out_reported":%d,"tokens_total":%s,"tokens_total_reported":%d,"retries":%s,"run_duration_s":%s,"run_records":%d,"delegations":%s,"fix_rounds":%s},\n',
-      g0(C, key2('all', 'all')), jcell('all', 'all', 1), jcell('all', 'all', 2), nn('all', 'all', 2), jcell('all', 'all', 3), nn('all', 'all', 3), jcell('all', 'all', 5), nn('all', 'all', 5), jcell('all', 'all', 4),
+      g0(DC, key2('all', 'all')), jcell('all', 'all', 1), jcell('all', 'all', 2), nn('all', 'all', 2), jcell('all', 'all', 3), nn('all', 'all', 3), jcell('all', 'all', 5), nn('all', 'all', 5), jcell('all', 'all', 4),
       jcell('runrec', 'all', 1), g0(C, key2('runrec', 'all')), jcell('runrec', 'all', 2), jcell('runrec', 'all', 3)));
     calib();
     P(' "calibration":[');
@@ -419,7 +425,7 @@ export function insightsReport(events, opt) {
     P(printf('  %-22s %-12s %9s %5s %-16s %-16s %-16s %7s %6s %5s\n', 'RUN', 'RESULT', 'DURATION', 'DISP', 'TOKENS_IN', 'TOKENS_OUT', 'TOKENS_TOTAL', 'RETRIES', 'DELEG', 'FIX'));
     for (const r of rl) {
       const res = hasrun.has(r) && (rres.get(r) ?? '') !== '' ? (rres.get(r) ?? '') : hasdir.has(r) ? 'open' : 'n/a';
-      P(printf('  %-22s %-12s %9s %5d %-16s %-16s %-16s %7s %6s %5s\n', r, res, isnum(rdur.get(r) ?? '') ? `${rdur.get(r)}s` : 'n/a', g0(C, key2('run', r)),
+      P(printf('  %-22s %-12s %9s %5d %-16s %-16s %-16s %7s %6s %5s\n', r, res, isnum(rdur.get(r) ?? '') ? `${rdur.get(r)}s` : 'n/a', g0(DC, key2('run', r)),
         cell('run', r, 2), cell('run', r, 3), cell('run', r, 5), cell('run', r, 4), isnum(rdel.get(r) ?? '') ? (rdel.get(r) ?? '') : 'n/a', isnum(rfix.get(r) ?? '') ? (rfix.get(r) ?? '') : 'n/a'));
     }
   }
@@ -429,13 +435,13 @@ export function insightsReport(events, opt) {
     P(printf('  %-18s %-18s %5s %9s %-16s %-16s %-16s %7s\n', 'ROLE', 'MODEL', 'DISP', 'DURATION', 'TOKENS_IN', 'TOKENS_OUT', 'TOKENS_TOTAL', 'RETRIES'));
     for (const k of rml) {
       const q = k.split('|');
-      P(printf('  %-18s %-18s %5d %9s %-16s %-16s %-16s %7s\n', q[0], q[1] ?? '', g0(C, key2('rm', k)), secs(cell('rm', k, 1)), cell('rm', k, 2), cell('rm', k, 3), cell('rm', k, 5), cell('rm', k, 4)));
+      P(printf('  %-18s %-18s %5d %9s %-16s %-16s %-16s %7s\n', q[0], q[1] ?? '', g0(DC, key2('rm', k)), secs(cell('rm', k, 1)), cell('rm', k, 2), cell('rm', k, 3), cell('rm', k, 5), cell('rm', k, 4)));
     }
     P('\n');
     P(printf('  %-35s %5s %9s %-16s %-16s %-16s %7s\n', 'MODEL', 'DISP', 'DURATION', 'TOKENS_IN', 'TOKENS_OUT', 'TOKENS_TOTAL', 'RETRIES'));
-    for (const k of mdl) P(printf('  %-35s %5d %9s %-16s %-16s %-16s %7s\n', k, g0(C, key2('model', k)), secs(cell('model', k, 1)), cell('model', k, 2), cell('model', k, 3), cell('model', k, 5), cell('model', k, 4)));
+    for (const k of mdl) P(printf('  %-35s %5d %9s %-16s %-16s %-16s %7s\n', k, g0(DC, key2('model', k)), secs(cell('model', k, 1)), cell('model', k, 2), cell('model', k, 3), cell('model', k, 5), cell('model', k, 4)));
     P('\n');
-    P(printf('  total over %d dispatch(es): duration %s, tokens in %s, tokens out %s, tokens total %s, retries %s\n', g0(C, key2('all', 'all')), secs(cell('all', 'all', 1)), cell('all', 'all', 2), cell('all', 'all', 3), cell('all', 'all', 5), cell('all', 'all', 4)));
+    P(printf('  total over %d dispatch(es): duration %s, tokens in %s, tokens out %s, tokens total %s, retries %s\n', g0(DC, key2('all', 'all')), secs(cell('all', 'all', 1)), cell('all', 'all', 2), cell('all', 'all', 3), cell('all', 'all', 5), cell('all', 'all', 4)));
     P(printf('  total over %d finished run(s): duration %s, delegations %s, fix rounds %s\n', g0(C, key2('runrec', 'all')), secs(cell('runrec', 'all', 1)), cell('runrec', 'all', 2), cell('runrec', 'all', 3)));
   }
   calib();

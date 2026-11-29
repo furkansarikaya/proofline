@@ -526,9 +526,23 @@ function refreezeLifecycle(ctx, id, amend, oldPlan) {
 /**
  * `freeze ID [refreeze AMENDMENT]`.
  * @param {Context} ctx @param {string} id @param {string} word `refreeze` for the refreeze command, else '' @param {string} amendment
- * @param {boolean} [rebindQa] `refreeze ... --rebind-qa` (A392): rebind the QA plan's hash line first when no criterion and no contract line changed
+ * @param {boolean} [rebindQa] `refreeze ... --rebind-qa` (A392): rebind the QA plan's hash line first when nothing the QA plan rests on changed; atomic with the refreeze
  */
 export function freezeRun(ctx, id, word, amendment, rebindQa = false) {
+  /** @type {{ rb: ReturnType<typeof rebindQaPlan> }} */ const st = { rb: null };
+  let rc;
+  try {
+    rc = freezeBody(ctx, id, word, amendment, rebindQa, st);
+  } catch (e) {
+    st.rb?.restore(); // A392: a refreeze that fails after the rebind leaves QA_PLAN.md byte for byte as it was, and no qa-rebind row
+    throw e;
+  }
+  st.rb?.commit();
+  return rc;
+}
+
+/** @param {Context} ctx @param {string} id @param {string} word @param {string} amendment @param {boolean} rebindQa @param {{ rb: ReturnType<typeof rebindQaPlan> }} st */
+function freezeBody(ctx, id, word, amendment, rebindQa, st) {
   ctx.fpMode = 'refresh';
   requireRun(ctx, id);
   dbGuardCheck(ctx, id);
@@ -574,7 +588,8 @@ export function freezeRun(ctx, id, word, amendment, rebindQa = false) {
   quietly(ctx, () => verifyAssumptions(ctx, id, true));
   if (gatesEnforced(ctx, dir)) requireMutationBudget(ctx, id);
   if (rebindQa && mode !== 'refreeze') fail('--rebind-qa belongs to a refreeze: a first freeze has no earlier plan to compare with');
-  if (gatesEnforced(ctx, dir)) { verifyPlanValidation(ctx, id); if (rebindQa) rebindQaPlan(ctx, id); verifyQaPlanBound(ctx, id); }
+  if (rebindQa && !gatesEnforced(ctx, dir)) fail('--rebind-qa refused (A392): this run does not enforce lifecycle gates, so its freeze records no qa-bind row and checks no QA plan binding; run the refreeze without --rebind-qa');
+  if (gatesEnforced(ctx, dir)) { verifyPlanValidation(ctx, id); if (rebindQa) st.rb = rebindQaPlan(ctx, id); verifyQaPlanBound(ctx, id); }
   checkTypeExemptions(ctx, dir);
   // A197: a document path in scope without a tdd_exemption has no RED/GREEN to show; freeze does not stop: one line, with the fix.
   const pk = new PathKinds(ctx);

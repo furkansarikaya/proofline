@@ -231,7 +231,7 @@ function recordEvidence(ctx, id, dir, topology, phase, result, stdin, quiet = fa
   if (phase === 'GREEN' && durationsGiven && durations === '') fail('test_durations is empty: name each new test with its measured milliseconds');
   // A392 (issue 379 AC-7): the rule the IMPLEMENTED handoff applies to every GREEN command (A275, `greenCommandRule`) refuses the record itself, before anything is written, so a GREEN made with a
   // narrow command is not found only at the handoff after the control plane has run the plan's commands. The handoff keeps its check for a record this check never saw (an older version, a file written by hand).
-  if (phase === 'GREEN') {
+  if (phase === 'GREEN' && result === 'pass') { // a GREEN record is always `pass` (checked above); the rule is the one of GREEN pass records, as the docs say
     const rule = greenCommandRule(ctx, id);
     if (rule.stamped && !rule.allowed(commandText)) fail(`GREEN evidence rejected (rule A392, the GREEN command rule of the IMPLEMENTED handoff, A275): ${rule.refusal(commandText)}; nothing was recorded`);
   }
