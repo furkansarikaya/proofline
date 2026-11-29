@@ -9,6 +9,8 @@ import assert from 'node:assert/strict';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { pathKey } from '../../adapters/claude/hooks/guards/gitconfig.mjs';
+import { win32, posix } from 'node:path';
 import { buildTemplate, copyProject, rmSync, nodeHook, cleanEnv, spawnSync } from './harness.mjs';
 
 const hookDir = dirname(nodeHook);
@@ -38,6 +40,8 @@ async function pre(command, who) {
   } finally { finish(c); }
 }
 const implementer = { agent_type: 'proofline-implementer', agent_id: 'f1' };
+/** A path as a model writes it in a command on Windows too: forward slashes (an unquoted backslash is an escape for the shell, and for the hook's word parser). @param {string} p */
+const fwd = (p) => p.replace(/\\/g, '/');
 
 test('a role\'s local git config write into the project repository is refused naming A389, in every spelling; .git/config is untouched', async () => {
   const before0 = readFileSync(join(dir, '.git/config'));
@@ -45,7 +49,7 @@ test('a role\'s local git config write into the project repository is refused na
   const denied = [
     'git config user.name foo', 'git config --local user.email foo@example.invalid', 'git config set user.name foo', 'git config --add user.name foo', 'git config --unset user.name',
     'git --no-pager config user.name foo', 'git -P config --type=bool core.x true', 'git config --type bool core.x true', 'git config --default v user.name x',
-    'git config set --type=bool core.x true', `git -C ${dir} config user.name foo`, `git --git-dir=${dir}/.git config user.name foo`, 'cd src/deep && git config user.name foo',
+    'git config set --type=bool core.x true', `git -C ${fwd(dir)} config user.name foo`, `git --git-dir=${fwd(dir)}/.git config user.name foo`, 'cd src/deep && git config user.name foo',
     'env GIT_TRACE=0 git config user.name foo', 'git -C "$HOME" config user.name foo',
   ];
   for (const role of [implementer, { agent_type: 'proofline-designer', agent_id: 'f2' }, { agent_type: 'proofline-task-author', agent_id: 'f3' }]) {
@@ -66,9 +70,21 @@ test('a role\'s local git config write into the project repository is refused na
 });
 
 test('a repository the role made under $TMPDIR, a read, git -c for one command and --global are not refused by the rule', async () => {
-  for (const cmd of [`git -C ${own} config user.name t`, `cd ${own} && git config user.email t@example.invalid`, 'git config user.name', 'git config --get user.email', 'git config --list',
+  for (const cmd of [`git -C ${fwd(own)} config user.name t`, `cd ${fwd(own)} && git config user.email t@example.invalid`, 'git config user.name', 'git config --get user.email', 'git config --list',
     'git -c user.name=t log -1', 'git config --global user.name t', 'git --no-pager config get user.name']) {
     const r = await pre(cmd, implementer);
     assert.ok(r === null || !r.includes('A389'), `${cmd}: ${r}`);
   }
+});
+
+test('pathKey compares folders as Windows does (separators, case, drive letter, trailing separator) and never treats a sibling as the project', () => {
+  const k = (/** @type {string} */ p) => pathKey(p, win32, 'win32');
+  assert.equal(k('C:\\Users\\Ann\\p1\\.git'), k('c:/users/ann/p1/.git/'));
+  assert.equal(k('C:\\Users\\Ann\\p1\\sub\\..\\.git'), k('C:/Users/Ann/p1/.git'));
+  assert.notEqual(k('C:\\Users\\Ann\\p1-evidence\\.git'), k('C:\\Users\\Ann\\p1\\.git'));
+  assert.notEqual(k('C:\\Users\\Ann\\tmp\\evidence-repo\\.git'), k('C:\\Users\\Ann\\p1\\.git'));
+  assert.notEqual(k('D:\\Users\\Ann\\p1\\.git'), k('C:\\Users\\Ann\\p1\\.git'));
+  // elsewhere the case is kept: two folders that differ in case are two folders
+  assert.notEqual(pathKey('/w/P1/.git', posix, 'linux'), pathKey('/w/p1/.git', posix, 'linux'));
+  assert.equal(pathKey('/w/p1/.git/', posix, 'linux'), '/w/p1/.git');
 });

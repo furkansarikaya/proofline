@@ -95,6 +95,16 @@ function commonOfGitDir(gd) {
   return real(c === '' ? gd : path.resolve(gd, c));
 }
 
+/**
+ * The comparison key of a folder: resolved, one separator kind, no trailing separator, and case-folded on Windows (its volumes fold case; a drive letter comes in either
+ * case). Two common git folders are the same repository only when their keys are EQUAL: no prefix test, so a sibling folder (`p1-evidence` beside `p1`) is never the
+ * project. The path module and the platform are parameters so the Windows behaviour is tested on any host. @param {string} p @param {typeof path} [pm] @param {string} [platform]
+ */
+export function pathKey(p, pm = path, platform = process.platform) {
+  const k = pm.resolve(p).replace(/\\/g, '/').replace(/\/+$/, '');
+  return platform === 'win32' ? k.toLowerCase() : k;
+}
+
 /** A word git would read as a folder that the text does not show (a variable, a substitution, a tilde, a glob). @param {string} w */
 const opaque = (w) => /[$`~*?[]/.test(w);
 
@@ -106,7 +116,7 @@ export function gitConfigGuard(ctx, scan) {
   if (!(ctx.sub || ctx.role !== 'lead')) return;
   if (ctx.root === '') return;
   /** @type {Set<string>} */ const own = new Set();
-  for (const r of [ctx.root, ctx.mainRoot, ctx.sroot]) { if (r !== '') { const c = commonDirOf(r); if (c !== '') own.add(c); } }
+  for (const r of [ctx.root, ctx.mainRoot, ctx.sroot]) { if (r !== '') { const c = commonDirOf(r); if (c !== '') own.add(pathKey(c)); } }
   if (own.size === 0) return;
   let at = '';
   for (const rec of scan.records) {
@@ -127,7 +137,7 @@ export function gitConfigGuard(ctx, scan) {
       if (k === '--git-dir') { if (opaque(v)) deny(`git --git-dir with a folder this hook cannot place writes a local configuration it cannot judge: a role never writes the project's git configuration (A389). Name the folder literally`); gitDir = path.resolve(dir, v); }
     }
     const common = gitDir !== '' ? commonOfGitDir(gitDir) : commonDirOf(dir);
-    if (common !== '' && own.has(common)) {
+    if (common !== '' && own.has(pathKey(common))) {
       deny(`git config writes the local configuration of the project's repository (${path.dirname(common)}; one .git/config serves the main tree and every run worktree): a role never changes it, identity, hooks and remotes there are the user's (A389). For one command pass git -c key=value; in a repository you created under $TMPDIR the write is allowed. Report to the lead what should change`);
     }
   }
