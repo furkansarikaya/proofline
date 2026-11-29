@@ -4,6 +4,7 @@
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { cleanEnv } from '../hook/harness.mjs';
+import { guardConfigWrite } from '../lib/gitconfig-guard.mjs';
 import { project } from './legacy-lib.mjs';
 
 export const RECIPE = 'scaffold standalone no STANDARD manual';
@@ -13,6 +14,7 @@ export const newProject = () => project(RECIPE);
 
 /** git in the project, as the fixture identity. @param {string} dir @param {string[]} args */
 export function git(dir, args) {
+  guardConfigWrite(dir, args, cleanEnv({}));   // A389: a local config write only in a repository the test created
   const r = spawnSync('git', args, { cwd: dir, env: cleanEnv({}), encoding: 'utf8' });
   return r.stdout.replace(/\n+$/, '');
 }

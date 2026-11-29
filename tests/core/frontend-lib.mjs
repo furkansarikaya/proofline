@@ -47,7 +47,8 @@ export function sandbox(opts = {}) {
     writeFileSync(`${fakebin}/${name}`, `#!/bin/sh\ncase "\${1:-}" in --version) echo "${version}" ;; esac\nexit 0\n`); chmodSync(`${fakebin}/${name}`, 0o755);
   };
   fake('claude', '9.9.9 (Claude Code, fake)'); fake('codex', 'codex-cli 9.9.9 (fake)');
-  writeFileSync(`${T}/home/.gitconfig-global`, '[user]\n\tname = Global User\n\temail = global@example.test\n');
+  // the global name is the one mkrepo sets locally, so doctor's warning about a local user.name that differs from the global one (A389) stays out of every summary count
+  writeFileSync(`${T}/home/.gitconfig-global`, '[user]\n\tname = Dev\n\temail = global@example.test\n');
   /** @type {NodeJS.ProcessEnv} */ const env = { ...process.env };
   for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'AGENT_ROLE', 'CLAUDE_PROJECT_DIR', 'PROOFLINE_PROMPT', 'PROOFLINE_RUNTIMES', 'PROOFLINE_LEAD', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CODEX_CI', 'CODEX_SANDBOX', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID',
     'PROOFLINE_PLATFORM', 'PROOFLINE_CLAUDE_BIN', 'PROOFLINE_CODEX_BIN', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'ALL_PROXY', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS', 'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE', 'GIT_SSL_CAINFO', 'https_proxy', 'http_proxy', 'no_proxy', 'all_proxy']) delete env[k];

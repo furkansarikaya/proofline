@@ -344,6 +344,12 @@ class Doctor {
     if (forbidden(this.ctx, config, ce)) bad = `${bad !== '' ? `${bad} and ` : ''}committer`;
     if (bad !== '') this.fail(`identity: the ${bad} identity (${src}) matches git.forbidden_identities; the pre-commit hook will block commits. Set another identity: git config --local user.email ...`);
     else this.pass(`identity: commits use ${this.gitOut(['var', 'GIT_AUTHOR_IDENT']).split('\n')[0].replace(/ [0-9]* [-+][0-9]*$/, '')} from ${src}; no git.forbidden_identities match`);
+    // A389 (issue #376): a repository-local user.name that is not the global one is what a stray `git config user.name ...` of a test or tool leaves behind; every commit here carries it
+    const localName = this.gitOut(['config', '--local', '--get', 'user.name']);
+    const globalName = localName === '' ? '' : this.gitOut(['config', '--global', '--get', 'user.name']);
+    if (localName !== '' && globalName !== '' && localName !== globalName) {
+      this.warn(`identity: the repository-local user.name '${localName}' differs from the global user.name '${globalName}'; every commit in this repository is authored as '${localName}'. If you did not set it (a test or a tool can), restore the global one: git config --local --unset user.name`);
+    }
   }
 
   /**

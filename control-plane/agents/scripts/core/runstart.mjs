@@ -6,6 +6,7 @@ import path from 'node:path';
 import { bytes } from './config.mjs';
 import { dbSnapshot, dbBaselineFile } from './dbguard.mjs';
 import { fail, unsupported } from './errors.mjs';
+import { excludeLocalFile } from './git.mjs';
 import { requireLead } from './approve.mjs';
 import { batchApproval, sharedDirOf } from './approvals.mjs';
 import { sha256File } from './hash.mjs';
@@ -139,6 +140,12 @@ export function startRun(ctx, argv) {
       if (imp.status !== 0) fail('created task could not be imported');
     }
     plainValue(taskPath); plainValue(adapter);
+    // A389 (issue #376): the task file of a tracker-sourced run (the approved batch copy, or a tracker task imported on stdin) is a local copy of the issue, not
+    // project content: it stays on disk, untracked and ignored, so the delivery commit (git add -A) never takes it. A markdown-source task stays tracked.
+    if (file === '' && (copied !== null || adapter !== 'markdown')) {
+      const why = excludeLocalFile(ctx, taskPath);
+      if (why !== '') ctx.err(`note: ${taskPath} could not be kept out of commits (${why}); leave it out of the delivery commit by hand: git restore --staged -- ${taskPath}\n`);
+    }
     const template = readFileSync(`${ctx.agents}/templates/RUN.yaml`, 'latin1');
     let section = '';
     const out = [];
