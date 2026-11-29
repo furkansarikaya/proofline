@@ -6,7 +6,7 @@
 // order, and what git holds: no .agents/tasks path of the tracker task in any commit or in the index.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { before, test } from 'node:test';
 import { run as runCore } from '../../control-plane/agents/scripts/proofline-core.mjs';
@@ -14,6 +14,8 @@ import { A, buildState, cleanEnv, copyOf, git, installGithooks, newRepo, pipe, q
 import { fakeGh, fakeGlab } from './tracker-fakes.mjs';
 import { importEngine } from '../../control-plane/agents/scripts/core/adapters/lib.mjs';
 import { retireCopy } from '../../control-plane/agents/scripts/core/taskcopy.mjs';
+import { labelsLine } from '../../control-plane/agents/scripts/core/doctor.mjs';
+import { Context } from '../../control-plane/agents/scripts/core/context.mjs';
 
 const BODY = ['## Goal', '', 'Return the default for an empty key (café au lait).', '', '## Acceptance criteria', '', '- AC-1: lookup returns the documented default for an empty key', '',
   '## Out of scope', '', '- other', '', '## Constraints', '', '- small', '', '## Risks', '', '- none', '', '## Notes', '', 'keep the cache', ''].join('\n');
@@ -607,8 +609,127 @@ test('an issue started from a rewritten text without the import\'s Source line i
   const s = C(dir, ['start', 'GH-42'], { tools, input: rewritten });
   assert.equal(s.status, 0, s.text);
   assert.match(s.err, /^note: GH-42 was started without the recorded github source .* cli task-adapter github import GH-42 <file>$/m);
-  // the status block still goes to the issue the task id names (as before A390); its state is never changed
-  assert.deepEqual(writes(f.st.calls).filter((c) => !c.startsWith('issue comment')), [], 'the issue state was changed for a run that does not record it');
+  // A396: nothing at all reaches the issue the task id names: no state, and no status block either (it went there before A396)
+  assert.deepEqual(writes(f.st.calls), [], 'the issue was written for a run that does not record it');
+  assert.match(s.err, /^note: the status block of GH-42 was not updated \(run-start\): the github issue GH-42 is not the recorded source of the run .*nothing was posted to it; the run goes on$/m, s.text);
+  // the completion report is refused too (the report stays in the run); kept with the run's task file instead, the run goes on to DONE
+  assert.throws(() => toDone(dir, 'GH-42', tools), /completion report not published: the github issue GH-42 is not the recorded source of the run[^]*agent\.sh publish-completion-report GH-42 markdown/);
+  assert.deepEqual(writes(f.st.calls), [], 'the report reached the issue');
+  assert.ok(existsSync(path.join(dir, '.agents/runs/GH-42/COMPLETION_REPORT.md')), 'the report left the run');
+  const local = C(dir, ['publish-completion-report', 'GH-42', 'markdown'], { tools });
+  assert.equal(local.status, 0, local.text);
+  assert.deepEqual(writes(f.st.calls), [], 'the markdown publish reached the issue');
+});
+
+// ---- A396: the defects a real GitHub trial found (fresh repository labels, leftovers of a worktree run, a never-frozen reopen) ---------------------------------------
+
+test('A396: a fresh GitHub repository without the proofline labels: the first label write creates them (once) and the edit goes through; a refused create is one warning, the run goes on', () => {
+  const dir = project('github', 'https://github.com/o/r.git');
+  const f = gh42();
+  f.st.strictLabels = true; f.st.repoLabels = ['enhancement']; // gh refuses an edit that names a label the repository lacks
+  const tools = { gh: f.gh };
+  /** The doctor's line of the labels, with the fake gh. */
+  const doctor = () => labelsLine(new Context(/** @type {any} */ ({ env: cleanEnv(), cwd: dir, tools, stdout: { write: () => {} }, stderr: { write: () => {} } }), path.join(dir, '.agents/scripts/agent.sh')));
+  assert.deepEqual(doctor(), { ok: false, text: 'labels: the repository lacks proofline:backlog proofline:todo proofline:in-progress proofline:review proofline:done proofline:parked; the GitHub task adapter creates them at its first label write when gh may (write access), else every state change is dropped. Create them now: gh label create proofline:backlog; gh label create proofline:todo; gh label create proofline:in-progress; gh label create proofline:review; gh label create proofline:done; gh label create proofline:parked' });
+  const s = importStart(dir, 'github', 'GH-42', tools);
+  assert.equal(s.status, 0, s.text);
+  assert.doesNotMatch(s.err, /warning/, s.text);
+  assert.equal(doctor()?.ok, true, 'the doctor still misses a label');
+  // GitHub compares label names without case: a label spelled another way is there (no create, no warning)
+  const saved = [...f.st.repoLabels];
+  f.st.repoLabels = f.st.repoLabels.map((l) => l.replace('proofline:', 'Proofline:'));
+  assert.equal(doctor()?.ok, true, 'a label in another case counted as missing');
+  // gh that cannot tell (not logged in, offline, a failed list): the doctor says nothing, not a warning
+  for (const sub of ['auth status', 'label list']) { f.st.fail = [sub]; assert.equal(doctor(), null, sub); }
+  f.st.fail = []; f.st.repoLabels = saved;
+  const made = f.st.calls.filter((c) => c.startsWith('label create'));
+  assert.deepEqual(made.map((c) => c.split(' ')[2]), ['proofline:backlog', 'proofline:todo', 'proofline:in-progress', 'proofline:review', 'proofline:done', 'proofline:parked'], 'the six state labels, each once');
+  assert.ok(made.every((c) => !c.includes('--force')), 'a label the user recoloured would be overwritten');
+  assert.deepEqual(writes(f.st.calls), ['issue comment 42 --body-file FILE', 'issue edit 42 --add-label proofline:in-progress', 'issue edit 42 --add-label proofline:in-progress'], 'the refused edit, then the same edit once the labels exist');
+  assert.deepEqual(f.st.labels, ['enhancement', 'proofline:in-progress']);
+  assert.match(readFileSync(path.join(dir, '.agents/runs/GH-42/LEDGER.log'), 'latin1'), /tracker-state.*from=start.*to=in-progress.*step: label created proofline:todo/);
+  // the next write needs no create (cached per process, and the repository has them now)
+  f.st.calls = [];
+  M(dir, ['classify', 'GH-42', 'STANDARD'], { tools });
+  M(dir, ['branch', 'GH-42'], { tools });
+  M(dir, ['terminate', 'GH-42', 'BLOCKED'], { tools, input: TERM });
+  assert.ok(!f.st.calls.some((c) => c.startsWith('label ')), f.st.calls.join('\n'));
+  assert.deepEqual(f.st.labels, ['enhancement', 'proofline:todo']);
+  // an account without write access to the labels: one warning that says what to run, the run goes on
+  const d2 = project('github', 'https://github.com/o/r.git');
+  const g = gh42();
+  g.st.strictLabels = true; g.st.repoLabels = ['enhancement']; g.st.fail = ['label create'];
+  const s2 = importStart(d2, 'github', 'GH-42', { gh: g.gh });
+  assert.equal(s2.status, 0, s2.text);
+  assert.match(s2.err, /^warning: GH-42: github adapter: issue 42 was reopened, but its labels could not be updated: the repository lacks 6 proofline:<state> labels and gh could not create them \(it needs write access\); create them once: gh label create proofline:backlog \(and the others\); the run goes on$/m, s2.text);
+  assert.equal(s2.err.split('\n').filter((l) => l.startsWith('warning:')).length, 1, s2.text);
+});
+
+test('A396: a file of a worktree run written into the main tree is moved out by the cleanup; its merged local branch is removed with the worktree; the same issue then starts again', () => {
+  const { dir: main, f } = fromTpl('github-wt');
+  const tools = { gh: f.gh };
+  const wt = path.join(main, '.agents/local/worktrees/GH-42');
+  // what the verifier did in the trial (the hook refuses it since A396): VERIFY.md by an absolute path of the main tree
+  mkdirSync(path.join(main, '.agents/runs/GH-42/scratch'), { recursive: true });
+  writeFileSync(path.join(main, '.agents/runs/GH-42/VERIFY.md'), '# Verification: GH-42\n');
+  writeFileSync(path.join(main, '.agents/runs/GH-42/scratch/notes.txt'), 'x\n');
+  const early = C(main, ['start', 'GH-42'], { tools, input: '' });
+  assert.match(early.err, /run already exists: GH-42: \.agents\/runs\/GH-42 holds no RUN\.yaml, so it is not a run but a leftover/, early.text);
+  const branch = G(wt, ['branch', '--show-current']);
+  G(wt, ['-c', 'core.hooksPath=/dev/null', 'commit', '-qam', 'the delivered change']);
+  mkdirSync(path.join(main, '.agents/local/batch'), { recursive: true });
+  writeFileSync(path.join(main, '.agents/local/batch/merged.tsv'), 'GH-42\t7\t1\n');
+  // the pull request is merged on the platform (a merge commit) and the main tree has pulled it: the run's local branch holds nothing main lacks
+  G(main, ['-c', 'core.hooksPath=/dev/null', 'merge', '--no-ff', '-q', '-m', 'Merge pull request #7', branch]);
+  const c = M(wt, ['cleanup', 'GH-42'], { tools });
+  assert.match(c.out, new RegExp(`^branch removed: ${branch.replace(/[./]/g, '\\$&')} \\(every commit of it is on main\\)$`, 'm'), c.text);
+  assert.equal(spawnSync('git', ['rev-parse', '-q', '--verify', `refs/heads/${branch}`], { cwd: main, env: cleanEnv() }).status, 1, 'the merged branch stayed');
+  assert.match(c.out, /^note: \.agents\/runs\/GH-42 in the main tree \(VERIFY\.md scratch\/notes\.txt\), files of this run written outside its worktree, was moved to \.agents\/local\/archive\/GH-42\/leftover-[0-9TZ.]+\/$/m, c.text);
+  assert.match(c.out, /^worktree removed: GH-42$/m, c.text);
+  assert.ok(!existsSync(path.join(main, '.agents/runs/GH-42')), 'the leftover stayed in the main tree');
+  const kept = readdirSync(path.join(main, '.agents/local/archive/GH-42')).filter((n) => n.startsWith('leftover-'));
+  assert.equal(readFileSync(path.join(main, '.agents/local/archive/GH-42', kept[0], 'VERIFY.md'), 'utf8'), '# Verification: GH-42\n', 'the leftover was not kept');
+  const again = importStart(main, 'github', 'GH-42', tools);
+  assert.equal(again.status, 0, again.text);
+  M(main, ['classify', 'GH-42', 'STANDARD'], { tools });
+  const b = M(main, ['branch', 'GH-42'], { tools });
+  assert.match(b.out, new RegExp(`^task branch established: GH-42 ${branch.replace(/[./]/g, '\\$&')}$`, 'm'), b.text);
+  assert.equal(G(main, ['rev-parse', 'HEAD']), G(main, ['rev-parse', 'main']), 'the task branch does not start at the base');
+});
+
+test('A396: a leftover in the main tree that is not provably the run\'s (a link in it, a tracked file) is kept and named', () => {
+  for (const what of ['link', 'tracked']) {
+    const { dir: main, f } = fromTpl('github-wt');
+    const wt = path.join(main, '.agents/local/worktrees/GH-42');
+    mkdirSync(path.join(main, '.agents/runs/GH-42'), { recursive: true });
+    writeFileSync(path.join(main, '.agents/runs/GH-42/VERIFY.md'), 'x\n');
+    if (what === 'link') symlinkSync(path.join(main, 'impl.txt'), path.join(main, '.agents/runs/GH-42/impl.txt'));
+    else G(main, ['-c', 'core.hooksPath=/dev/null', 'add', '-f', '.agents/runs/GH-42/VERIFY.md']);
+    G(wt, ['-c', 'core.hooksPath=/dev/null', 'commit', '-qam', 'the delivered change']);
+    mkdirSync(path.join(main, '.agents/local/batch'), { recursive: true });
+    writeFileSync(path.join(main, '.agents/local/batch/merged.tsv'), 'GH-42\t7\t1\n');
+    const c = M(wt, ['cleanup', 'GH-42'], { tools: { gh: f.gh } });
+    assert.match(c.out, new RegExp(`^note: .*\\.agents/runs/GH-42 is kept \\(${what === 'link' ? 'it holds a link' : 'git tracks a file in it'}`, 'm'), `${what}: ${c.text}`);
+    assert.ok(existsSync(path.join(main, '.agents/runs/GH-42/VERIFY.md')), `${what}: the file was moved`);
+    // main never got the commit (a squash or rebase merge looks the same here): the branch stays, and the note names the command for after the check on the pull request
+    assert.match(c.out, /^note: the local branch proofline\/GH-42-\S+ of GH-42 is kept: it holds commits main lacks .*Once you have verified on the pull request that it is merged: git branch -D proofline\/GH-42-\S+$/m, `${what}: ${c.text}`);
+  }
+});
+
+test('A396: reopen of a run that ended before its freeze says what to do; a new start while the terminated run is still active names its cleanup', () => {
+  const dir = project('github', 'https://github.com/o/r.git');
+  const f = gh42();
+  const tools = { gh: f.gh };
+  assert.equal(importStart(dir, 'github', 'GH-42', tools).status, 0);
+  M(dir, ['classify', 'GH-42', 'STANDARD'], { tools });
+  M(dir, ['branch', 'GH-42'], { tools });
+  M(dir, ['terminate', 'GH-42', 'BLOCKED'], { tools, input: TERM });
+  const r = C(dir, ['reopen', 'GH-42'], { tools, input: 'reason: the user stopped it only to test the reopen path\n' });
+  assert.notEqual(r.status, 0);
+  assert.match(r.err, /reopen: GH-42 ended \(BLOCKED\) before its plan was frozen, so there is no frozen plan to restore; reopen applies to a run that was frozen or finished\. For a new run of the same task: agent\.sh cleanup GH-42, then agent\.sh start GH-42 again/, r.text);
+  assert.doesNotMatch(r.text, /freeze mismatch/);
+  const other = C(dir, ['start', 'T-1', '--title', 'Another task'], { tools, input: '' });
+  assert.match(other.err, /another active run exists: GH-42 \(terminated BLOCKED; it stays the active run until agent\.sh cleanup GH-42, or agent\.sh reopen GH-42 continues it\)/, other.text);
 });
 
 test('a copy the project\'s own .gitignore already ignores (`*.md`) is still the run\'s: the next start retires it; a user\'s <ID>-notes.md under the same rule, with no record, is kept', () => {

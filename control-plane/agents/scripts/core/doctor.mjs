@@ -19,6 +19,7 @@ import { ProoflineError } from './errors.mjs';
 import { emailOf, forbidden } from './githooks.mjs';
 import { sha256File } from './hash.mjs';
 import { leftoverWorktrees } from './leftover.mjs';
+import { githubLabelsMissing, userScript } from './adapters/index.mjs';
 import { isDir, isFile } from './paths.mjs';
 import { strayRunFolders } from './runs.mjs';
 import { eolText, nullDevice, realpathPosix, samePath } from './pathin.mjs';
@@ -245,6 +246,18 @@ export function probeEnv(env, home) {
   return e;
 }
 
+/**
+ * A396: the doctor line of the GitHub state labels, or null (another adapter, a project's own script, or gh cannot tell). @param {Context} ctx
+ * @returns {{ ok: boolean, text: string } | null}
+ */
+export function labelsLine(ctx) {
+  if (ctx.config().get('tasks.adapter', 'markdown') !== 'github' || userScript(ctx.root, 'github') !== '') return null;
+  const missing = githubLabelsMissing(ctx, 10000);
+  if (missing === null) return null;
+  if (missing.length === 0) return { ok: true, text: 'labels: the repository has the six proofline:<state> labels the GitHub task adapter sets' };
+  return { ok: false, text: `labels: the repository lacks ${missing.join(' ')}; the GitHub task adapter creates them at its first label write when gh may (write access), else every state change is dropped. Create them now: ${missing.map((l) => `gh label create ${l}`).join('; ')}` };
+}
+
 class Doctor {
   /** @param {Context} ctx */
   constructor(ctx) {
@@ -288,6 +301,15 @@ class Doctor {
     try { text = readFileSync(`${this.root}/${MANIFEST_REL}`, 'utf8'); } catch { return ''; }
     for (const l of text.split('\n')) { const m = new RegExp(`^# ${key}: *(.*)$`).exec(l); if (m) return m[1]; }
     return '';
+  }
+
+  /**
+   * A396: with tasks.adapter github (built in), the six `proofline:<state>` labels the repository lacks are a warning with the commands that make them (the adapter also
+   * makes them at its first label write, when gh may). Nothing is said when gh cannot tell (not installed, not logged in, offline): the platform line covers the tool.
+   */
+  doctorLabels() {
+    const l = labelsLine(this.ctx);
+    if (l !== null) { if (l.ok) this.pass(l.text); else this.warn(l.text); }
   }
 
   /** A344: run folders without RUN.yaml are not runs; they are reported with the remedy. */
@@ -924,6 +946,7 @@ class Doctor {
     this.doctorPlatform();
     this.doctorNetenv();
     this.doctorCi();
+    this.doctorLabels();
     this.doctorWorktrees();
     this.doctorStrayRuns();
     this.doctorContext();

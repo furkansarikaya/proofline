@@ -100,8 +100,11 @@ missing or `gh auth status` fails, the adapter exits 1 with a clear message befo
   repository is the one `gh` resolves from the current remote. `GH_REPO`, `GH_HOST` and the `gh` configuration directory of the caller do not reach `gh` (it runs with an allowlisted environment, A215/A216); for a GitHub Enterprise host set `git.platform: github` and `git.platform_host: <host>` in `.agents/config.yaml`, the adapter then sets `GH_HOST` itself.
 - `publish` comments `<!-- proofline:completion-report:<ID> sha256:<hash> -->` plus the report, then swaps the issue
   to label `proofline:done` (best effort; a failed label never fails the publish). `verify` looks for that marker
-  and hash among the issue's comments. `status` keeps exactly one `proofline:<state>` label (labels must exist in
-  the repository). `followup` runs `gh issue create` and prints the URL.
+  and hash among the issue's comments. `status` keeps exactly one `proofline:<state>` label. gh refuses a label the
+  repository lacks, so the first label write that needs one creates the missing `proofline:<state>` labels
+  (`gh label create`, never `--force`, once per process; a label of `tasks.status_map` is never created); without
+  write access the state change fails with one warning that names the command (A396; GitLab creates a label on use).
+  `followup` runs `gh issue create` and prints the URL.
 - A390: `close` sets the done label and runs `gh issue close N --reason completed` (only when the issue is open); `reopen` runs `gh issue reopen N` (only when closed) and sets the state label. The core calls them when a merge is recorded and when a run is reopened or its batch cancelled, only for the issue the run's recorded `Source:` line names, and a failure is a warning (docs/concepts/task-sources.md). `tasks.status_map` replaces the `proofline:<state>` label per state; the single-label rule removes only `proofline:` labels and mapped labels. GitLab does the same with `state_event=close|reopen`; Jira walks the offered transitions to the mapped state (at most 8 steps, each printed as `step: A -> B`), Linear sets the mapped state directly. A project's own adapter script is never sent `close` or `reopen`.
 
 ## gitlab (not tested)

@@ -65,6 +65,18 @@ function callSeconds(ctx) {
   return tmScaled(cfg, Math.min(300, Math.max(1, Number(max))), 1, 900);
 }
 
+/**
+ * A396: the reason the built-in tracker adapter ADAPTER (github, gitlab, jira, linear; never a project's own script, markdown or mcp) must not write to the issue of ID, or
+ * '' when it may: the run's TASK.md (TASK, its text) records that issue as its source (recordedRef, the anchored first line of `## Context`, as for every tracker sync).
+ * The status block and the completion report of such a run go nowhere else (before A396 they went to the issue the task ID names).
+ * @param {Context} ctx @param {string} adapter @param {string} id @param {string} task
+ */
+export function unrecordedIssue(ctx, adapter, id, task) {
+  if (!TRACKERS.includes(adapter) || userScript(ctx.root, adapter) !== '') return '';
+  if (recordedRef(adapter, task) === id) return '';
+  return `the ${adapter} issue ${id} is not the recorded source of the run (no Source line for it under ## Context of its TASK.md), so nothing was posted to it`;
+}
+
 /** The built-in tracker adapter of the project, or '' (markdown, a project's own script). @param {Context} ctx */
 function trackerAdapter(ctx) {
   const adapter = ctx.config().get('tasks.adapter', 'markdown');
