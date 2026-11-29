@@ -358,3 +358,24 @@ test('secret scan of the joined text: a token split by a hyphen, a trailing back
   write(`${root}/ok.md`, '# R\nASIA PACIFIC TRADE ZONES AND ACCA ORGANISATION REPORT\n\nplain words - and more words\\\nnext\n');
   assert.equal((await gha(['publish', 'GH-42', `${root}/ok.md`])).code, 0, 'an upper-case heading was refused');
 });
+
+// A388 (issue 379 AC-2): gh returns the comment as decoded UTF-8 text while the adapter builds the expected body from the report's bytes (a latin1 byte string); verify
+// compares the converted body, as the GitLab adapter and the GitHub import already do
+test('github verify: a report with U+2014 and U+00E7 verifies after publish; a body that differs by one character does not', async () => {
+  const { root, run } = setup('github adapter');
+  const { st, gh } = fakeGh();
+  const gha = (/** @type {string[]} */ argv) => run((a, v) => runGithub({ ...a, gh }, v), argv);
+  write(`${root}/rep.md`, '# Completion Report: GH-42\n\nThe lookup — now with the default çase.\n');
+  write(`${root}/.agents/runs/GH-42/COMPLETION_REPORT.md`, read(`${root}/rep.md`));
+  const p = await gha(['publish', 'GH-42', `${root}/rep.md`]);
+  assert.equal(p.code, 0, p.err);
+  const rc = p.out.trim();
+  assert.ok(st.comments[0].body.includes('—') && st.comments[0].body.includes('ç'), 'the fake did not hold the decoded text');
+  const v = await gha(['verify', 'GH-42', rc]);
+  assert.equal(v.code, 0, v.err);
+  assert.equal((await gha(['verify', 'GH-42', `${root}/rep.md`])).code, 0, 'the report file in place of the receipt');
+  st.comments = [{ ...st.comments[0], body: st.comments[0].body.replace('ç', 'c') }];
+  const bad = await gha(['verify', 'GH-42', rc]);
+  assert.equal(bad.code, 1, 'a changed character satisfied verify');
+  assert.match(bad.err, /no completion-report comment of this account with that hash and that exact text/);
+});

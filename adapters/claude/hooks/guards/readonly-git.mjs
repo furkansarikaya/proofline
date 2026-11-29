@@ -92,6 +92,26 @@ export function withoutDataBodies(cmd) {
   return out.join('\n');
 }
 
+/**
+ * A388 (issue 379): the bodies of the data here-documents of CMD (a data sink, a quoted or substitution-free body: isDataHeredoc), whatever the rest of the command runs, as
+ * [first line, end line) index pairs of `cmd.split('\n')`. The caller decides what a body may hold; withoutDataBodies above keeps them all when anything else may run them.
+ * @param {string} cmd @returns {Array<[number, number]>}
+ */
+export function dataBodyRanges(cmd) {
+  const lines = cmd.split('\n');
+  /** @type {Array<[number, number]>} */ const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const h = hereOf(/** @type {string} */ (lines[i]));
+    if (h === null) continue;
+    let j = i + 1;
+    while (j < lines.length && /** @type {string} */ (lines[j]).trim() !== h.delim) j++;
+    if (!isDataHeredoc(/** @type {string} */ (lines[i]), lines.slice(i + 1, j).join('\n'))) continue;
+    out.push([i + 1, j]);
+    i = j;
+  }
+  return out;
+}
+
 /** A386: command words that print, compare, move or list files, or hand text to git or gh, and run no file of their own choosing */
 const DATA_WORDS = new Set(['cat', 'tee', 'echo', 'printf', 'ls', 'grep', 'egrep', 'fgrep', 'rg', 'head', 'tail', 'wc', 'diff', 'cmp', 'sort', 'uniq', 'cut', 'tr', 'test', '[', 'true', 'false', ':',
   'mkdir', 'cd', 'pwd', 'cp', 'mv', 'rm', 'touch', 'chmod', 'stat', 'file', 'basename', 'dirname', 'realpath', 'git', 'gh', 'glab']);

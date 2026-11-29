@@ -373,7 +373,7 @@ export async function pathOk(ctx, po) {
     if (t === '@run') { if (po.startsWith(`${run}/`)) hit = true; }
     else if (t === 'PRODUCT_SCOPE') {
       if (po.startsWith(`${run}/`)) hit = true;
-      for (const s of planScope(`${ctx.sroot}/${run}/PLAN.md`)) {
+      for (const s of await planScope(ctx, `${ctx.sroot}/${run}/PLAN.md`)) {
         if (s.endsWith('/')) { if (po.startsWith(s)) hit = true; } else if (po === s) hit = true;
       }
     } else if (t.startsWith('/')) { if (ownMatch(po, t.slice(1), '')) hit = true; } else if (ownMatch(po, t, `${run}/`)) hit = true;
@@ -396,15 +396,23 @@ export async function pathOk(ctx, po) {
   return null;
 }
 
-/** The scope paths of PLAN.md (the awk of path_ok): the lines `  - path: X` between `scope:` and `---`. @param {string} plan @returns {string[]} */
-function planScope(plan) {
+/**
+ * The scope paths of PLAN.md (the awk of path_ok): the lines `  - path: X` between `scope:` and `---`, plus the `## Sibling tests` paths that the freeze adds to the frozen scope
+ * (A362). A388 (issue 379): those are read with the control plane's own parser (records.mjs siblingTestPaths), so the two readers cannot drift; when it cannot be loaded no
+ * sibling path is added (the safe side: the edit is refused as before), and a sibling entry never grants a subtree.
+ * @param {import('../lib/context.mjs').HookContext} ctx @param {string} plan @returns {Promise<string[]>}
+ */
+async function planScope(ctx, plan) {
   const out = [];
   let i = false;
-  for (const l of readText(plan).split('\n')) {
+  const text = readText(plan);
+  for (const l of text.split('\n')) {
     if (l === 'scope:') { i = true; continue; }
     if (i && l === '---') break;
     if (i && l.startsWith('  - path: ')) out.push(...l.slice(10).replace(/["']/g, '').split(/[ \t\n]+/).filter((x) => x !== ''));
   }
+  const rec = await import(pathToFileURL(`${ctx.agents ? ctx.agents.coreDir : `${ctx.mainRoot}/.agents/scripts`}/core/records.mjs`).href).catch(() => null);
+  if (rec && typeof rec.siblingTestPaths === 'function') out.push(...rec.siblingTestPaths(text).filter((/** @type {string} */ p) => !p.endsWith('/')));
   return out;
 }
 

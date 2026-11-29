@@ -15,7 +15,7 @@ import { Deny, deny, foldCommands, foldCtx, foldWorld, grepq, scanFor, SP } from
 import { alwaysProtected, erasable, nrPathOk, relpath, roOperand, roTail, targetOk } from './paths.mjs';
 import { dbGuardCmd } from './db.mjs';
 import { killGuard } from './kill.mjs';
-import { readonlyGit, SUBST_CW, withoutDataBodies } from './readonly-git.mjs';
+import { dataBodyRanges, readonlyGit, SUBST_CW, withoutDataBodies } from './readonly-git.mjs';
 import { scanCommand } from '../command-scan.mjs';
 import { mergeGuard } from './merge.mjs';
 import { stashGuard } from './stash.mjs';
@@ -229,6 +229,44 @@ const PL_PATH = '(?:[A-Za-z0-9_./-]*/)?proofline(?:\\.mjs)?';
 const CONFIG_READ = new RegExp(`^${PL_PATH} config(?: [A-Za-z0-9_.-]+)?$`);
 const CONFIG_AGENT_SET = new RegExp(`^${PL_PATH} config (?:${AGENT_CONFIG_KEYS.map((k) => k.replace(/\./g, '\\.')).join('|')}) [0-9]{1,15}$`);
 /**
+ * The evidence that a word of TEXT names proofline or config: a literal word (id '') or a glob/brace word (its own id per expansion; `bare` when only wildcards matched), as
+ * written and with backslash-newlines, quotes and backslashes removed; `wrapper`: a terminal wrapper or `env -i` is named. @param {string} text
+ */
+function configEvidence(text) {
+  const flat = text.replace(/\\\r?\n/g, '');
+  const norm = flat.replace(/['"\\]/g, '');
+  /** @type {Array<{ id: string, bare: boolean }>} */ const pls = []; /** @type {Array<{ id: string, bare: boolean }>} */ const cfgs = [];
+  for (const t of [text, flat, norm]) {
+    if (PL_WORD.test(t)) pls.push({ id: '', bare: false });
+    if (CONFIG_WORD.test(t)) cfgs.push({ id: '', bare: false });
+    for (const w of t.split(/[\s;&|()<>`]+/)) for (const g of globNames(w)) { const id = g.word.replace(/[\x22\x27\\]/g, ''); if (g.pl) pls.push({ id, bare: g.bare }); if (g.cfg) cfgs.push({ id, bare: g.bare }); }
+  }
+  return { pls, cfgs, wrapper: [text, flat, norm].some((t) => PTY_WORD.test(t) || ENV_CLEAR.test(t)) };
+}
+/**
+ * A388 (issue 379, item 1): the text the word verdict reads. A data here-document body (`cat > f <<'EOF'`, `tee f <<'EOF'`; dataBodyRanges) is a file being written: it runs only
+ * when a later command runs that file, and then each of its lines (continuations joined) is one command. So a body keeps only the lines that name both words (or a wrapper and
+ * either word) by themselves; a test file that has `proofline` in one line and `config` in another is written, `proofline config <key> <value>` on one line stays refused. A body a
+ * program reads (`cat <<EOF | sh`, `python3 - <<EOF`, an unquoted body with a substitution) is no data body and stays whole. @param {string} cmd
+ */
+function bodyLinesNamingBoth(cmd) {
+  const ranges = dataBodyRanges(cmd);
+  if (ranges.length === 0) return cmd;
+  const lines = cmd.split('\n');
+  /** @type {string[]} */ const out = [];
+  let at = 0;
+  for (const [a, b] of ranges) {
+    out.push(...lines.slice(at, a));
+    for (const l of lines.slice(a, b).join('\n').replace(/\\\r?\n/g, '').split('\n')) {
+      const e = configEvidence(l);
+      if ((e.pls.length > 0 && e.cfgs.length > 0) || ((e.pls.length > 0 || e.cfgs.length > 0) && e.wrapper)) out.push(l);
+    }
+    at = b;
+  }
+  out.push(...lines.slice(at));
+  return out.join('\n');
+}
+/**
  * A376 (security review round 1): the verdict on a command text that may run `proofline config`. The arguments are NOT parsed by position (redirections, `!`, `if ... then`,
  * `xargs`, continuation lines and wrappers put them anywhere): a text that has `proofline` and `config` as words, as written or with quotes, backslashes and backslash-newlines
  * removed, is allowed only when the whole command, trimmed, is exactly `proofline config` or `proofline config <key>` (a read, any session) or, for the lead,
@@ -241,16 +279,8 @@ const CONFIG_AGENT_SET = new RegExp(`^${PL_PATH} config (?:${AGENT_CONFIG_KEYS.m
  */
 export function configCommandVerdict(cmd, specialist) {
   if (configMentionOnly(cmd)) return '';
-  const flat = cmd.replace(/\\\r?\n/g, '');
-  const norm = flat.replace(/['"\\]/g, '');
-  // the evidence that a word names proofline or config: a literal word (id -1) or a glob/brace word (its own id per expansion; `bare` when only wildcards matched)
-  /** @type {Array<{ id: string, bare: boolean }>} */ const pls = []; /** @type {Array<{ id: string, bare: boolean }>} */ const cfgs = [];
-  for (const t of [cmd, flat, norm]) {
-    if (PL_WORD.test(t)) pls.push({ id: '', bare: false });
-    if (CONFIG_WORD.test(t)) cfgs.push({ id: '', bare: false });
-    for (const w of t.split(/[\s;&|()<>`]+/)) for (const g of globNames(w)) { const id = g.word.replace(/[\x22\x27\\]/g, ''); if (g.pl) pls.push({ id, bare: g.bare }); if (g.cfg) cfgs.push({ id, bare: g.bare }); }
-  }
-  if ((pls.length > 0 || cfgs.length > 0) && [cmd, flat, norm].some((t) => PTY_WORD.test(t) || ENV_CLEAR.test(t))) return 'wrapper';
+  const { pls, cfgs, wrapper } = configEvidence(bodyLinesNamingBoth(cmd));
+  if ((pls.length > 0 || cfgs.length > 0) && wrapper) return 'wrapper';
   if (pls.length === 0 || cfgs.length === 0) return '';
   // one pure-wildcard word (`ls *`) that is the only evidence for both names does not count: a shell word that becomes both needs files named proofline and config in the folder,
   // and then the command word is the first of them in sort order (`config`); two words, or any letter in the pattern, count

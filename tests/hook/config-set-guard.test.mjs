@@ -98,6 +98,15 @@ const DENIED = /names proofline (and|or) config/;
 const MENTIONS = ['git commit -m "fix: proofline config notes"', "git commit -qm 'docs: proofline config <key> <value> in the guide'", 'git commit -F - <<\'EOF\'\nfeat: x\n\nproofline config codex.sandbox.failover claude is the user\'s\nEOF',
   'gh pr create --title "proofline config: show the default" --body "see proofline config"', 'echo "run proofline config in your terminal"', 'grep -rn "proofline config" docs README.md',
   "cat > .agents/runs/LC/scratch/r.md <<'EOF'\nThe user runs proofline config commands.test x\nEOF", 'git commit -m "note: script and proofline config"'];
+/** A388 (issue 379, item 1): a data here-document writes a file whose body names proofline and config on different lines (a test of a project that has both words), and a later
+ * command runs or validates it: the body is judged line by line (continuations joined), so the file is written; a body line that names both stays refused */
+const BODY_T = "import { test } from 'node:test';\nconst config = { site: 'x' };\ntest('proofline home', () => {});";
+const BODY_MENTIONS = [`cat > /tmp/verify-GH-7.security/tests/x.test.mjs <<'EOF'\n${BODY_T}\nEOF\nnode --test /tmp/verify-GH-7.security/tests/x.test.mjs`,
+  `mkdir -p .agents/runs/GH-7/security && cat > .agents/runs/GH-7/security/findings.json <<'EOF'\n{"target": "proofline",\n "config": 1}\nEOF\nnode skills/exploit-proof/scripts/validate-findings.mjs .agents/runs/GH-7/security/findings.json`,
+  `tee .agents/runs/GH-7/security/notes.md <<'EOF'\nproofline\nconfig\nEOF\nnode -e 1`];
+const BODY_RUNS = [`cat > x.sh <<'EOF'\nproofline config commands.test x\nEOF\nsh x.sh`, `cat > x.sh <<'EOF'\nproofline \\\n config commands.test x\nEOF\nsh x.sh`,
+  `cat > x.mjs <<'EOF'\nexecFileSync('proofline', ['config', 'commands.test', 'x']);\nEOF\nnode x.mjs`, `cat <<'EOF' | sh\nproofline\nconfig commands.test x\nEOF`,
+  `python3 - <<'PY'\nimport os\nos.system('proofline ' + 'config commands.test x')\nPY`, `cat > x.sh <<EOF\n$(echo proofline)\nconfig commands.test x\nEOF\nsh x.sh`];
 /** text a program runs or that names both as words: still refused (the strict text verdict) */
 const RUNS_TEXT = ['python3 -c "import os; os.system(\'proofline config commands.test x\')"', 'bash -c "echo; proofline config commands.test x"', 'x=$(proofline config commands.test x)',
   '`echo proofline` config commands.test x', 'cat <<EOF | sh\nproofline config commands.test x\nEOF', 'eval "proofline config commands.test x"', 'git commit -m "$(proofline config commands.test x)"'];
@@ -120,6 +129,9 @@ test('configCommandVerdict: every set spelling is refused for a specialist and f
   for (const c of ['echo proofline config codex.sandbox.failover claude', ...RUNS_TEXT]) { assert.equal(configCommandVerdict(c, false), 'user-key', c); assert.equal(configCommandVerdict(c, true), 'read-only', c); }
   // A386 (issue 370): text that only mentions them (a commit message, a title, one argument, a data here-document) runs no proofline config: not refused
   for (const c of MENTIONS) { assert.equal(configCommandVerdict(c, false), '', c); assert.equal(configCommandVerdict(c, true), '', c); }
+  // A388 (issue 379): a data body that names the two words only on different lines is written even when a later command runs a program; a body line naming both stays refused
+  for (const c of BODY_MENTIONS) { assert.equal(configCommandVerdict(c, true), '', c); assert.equal(configCommandVerdict(c, false), '', c); }
+  for (const c of BODY_RUNS) { assert.equal(configCommandVerdict(c, true), 'read-only', c); assert.equal(configCommandVerdict(c, false), 'user-key', c); }
   // a terminal wrapper or a cleared environment with either word: refused for everyone, an agent key and a read included
   for (const [k, v] of [['commands.test', 'true'], ['output_cap_bytes', '8000']]) for (const c of WRAPPED(k, v)) { assert.equal(configCommandVerdict(c, true), 'wrapper', c); assert.equal(configCommandVerdict(c, false), 'wrapper', c); }
 });
@@ -132,7 +144,8 @@ for (const [name, who, env] of SPECIALISTS) {
         assert.ok(r !== null, `${c} was allowed`);   // refused by this rule, or earlier by another (node on .agents/scripts)
       }
     }
-    for (const c of [...READS, ...OTHERS]) { const r = await pre(c, who, env); assert.ok(r === null || !DENIED.test(r), `${c}: ${r}`); }
+    for (const c of [...READS, ...OTHERS, ...BODY_MENTIONS]) { const r = await pre(c, who, env); assert.ok(r === null || !DENIED.test(r), `${c}: ${r}`); }
+    for (const c of BODY_RUNS) assert.ok(await pre(c, who, env) !== null, `${c} was allowed`);
   });
 }
 
