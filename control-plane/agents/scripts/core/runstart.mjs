@@ -91,6 +91,12 @@ export function startRun(ctx, argv) {
     let taskPath;
     /** @type {string | null} issue #370: the body of the task is the local copy pulled when the approved batch was planned, not the tracker */
     let copied = null;
+    if (!copy) {
+      // a task of the approved batch that was pulled from a tracker starts from its approved copy only: other text (stdin, a task file) is text the user never approved
+      const bd = sharedDirOf(ctx, 'batch');
+      const listed = isFile(`${bd}/SUMMARY.md`) && textLines(readFileSync(`${bd}/SUMMARY.md`, 'latin1')).some((l) => l.startsWith(`- task copy ${id} sha256:`));
+      if ((listed || isFile(`${bd}/tasks/${id}.md`)) && batchApproval(ctx) !== null) fail(`${id} is a task of the approved batch pulled from the tracker: start it with agent.sh start ${id} --batch-copy (the copy the approved summary lists); other task text is refused and nothing was started`);
+    }
     if (copy) {
       if (file !== '') fail('--batch-copy and --task-file exclude each other');
       const bd = sharedDirOf(ctx, 'batch');

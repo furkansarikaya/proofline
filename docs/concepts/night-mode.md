@@ -148,7 +148,7 @@ merge time, park reason and the pending question of each parked task, then the f
 - A tracker as the task source (`tasks.adapter: github`, `gitlab`, `jira`, `linear`, or an adapter script of your own, issue #370) is read ONCE, when the batch is
   planned: `/proofline batch <issue reference...>` pulls each named issue through the adapter's `import` into `.agents/local/batch/tasks/<ID>.md`, and the summary
   lists each copy's sha256 under "Task copies", so your "approve batch" is bound to that exact text. The night run starts each task from its copy
-  (`agent.sh start <ID> --batch-copy`, which refuses a copy whose sha256 is not the listed one) and never reads the issue again; an edit of the issue after the plan is
+  (`agent.sh start <ID> --batch-copy`, which refuses a copy whose sha256 is not the listed one; while the batch is approved, a start of that task without `--batch-copy`, from stdin or a task file, is refused) and never reads the issue again; an edit of the issue after the plan is
   not seen until you plan again (`--replace`). An issue that lacks required task fields is left out with the fields named; an issue that cannot be read refuses the
   whole plan and nothing is written. `all` is refused for a tracker: name the issues. The run still posts its status block and completion report to the issue as a
   normal run does, so a batch needs the network that the agents need anyway. The class and `depends_on` come from the issue's `## Suggested class` and front matter

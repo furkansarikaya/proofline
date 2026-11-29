@@ -72,7 +72,16 @@ export function runGitlab(a, argv) {
   };
   /** @param {{ author?: { username?: string } }} c */
   const mine = (c) => { const v = viewer(); return v !== null && String(c?.author?.username ?? '') === v; };
-  const notesOf = (/** @type {string} */ iid) => arr(get(`${issue(iid)}/notes?per_page=100&sort=asc`));
+  /** every note of the issue: GitLab returns at most 100 per page, so pages are read until a short one (bounded at 100 pages). @param {string} iid */
+  const notesOf = (iid) => {
+    /** @type {any[]} */ const all = [];
+    for (let page = 1; page <= 100; page++) {
+      const got = arr(get(`${issue(iid)}/notes?per_page=100&sort=asc&page=${page}`));
+      all.push(...got);
+      if (got.length < 100) break;
+    }
+    return all;
+  };
   /** a note on the issue, editing our own earlier note (found by the start of its body) in place. @param {string} iid @param {string} startsWith @param {string} text */
   const upsertNote = (iid, startsWith, text, hint = '') => {
     const tmp = mkdtempSync(path.join(tmpdir(), 'glab-note.'));

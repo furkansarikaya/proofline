@@ -102,7 +102,7 @@ missing or `gh auth status` fails, the adapter exits 1 with a clear message befo
 
 ## Night mode (issue #370)
 
-`batch-plan` with a non-markdown `tasks.adapter` calls `import <ref> <out>` once per named issue, at planning, and keeps the output as the task's local copy (`.agents/local/batch/tasks/<ID>.md`, sha256 in `tasks.tsv` and in the approved summary). `agent.sh start <ID> --batch-copy` starts the run from that copy; it never calls `import` again. Any adapter that implements `import` works this way, a project script included.
+`batch-plan` with a non-markdown `tasks.adapter` calls `import <ref> <out>` once per named issue, at planning, and keeps the output as the task's local copy (`.agents/local/batch/tasks/<ID>.md`, sha256 in `tasks.tsv` and in the approved summary). `agent.sh start <ID> --batch-copy` starts the run from that copy; it never calls `import` again, and while the batch is approved a start of that task without `--batch-copy` is refused. GitLab notes are read page by page (100 per page), so a note past the first page is still found and edited in place. Any adapter that implements `import` works this way, a project script included.
 
 ## jira, linear (not tested)
 

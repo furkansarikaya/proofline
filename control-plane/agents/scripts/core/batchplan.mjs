@@ -404,6 +404,26 @@ function pullTasks(ctx, adapter, refs, stage) {
   return { ids, copies, out };
 }
 
+/**
+ * The task id of the batch copy an issue reference names, read from the copies alone (no tracker call): the id itself, the issue URL of its `Source:` line, `N` or `#N`
+ * for a GH-N or GL-N copy, `owner/repo#N` (`group/project#N`) when its URL holds that path and number. A reference no copy matches is returned as it is.
+ * @param {string} bd @param {string} ref
+ */
+function copyIdOf(bd, ref) {
+  for (const f of mdFiles(`${bd}/tasks`)) {
+    const id = path.basename(f, '.md');
+    if (ref === id) return id;
+    const url = (/^Source: [^ ]+ (https:\/\/\S+)$/m.exec(rd(f)) ?? [])[1] ?? '';
+    if (url !== '' && ref === url) return id;
+    const num = (/^(?:GH|GL)-([0-9]+)$/.exec(id) ?? [])[1];
+    if (num === undefined) continue;
+    if (ref === num || ref === `#${num}`) return id;
+    const m = /^([A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+)#([0-9]+)$/.exec(ref);
+    if (m && m[2] === num && url.toLowerCase().includes(`/${m[1].toLowerCase()}/`)) return id;
+  }
+  return ref;
+}
+
 /** @param {Context} ctx @param {string[]} argv @param {{ dir: string }} stage the staging folder of the pulled copies, made here and removed by the caller @returns {number} 0, or 3 when the approved batch is continued */
 function plan(ctx, argv, stage) {
   const adapter = ctx.config().get('tasks.adapter', 'markdown');
@@ -421,7 +441,7 @@ function plan(ctx, argv, stage) {
   const allIds = () => [...new Set([...mdFiles(`${td}/todo`), ...mdFiles(td)].map(tid))].sort();
   // the same approved batch, not finished: continue it instead of planning a new one (a new plan has a new summary and needs a new approval)
   if (!repl && isFile(`${bd}/order.tsv`) && batchApproval(ctx) !== null && deriveState(ctx) === 'approved') {
-    const sel = args.join(' ') === 'all' ? allIds() : args.join(' ').split(' ').filter((x) => x !== '');
+    const sel = (args.join(' ') === 'all' ? allIds() : args.join(' ').split(' ').filter((x) => x !== '')).map((a) => (remote ? copyIdOf(bd, a) : a));
     const order = textLines(rd(`${bd}/order.tsv`));
     const summary = textLines(rd(`${bd}/SUMMARY.md`));
     let outside = '';
