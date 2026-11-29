@@ -24,6 +24,7 @@ import { fixRoundsLedger, fixRoundsUsed, gateLatestFile, maxFixRounds, requiredG
 import { sha256, sha256File } from './hash.mjs';
 import { humanChecks, records, sectionLines } from './taskfile.mjs';
 import { freshness } from './commands/verify.mjs';
+import { unrecordedIssue } from './trackersync.mjs';
 import { listNames } from './ledger.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 import { auditClaims, checkClaimsBlock, claimsBlock, CLAIMS_BEGIN, CLAIMS_END, duplicateBlocks, verifyClaimsBlock } from './verifyclaims.mjs';
@@ -486,6 +487,9 @@ export function publishCompletionReport(ctx, id, given) {
   requireLead(ctx);
   if (sectionValue(ctx, dir, 'execution', 'state') !== 'CODE_DONE') fail('completion report may only be published after CODE_DONE');
   verifySeal(ctx, id, dir);
+  // A396: a tracker's issue gets the report comment only when the run records it as its source; the report stays in the run, as it was
+  const unrecorded = unrecordedIssue(ctx, adapter, id, fileText(ctx, `${dir}/TASK.md`) ?? '');
+  if (unrecorded !== '') fail(`completion report not published: ${unrecorded}; the report stays in .agents/runs/${id}/COMPLETION_REPORT.md. Keep it with the run's task file instead: agent.sh publish-completion-report ${id} markdown`);
   const report = `${dir}/COMPLETION_REPORT.md`;
   // A143: the Facts block of an earlier publish is removed first so it never satisfies a check, the text is checked against the records,
   // and a fresh block generated from them is appended verbatim.

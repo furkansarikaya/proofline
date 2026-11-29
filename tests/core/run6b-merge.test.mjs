@@ -218,3 +218,34 @@ test('SECURITY (A220): "no required checks" counts only as gh\'s own whole sente
   assert.match(t.merged(), /pr merge 7/);
   t.done();
 });
+
+test('A396: gh 2.105 says "no checks reported on the \'...\' branch" for a pull request without any check: with an empty rollup the local verification decides; next to a check, red or green, it refuses', () => {
+  const t = setup();
+  const sentence = "no checks reported on the 'feat/x' branch\n";
+  wf(`${t.st}/proxyerr`, sentence);
+  // no check at all: past the required checks, into the documented local fallback (here: the head commit is not in this clone, so it is refused THERE, not at the required checks)
+  t.view('OPEN', false, sha, []);
+  let r = t.merge(['7']);
+  assert.notEqual(r.code, 0);
+  assert.doesNotMatch(r.text, /gh pr checks --required failed/, r.text);
+  assert.ok(r.text.includes('has no checks') && r.text.includes('not in this clone'), r.text);
+  // a check the rollup saw: the newer sentence proves nothing about required checks, so it is refused (the safe side)
+  t.view('OPEN', false, sha, [okRun]);
+  r = t.merge(['7']);
+  assert.notEqual(r.code, 0);
+  assert.match(r.text, /gh pr checks --required failed, so the required checks cannot be judged: no checks reported/, r.text);
+  // a red check still refuses before the required checks are read
+  t.view('OPEN', false, sha, [{ __typename: 'CheckRun', name: 'selftest', status: 'COMPLETED', conclusion: 'FAILURE' }]);
+  r = t.merge(['7']);
+  assert.notEqual(r.code, 0);
+  assert.match(r.text, /is not green/, r.text);
+  // the same words inside another text are no sentence of gh's
+  t.view('OPEN', false, sha, []);
+  for (const msg of ['Post "https://api.github.com/graphql": no checks reported on the \'main\' branch', "no checks reported on the 'main' branch and more", 'no checks reported']) {
+    wf(`${t.st}/proxyerr`, `${msg}\n`);
+    r = t.merge(['7']);
+    assert.match(r.text, /gh pr checks --required failed, so the required checks cannot be judged/, msg);
+  }
+  assert.equal(t.merged(), '', 'gh pr merge ran');
+  t.done();
+});

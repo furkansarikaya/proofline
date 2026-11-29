@@ -5,7 +5,7 @@
 // A refusal is thrown as kit.Deny (the router renders it); a guard that finds nothing to refuse returns null. The router has run baseline() and
 // handles the Skill tool; Codex's patch tools come here too (their file headers are the targets).
 import { deny } from './kit.mjs';
-import { alwaysProtected, erasable, nrPathOk, outsideOk, relpath, relpathAbs, roTail, targetOk } from './paths.mjs';
+import { alwaysProtected, erasable, mainCopyOfWorktreeRun, nrPathOk, outsideOk, relpath, relpathAbs, roTail, targetOk } from './paths.mjs';
 import { dbCheckToken, dbLoad } from './db.mjs';
 import { jget } from '../lib/text.mjs';
 
@@ -55,6 +55,8 @@ export async function fileTool(ctx, tool) {
   const { targets, erase } = got;
   for (const tg of targets) if (alwaysProtected(await relpath(ctx, tg))) deny(`${tool} ${tg} wires the git hooks; it is never changed by an agent`);
   if (/^(Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob)$/.test(tool) || /[Pp]atch/.test(tool)) await dbGuardFiles(ctx, tool, targets);
+  // A396: never a copy of a worktree run's files in the main tree (with or without an active run in this tree)
+  if (tool !== 'Read' && tool !== 'Grep' && tool !== 'Glob') for (const tg of targets) { const why = await mainCopyOfWorktreeRun(ctx, tg); if (why !== null) deny(`${tool} ${tg}: ${why}`); }
   if (ctx.act === '') { // A169: no run, the lead's main session: the ban on product files holds here too
     if (ctx.role === 'lead' && !ctx.sub) {
       for (const tg of targets) {

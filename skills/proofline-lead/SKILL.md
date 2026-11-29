@@ -4,7 +4,7 @@ description: The proofline lead's lifecycle method for the main session (AGENT_R
 license: MIT
 disable-model-invocation: true
 metadata:
-  version: "0.0.216"
+  version: "0.0.217"
 ---
 
 # proofline-lead
@@ -203,7 +203,7 @@ Specialist results that stop the flow:
 | Command (`/proofline ...`, terminal `proofline ...`) | Maps to |
 |---|---|
 | `/proofline` | Boot; print `A status` and the `next=` step in one short block. |
-| `run <TASK>` | Intake for `<TASK>` (task file, issue key, or text), then Flow to the first stop point. |
+| `run <TASK>` | Intake for `<TASK>` (task file, issue key/number, or text), then Flow to the first stop point. |
 | `resume` | Boot with freshness and `verify-handoff`; continue Flow from `A next` ([FAILOVER.md](references/FAILOVER.md)); a run whose pull request is open prints the CI step (merge and `cleanup`, or the open CI-fix round, A169). |
 | `queue` | List tasks in `tasks.dir` (`todo/`, then `backlog/`); run them one after another, each in its own run; the next starts only after the previous one is cleaned up ([FAILOVER.md](references/FAILOVER.md#3-queue-and-concurrency)). |
 | `task [--grill]` | Interactive: run task-author (intent-grill first with `--grill`) in the main session with the user; headless: dispatch `task_author`; writes the task file through the adapter (a tracker: `cli task-op create`, A393); no run starts. The issue state is the control plane's (A390, `tasks.status_map`): never close, reopen or relabel it yourself. `tasks.adapter: mcp`: do each `MCP-*-REQUEST` with its tool, then `A mcp-result` (exit 75 waits, A394). |

@@ -12,7 +12,7 @@ import { cleanToolEnv, detectPlatform, platformEnv, resolveTool } from '../platf
 import * as proc from '../proc.mjs';
 import { monoMs } from '../clock.mjs';
 import { AdapterExit, adapterArgs, cancelStateOf, isFile, statusMapOf } from './lib.mjs';
-import { runGithub } from './github.mjs';
+import { missingStateLabels, runGithub } from './github.mjs';
 import { runGitlab } from './gitlab.mjs';
 import { runMarkdown } from './markdown.mjs';
 import { mcpToolsOf, runMcp } from './mcp.mjs';
@@ -45,6 +45,23 @@ export function scriptAdapterArgs(args, platform = process.platform, exists = ex
 }
 
 const netMain = path.join(path.dirname(fileURLToPath(import.meta.url)), 'netmain.mjs');
+
+/**
+ * A396 (doctor): the `proofline:<state>` labels the project's GitHub repository lacks, through the same gh door as the adapter (the tool of PATH, the cleaned environment,
+ * the origin's host), bounded by TIMEOUTMS; null when it cannot be told (no gh, not logged in, offline). @param {Context} ctx @param {number} timeoutMs @returns {string[] | null}
+ */
+export function githubLabelsMissing(ctx, timeoutMs) {
+  const tools = ctx.io?.tools;
+  let gh;
+  if (tools?.gh) gh = tools.gh;
+  else {
+    const t = resolveTool(ctx, 'gh');
+    if ('unreadable' in t) return null;
+    const env = { ...cleanToolEnv(ctx), ...platformEnv(detectPlatform(ctx)) };
+    gh = (/** @type {string[]} */ a) => { const r = proc.run(t.path, a, { cwd: ctx.cwd, env, input: '', stdio: ['pipe', 'pipe', 'pipe'], timeoutMs }); return r.started ? { status: r.status, out: r.stdout.toString('utf8'), err: r.stderr.toString('utf8') } : null; };
+  }
+  return missingStateLabels((a) => gh(a) ?? { status: 127, out: '', err: '' });
+}
 
 /**
  * Run one operation of the adapter NAME for the project at `root` (default the context's). Returns null for an unknown adapter.

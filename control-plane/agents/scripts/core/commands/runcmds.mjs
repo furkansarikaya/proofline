@@ -12,7 +12,7 @@ import { fail, unsupported } from '../errors.mjs';
 import { findApproval } from '../approvals.mjs';
 import { consumeApproval, requestApproval, requireLead, requireOpenRun } from '../approve.mjs';
 import { baselineMap, hashFile, pathFingerprint } from '../fingerprint.mjs';
-import { currentBranch, git, headSha, trackedPaths, untrackedPaths } from '../git.mjs';
+import { currentBranch, git, headSha, isAncestor, trackedPaths, untrackedPaths } from '../git.mjs';
 import { taskPatchFingerprint, taskOwnedPaths } from '../gates.mjs';
 import { ledgerAppend, verifySeal } from '../ledger.mjs';
 import { enforceTaskBranch, localTaskSource, localTaskSourceRun, setRunValue, taskSourceContractHash } from '../lifecycle.mjs';
@@ -352,7 +352,12 @@ function branch(ctx, args) {
     const tb = `${ctx.config().get('git.branch_prefix', 'proofline/')}${id}-${deriveSlug(ctx, dir, id)}`;
     if (refExists(tb)) {
       const r = git(ctx, ['rev-parse', `refs/heads/${tb}`]).out.replace(/\n+$/, '');
-      if (r !== csha) fail(`existing branch ${tb} is not compatible with canonical base ${csha}; will not reuse or overwrite`);
+      // A396: the branch of an earlier, merged run of the same task (its every commit is already on the canonical branch) is moved to the base: no commit is lost.
+      // A branch with a commit of its own still refuses; so does one that is checked out elsewhere (git refuses to move it)
+      if (r !== csha && /^[0-9a-f]{40}$/.test(r) && isAncestor(ctx, r, csha)) {
+        if (git(ctx, ['branch', '-f', tb, csha]).status !== 0) fail(`existing branch ${tb} of an earlier run is merged into ${canonical} but could not be moved to the base ${csha} (is it checked out in another worktree?); will not reuse it`);
+        ctx.out(`note: ${tb}, the branch of an earlier run of ${id}, holds no commit that ${canonical} lacks; it was moved to the base ${csha}\n`);
+      } else if (r !== csha) fail(`existing branch ${tb} is not compatible with canonical base ${csha}; will not reuse or overwrite`);
     } else if (git(ctx, ['branch', tb, csha]).status !== 0) fail(`failed to create task branch: ${tb}`);
     checkout(tb, `failed to switch to task branch: ${tb}`);
     setRunValue(ctx, id, 'repository', 'canonical_branch', canonical);

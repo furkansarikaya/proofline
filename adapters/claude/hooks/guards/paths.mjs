@@ -226,6 +226,28 @@ export async function outsideOk(ctx, p) {
   return `${p} is outside the project. A run writes nothing outside the copy (registered worktrees and the runtime's own storage excepted); a path that merely shares a prefix with the project root is outside too`;
 }
 
+/**
+ * A396: a write into the MAIN tree's `.agents/runs/<ID>/` while the run ID lives in its own worktree (`.agents/local/worktrees/<ID>`, and the main tree holds no
+ * RUN.yaml of ID) is refused, whoever writes and whether a run is active or not: the copy would stay behind in the main tree, outside the run (no gate reads it,
+ * no cleanup removes it) and block the next `start` of ID ("run already exists"). Found in a real trial: a verifier in the run worktree wrote VERIFY.md by an absolute
+ * path of the main tree. Null when the path is not such a copy.
+ * @param {import('../lib/context.mjs').HookContext} ctx @param {string} p @returns {Promise<string | null>}
+ */
+export async function mainCopyOfWorktreeRun(ctx, p) {
+  if (ctx.mainRoot === '') return null;
+  const { rel, abs } = await relpathAbs(ctx, p);
+  if (rel.startsWith('@') || abs === '') return null;
+  const main = physical(ctx.mainRoot) || ctx.mainRoot;
+  if (!abs.startsWith(`${main}/`) || abs.startsWith(`${main}/.agents/local/worktrees/`)) return null;
+  const m = /^\.agents\/runs\/([A-Za-z0-9][A-Za-z0-9._-]*)(\/|$)/.exec(abs.slice(main.length + 1));
+  if (!m) return null;
+  const id = m[1];
+  if (isFile(`${main}/.agents/runs/${id}/RUN.yaml`)) return null; // the run lives in the main tree
+  const wt = `${main}/.agents/local/worktrees/${id}`;
+  if (!isDir(`${wt}/.agents/runs/${id}`)) return null;
+  return `the run ${id} lives in its worktree: write ${wt}/${abs.slice(main.length + 1)} instead (a copy in the main tree is outside the run, no gate reads it, and it blocks a later start of ${id}, A396)`;
+}
+
 /** `target_ok P`. @param {import('../lib/context.mjs').HookContext} ctx @param {string} p0 @returns {Promise<string | null>} */
 export async function targetOk(ctx, p0) {
   if (isWin() && winSpell(p0).bad) return 'cannot resolve the target path';

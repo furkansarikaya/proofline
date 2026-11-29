@@ -18,6 +18,7 @@ import { fileLines, fileText, ledgerRows, sectionValue, textLines, validTaskId }
 import { runDir } from './runs.mjs';
 import { knownIssueFacts, knownIssuesListed } from './knownissues.mjs';
 import { tmScaled } from './timeouts.mjs';
+import { unrecordedIssue } from './trackersync.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -215,6 +216,9 @@ function run(ctx, id, event, pr, seconds) {
   if (!validTaskId(id)) return 'invalid task id';
   const adapter = ctx.config().get('tasks.adapter', 'markdown');
   if (!adapterExists(ctx.root, adapter)) return `unknown task-integration adapter: ${adapter}`;
+  // A396: a tracker's issue gets the block only when the run records it as its source (the same check as every tracker sync)
+  const unrecorded = unrecordedIssue(ctx, adapter, id, fileText(ctx, `${runDir(ctx, id)}/TASK.md`) ?? '');
+  if (unrecorded !== '') return unrecorded;
   const tmp = mkdtempSync(`${tmpdir()}/agent-status-block.`);
   try {
     const file = `${tmp}/block`;

@@ -144,6 +144,9 @@ export function reopenRun(ctx, id) {
   const termRow = ledgerRows(ctx, dir, 'terminate').pop();
   const prev = termRow === undefined ? '' : termRow.from;
   if (prev === '') fail(`reopen: the ledger has no terminate transition for ${id}`);
+  // A396: reopen restores a run whose plan was frozen; one that ended before its freeze has no frozen plan to restore (freshness would say only "freeze mismatch: task")
+  const frozen = sectionValue(ctx, dir, 'freeze', 'task_sha256');
+  if (frozen === '' || frozen === 'PENDING') fail(`reopen: ${id} ended (${st}) before its plan was frozen, so there is no frozen plan to restore; reopen applies to a run that was frozen or finished. For a new run of the same task: agent.sh cleanup ${id}, then agent.sh start ${id} again`);
   enforceTaskBranch(ctx, id);
   // 1. the plan is unchanged and the scope still holds
   const before = ctx.chunks.length;

@@ -5,7 +5,7 @@ import { hgit, populatedGitlinks } from './hgit.mjs';
 import { entryRecordPath } from './codexprofile.mjs';
 import { frictionReport } from './friction.mjs';
 import { rulesCommand } from './rules.mjs';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { now } from './clock.mjs';
 import { inside, posixForm, realpathPosix, samePath } from './pathin.mjs';
@@ -289,6 +289,46 @@ function cleanupWorktree(ctx, id, terminal, mergeProved = false, source = '') {
 }
 
 /**
+ * A396: the files of this run that a role wrote into the MAIN tree's `.agents/runs/<ID>/` while the run lived in its worktree (a real trial: the verifier wrote VERIFY.md
+ * there by an absolute path; the hook refuses that since A396). The folder is this run's leftover only when it is provably not anything else: a plain folder named by
+ * the run's id, without RUN.yaml (not a run, A344), holding only plain files and folders (no link), none of them tracked by git. It is moved, never deleted, to
+ * <main>/.agents/local/archive/<ID>/leftover-<time>/; anything else stays and is named. Never throws.
+ * @param {Context} ctx @param {string} id
+ */
+function retireMainLeftover(ctx, id) {
+  const main = ctx.sharedMain();
+  if (main === ctx.root) return;
+  const d = `${main}/.agents/runs/${id}`;
+  try { if (!lstatSync(d).isDirectory()) return; } catch { return; }
+  const keep = (/** @type {string} */ why) => ctx.out(`note: ${d} is kept (${why}); it is not a run of ${id} (no RUN.yaml) and blocks a later start of ${id}: look at it, then move it out of .agents/runs\n`);
+  if (isFile(`${d}/RUN.yaml`)) return;
+  /** @type {string[]} */ const files = [];
+  /** @param {string} rel @returns {boolean} */
+  const walk = (rel) => {
+    let names = [];
+    try { names = readdirSync(rel === '' ? d : `${d}/${rel}`); } catch { return false; }
+    for (const n of names) {
+      const r = rel === '' ? n : `${rel}/${n}`;
+      let st;
+      try { st = lstatSync(`${d}/${r}`); } catch { return false; }
+      if (st.isDirectory()) { if (!walk(r)) return false; } else if (st.isFile()) files.push(r); else return false;
+    }
+    return true;
+  };
+  if (!walk('')) { keep('it holds a link or an entry that cannot be read'); return; }
+  const tracked = git(ctx, ['-C', main, 'ls-files', '--', `.agents/runs/${id}`]);
+  if (tracked.status !== 0 || tracked.out.trim() !== '') { keep(tracked.status !== 0 ? 'git ls-files failed' : 'git tracks a file in it'); return; }
+  const to = `${main}/.agents/local/archive/${id}/leftover-${now().iso.replace(/[-:]/g, '')}`;
+  try {
+    for (const p of [`${main}/.agents/local`, `${main}/.agents/local/archive`, `${main}/.agents/local/archive/${id}`]) if (isLink(p)) { keep(`${p} is a symlink`); return; }
+    if (existsSync(to)) { keep(`${to} exists`); return; }
+    mkdirSync(path.dirname(to), { recursive: true });
+    renameSync(d, to);
+  } catch { keep('it could not be moved'); return; }
+  ctx.out(`note: .agents/runs/${id} in the main tree (${files.length > 0 ? files.slice(0, 5).join(' ') : 'empty'}), files of this run written outside its worktree, was moved to .agents/local/archive/${id}/${path.basename(to)}/\n`);
+}
+
+/**
  * `cleanup_run ID`.
  * @param {Context} ctx @param {string} id
  */
@@ -346,6 +386,7 @@ export function cleanupRun(ctx, id, mergeProved = false) {
   // A357: folders under .agents/runs that hold nothing at all (an empty scratch folder of a role) go with the run
   const empty = pruneEmptyRunFolders(`${ctx.root}/.agents/runs`);
   if (empty.length > 0) ctx.out(`removed empty run folders: ${empty.join(' ')}\n`);
+  retireMainLeftover(ctx, id);
   cleanupWorktree(ctx, id, term, mergeProved, source);
   return 0;
 }

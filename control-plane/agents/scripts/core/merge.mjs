@@ -159,9 +159,12 @@ function run(ctx, argv) {
   const rq = call(['pr', 'checks', pr, '--required', '--json', 'name,bucket']);
   let req = /** @type {any[]} */ ([]);
   if (rq.status !== 0) {
-    // only gh's own sentence, whole and alone (A220): a proxy can put "no required checks" into a transport error (`Post "https://...": no required checks`)
-    if (/^no required checks reported on the '[^\n]*' branch$/.test(both(rq))) req = [];
-    else refuse(`gh pr checks --required failed, so the required checks cannot be judged: ${both(rq)}`);
+    // only gh's own sentence, whole and alone (A220): a proxy can put "no required checks" into a transport error (`Post "https://...": no required checks`).
+    // A396: a newer gh (2.105) says "no checks reported on the '...' branch" when the pull request has no checks at all; that sentence counts only when the rollup
+    // above saw no check either (n === 0: the local verification below decides), never next to checks it saw (the safe side)
+    const said = both(rq);
+    if (/^no required checks reported on the '[^\n]*' branch$/.test(said) || (n === 0 && /^no checks reported on the '[^\n]*' branch$/.test(said))) req = [];
+    else refuse(`gh pr checks --required failed, so the required checks cannot be judged: ${said}`);
   } else {
     const p = parseJson(rq.out);
     if (!Array.isArray(p)) refuse(`gh pr checks --required output is not parseable: ${head200(rq.out)}`);

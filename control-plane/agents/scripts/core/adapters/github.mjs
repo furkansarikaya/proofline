@@ -26,9 +26,11 @@ const parse = (t) => { try { return JSON.parse(String(t)); } catch { return unde
  * label: the mapped label of tasks.status_map, else `proofline:<state>`; only `proofline:` labels and the labels the map names are ever removed. `close` and `reopen`
  * read the issue first and change it only when it is not already so. Every change is pushed to `steps`.
  * @param {(args: string[]) => ToolResult} ghr @param {Record<string, string>} map @param {string} [cancelLabel] tasks.status_map.cancelled (A393): one of ours too
+ * @param {{ repoKey?: string }} [opt] A396: the repository the label cache is keyed by
  */
-export function githubOps(ghr, map, cancelLabel = '') {
+export function githubOps(ghr, map, cancelLabel = '', opt = {}) {
   /** @type {string[]} */ const steps = [];
+  let hint = ''; // A396: why the state labels could not be made, for the caller's one failure line
   const labelOf = (/** @type {string} */ st) => map[st] ?? `proofline:${st}`;
   const mapped = [...Object.values(map), ...(cancelLabel !== '' ? [cancelLabel] : [])];
   const ours = (/** @type {string} */ l) => l.startsWith('proofline:') || mapped.includes(l);
@@ -36,9 +38,30 @@ export function githubOps(ghr, map, cancelLabel = '') {
   const js = (/** @type {string} */ t) => Buffer.from(t, 'latin1').toString('utf8'); // a byte string as the text gh takes in an argument
   /** 'OPEN', 'CLOSED' or null. @param {string} num */
   const state = (num) => { const v = ghr(['issue', 'view', num, '--json', 'state']); const s = v.status === 0 ? String(parse(v.out)?.state ?? '') : ''; return s === 'OPEN' || s === 'CLOSED' ? s : null; };
+  /**
+   * A396: the six `proofline:<state>` labels that the repository lacks are created (gh label create, never --force: a label the user recoloured stays as it is), once per
+   * process and repository; only `proofline:` labels, never a label of tasks.status_map (the user's own). True when at least one was created. A failure is said in `hint`
+   * (labelHint), which the caller's one failure line carries.
+   */
+  const ensureLabels = () => {
+    const key = opt.repoKey ?? '';
+    if (LABELS_TRIED.has(key)) return false;
+    LABELS_TRIED.add(key);
+    const missing = missingStateLabels(ghr);
+    if (missing === null) { hint = ': the repository labels could not be read, so the missing proofline:<state> labels were not created'; return false; }
+    /** @type {string[]} */ const failed = [];
+    let made = 0;
+    for (const l of missing) {
+      if (ghr(['label', 'create', l, '--color', LABEL_COLOR, '--description', 'proofline task state']).status === 0) { made++; steps.push(`label created ${l}`); } else failed.push(l);
+    }
+    if (failed.length > 0) hint = `: the repository lacks ${failed.length === 1 ? `the label ${failed[0]}` : `${failed.length} proofline:<state> labels`} and gh could not create ${failed.length === 1 ? 'it' : 'them'} (it needs write access); create them once: gh label create ${failed[0]}${failed.length > 1 ? ' (and the others)' : ''}`;
+    return made > 0;
+  };
   return {
     steps,
     labelOf,
+    /** A396: '' or the reason the state labels could not be made (starts with ': '). */
+    labelHint: () => hint,
     /** exactly one state label. @param {string} num @param {string} st */
     setState(num, st) {
       const want = labelOf(st);
@@ -47,9 +70,12 @@ export function githubOps(ghr, map, cancelLabel = '') {
       if (!j) return false;
       const have = (Array.isArray(j.labels) ? j.labels : []).map((/** @type {{ name: string }} */ l) => l.name);
       const rm = have.filter((/** @type {string} */ l) => ours(l) && l !== want).join(',');
-      const ok = have.includes(want)
+      const edit = () => (have.includes(want)
         ? rm === '' || ghr(['issue', 'edit', num, '--remove-label', rm]).status === 0
-        : ghr(['issue', 'edit', num, '--add-label', want, ...(rm !== '' ? ['--remove-label', rm] : [])]).status === 0;
+        : ghr(['issue', 'edit', num, '--add-label', want, ...(rm !== '' ? ['--remove-label', rm] : [])]).status === 0);
+      let ok = edit();
+      // A396: gh refuses a label the repository does not have (a fresh repository has none of proofline's): the state labels are made once, then the edit is tried again
+      if (!ok && !have.includes(want) && want.startsWith('proofline:') && ensureLabels()) ok = edit();
       if (ok && (rm !== '' || !have.includes(want))) steps.push(`label ${rm !== '' ? rm : '-'} -> ${want}`);
       return ok;
     },
@@ -124,6 +150,19 @@ export function githubOps(ghr, map, cancelLabel = '') {
   };
 }
 
+/** The repositories (by key) whose state labels this process already tried to create (A396). @type {Set<string>} */
+const LABELS_TRIED = new Set();
+const LABEL_COLOR = 'ededed';
+
+/** The `proofline:<state>` labels the repository does not have, or null when its labels cannot be read (A396). @param {(args: string[]) => ToolResult} ghr @returns {string[] | null} */
+export function missingStateLabels(ghr) {
+  const l = ghr(['label', 'list', '--json', 'name', '--limit', '1000']);
+  const have = l.status === 0 ? parse(l.out) : undefined;
+  if (!Array.isArray(have)) return null;
+  const names = have.map((/** @type {any} */ x) => String(x?.name ?? ''));
+  return STATUS_STATES.map((st) => `proofline:${st}`).filter((x) => !names.includes(x));
+}
+
 /** One run of the adapter. @param {GhAdapter} a @param {string[]} argv */
 export function runGithub(a, argv) {
   const op = argv[0] ?? '';
@@ -167,7 +206,7 @@ export function runGithub(a, argv) {
     if (own === '') die(a, `cannot tell this project's repository, and ${id} came from ${src.repo}; nothing was posted`);
     if (asciiLower(own) !== asciiLower(src.repo)) die(a, `${id} came from an issue of ${src.repo}, this project's repository is ${own}; nothing was posted`);
   };
-  const ops = githubOps(ghr, map, a.cancelState ?? '');
+  const ops = githubOps(ghr, map, a.cancelState ?? '', { get repoKey() { return `${a.root}\0${ghRepo}`; } });
   const setState = ops.setState;
   /** A369: who gh is logged in as; a comment is ours only when this login wrote it. null when it cannot be told. */
   let viewerLogin = /** @type {string | null | undefined} */ (undefined);
@@ -230,7 +269,7 @@ export function runGithub(a, argv) {
       if (c.truncated) a.err(`${a.name}: the report is longer than one comment carries; the comment is cut and says where the full report is\n`);
       // idempotent: edit our earlier report comment (marker prefix) in place; comment anew only when there is none
       upsertComment(num, id, commentMarkerStart(id), c.body, `. The report is kept in .agents/runs/${id}/COMPLETION_REPORT.md; fix the cause (network, gh access) and run publish-completion-report ${id} again`);
-      if (!setState(num, 'done')) a.err(`${a.name}: report published, but the ${ops.labelOf('done')} label could not be set on issue ${num}\n`);
+      if (!setState(num, 'done')) a.err(`${a.name}: report published, but the ${ops.labelOf('done')} label could not be set on issue ${num}${ops.labelHint()}\n`);
       a.out(`${num}#${hash}\n`);
       return;
     }
@@ -291,7 +330,7 @@ export function runGithub(a, argv) {
       const num = idNumber(id);
       ready();
       sourceRepoCheck(id);
-      if (!setState(num, 'done')) a.err(`${a.name}: the ${ops.labelOf('done')} label could not be set on issue ${num}\n`);
+      if (!setState(num, 'done')) a.err(`${a.name}: the ${ops.labelOf('done')} label could not be set on issue ${num}${ops.labelHint()}\n`);
       const closed = ops.close(num);
       printSteps(a, ops);
       if (!closed) die(a, `issue ${num} could not be closed`);
@@ -311,7 +350,7 @@ export function runGithub(a, argv) {
       const labelled = opened && setState(num, argv[2]);
       printSteps(a, ops);
       if (!opened) die(a, `issue ${num} could not be reopened`);
-      if (!labelled) die(a, `issue ${num} was reopened, but its labels could not be updated`);
+      if (!labelled) die(a, `issue ${num} was reopened, but its labels could not be updated${ops.labelHint()}`);
       a.out(`${argv[2]}\n`);
       return;
     }
@@ -379,7 +418,7 @@ export function runGithub(a, argv) {
       if (!STATUS_STATES.includes(argv[2])) die(a, `unknown status: ${argv[2]} (${STATUS_STATES.join('|')})`);
       ready();
       sourceRepoCheck(argv[1]);
-      if (!setState(num, argv[2])) die(a, `could not update labels on issue ${num}`);
+      if (!setState(num, argv[2])) die(a, `could not update labels on issue ${num}${ops.labelHint()}`);
       if (Object.keys(map).length > 0) printSteps(a, ops);
       a.out(`${argv[2]}\n`);
     }

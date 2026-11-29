@@ -18,7 +18,7 @@ import { led, readStdin } from './lifeutil.mjs';
 import { isFile } from './paths.mjs';
 import { notRunRelative } from './pathin.mjs';
 import { runTaskAdapter } from './adapters/index.mjs';
-import { textLines, validTaskId } from './records.mjs';
+import { sectionValue, textLines, validTaskId } from './records.mjs';
 import { activeRun, openRuns, runDir } from './runs.mjs';
 import { statusBlockUpdate } from './statusblock.mjs';
 import { trackerSync } from './trackersync.mjs';
@@ -104,6 +104,8 @@ export function startRun(ctx, argv) {
     rest.splice(0, 2);
   }
   const dir = runDir(ctx, id);
+  // A396: a folder without RUN.yaml is not a run (A344); say what it is and what to do, rather than "already exists"
+  if (existsSync(dir) && !isFile(`${dir}/RUN.yaml`)) fail(`run already exists: ${id}: .agents/runs/${id} holds no RUN.yaml, so it is not a run but a leftover (a role wrote there from the wrong folder, or a cleanup was cut short; proofline doctor lists it). Look at what it holds, move it out of .agents/runs (or remove it), then start ${id} again`);
   if (existsSync(dir)) fail(`run already exists: ${id}`);
   const open = openRuns(ctx).join('\n');
   if (open !== '') {
@@ -112,7 +114,12 @@ export function startRun(ctx, argv) {
     fail(`another open run exists in this worktree: ${open}. A second run needs a worktree of its own: agent.sh worktree-add <TASK-ID> in the main working tree (night mode does it for every task, A169)${hint}`);
   }
   const active = activeRun(ctx);
-  if (active !== '') fail(`another active run exists: ${active}`);
+  if (active !== '') {
+    // A396: the marker of a terminated run stays until its cleanup; say how it ends
+    const st = sectionValue(ctx, runDir(ctx, active), 'execution', 'state');
+    if (st === 'FAILED' || st === 'BLOCKED') fail(`another active run exists: ${active} (terminated ${st}; it stays the active run until agent.sh cleanup ${active}, or agent.sh reopen ${active} continues it)`);
+    fail(`another active run exists: ${active}`);
+  }
   const adapter = ctx.config().get('tasks.adapter', 'markdown');
   const tasks = ctx.config().get('tasks.dir', '.agents/tasks');
   if (notRunRelative(tasks)) fail(`tasks.dir must be project-relative: ${tasks}`);

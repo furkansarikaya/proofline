@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.0.217 — 2026-11-30
+
+- Fix (A396, real GitHub trial): a fresh GitHub repository has none of the `proofline:<state>` labels and gh refuses an edit that names one, so every state change was dropped; the first label write that needs one now creates the six (`gh label create`, never `--force`, once per process; a `tasks.status_map` label is never created) and tries again; without write access it is one warning naming the command. `proofline doctor` warns when they are missing.
+- Fix (A396): `proofline merge` refused every pull request of a repository without CI because gh 2.105 says `no checks reported on the '<branch>' branch`; that sentence now counts when gh shows no check at all, and the local verification ("verified locally, no CI") decides. A red or pending check, or any other gh failure, still refuses.
+- Fix (A396): the status block and the completion report of a tracker run whose TASK.md has no `Source:` line for its issue are no longer posted on the issue its id names (a note; `publish-completion-report` names the markdown alternative).
+- Fix (A396): a worktree run's file written into the main tree's `.agents/runs/<ID>/` (the verifier's `VERIFY.md` in the trial) blocked a later `start` of the same issue. The hook refuses that path, `cleanup` moves such a provable leftover to `.agents/local/archive/<ID>/`, `start` says what such a folder is, and `branch` reuses the local branch of an earlier, merged run of the task.
+- UX (A396): `/proofline run 42` names the GitHub or GitLab issue 42; `reopen` of a run that ended before its freeze says to clean it up and start again; `start` while a terminated run is still active names `cleanup` and `reopen`.
+
 ## 0.0.216 — 2026-11-29
 
 - Fix (A395, tracker runs): a later run of the same GitHub, GitLab, Jira, Linear or MCP issue was refused (`task file already exists for GH-42`) because the earlier run's local task copy stayed in `tasks.dir`; `start` now retires exactly that copy (in tasks.dir, named like the task, the same recorded source, ignored by the very line start wrote into `info/exclude`, nothing tracked there) and says so: removed when unchanged since its run started (start records its sha256), otherwise moved to `.agents/local/task-copies/<ID>-<n>.md`, never deleted. A tracked task file is never touched.

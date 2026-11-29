@@ -15,7 +15,7 @@ const no = () => ({ status: 1, out: '', err: '' });
 
 /** A fake gh of issue 42 in o/r. `fail` names the subcommands that fail ('issue close', 'issue edit', ...). `issue create` makes issue 43 (A393). */
 export function fakeGh() {
-  const st = { calls: /** @type {string[]} */ ([]), labels: ['bug'], state: 'OPEN', reason: '', title: 't', body: '', repoLabels: ['bug', 'area:auth'], comments: /** @type {any[]} */ ([]), fail: /** @type {string[]} */ ([]), created: /** @type {{ title: string, body: string, labels: string[] }[]} */ ([]) };
+  const st = { calls: /** @type {string[]} */ ([]), labels: ['bug'], state: 'OPEN', reason: '', title: 't', body: '', repoLabels: ['bug', 'area:auth'], comments: /** @type {any[]} */ ([]), fail: /** @type {string[]} */ ([]), created: /** @type {{ title: string, body: string, labels: string[] }[]} */ ([]), strictLabels: false };
   /** @param {string[]} args @returns {ToolResult} */
   const gh = (args) => {
     st.calls.push(args.join(' '));
@@ -26,6 +26,8 @@ export function fakeGh() {
     if (two === 'repo view') return ok(JSON.stringify({ nameWithOwner: 'o/r' }));
     if (two === 'api user') return ok(JSON.stringify({ login: 'me' }));
     if (two === 'label list') return ok(JSON.stringify(st.repoLabels.map((name) => ({ name }))));
+    // A396: `strictLabels` is a fresh repository as gh sees it: an edit that names a label the repository lacks fails whole; `label create` adds one (it exists: an error)
+    if (two === 'label create') { if (st.repoLabels.includes(args[2])) return { status: 1, out: '', err: `label with name "${args[2]}" already exists` }; st.repoLabels.push(args[2]); return ok(); }
     if (args[0] === 'api') return ok();
     if (two === 'issue view') {
       const want = args[args.indexOf('--json') + 1].split(',');
@@ -33,6 +35,11 @@ export function fakeGh() {
       return ok(JSON.stringify(Object.fromEntries(want.map((k) => [k, all[k]]))));
     }
     if (two === 'issue edit') {
+      if (st.strictLabels) {
+        const named = args.flatMap((x, i) => (x === '--add-label' || x === '--remove-label' ? args[i + 1].split(',') : []));
+        const absent = named.find((l) => !st.repoLabels.includes(l));
+        if (absent !== undefined) return { status: 1, out: '', err: `'${absent}' not found` };
+      }
       for (let i = 0; i < args.length; i++) {
         if (args[i] === '--add-label') st.labels.push(args[i + 1]);
         if (args[i] === '--remove-label') { const rm = args[i + 1].split(','); st.labels = st.labels.filter((l) => !rm.includes(l)); }
