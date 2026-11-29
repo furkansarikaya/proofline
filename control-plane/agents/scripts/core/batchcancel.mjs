@@ -18,6 +18,7 @@ import { ledgerAppend } from './lock.mjs';
 import { isDir, isFile } from './paths.mjs';
 import { fileText, readBytes, textLines, validTaskId } from './records.mjs';
 import { archiveRun, sbBlockOnly, worktreeDepFolders } from './runend.mjs';
+import { trackerSync } from './trackersync.mjs';
 import { rwDir, rwRegistered, worktreeRemove } from './worktree.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -80,8 +81,12 @@ export function batchCancel(ctx, args) {
   if (held.length > 0 && !discard) {
     fail(`cleanup --batch refused, nothing was removed: a task worktree of the batch holds work that is in no commit (changed, untracked or git-ignored files):\n  ${held.join('\n  ')}\nTell the user which files these are and ask: they commit or keep them, or they say in their own words to discard them; only then run: agent.sh cleanup --batch --discard-changes`);
   }
+  const merged = new Set(textLines(readBytes(`${bd}/merged.tsv`) ?? '').map((l) => l.split('\t')[0]));
   for (const id of ids) {
     const wt = rwDir(ctx, id);
+    // A390: a cancelled tracker task goes back to todo (reopened when it was closed), before its run records go; a task the batch merged stays delivered; a failure is a warning
+    const own = [`${wt}/.agents/runs/${id}`, `${main}/.agents/runs/${id}`].find((d) => isDir(d) && !isLink(d));
+    if (own !== undefined && !merged.has(id)) trackerSync(ctx, id, 'cancel', { dir: own });
     if (rwRegistered(ctx, wt)) {
       for (const r of runsIn(`${wt}/.agents/runs`)) { try { ledgerAppend(`${wt}/.agents/runs/${r}`, 'lead', 'batch-cancel', '-', '-', `cleanup --batch${discard ? ' --discard-changes' : ''}`); } catch { /* the row is a record, not a gate */ } }
       worktreeRemove(ctx, [id, '--force']);

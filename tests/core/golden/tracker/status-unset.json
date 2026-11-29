@@ -1,0 +1,115 @@
+{
+ "github": {
+  "status GH-42 backlog": [
+   "--version",
+   "auth status",
+   "issue view 42 --json labels",
+   "issue edit 42 --add-label proofline:backlog"
+  ],
+  "status GH-42 todo": [
+   "--version",
+   "auth status",
+   "issue view 42 --json labels",
+   "issue edit 42 --add-label proofline:todo --remove-label proofline:backlog"
+  ],
+  "status GH-42 in-progress": [
+   "--version",
+   "auth status",
+   "issue view 42 --json labels",
+   "issue edit 42 --add-label proofline:in-progress --remove-label proofline:todo"
+  ],
+  "status GH-42 done": [
+   "--version",
+   "auth status",
+   "issue view 42 --json labels",
+   "issue edit 42 --add-label proofline:done --remove-label proofline:in-progress"
+  ],
+  "publish GH-42 ROOT/rep.md": [
+   "--version",
+   "auth status",
+   "api user",
+   "issue view 42 --json comments",
+   "issue comment 42 --body-file FILE",
+   "issue view 42 --json labels"
+  ]
+ },
+ "gitlab": {
+  "status GL-42 backlog": [
+   "--version",
+   "auth status",
+   "api projects/:id/issues/42",
+   "api -X PUT projects/:id/issues/42 -f add_labels=proofline:backlog"
+  ],
+  "status GL-42 todo": [
+   "--version",
+   "auth status",
+   "api projects/:id/issues/42",
+   "api -X PUT projects/:id/issues/42 -f add_labels=proofline:todo -f remove_labels=proofline:backlog"
+  ],
+  "status GL-42 in-progress": [
+   "--version",
+   "auth status",
+   "api projects/:id/issues/42",
+   "api -X PUT projects/:id/issues/42 -f add_labels=proofline:in-progress -f remove_labels=proofline:todo"
+  ],
+  "status GL-42 done": [
+   "--version",
+   "auth status",
+   "api projects/:id/issues/42",
+   "api -X PUT projects/:id/issues/42 -f add_labels=proofline:done -f remove_labels=proofline:in-progress"
+  ],
+  "publish GL-42 ROOT/rep.md": [
+   "--version",
+   "auth status",
+   "api user",
+   "api projects/:id/issues/42/notes?per_page=100&sort=asc&page=1",
+   "api -X POST projects/:id/issues/42/notes -F body=@FILE",
+   "api projects/:id/issues/42"
+  ]
+ },
+ "jira": {
+  "status PROJ-1 backlog": [
+   "GET /rest/api/3/issue/PROJ-1/transitions",
+   "POST /rest/api/3/issue/PROJ-1/transitions {\"transition\":{\"id\":\"11\"}}"
+  ],
+  "status PROJ-1 todo": [
+   "GET /rest/api/3/issue/PROJ-1/transitions",
+   "POST /rest/api/3/issue/PROJ-1/transitions {\"transition\":{\"id\":\"13\"}}"
+  ],
+  "status PROJ-1 in-progress": [
+   "GET /rest/api/3/issue/PROJ-1/transitions",
+   "POST /rest/api/3/issue/PROJ-1/transitions {\"transition\":{\"id\":\"14\"}}"
+  ],
+  "status PROJ-1 done": [
+   "GET /rest/api/3/issue/PROJ-1/transitions",
+   "POST /rest/api/3/issue/PROJ-1/transitions {\"transition\":{\"id\":\"18\"}}"
+  ],
+  "publish PROJ-1 ROOT/rep.md": [
+   "POST /rest/api/3/issue/PROJ-1/comment",
+   "GET /rest/api/3/issue/PROJ-1/transitions"
+  ]
+ },
+ "linear": {
+  "status ENG-1 backlog": [
+   "query($id:String!){issue(id:$id){team{states{nodes{id type}}}}} {\"id\":\"ENG-1\"}",
+   "mutation($id:String!,$s:String!){issueUpdate(id:$id,input:{stateId:$s}){success}} {\"id\":\"ENG-1\",\"s\":\"s1\"}"
+  ],
+  "status ENG-1 todo": [
+   "query($id:String!){issue(id:$id){team{states{nodes{id type}}}}} {\"id\":\"ENG-1\"}",
+   "mutation($id:String!,$s:String!){issueUpdate(id:$id,input:{stateId:$s}){success}} {\"id\":\"ENG-1\",\"s\":\"s2\"}"
+  ],
+  "status ENG-1 in-progress": [
+   "query($id:String!){issue(id:$id){team{states{nodes{id type}}}}} {\"id\":\"ENG-1\"}",
+   "mutation($id:String!,$s:String!){issueUpdate(id:$id,input:{stateId:$s}){success}} {\"id\":\"ENG-1\",\"s\":\"s3\"}"
+  ],
+  "status ENG-1 done": [
+   "query($id:String!){issue(id:$id){team{states{nodes{id type}}}}} {\"id\":\"ENG-1\"}",
+   "mutation($id:String!,$s:String!){issueUpdate(id:$id,input:{stateId:$s}){success}} {\"id\":\"ENG-1\",\"s\":\"s5\"}"
+  ],
+  "publish ENG-1 ROOT/rep.md": [
+   "mutation($i:String!,$b:String!){commentCreate(input:{issueId:$i,body:$b}){success}} {\"i\":\"ENG-1\",\"b\":\"<!-- proofline:completion-report ENG-1 sha256:e4b93769656ba8b6104da4bfa0942d63416f2354ccebd72df7882c5c17c52f6c -->\\n# Completion Report\\n\\ndone\"}",
+   "query($id:String!){issue(id:$id){team{states{nodes{id type}}}}} {\"id\":\"ENG-1\"}",
+   "mutation($id:String!,$s:String!){issueUpdate(id:$id,input:{stateId:$s}){success}} {\"id\":\"ENG-1\",\"s\":\"s5\"}"
+  ]
+ }
+}

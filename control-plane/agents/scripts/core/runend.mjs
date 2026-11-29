@@ -27,6 +27,7 @@ import { pipelineClass } from './signals.mjs';
 import { hookTime } from './commands/hookcmds.mjs';
 import { freshness, verifyHandoff, verifyKnowledgeScope } from './commands/verify.mjs';
 import { statusBlockUpdate } from './statusblock.mjs';
+import { trackerSync } from './trackersync.mjs';
 import { pruneEmptyRunFolders } from './tidy.mjs';
 import { leadToolsRecord } from './leadlog.mjs';
 import { latin1Buf } from './wirebytes.mjs';
@@ -115,6 +116,7 @@ export function terminateRun(ctx, id, outcome) {
   led(ctx, id, 'terminate', prev, outcome, `reason: ${reason}; evidence: ${evidence}`);
   metricsRun(ctx, id, asciiLower(outcome));
   statusBlockUpdate(ctx, id, 'failed');
+  trackerSync(ctx, id, 'parked');
   ctx.out(`run terminated: ${id} ${outcome}\n`);
   return 0;
 }

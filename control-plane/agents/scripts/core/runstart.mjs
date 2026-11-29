@@ -20,6 +20,7 @@ import { runTaskAdapter } from './adapters/index.mjs';
 import { textLines, validTaskId } from './records.mjs';
 import { activeRun, openRuns, runDir } from './runs.mjs';
 import { statusBlockUpdate } from './statusblock.mjs';
+import { trackerSync } from './trackersync.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -172,6 +173,7 @@ export function startRun(ctx, argv) {
     led(ctx, id, 'eco-pin', '-', '-', `sha=${ecoPin(ctx)}`); // the scan for real waits (issue 265) must read the definition the run started with (A276)
     dbGuardBaseline(ctx, id);
     statusBlockUpdate(ctx, id, 'run-start');
+    trackerSync(ctx, id, 'start');
     ctx.out(`run started: ${id} task=${taskPath}\n`);
     return 0;
   } finally { rmSync(tmpd, { recursive: true, force: true }); }

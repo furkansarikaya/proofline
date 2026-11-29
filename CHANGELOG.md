@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.211 — 2026-11-29
+
+- Feature (A390, #377): a recorded merge closes the GitHub issue as completed (`gh issue close N --reason completed`) or the GitLab issue (`state_event=close`) with exactly one state label; `amend` and `reopen` reopen it (in-progress) and `cleanup --batch` sets each unmerged task of the batch back to todo, also on Jira and Linear. New per-project key `tasks.status_map` maps todo, in-progress, review, done and parked to the tracker's labels, workflow states or transitions; with it the run start, the pull request and a FAILED or BLOCKED run move the issue too, Jira walks the offered transitions when there is no direct one (at most 8 steps, each recorded), and a tracker state the map does not know never stops a run. Only the issue the run's recorded source names is touched; every failure is one warning and never changes an exit code. `config-check` refuses a key that is not one of the five states. Tried against fakes only.
+
 ## 0.0.210 — 2026-11-29
 
 - Fix (A389, #376): the task file of a tracker-sourced run (the `--batch-copy` copy of a night batch, or a single tracker task imported on stdin) is named in `.git/info/exclude` when the run starts, so it stays on disk but untracked and ignored and never reaches the delivery commit; markdown-source tasks stay tracked. `proofline doctor` warns (`identity:`) when a repository-local `user.name` differs from the global one, naming both. The tests' `git` helpers refuse a local `git config` write in a repository the test did not create (`tests/lib/gitconfig-guard.mjs`, decided by a marker their `git init` writes), naming the repository and leaving its config unchanged; the PreToolUse hook refuses a role's local `git config` write into the project's repository (a repository the role made under `$TMPDIR` stays allowed).

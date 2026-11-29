@@ -2,11 +2,11 @@
 // The GitHub Issues task-integration adapter in Node (stage 6B, A216; the former task-integrations/github.sh). Only the `gh` CLI is used (through an
 // argument array, JSON read in process); no token is read, stored or logged here: authentication is gh's own. The task ID of a run is GH-<issue number>.
 //   import <N|#N|GH-N|issue-url|owner/repo#N> <out> | publish <GH-N> <report> | verify <GH-N> <receipt|report> | followup <GH-N> <waiver-file>
-//   status <GH-N> <backlog|todo|in-progress|done> | statusblock <GH-N> <block-file>
+//   status <GH-N> <backlog|todo|in-progress|review|done|parked> | statusblock <GH-N> <block-file> | close <GH-N> | reopen <GH-N> <state>
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { die, importEngine, isFile, readText, sha, statusCheck, statusComment, usage } from './lib.mjs';
+import { STATUS_STATES, die, importEngine, isFile, printSteps, readText, sha, statusCheck, statusComment, usage } from './lib.mjs';
 import { latin1Buf } from '../wirebytes.mjs';
 import { commentMarkerStart, reportComment } from './comment.mjs';
 import { textHoldsSecret } from '../secretscan.mjs';
@@ -18,11 +18,63 @@ import { textHoldsSecret } from '../secretscan.mjs';
 /** @param {unknown} t */
 const parse = (t) => { try { return JSON.parse(String(t)); } catch { return undefined; } };
 
+/**
+ * The tracker operations of GitHub (A390): one small table, so a later operation (create, edit, read comments) is one more entry. `setState` keeps exactly one state
+ * label: the mapped label of tasks.status_map, else `proofline:<state>`; only `proofline:` labels and the labels the map names are ever removed. `close` and `reopen`
+ * read the issue first and change it only when it is not already so. Every change is pushed to `steps`.
+ * @param {(args: string[]) => ToolResult} ghr @param {Record<string, string>} map
+ */
+export function githubOps(ghr, map) {
+  /** @type {string[]} */ const steps = [];
+  const labelOf = (/** @type {string} */ st) => map[st] ?? `proofline:${st}`;
+  const mapped = Object.values(map);
+  const ours = (/** @type {string} */ l) => l.startsWith('proofline:') || mapped.includes(l);
+  /** 'OPEN', 'CLOSED' or null. @param {string} num */
+  const state = (num) => { const v = ghr(['issue', 'view', num, '--json', 'state']); const s = v.status === 0 ? String(parse(v.out)?.state ?? '') : ''; return s === 'OPEN' || s === 'CLOSED' ? s : null; };
+  return {
+    steps,
+    labelOf,
+    /** exactly one state label. @param {string} num @param {string} st */
+    setState(num, st) {
+      const want = labelOf(st);
+      const v = ghr(['issue', 'view', num, '--json', 'labels']);
+      const j = v.status === 0 ? parse(v.out) : undefined;
+      if (!j) return false;
+      const have = (Array.isArray(j.labels) ? j.labels : []).map((/** @type {{ name: string }} */ l) => l.name);
+      const rm = have.filter((/** @type {string} */ l) => ours(l) && l !== want).join(',');
+      const ok = have.includes(want)
+        ? rm === '' || ghr(['issue', 'edit', num, '--remove-label', rm]).status === 0
+        : ghr(['issue', 'edit', num, '--add-label', want, ...(rm !== '' ? ['--remove-label', rm] : [])]).status === 0;
+      if (ok && (rm !== '' || !have.includes(want))) steps.push(`label ${rm !== '' ? rm : '-'} -> ${want}`);
+      return ok;
+    },
+    /** closed as completed. @param {string} num */
+    close(num) {
+      const s = state(num);
+      if (s === null) return false;
+      if (s === 'CLOSED') return true;
+      const ok = ghr(['issue', 'close', num, '--reason', 'completed']).status === 0;
+      if (ok) steps.push('open -> closed');
+      return ok;
+    },
+    /** open again. @param {string} num */
+    reopen(num) {
+      const s = state(num);
+      if (s === null) return false;
+      if (s === 'OPEN') return true;
+      const ok = ghr(['issue', 'reopen', num]).status === 0;
+      if (ok) steps.push('closed -> open');
+      return ok;
+    },
+  };
+}
+
 /** One run of the adapter. @param {GhAdapter} a @param {string[]} argv */
 export function runGithub(a, argv) {
   const op = argv[0] ?? '';
   const n = argv.length;
-  if (!['import', 'publish', 'verify', 'followup', 'status', 'statusblock'].includes(op)) usage(a, 'github.sh <import|publish|verify|followup|status|statusblock> ...');
+  if (!['import', 'publish', 'verify', 'followup', 'status', 'statusblock', 'close', 'reopen'].includes(op)) usage(a, 'github.sh <import|publish|verify|followup|status|statusblock|close|reopen> ...');
+  const map = a.statusMap ?? {};
   let ghRepo = '';
   /** @param {string[]} args @returns {ToolResult} */
   const ghr = (args) => {
@@ -58,16 +110,8 @@ export function runGithub(a, argv) {
     if (own === '') die(a, `cannot tell this project's repository, and ${id} came from ${m[1]}; nothing was posted`);
     if (own.toLowerCase() !== m[1].toLowerCase()) die(a, `${id} came from an issue of ${m[1]}, this project's repository is ${own}; nothing was posted`);
   };
-  /** exactly one proofline:<state> label. @param {string} num @param {string} state */
-  const setState = (num, state) => {
-    const v = ghr(['issue', 'view', num, '--json', 'labels']);
-    const j = v.status === 0 ? parse(v.out) : undefined;
-    if (!j) return false;
-    const have = (Array.isArray(j.labels) ? j.labels : []).map((/** @type {{ name: string }} */ l) => l.name);
-    const rm = have.filter((/** @type {string} */ l) => l.startsWith('proofline:') && l !== `proofline:${state}`).join(',');
-    if (have.includes(`proofline:${state}`)) { if (rm === '') return true; return ghr(['issue', 'edit', num, '--remove-label', rm]).status === 0; }
-    return ghr(['issue', 'edit', num, '--add-label', `proofline:${state}`, ...(rm !== '' ? ['--remove-label', rm] : [])]).status === 0;
-  };
+  const ops = githubOps(ghr, map);
+  const setState = ops.setState;
   /** A369: who gh is logged in as; a comment is ours only when this login wrote it. null when it cannot be told. */
   let viewerLogin = /** @type {string | null | undefined} */ (undefined);
   const viewer = () => {
@@ -129,7 +173,7 @@ export function runGithub(a, argv) {
       if (c.truncated) a.err(`${a.name}: the report is longer than one comment carries; the comment is cut and says where the full report is\n`);
       // idempotent: edit our earlier report comment (marker prefix) in place; comment anew only when there is none
       upsertComment(num, id, commentMarkerStart(id), c.body, `. The report is kept in .agents/runs/${id}/COMPLETION_REPORT.md; fix the cause (network, gh access) and run publish-completion-report ${id} again`);
-      if (!setState(num, 'done')) a.err(`${a.name}: report published, but the proofline:done label could not be set on issue ${num}\n`);
+      if (!setState(num, 'done')) a.err(`${a.name}: report published, but the ${ops.labelOf('done')} label could not be set on issue ${num}\n`);
       a.out(`${num}#${hash}\n`);
       return;
     }
@@ -182,12 +226,43 @@ export function runGithub(a, argv) {
       upsertComment(num, id, `<!-- proofline:status:${id} -->`, statusComment(id, block));
       return;
     }
+    case 'close': {
+      // A390: the delivery's close. The number is the run's (GH-N, which the core checked against the run's recorded source); a run from another repository is refused
+      if (n !== 2) usage(a, 'github.sh close <GH-N>');
+      const id = argv[1];
+      const num = idNumber(id);
+      ready();
+      sourceRepoCheck(id);
+      if (!setState(num, 'done')) a.err(`${a.name}: the ${ops.labelOf('done')} label could not be set on issue ${num}\n`);
+      const closed = ops.close(num);
+      printSteps(a, ops);
+      if (!closed) die(a, `issue ${num} could not be closed`);
+      a.out('closed\n');
+      return;
+    }
+    case 'reopen': {
+      // A390: the rollback of a reopened or cancelled run: the issue is opened again (when closed) and carries the label of STATE
+      if (n !== 3) usage(a, 'github.sh reopen <GH-N> <state>');
+      const id = argv[1];
+      const num = idNumber(id);
+      if (!STATUS_STATES.includes(argv[2])) die(a, `unknown status: ${argv[2]} (${STATUS_STATES.join('|')})`);
+      ready();
+      sourceRepoCheck(id);
+      const opened = ops.reopen(num);
+      const labelled = opened && setState(num, argv[2]);
+      printSteps(a, ops);
+      if (!opened) die(a, `issue ${num} could not be reopened`);
+      if (!labelled) die(a, `issue ${num} was reopened, but its labels could not be updated`);
+      a.out(`${argv[2]}\n`);
+      return;
+    }
     default: { // status
-      if (n !== 3) usage(a, 'github.sh status <GH-N> <backlog|todo|in-progress|done>');
+      if (n !== 3) usage(a, 'github.sh status <GH-N> <backlog|todo|in-progress|review|done|parked>');
       const num = idNumber(argv[1]);
-      if (!['backlog', 'todo', 'in-progress', 'done'].includes(argv[2])) die(a, `unknown status: ${argv[2]} (backlog|todo|in-progress|done)`);
+      if (!STATUS_STATES.includes(argv[2])) die(a, `unknown status: ${argv[2]} (${STATUS_STATES.join('|')})`);
       ready();
       if (!setState(num, argv[2])) die(a, `could not update labels on issue ${num}`);
+      if (Object.keys(map).length > 0) printSteps(a, ops);
       a.out(`${argv[2]}\n`);
     }
   }

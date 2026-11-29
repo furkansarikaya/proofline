@@ -23,7 +23,35 @@ export class AdapterExit extends Error {
  * @property {string} tasksDir tasks.dir of the project config (default .agents/tasks)
  * @property {(s: string) => void} out @property {(s: string) => void} err
  * @property {typeof fetch} [fetch]
+ * @property {Record<string, string>} [statusMap] tasks.status_map of the project (A390): proofline state -> tracker label, state or transition name; only the keys set
  */
+
+/** The five proofline states a project can map (A390), in the order a task goes through them (parked is off the line). */
+export const MAP_STATES = Object.freeze(['todo', 'in-progress', 'review', 'done', 'parked']);
+/** The states the `status` operation takes: backlog (the markdown lifecycle folder) and the five. */
+export const STATUS_STATES = Object.freeze(['backlog', ...MAP_STATES]);
+/** At most this many transitions does one status change walk (A390). */
+export const MAX_STEPS = 8;
+
+/**
+ * tasks.status_map of a project config as {state: value}: only the five states, only non-empty values.
+ * @param {{ get: (key: string, def?: string) => string }} cfg @returns {Record<string, string>}
+ */
+export function statusMapOf(cfg) {
+  /** @type {Record<string, string>} */ const m = {};
+  for (const s of MAP_STATES) { const v = cfg.get(`tasks.status_map.${s}`, ''); if (v !== '') m[s] = v; }
+  return m;
+}
+
+/**
+ * The lines a state change prints (A390): `unmapped: <state>` when the tracker's state was not one the map or the defaults name, one `step: <from> -> <to>` per change
+ * applied, then the state asked for (or `skipped`). The core records them in the run's ledger.
+ * @param {Adapter} a @param {{ notes?: string[], steps: string[] }} r
+ */
+export function printSteps(a, r) {
+  for (const n of r.notes ?? []) a.out(`${n}\n`);
+  for (const s of r.steps) a.out(`step: ${s}\n`);
+}
 
 /** `pl_die`: a message on stderr and exit 1. @param {Adapter} a @param {string} msg @returns {never} */
 export function die(a, msg) { a.err(`${a.name}: ${msg}\n`); throw new AdapterExit(1); }

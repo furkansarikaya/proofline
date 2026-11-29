@@ -19,6 +19,7 @@ import { ledgerToken } from './questions.mjs';
 import { freshness, verifyHandoff, verifyScope } from './commands/verify.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 import { bytes } from './config.mjs';
+import { trackerSync } from './trackersync.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -98,6 +99,7 @@ export function amendRun(ctx, id, input) {
   setRunValue(ctx, id, 'handoff', 'code_done_patch_sha256', 'PENDING');
   if (sectionKeyPresent(ctx, dir, 'completion_report', 'published')) { setRunValue(ctx, id, 'completion_report', 'published', 'false'); setRunValue(ctx, id, 'completion_report', 'receipt', 'PENDING'); }
   led(ctx, id, 'REOPEN', prevHs, 'IMPLEMENTING', `${ledgerToken(dir, `gates/${name}.yaml`)} authorized_by=${auth}: ${reason}`);
+  trackerSync(ctx, id, 'reopen'); // A390: the task left done, the issue goes back (reopened, in-progress)
   ctx.out(`run reopened: ${id} (${name}); handoff IMPLEMENTING, execution AMENDING ${bytes('—')} implement the bounded fix, then every required gate runs again\n`);
   return 0;
 }
@@ -189,6 +191,7 @@ export function reopenRun(ctx, id) {
   if (sectionKeyPresent(ctx, dir, 'execution', 'knowledge_reason')) setRunValue(ctx, id, 'execution', 'knowledge_reason', '');
   led(ctx, id, 'REOPEN', hs, hs, `${ledgerToken(dir, `gates/${name}.yaml`)} reopened from ${st}, authorized_by=user approval ${base}: ${reason}`);
   if (budget !== null) quietly(ctx, () => raiseBudgetCommand(ctx, [id, String(n)]));
+  trackerSync(ctx, id, 'reopen'); // A390: a parked run runs again, the issue goes back to in-progress
   ctx.out(`run reopened: ${id} (${name}); execution ${st} -> ${prev}, handoff ${hs}, fix rounds restart at 0; gates that did not pass or whose inputs changed run again (agent.sh next ${id})\n`);
   return 0;
 }

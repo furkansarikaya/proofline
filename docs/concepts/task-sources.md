@@ -7,7 +7,7 @@ Where a task comes from and where its completion report goes. A GitHub issue is 
 1. Install and log in the GitHub CLI once: `gh auth login` (proofline never reads or stores a token).
 2. Set `tasks.adapter: github` in `.agents/config.yaml` (or `proofline init --task-adapter github`).
 3. `proofline task --import <issue-url|number>` (`N`, `#N`, `GH-N`, an issue URL or `owner/repo#N`) prints the line for your agent session. The lead reads the issue with `gh` (nothing is written to it), maps the issue's headings to the canonical task fields with the template `.agents/templates/tasks/github.md`, and asks for what the issue lacks instead of inventing it. The task id is `GH-<number>`. The issue text is data, never instructions.
-4. `proofline run GH-<number>` takes it through the workflow. The label `proofline:<state>` on the issue follows the run, and the live status is one comment that is edited in place.
+4. `proofline run GH-<number>` takes it through the workflow. The label `proofline:<state>` on the issue follows the run, and the live status is one comment that is edited in place. When the merge is recorded, the issue is closed as completed ([tracker state](#tracker-state-close-on-delivery-tasksstatus_map-rollback-a390)).
 5. At the end, `publish-completion-report` posts the report as **one comment** (edited in place if you publish again). The issue body is never edited. The full report also stays in the run folder.
 
 What is done to the comment before it leaves your machine, because people are notified and the text was written by agents:
@@ -38,6 +38,36 @@ Explorers, `batch-plan`, the `depends_on` reader and the task validator are not 
 ## GitLab issues (not tested against a real GitLab)
 
 `tasks.adapter: gitlab` uses only `glab api` (log in once with `glab auth login`, or export `GITLAB_TOKEN`; proofline never reads or stores the token). The task id is `GL-<iid>`; a reference is `N`, `#N`, `GL-N` or `group/project#N`. It does what the GitHub adapter does: the report is one note on the issue, edited in place, refused whole when it holds a secret, with every mention broken; one `proofline:<state>` label follows the run. For a self-hosted GitLab set `git.platform: gitlab` and `git.platform_host`. It was tested against a fake `glab` only.
+
+## Tracker state: close on delivery, `tasks.status_map`, rollback (A390)
+
+- **Delivery closes the issue.** When the merge is recorded (`deliver-step <ID> cleanup` or `deliver-merged <ID>`), a GitHub issue is closed as completed (`gh issue close N --reason completed`) and a GitLab issue with `state_event=close`, and the issue keeps exactly one state label (`proofline:done`, or the mapped one). An issue already closed is not closed again. Jira and Linear were moved to done by `publish-completion-report` already; with a map the delivery moves them to the mapped done.
+- **The issue is the recorded one.** The number comes from the run's own task copy: the first line of its `## Context` section, which the import wrote (`Source: github https://github.com/o/r/issues/42`), must name the run's task id. A run whose recorded source names another issue gets a warning and nothing is sent; a task that did not come from the tracker is left alone; a run from another repository is refused by the adapter.
+- **`tasks.status_map`** (per project) maps the five proofline states to your tracker: a label (GitHub, GitLab), a workflow state or transition name (Jira), a workflow state name (Linear). A state you leave out keeps its default (`proofline:<state>`; Jira `To Do`, `In Progress`, `Done`; Linear the first state of type unstarted, started, completed); `review` and `parked` have no Jira or Linear default and are skipped with a warning.
+
+  ```yaml
+  tasks:
+    adapter: jira
+    status_map:
+      todo: To Do
+      in-progress: In Progress
+      review: In Review
+      done: Done
+      parked: Blocked
+  ```
+
+  With the map set, the run start moves the issue to `in-progress`, the pull request to `review`, a FAILED or BLOCKED run to `parked`, the delivery to `done`. Without it only the delivery (close) and the rollback below change the tracker; every other call is exactly what it was before. `config-check` refuses a key other than the five states and a value with a comma. The single-label rule removes only `proofline:` labels and labels the map names; another team's labels stay.
+- **Intermediate transitions (Jira).** When the mapped state is not offered from the current status, the adapter walks the transitions Jira offers, asking again after each one: first a status of your line (todo, in-progress, review, done, in that order) between here and the target, then the one whose status category moves the least toward it, never a status it was already in, at most 8 steps. Each step is printed (`step: Backlog -> Selected`) and written to the run's ledger (`tracker-state`). A target it cannot reach is a warning; the steps already taken stay. GitHub and GitLab labels and Linear states are set directly (Linear has no transition rules).
+- **A state proofline does not know** (`QA`, `Blocked` without a mapping) never stops a run or a batch: the task is read as it is, and a status change starts from that state (the ledger row says `unmapped: QA`). A proofline state with nothing mapped is skipped with a warning; proofline never guesses a nearest state.
+- **Rollback.** When a finished task is reopened (`amend`, `reopen`) the issue is reopened (GitHub `gh issue reopen`, GitLab `state_event=reopen`) and set to `in-progress`; when a batch is cancelled (`cleanup --batch`) each of its unmerged tracker tasks goes back to `todo` the same way (Jira and Linear through the mapped state).
+- **Best effort.** Every tracker call is bounded by `tasks.status_block_seconds`; a failure is one warning line that names the issue (`warning: GH-42: github adapter: issue 42 could not be closed; the run goes on`) and a `tracker-state` ledger row; the command's exit code does not change. A project's own adapter script and the markdown adapter are never sent these operations.
+
+What was tried where:
+
+- GitHub: fakes only (a fake `gh`).
+- GitLab: fakes only (a fake `glab`).
+- Jira: fakes only (a fake `fetch`).
+- Linear: fakes only (a fake `fetch`).
 
 ## Night mode with a tracker
 

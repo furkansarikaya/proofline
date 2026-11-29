@@ -39,6 +39,7 @@ import { MAX_TREES, hgit, populatedGitlinks, repoDrivers } from './hgit.mjs';
 import { cleanupRun, sbBlockOnly } from './runend.mjs';
 import { ciChainOk, ciFixRecs, commitMessageIsApproved, lifecycleFolderStatus, requireRun, runDir } from './runs.mjs';
 import { statusBlockBody, statusBlockUpdate } from './statusblock.mjs';
+import { trackerSync } from './trackersync.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -715,6 +716,7 @@ export function deliverMerged(ctx, id, flag) {
   if (existsSync(bd) && !textLines(fileText(ctx, `${bd}/merged.tsv`) ?? '').some((l) => l.startsWith(`${id}\t`))) appendFileSync(`${bd}/merged.tsv`, `${id}\t-\t${now().epoch}\n`);
   ctx.out(`merge recorded for ${id}: ${how}\n`);
   statusBlockUpdate(ctx, id, 'merged');
+  trackerSync(ctx, id, 'done'); // A390: the delivered issue is closed (completed) with one state label; a failure is a warning
   const fin = sbFinalPrepare(ctx, id);
   const main = ctx.sharedMain();
   const adapter = ctx.config().get('tasks.adapter', 'markdown');
@@ -1182,6 +1184,7 @@ export function deliverStep(ctx, id, step, prArg) {
       consumeApproval(ctx, id, /** @type {string} */ (app));
       ctx.out(createCmd(ctx, v('base'), br, v('title'), `${rel}/PR_BODY.md`));
       statusBlockUpdate(ctx, id, 'pr-opened');
+      trackerSync(ctx, id, 'review'); // A390: only with tasks.status_map
       if (v('merge_by') === 'user') {
         // round 3: the delivered commit, kept so the merge can be recorded from git later (deliver-merged)
         writeFileSync(`${ddir}/MERGE_HEAD`, `${head}\t${v('base')}\t${br}\n`);
@@ -1208,6 +1211,7 @@ export function deliverStep(ctx, id, step, prArg) {
       // (never run again), not a half-cleaned run that looks unmerged.
       if (isDirP(batchDir(ctx))) appendFileSync(`${batchDir(ctx)}/merged.tsv`, `${id}\t${prArg}\t${now().epoch}\n`);
       statusBlockUpdate(ctx, id, 'merged', prArg);
+      trackerSync(ctx, id, 'done'); // A390: as in deliver-merged
       const fin = sbFinalPrepare(ctx, id, prArg);
       inProcessCleanup(ctx, id); // the merge is proved above (the platform tool read it merged); the cleanup is a call of this process
       sbFinalPut(ctx, id, fin);

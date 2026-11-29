@@ -10,7 +10,7 @@ import { Config } from '../config.mjs';
 import { posixForm } from '../pathin.mjs';
 import { cleanToolEnv, detectPlatform, platformEnv, resolveTool } from '../platform.mjs';
 import * as proc from '../proc.mjs';
-import { AdapterExit, isFile } from './lib.mjs';
+import { AdapterExit, isFile, statusMapOf } from './lib.mjs';
 import { runGithub } from './github.mjs';
 import { runGitlab } from './gitlab.mjs';
 import { runMarkdown } from './markdown.mjs';
@@ -68,7 +68,7 @@ export function runTaskAdapter(ctx, name, args, opt = {}) {
   const cfg = Config.load(`${root}/.agents/config.yaml`);
   /** @type {Record<string, string> | undefined} */ let hostEnv;
   const a = {
-    root, cwd, env: ctx.childEnv(), name: `${name} adapter`, tasksDir: cfg.get('tasks.dir', '.agents/tasks'),
+    root, cwd, env: ctx.childEnv(), name: `${name} adapter`, tasksDir: cfg.get('tasks.dir', '.agents/tasks'), statusMap: statusMapOf(cfg),
     out: (/** @type {string} */ s) => { out.push(Buffer.from(s, 'latin1')); }, err: (/** @type {string} */ s) => { err.push(Buffer.from(s, 'latin1')); },
     gh: (/** @type {string[]} */ ghArgs) => {
       const t = resolveTool(ctx, 'gh');
