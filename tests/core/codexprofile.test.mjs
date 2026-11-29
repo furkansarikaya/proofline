@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { ProfileRefused, entryRecordPath, worktreeGrants } from '../../control-plane/agents/scripts/core/codexprofile.mjs';
+import { ProfileRefused, entryRecordPath, gitFolderGrants, worktreeGrants } from '../../control-plane/agents/scripts/core/codexprofile.mjs';
 import { tempDir } from '../lib/tempdir.mjs';
 
 /**
@@ -331,4 +331,13 @@ test('win32 variants of the three attacks: T1\'s .git naming T2\'s folder, a lin
   assert.throws(() => wgrants({ texts: { ...W.o.texts, [`${WIN_WT}/.git`]: `gitdir: ${T.gd}\n` } }), /does not name its recorded/);
   assert.throws(() => wgrants({ files: [W.rec], links: [`${WIN_WT}/.git`], texts: { ...W.o.texts, [`${WIN_WT}/.git`]: `gitdir: ${T.gd}\n` } }), /is a link/);
   assert.throws(() => wgrants({ files: [`${WIN_WT}/.git`] }), /no record/);
+});
+
+test('A383: after the grants of a run worktree, the main tree\'s git folder is writable but its config and hooks; none without a worktree grant or when <main>/.git is a link', () => {
+  const honest = worktreeGrants(WT, fakeIo(HONEST).io, 'linux');
+  assert.equal(gitFolderGrants(honest, (p) => p === `${MAIN}/.git`), `,"${MAIN}/.git"="write","${MAIN}/.git/config"="read","${MAIN}/.git/hooks"="read"`);
+  assert.equal(gitFolderGrants(honest, () => false), '', '<main>/.git is a link: the restrictive side');
+  assert.equal(gitFolderGrants('', () => true), '', 'no proofline run worktree: nothing');
+  const w = worktreeGrants(WIN_WT, winCase().io, 'win32');
+  assert.equal(gitFolderGrants(w, () => true), `,"${WIN_MAIN}/.git"="write","${WIN_MAIN}/.git/config"="read","${WIN_MAIN}/.git/hooks"="read"`, 'win32: forward slashes, the main tree of the grants');
 });

@@ -85,7 +85,7 @@ const WRAPPED = (/** @type {string} */ k, /** @type {string} */ v) => [
   `script -q /dev/null bin/p[[:alpha:]]oofline config ${k} ${v}`, `env -i PATH=/usr/bin bin/[[:lower:]]roofline config ${k} ${v}`,
 ];
 /** reads in the one plain form: allowed for every session */
-const READS = ['proofline config', 'proofline config codex.sandbox.network', 'bin/proofline config commands.test', '/opt/p/bin/proofline config git.push_requires_approval', ' proofline config output_cap_bytes '];
+const READS = ['proofline config', 'proofline config codex.sandbox.failover', 'bin/proofline config commands.test', '/opt/p/bin/proofline config git.push_requires_approval', ' proofline config output_cap_bytes '];
 /** commands that do not name both words as words: never this rule's business */
 const OTHERS = ['proofline status', 'proofline doctor --config', 'git config user.name', 'cat .git/config && proofline status', 'cat .agents/config.yaml', 'ls /work/proofline/ && git config -l', 'grep -rn configuration docs', 'cat proofline-config.md',
   'ls *', 'rm -rf tmp/*', 'cat docs/*.md', 'ls {a,b}/x', 'echo ?????????', 'ls * *', 'git status', 'env -i PATH=/bin ls',
@@ -94,9 +94,16 @@ const OTHERS = ['proofline status', 'proofline doctor --config', 'git config use
   'D=.agents; node $D/scripts/pro*.mjs debt page', 'command node pro*.mjs', 'echo {} {x} {', '[ -f x ] && ls', 'ls proofline-*.md conf*.yaml', '[[ -f x ]] && ls', 'ls [ab]*.md',
   'grep -E "[[:space:]]+" docs/x.md', 'ls */config.yaml', 'cat .git/conf*', 'ls */*'];
 const DENIED = /names proofline (and|or) config/;
+/** A383 (issue 370): commands that only mention both words in one piece of text: a commit message, a pull request title or body, one echo argument, a data here-document body */
+const MENTIONS = ['git commit -m "fix: proofline config notes"', "git commit -qm 'docs: proofline config <key> <value> in the guide'", 'git commit -F - <<\'EOF\'\nfeat: x\n\nproofline config codex.sandbox.failover claude is the user\'s\nEOF',
+  'gh pr create --title "proofline config: show the default" --body "see proofline config"', 'echo "run proofline config in your terminal"', 'grep -rn "proofline config" docs README.md',
+  "cat > .agents/runs/LC/scratch/r.md <<'EOF'\nThe user runs proofline config commands.test x\nEOF", 'git commit -m "note: script and proofline config"'];
+/** text a program runs or that names both as words: still refused (the strict text verdict) */
+const RUNS_TEXT = ['python3 -c "import os; os.system(\'proofline config commands.test x\')"', 'bash -c "echo; proofline config commands.test x"', 'x=$(proofline config commands.test x)',
+  '`echo proofline` config commands.test x', 'cat <<EOF | sh\nproofline config commands.test x\nEOF', 'eval "proofline config commands.test x"', 'git commit -m "$(proofline config commands.test x)"'];
 
 test('configCommandVerdict: every set spelling is refused for a specialist and for the lead; the plain reads and agent-key sets pass; other commands are not judged', () => {
-  for (const c of SPELLINGS('codex.sandbox.network', 'on')) {
+  for (const c of SPELLINGS('codex.sandbox.failover', 'claude')) {
     assert.equal(configCommandVerdict(c, true), 'read-only', c);
     assert.equal(configCommandVerdict(c, false), 'user-key', c);
   }
@@ -109,15 +116,17 @@ test('configCommandVerdict: every set spelling is refused for a specialist and f
     assert.equal(configCommandVerdict(`bin/proofline config ${k} 70`, false), '', k);
     for (const c of [`proofline config ${k} 70 x`, `proofline config ${k} on`, `proofline config ${k} 70; true`, `proofline 2>&1 config ${k} 70`, `proofline config ${k} -1`, `proofline config ${k} "70"`]) assert.equal(configCommandVerdict(c, false), 'user-key', c);
   }
-  // a mention of both words outside the plain form fails closed too
-  for (const c of ['echo proofline config codex.sandbox.network on', 'git commit -m "proofline config notes"']) assert.equal(configCommandVerdict(c, false), 'user-key', c);
+  // a mention of both words as words outside the plain form fails closed too
+  for (const c of ['echo proofline config codex.sandbox.failover claude', ...RUNS_TEXT]) { assert.equal(configCommandVerdict(c, false), 'user-key', c); assert.equal(configCommandVerdict(c, true), 'read-only', c); }
+  // A383 (issue 370): text that only mentions them (a commit message, a title, one argument, a data here-document) runs no proofline config: not refused
+  for (const c of MENTIONS) { assert.equal(configCommandVerdict(c, false), '', c); assert.equal(configCommandVerdict(c, true), '', c); }
   // a terminal wrapper or a cleared environment with either word: refused for everyone, an agent key and a read included
   for (const [k, v] of [['commands.test', 'true'], ['output_cap_bytes', '8000']]) for (const c of WRAPPED(k, v)) { assert.equal(configCommandVerdict(c, true), 'wrapper', c); assert.equal(configCommandVerdict(c, false), 'wrapper', c); }
 });
 
 for (const [name, who, env] of SPECIALISTS) {
   test(`${name}: every spelling of a config set is refused, an agent key included; a plain read is not`, async () => {
-    for (const [k, v] of [['codex.sandbox.network', 'on'], ['commands.test', 'x'], ['output_cap_bytes', '8000']]) {
+    for (const [k, v] of [['codex.sandbox.failover', 'claude'], ['commands.test', 'x'], ['output_cap_bytes', '8000']]) {
       for (const c of [...SPELLINGS(k, v), ...WRAPPED(k, v)]) {
         const r = await pre(c, who, env);
         assert.ok(r !== null, `${c} was allowed`);   // refused by this rule, or earlier by another (node on .agents/scripts)
@@ -136,7 +145,7 @@ test("BOUNDARY: every key of the shipped config: the lead sets only the agent ke
     all.push(P.join('.'));
   }
   const keys = [...new Set(all)].filter((k) => !all.some((x) => x.startsWith(`${k}.`)));
-  assert.ok(keys.length > 150 && keys.includes('codex.sandbox.network') && keys.includes('commands.test') && !keys.includes('codex.sandbox'), String(keys.length));
+  assert.ok(keys.length > 150 && keys.includes('codex.sandbox.failover') && keys.includes('commands.test') && !keys.includes('codex.sandbox'), String(keys.length));
   const [, sWho, sEnv] = SPECIALISTS[0];
   for (const k of keys) {
     for (const v of ['1', 'on']) {
@@ -153,7 +162,7 @@ test("BOUNDARY: every key of the shipped config: the lead sets only the agent ke
     const r = await pre(c, {}, {});
     assert.ok(r !== null, `${c} was allowed`);
   }
-  for (const c of [...READS, ...OTHERS, 'proofline config timeouts.warn_percent 70', 'bin/proofline config output_cap_bytes 9000']) { const r = await pre(c, {}, {}); assert.ok(r === null || !/names proofline (and|or) config/.test(r), `${c}: ${r}`); }
+  for (const c of [...READS, ...OTHERS, ...MENTIONS, 'proofline config timeouts.warn_percent 70', 'bin/proofline config output_cap_bytes 9000']) { const r = await pre(c, {}, {}); assert.ok(r === null || !/names proofline (and|or) config/.test(r), `${c}: ${r}`); }
 });
 
 test('security review round 2, the e2e probe: the commands that wrote commands.test through a pty wrapper are refused before they run, for the lead and a specialist, and the config is unchanged', async () => {

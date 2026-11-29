@@ -30,7 +30,7 @@ const FUNC_DEF = /(\bfunction\s+[A-Za-z_][\w.-]*|[A-Za-z_][\w.-]*\s*\(\s*\))[^{;
 const PROG_GIT = /(^|[^A-Za-z0-9_])g["'+\s,\\]{0,6}i["'+\s,\\]{0,6}t([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_])gh([^A-Za-z0-9_]|$)/;
 const PROG_VERB = /push|send-pack|fast-import|update-ref|\bbranch\b|\bcheckout\b|\bswitch\b|\btag\b|worktree|subtree|pu[^A-Za-z]{0,8}sh|create|develop|\bsync\b/;
 /** A substitution at the command position with arguments behind it: `\`echo git\` push`. The scanner reads the substitution as a command of its own and the next word as another, so the word that runs is lost. */
-const SUBST_CW = /(^|[;&|(){}\n])\s*(`[^`]{0,500}`|\$\((?:[^()]|\([^()]{0,100}\)){0,500}\))\s+[^\s;&|)]/;
+export const SUBST_CW = /(^|[;&|(){}\n])\s*(`[^`]{0,500}`|\$\((?:[^()]|\([^()]{0,100}\)){0,500}\))\s+[^\s;&|)]/;
 /** Class: interpreters and shells that read a program from stdin or from an option. */
 const INTERP = '(?:sh|bash|zsh|dash|ksh|ash|node|nodejs|bun|deno|python[0-9.]*|perl|ruby|php|lua|awk|gawk|mawk)';
 /** Class: `interp <<EOF` (the program is the here-document text). */

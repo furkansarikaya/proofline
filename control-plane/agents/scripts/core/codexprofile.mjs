@@ -4,6 +4,7 @@
 //
 // The grants are exactly three, whatever the platform: the main tree's `.agents/local/locks` (a worktree's lock commands write there), the worktree's own git folder, and the common
 // objects folder. Nothing is added and no deny is dropped; the profile of the run itself (the `.agents` read, the run folder, locks and submissions) is built by the caller.
+// A383: the caller adds the main tree's whole git folder after them (`gitFolderGrants`, config and hooks read-only); the checks below still decide whether a profile is built.
 //
 // TRUST (A263, security rounds 1 to 3). The worker can write the worktree's own git folder (one of the grants) and its `.git` file, so NOTHING read from those places decides a grant:
 // not the `.git` file, not `commondir`, not the entry's `gitdir` file, not what `git rev-parse` derives from them. The anchors are (1) the PATH of the worktree itself: a proofline run
@@ -89,4 +90,18 @@ export function worktreeGrants(root, io, platform = process.platform) {
     abs += `,"${obj}"="write"`;
   }
   return abs;
+}
+
+/**
+ * A383 (issue 370, parity with a Claude worker): the main tree's whole git folder, after the grants of `worktreeGrants`, with its config and hooks read-only. A Claude worker runs
+ * git freely under the hook (commit, `git worktree add` of an evidence worktree, which writes `<main>/.git/worktrees/<name>`); the hook refuses a write to the git config and the
+ * git hooks for both runtimes, so those two stay read-only here too. The main tree is the one `worktreeGrants` derived from the worktree's path (its locks grant comes first);
+ * nothing is granted when GRANTS has no such grant or `<main>/.git` is not a plain folder (a link): the restrictive side.
+ * @param {string} grants the text `worktreeGrants` returned @param {(p: string) => boolean} plainDir P is a folder and itself no link @returns {string}
+ */
+export function gitFolderGrants(grants, plainDir) {
+  const m = /^,"([^"]+)\/\.agents\/local\/locks"="write"/.exec(grants);
+  if (m === null || !plainDir(`${m[1]}/.git`)) return '';
+  const g = `${m[1]}/.git`;
+  return `,"${g}"="write","${g}/config"="read","${g}/hooks"="read"`;
 }

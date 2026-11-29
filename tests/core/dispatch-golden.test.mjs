@@ -1,7 +1,8 @@
 // @ts-check
 // What the dispatcher hands to a runtime stays BYTE-IDENTICAL to the shell dispatcher of 0.0.57 (A199, A203 item 1, A226): the argument list of codex, of claude -p
 // (the --agents JSON included) and of a command template, the prompt on stdin, the variables of the runtime and the Codex permission profile. tests/core/golden/dispatch/
-// cases.json was recorded from the OLD dispatch.sh with tests/core/golden/dispatch-record.mjs; nothing compares with a shell at test time.
+// cases.json was recorded from the OLD dispatch.sh with tests/core/golden/dispatch-record.mjs; nothing compares with a shell at test time. A383 changed the Codex profile on
+// purpose: `a383` adds exactly that change to the recording (the git folder and the network table), so every other byte is still compared with it.
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync, cpSync, existsSync, readdirSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
@@ -16,6 +17,26 @@ import { run } from '../../control-plane/agents/scripts/proofline-core.mjs';
 import { startDispatch } from '../../control-plane/agents/scripts/core/dispatcher.mjs';
 
 const golden = JSON.parse(readFileSync(path.join(import.meta.dirname, 'golden/dispatch/cases.json'), 'utf8'));
+
+/**
+ * A383 (issue 370, parity with a Claude worker): the recorded Codex profile plus exactly what A383 adds, so the rest stays compared with the recording byte for byte: the git
+ * folder (the main tree's own `.git` in the workspace table, or `<main>/.git` after a worktree's grants; config and hooks read-only) and the network table (network and a
+ * loopback listener, always on). @param {string[] | null} argv the recorded arguments, one per element @returns {string[] | null}
+ */
+function a383(argv) {
+  if (argv === null) return null;
+  /** @type {string[]} */ const out = [];
+  for (const a of argv) {
+    if (!a.startsWith('permissions.proofline-worker.filesystem=')) { out.push(a); continue; }
+    const cut = a.indexOf('}');
+    const tail = a.slice(cut + 1, -1);   // the absolute grants of a worktree, '' in the main tree
+    const main = /^,"([^"]+)\/\.agents\/local\/locks"="write"/.exec(tail)?.[1];
+    out.push(main === undefined ? `${a.slice(0, cut)},".git"="write",".git/config"="read",".git/hooks"="read"${a.slice(cut)}`
+      : `${a.slice(0, -1)},"${main}/.git"="write","${main}/.git/config"="read","${main}/.git/hooks"="read"}`);
+    out.push('-c', 'permissions.proofline-worker.network.enabled=true', '-c', 'permissions.proofline-worker.network.allow_local_binding=true');
+  }
+  return out;
+}
 
 /** @param {ReturnType<typeof fixture>} fx the fixture with the golden fake runtimes in place */
 function withGoldenFakes(fx) {
@@ -45,7 +66,7 @@ async function check(fx, name, args, runtime, env = {}) {
   assert.equal(norm(fx, r.out), want.stdout, `${name}: stdout`);
   const rd = (/** @type {string} */ f) => { try { return readFileSync(path.join(fx.loc, f)); } catch { return null; } };
   const argv = rd(`${runtime}.argv`);
-  assert.deepEqual(argv === null ? null : norm(fx, argv.toString('utf8')).split('\n').slice(0, -1), want.argv, `${name}: the arguments of the runtime`);
+  assert.deepEqual(argv === null ? null : norm(fx, argv.toString('utf8')).split('\n').slice(0, -1), a383(want.argv), `${name}: the arguments of the runtime`);
   const stdin = rd(`${runtime}.stdin`);
   assert.equal(stdin === null ? null : Buffer.from(norm(fx, stdin.toString('latin1')), 'latin1').toString('base64'), want.stdinBase64, `${name}: the prompt on stdin`);
   const envv = rd(`${runtime}.env`);
@@ -101,7 +122,7 @@ describe('the dispatcher hands the runtime exactly what the shell dispatcher han
     const r = await fx.dispatch(['LC', 'implementer'], { HOME: home });
     assert.equal(r.code, 0, r.err);
     assert.equal(Buffer.from(norm(fx, readFileSync(path.join(fx.loc, 'codex.stdin'), 'latin1')), 'latin1').toString('base64'), want.stdinBase64);
-    assert.deepEqual(norm(fx, readFileSync(path.join(fx.loc, 'codex.argv'), 'utf8')).split('\n').slice(0, -1), want.argv);
+    assert.deepEqual(norm(fx, readFileSync(path.join(fx.loc, 'codex.argv'), 'utf8')).split('\n').slice(0, -1), a383(want.argv));
     assert.equal(existsSync(note), false, 'the spent note is removed');
   });
   fakeTest('non-ASCII bytes of an assignment reach the runtime unchanged', async () => {
@@ -130,11 +151,11 @@ describe('the Codex permission profile (dispatch codex-profile ID)', () => {
   }
   /** @param {string} cwd @param {string} script @param {ReturnType<typeof fixture>} fx */
   const profile = (cwd, script, fx) => norm(fx, spawnSync('sh', [posix(script), 'codex-profile', 'LC'], { cwd, env: fx.env, encoding: 'utf8' }).stdout).split('\n').slice(0, -1);
-  test('a run in the main tree: .agents read-only, the run folder, locks and submissions writable, nothing of .git', () => {
+  test('a run in the main tree: .agents read-only, the run folder, locks and submissions writable; A383: .git writable but its config and hooks', () => {
     const fx = fixture();
-    assert.deepEqual(profile(fx.dir, path.join(fx.dir, '.agents/scripts/dispatch.sh'), fx), golden._profiles.main);
+    assert.deepEqual(profile(fx.dir, path.join(fx.dir, '.agents/scripts/dispatch.sh'), fx), a383(golden._profiles.main));
   });
-  test('a run in a worktree: the main tree locks folder, the worktree\'s own git folder and the common objects folder, and nothing else', () => {
+  test('a run in a worktree: the main tree locks folder, the worktree\'s own git folder and the common objects folder; A383: the main tree\'s git folder but its config and hooks', () => {
     const fx = fixture();
     const g = (/** @type {string[]} */ ...a) => spawnSync('git', ['-C', fx.dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...a], { env: fx.env, encoding: 'utf8' });
     g('commit', '-q', '--allow-empty', '-m', 'init');
@@ -145,7 +166,7 @@ describe('the Codex permission profile (dispatch codex-profile ID)', () => {
     mkdirSync(path.join(wt, '.agents/runs/LC'), { recursive: true });
     cpSync(path.join(fx.dir, '.agents/scripts'), path.join(wt, '.agents/scripts'), { recursive: true });
     // the recording was made with the main tree under its real path: the worktree profile names it
-    assert.deepEqual(profile(wt, path.join(wt, '.agents/scripts/dispatch.sh'), fx), golden._profiles.worktree);
+    assert.deepEqual(profile(wt, path.join(wt, '.agents/scripts/dispatch.sh'), fx), a383(golden._profiles.worktree));
   });
   /** A project with a run worktree LC and a second one T2, the control plane copied into LC; `tamper(wt, t2)` runs before the dispatch. */
   function twoWorktrees(/** @type {(wt: string, t2: string) => void} */ tamper) {

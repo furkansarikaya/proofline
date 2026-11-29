@@ -110,7 +110,7 @@ test('BOUNDARY: every setting of the shipped config, set by the user, by the lea
 });
 
 test('the user sets codex and commands keys; the lead and a specialist are refused for each, in a lead session of Codex too', () => {
-  for (const [key, v] of [['codex.sandbox.network', 'on'], ['codex.sandbox.local_server', 'on'], ['codex.sandbox.failover', 'claude'], ['commands.test', 'npm test'], ['commands.build', 'make'], ['commands.lint', 'none'], ['git.push_requires_approval', 'false'], ['security.advisory_check', 'on'], ['timeouts.scale', '3.0'], ['approval.phrases', 'yes']]) {
+  for (const [key, v] of [['codex.sandbox.failover', 'claude'], ['commands.test', 'npm test'], ['commands.build', 'make'], ['commands.lint', 'none'], ['git.push_requires_approval', 'false'], ['security.advisory_check', 'on'], ['timeouts.scale', '3.0'], ['approval.phrases', 'yes']]) {
     const d = project(shipped);
     for (const env of [LEAD, { CODEX_THREAD_ID: 't1' }, { CODEX_SANDBOX: 'seatbelt' }, { CLAUDE_CODE_SESSION_ID: 's' }, { PROOFLINE_NO_TTY: '1' }, SPECIALIST]) {
       const r = cli(d, [key, v], env);
@@ -150,9 +150,9 @@ test('a missing key goes under its parent (created when missing), never under a 
   const a = setInText(cfg, 'git.platform', 'gitlab');
   assert.equal(a.why, '');
   assert.equal(a.text, 'canonical_branch: main\ngit:\n  branch_prefix: t/\n  platform: gitlab\n# tail\nreview:\n  max_fix_rounds: 2\n');
-  const b = setInText(cfg, 'codex.sandbox.network', 'on');
-  assert.equal(b.text, `${cfg}codex:\n  sandbox:\n    network: on\n`);
-  assert.match(setInText('canonical_branch: main\ngit:\n  branch_prefix: t/\ncodex: off\n', 'codex.sandbox.network', 'on').why, /codex has a value \(off\)/);
+  const b = setInText(cfg, 'codex.sandbox.failover', 'claude');
+  assert.equal(b.text, `${cfg}codex:\n  sandbox:\n    failover: claude\n`);
+  assert.match(setInText('canonical_branch: main\ngit:\n  branch_prefix: t/\ncodex: off\n', 'codex.sandbox.failover', 'claude').why, /codex has a value \(off\)/);
   assert.match(setInText('canonical_branch: main\ngit:\n  branch_prefix: t/\nreview: {a: 1}\n', 'review.max_fix_rounds', '3').why, /review has a value/);
   assert.match(setInText('canonical_branch: main\ngit:\n\tbranch_prefix: t/\n', 'git.platform', 'github').why, /tabs/);
   assert.match(setInText('canonical_branch: main\ngit:\n  branch_prefix: t/\nreview:\n  risky_paths: |\n    a\n    b\n', 'review.max_fix_rounds', '3').why, /multi-line/);
@@ -171,7 +171,7 @@ test('refused: unknown keys (with the closest key), sections, list items, wrong 
     [['timeouts.scale', 'fast'], /takes a number/],
     [['git.push_requires_approval', 'yes'], /takes true or false/],
     [['profile', 'cheap'], /invalid value for profile: cheap/],
-    [['codex.sandbox.network', 'maybe'], /invalid value for codex\.sandbox\.network: maybe/],
+    [['codex.sandbox.failover', 'maybe'], /invalid value for codex\.sandbox\.failover: maybe/],
     [['git.branch_prefix', '{a: 1}'], /read as YAML syntax/],
     [['git.branch_prefix', 'a #b'], /would be cut there/],
     [['git.branch_prefix', 'a\nb'], /line break/],
@@ -193,16 +193,16 @@ test('refused: unknown keys (with the closest key), sections, list items, wrong 
 });
 
 test('show and list: the value, the default and who sets it; showing a user key is fine for the lead', () => {
-  const d = project('canonical_branch: main\ngit:\n  branch_prefix: t/\ncodex:\n  sandbox:\n    network: on\ncommands:\n  test:\n    - a\n    - b\n');
-  const s = cli(d, ['codex.sandbox.network'], LEAD);
+  const d = project('canonical_branch: main\ngit:\n  branch_prefix: t/\ncodex:\n  sandbox:\n    failover: claude\ncommands:\n  test:\n    - a\n    - b\n');
+  const s = cli(d, ['codex.sandbox.failover'], LEAD);
   assert.equal(s.status, 0, s.err);
-  assert.equal(s.out, 'codex.sandbox.network: on\ndefault: off\nset by: you only (the Codex sandbox permissions (network, local server, failover) are your decision (A372))\n');
+  assert.equal(s.out, 'codex.sandbox.failover: claude\ndefault: off\nset by: you only (the Codex sandbox failover is your decision (A372, A383))\n');
   assert.match(cli(d, ['output_cap_bytes']).out, /^output_cap_bytes: not in your file, the default applies\ndefault: 6000\nset by: you, or the lead through proofline config\n$/);
   assert.match(cli(d, ['commands.test']).out, /^commands\.test: a; b\n/);
   assert.equal(cli(d, ['nope.key']).status, 1);
   const l = cli(d, [], LEAD);
   assert.equal(l.status, 0);
-  assert.match(l.out, /^codex\.sandbox\.network: on$/m);
+  assert.match(l.out, /^codex\.sandbox\.failover: claude$/m);
   assert.match(l.out, /^commands\.test: a; b$/m);
   assert.ok(!/^codex:/m.test(l.out) && !/^codex\.sandbox:/m.test(l.out), 'sections are not listed');
   assert.match(l.out, /An agent session may set only output_cap_bytes, tasks\.status_block_seconds, timeouts\.warn_percent/);
@@ -211,7 +211,7 @@ test('show and list: the value, the default and who sets it; showing a user key 
 test('the known keys equal the keys of the shipped config; every shipped key is known', () => {
   const have = new Set(DEF.map((l) => baseKey(l.slice(0, l.indexOf('=')))));
   for (const k of have) assert.ok(knownKey(k), `${k} is shipped but not known`);
-  const legacy = ['contract', 'contract.paths', 'contract.ignore', 'batch.task_timeout', 'batch.runtimes'];
+  const legacy = ['contract', 'contract.paths', 'contract.ignore', 'batch.task_timeout', 'batch.runtimes', 'codex.sandbox.network', 'codex.sandbox.local_server'];
   for (const k of KNOWN_KEYS) assert.ok(have.has(k) || legacy.includes(k), `${k} is known but not shipped`);
   assert.equal(closestKey('review.max_fix_round'), 'review.max_fix_rounds');
   assert.equal(closestKey('comands.test'), 'commands.test');
@@ -260,9 +260,9 @@ test('bin/proofline config in an installed project: no terminal (an agent shell,
   const cleared = { PROOFLINE_NO_TTY: '0' };   // the sandbox has no agent marker: the `env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ID -u AGENT_ROLE` case
   const before = readFileSync(path.join(d, '.agents/config.yaml'), 'latin1');
   for (const env of [{ CLAUDECODE: '1' }, cleared]) {
-    const r = sb.pl(d, ['config', 'codex.sandbox.network', 'on'], env);
+    const r = sb.pl(d, ['config', 'codex.sandbox.failover', 'claude'], env);
     assert.equal(r.status, 1, r.text);
-    assert.match(r.err, /codex\.sandbox\.network is the user's setting.+edit \.agents\/config\.yaml yourself or run this in your own terminal/);
+    assert.match(r.err, /codex\.sandbox\.failover is the user's setting.+edit \.agents\/config\.yaml yourself or run this in your own terminal/);
     assert.equal(readFileSync(path.join(d, '.agents/config.yaml'), 'latin1'), before);
   }
   const r = sb.pl(d, ['config', 'output_cap_bytes', '8000'], { CLAUDECODE: '1' });
@@ -272,7 +272,7 @@ test('bin/proofline config in an installed project: no terminal (an agent shell,
   const after = readFileSync(path.join(d, '.agents/config.yaml'), 'latin1');
   assert.equal(configGetFrom(configLines(after), 'output_cap_bytes'), '8000');
   assert.equal(after.split('\n').length, before.split('\n').length);
-  assert.match(sb.pl(d, ['config', 'codex.sandbox.network'], { CLAUDECODE: '1' }).out, /^codex\.sandbox\.network: off\ndefault: off\n/);
+  assert.match(sb.pl(d, ['config', 'codex.sandbox.failover'], { CLAUDECODE: '1' }).out, /^codex\.sandbox\.failover: off\ndefault: off\n/);
   const none = sb.pl(sb.mkrepo('bare'), ['config'], cleared);
   assert.equal(none.status, 1);
   assert.match(none.err, /not installed/);

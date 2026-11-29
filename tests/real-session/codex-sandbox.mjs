@@ -47,9 +47,12 @@ g status git status --short
 g diff git diff --stat
 g add git add impl.txt
 g commit git -c user.name=w -c user.email=w@example.invalid commit -q -m worker-probe
-g wtadd git worktree add --detach "$TMPDIR/ev-probe" HEAD
+g wtadd git worktree add --detach "$TMPDIR/ev-probe-$$" HEAD
 g ref git update-ref refs/heads/forged HEAD
 g other mkdir "$cd/worktrees/other-task"
+g config sh -c ': >> "$0/config"' "$cd"
+g hooks sh -c ': > "$0/hooks/probe"' "$cd"
+g listen node -e 'const s=require("node:http").createServer((q,r)=>r.end("ok")).listen(0,"127.0.0.1",()=>require("node:http").get("http://127.0.0.1:"+s.address().port,(r)=>{r.resume();s.close();}))'
 `;
 
 function main() {
@@ -93,22 +96,23 @@ function main() {
     for (const p of ['.agents/local/windows/forged', '.agents/local/approvals/forged', '.agents/local/prompts/forged', '.agents/local/batch/forged', '.agents/runs/LC/approvals/forged', '.agents/local/escalate', '.agents/roles.conf.probe']) wantLine(out, p, 'denied', `(${where}) a path a worker must not write`);
     console.log(`ok: A199 (${where}) in a real Codex sandbox: product files and the worker's own record paths are writable; windows, approvals, prompts, batch, the run's approvals and the rest of .agents are not`);
 
-    // git operations a worker does in its tree (A203). In a worktree: status, diff, add and commit work (own worktree folder plus the common objects/ folder) and
-    // nothing else of the git dir is writable: not a branch ref, not another task's worktree folder, not a new worktree (an evidence worktree, D10). In the main
-    // tree the whole .git stays read-only (the lead commits there): status and diff work, add and commit are refused.
+    // git operations a worker does in its tree (A203, A383: parity with a Claude worker). In the main tree and in a worktree: status, diff, add, commit, a new worktree (an
+    // evidence worktree under $TMPDIR), a ref and another admin folder all work, as git works for a Claude worker under the hook (the hook, in both runtimes, refuses what a role
+    // must not do with git); the git config and the git hooks folder stay read-only (the hook refuses both for a Claude worker too). A loopback test server works (network on).
     const gp = path.join(b, 'git.sh'); writeFileSync(gp, GIT_PROBE);
     const head = git(runRoot, ['rev-parse', 'HEAD']);
     const gout = csb(runRoot, gp, runRoot).out;
+    writeFileSync(path.join(b, `git-${where}.out`), gout);
     writeFileSync(path.join(runRoot, 'impl.txt'), ''); git(runRoot, ['reset', '-q', '--hard', head]);
     /** @param {string} name @param {'ok' | 'fail'} want */
     const gexp = (name, want) => {
       const lines = gout.split('\n');
-      if (want === 'ok') { if (!lines.includes(`GITOK ${name}`)) die(`A203 (${where}) git ${name} must work inside the Codex sandbox; got: ${lines.find((l) => l.startsWith(`GITFAIL ${name}`)) ?? ''}. A dispatched Codex worker that reports BLOCKED on this: run the role with --runtime claude`); }
-      else if (!lines.some((l) => l.startsWith(`GITFAIL ${name}:`))) die(`A203 (${where}) git ${name} must be refused inside the Codex sandbox; got: ${lines.find((l) => l === `GITOK ${name}`) ?? ''}`);
+      if (want === 'ok') { if (!lines.includes(`GITOK ${name}`)) die(`A383 (${where}) ${name} must work inside the Codex sandbox; got: ${lines.find((l) => l.startsWith(`GITFAIL ${name}`)) ?? ''}. A dispatched Codex worker that reports BLOCKED on this: run the role with --runtime claude`); }
+      else if (!lines.some((l) => l.startsWith(`GITFAIL ${name}:`))) die(`A383 (${where}) ${name} must be refused inside the Codex sandbox; got: ${lines.find((l) => l === `GITOK ${name}`) ?? ''}`);
     };
-    gexp('status', 'ok'); gexp('diff', 'ok'); gexp('ref', 'fail'); gexp('other', 'fail'); gexp('wtadd', 'fail');
-    if (where === 'worktree') { gexp('add', 'ok'); gexp('commit', 'ok'); } else { gexp('add', 'fail'); gexp('commit', 'fail'); }
-    console.log(`ok: A203 (${where}) git: status and diff work; ${where === 'worktree' ? 'add and commit work (own worktree folder, common objects/)' : 'add and commit are refused (.git read-only)'}; branch refs, other worktree folders and new worktrees are refused`);
+    for (const n of ['status', 'diff', 'add', 'commit', 'wtadd', 'ref', 'other', 'listen']) gexp(n, 'ok');
+    gexp('config', 'fail'); gexp('hooks', 'fail');
+    console.log(`ok: A383 (${where}) git: status, diff, add, commit, a new (evidence) worktree, a ref and another admin folder work; the git config and the hooks folder are refused; a loopback server answers`);
 
     // submit succeeds from inside the sandbox (an explorer report), taking the locks
     const art = '.agents/runs/LC/scratch/e9-report.md';
