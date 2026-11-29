@@ -29,7 +29,7 @@ import { expandWords } from './shellglob.mjs';
 import { runSecretScan } from './secretscan.mjs';
 import { exemptedPath, verifyFreeze } from './commands/verify.mjs';
 import { headSha } from './git.mjs';
-import { greenRecords, measureRequired } from './testmeasure.mjs';
+import { greenCommandRule, greenRecords, measureRequired } from './testmeasure.mjs';
 import { evidenceRepairPlan, evidenceRepairRun } from './evidencerepair.mjs';
 import { notRunRelative } from './pathin.mjs';
 import { latin1Buf } from './wirebytes.mjs';
@@ -229,6 +229,12 @@ function recordEvidence(ctx, id, dir, topology, phase, result, stdin, quiet = fa
     fail('GREEN evidence requires `test_durations: <test name>=<milliseconds>[; ...]` (the duration of each new test, read from the GREEN run output, never an estimate): this run was started with the test measurement (#265); a run started before it does not need the line');
   }
   if (phase === 'GREEN' && durationsGiven && durations === '') fail('test_durations is empty: name each new test with its measured milliseconds');
+  // A392 (issue 379 AC-7): the rule the IMPLEMENTED handoff applies to every GREEN command (A275, `greenCommandRule`) refuses the record itself, before anything is written, so a GREEN made with a
+  // narrow command is not found only at the handoff after the control plane has run the plan's commands. The handoff keeps its check for a record this check never saw (an older version, a file written by hand).
+  if (phase === 'GREEN' && result === 'pass') { // a GREEN record is always `pass` (checked above); the rule is the one of GREEN pass records, as the docs say
+    const rule = greenCommandRule(ctx, id);
+    if (rule.stamped && !rule.allowed(commandText)) fail(`GREEN evidence rejected (rule A392, the GREEN command rule of the IMPLEMENTED handoff, A275): ${rule.refusal(commandText)}; nothing was recorded`);
+  }
   try { mkdirSync(evdir, { recursive: true }); } catch { fail(`worker evidence directory could not be created (sandbox denied write?): ${evdir}`); }
   const seq = nextEvidenceSeq(evdir, phase);
   const out = `${evdir}/${phase}-${seq}.yaml`;

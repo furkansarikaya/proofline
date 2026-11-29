@@ -120,7 +120,7 @@ class Dispatcher {
     this.id = ''; this.role = ''; this.focus = ''; this.promptFile = ''; this.oModel = ''; this.oEffort = ''; this.oRuntime = '';
     this.run = ''; this.work = '';
     this.attempts = 0; this.sandboxHandedOver = false; this.running = ''; this.noout = false;
-    this.mIn = ''; this.mOut = ''; this.mTot = ''; this.mTurns = ''; this.mRt = '';
+    this.mIn = ''; this.mOut = ''; this.mTot = ''; this.mTurns = ''; this.mRt = ''; this.foRetries = 0;
     this.rt = ''; this.model = ''; this.effort = ''; this.tmpl = ''; this.pm = ''; this.token = ''; this.out = ''; this.log = '';
     this.status = 0; this.seqN = 0; this.retryNote = ''; this.aRuntime = ''; this.aRtReason = '';
     this.timeoutS = 0; this.t0 = nowEpoch();
@@ -223,7 +223,7 @@ class Dispatcher {
       const res = code === 0 ? 'submitted' : code === 124 ? 'timeout' : code === 5 ? 'needs_input' : code === 6 ? 'blocked' : 'failed';
       let tot = this.mTot;
       if (tot === '' && this.mIn !== '' && this.mOut !== '') tot = String(Number(this.mIn) + Number(this.mOut));
-      this.cmd(['metrics-dispatch', this.id, this.role, this.focus, this.rt, this.model, String(nowEpoch() - this.t0), this.mIn, this.mOut, tot, this.mTurns, String(this.attempts - 1), res]);
+      this.cmd(['metrics-dispatch', this.id, this.role, this.focus, this.rt, this.model, String(nowEpoch() - this.t0), this.mIn, this.mOut, tot, this.mTurns, String(this.attempts - 1 - this.foRetries), res]);
     }
     if (this.running !== '') rmSync(this.running, { force: true });
     if (this.work !== '') rmSync(this.work, { recursive: true, force: true });
@@ -384,8 +384,22 @@ class Dispatcher {
       if (mode !== 'auto') throw this.die(`invalid failover mode in config: ${mode} (want auto|ask|off)`);
       const detect = runtimeDetect(this.ctx(), ['has', other]);
       if (detect.status !== 0) throw this.blocked(`runtime ${this.rt} failed (${reason}); ${other} is not installed`);
-      const from = this.rt; this.oModel = '';   // model ids are runtime-specific; the policy picks the other runtime's model
-      if (!this.note(`failover from=${from} to=${other} reason=${reason} worker=${this.role}`)) throw this.blocked(`runtime ${this.rt} failed (${reason}); failover could not be ledgered`);
+      const from = this.rt;
+      // A392 (issue 379 AC-12): the cost of the attempt that failed is recorded before the numbers are reset for the other runtime: the ledger note names it, and a dispatch record of its own
+      // (result `failover`) carries the failed runtime's duration and the tokens and turns its output reported (null when it reported none, never estimated). The final record then counts
+      // from the failover on, so the two records never hold the same seconds or tokens twice.
+      const fdur = String(nowEpoch() - this.t0);
+      let ftot = this.mRt === from ? this.mTot : '';
+      const fin = this.mRt === from ? this.mIn : ''; const fout = this.mRt === from ? this.mOut : ''; const fturns = this.mRt === from ? this.mTurns : '';
+      if (ftot === '' && fin !== '' && fout !== '') ftot = String(Number(fin) + Number(fout));
+      const cost = `failed_duration_s=${fdur} failed_tokens_in=${fin === '' ? 'null' : fin} failed_tokens_out=${fout === '' ? 'null' : fout} failed_tokens_total=${ftot === '' ? 'null' : ftot} failed_turns=${fturns === '' ? 'null' : fturns}`;
+      if (!this.note(`failover from=${from} to=${other} reason=${reason} worker=${this.role} ${cost}`)) throw this.blocked(`runtime ${this.rt} failed (${reason}); failover could not be ledgered`);
+      // retries split between the two records: the failed runtime's own extra attempts here, the rest on the final record, so their sum is the dispatch's attempts - 1 as before
+      const fret = this.attempts - 1 - this.foRetries;
+      this.foRetries += fret;
+      this.cmd(['metrics-dispatch', this.id, this.role, this.focus, from, this.model, fdur, fin, fout, ftot, fturns, String(fret), 'failover']);
+      this.t0 = nowEpoch();
+      this.oModel = '';   // model ids are runtime-specific; the policy picks the other runtime's model
       this.aRuntime = other; this.aRtReason = 'AUTOMATIC_FAILOVER';
       await this.attempt();
       if (this.status !== 0 && this.status !== 124 && dt.runtimeFailureReason(this.logText()) !== 'none') throw this.blocked(`runtime ${from} failed (${reason}) and failover runtime ${this.rt} failed too`);

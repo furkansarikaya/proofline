@@ -45,7 +45,7 @@ meaning; adding a key keeps the version number only if existing keys are untouch
 | `gate` | string or null | gate the role/focus belongs to (`REVIEW_RULES`, `SECURITY`, ...); null when none |
 | `runtime` | string or null | `claude`, `codex` or a configured command-template runtime; for a failed-over dispatch, the runtime of the last attempt |
 | `model` | string or null | model of the (last) decision |
-| `duration_s` | integer or null | wall-clock seconds: `dispatch` = the whole `dispatch.sh` call including retries; `step` = decision to recorded result; `run` = first ledger entry to end |
+| `duration_s` | integer or null | wall-clock seconds: `dispatch` = the whole `dispatch.sh` call including retries (after a failover: from the failover on, the failed attempt has its own `failover` record, A392); `step` = decision to recorded result; `run` = first ledger entry to end |
 | `tokens_in` | integer or null | `input_tokens` plus `cache_creation_input_tokens` of the run's own `usage` (not one turn of its `iterations`). Excludes cache-read tokens. A `step` record of a Claude subagent gets it from the subagent's session log (one count per message id) |
 | `tokens_out` | integer or null | `output_tokens` the runtime reported (Claude: the run's own `usage`; a subagent step: its session log) |
 | `tokens_total` | integer or null | total the runtime reported (Codex; the number after its `tokens used` line, in any local format such as 285.242 or 285,242), or `tokens_in + tokens_out` when both were reported |
@@ -54,7 +54,7 @@ meaning; adding a key keeps the version number only if existing keys are untouch
 | `delegations` | integer or null | `run` only: number of specialist decisions (`decisions/NNN-*.decision`) in the run, i.e. delegated steps including repeats |
 | `class` | string or null | last key, added in 0.0.186: the classification of a `run` record (`TRIVIAL` to `CRITICAL`); present only on `run` records (absent on `dispatch` and `step` records and on older ones); the plan approval forecast reads it |
 | `fix_rounds` | integer or null | `run` only: failing fix rounds used (`fix_rounds_used`) |
-| `result` | string or null | `dispatch`: `submitted`, `failed`, `timeout`, `needs_input` or `blocked`; `step`: the recorded result lowercased (`pass`, `fail`, `done`, `blocked`, `needs_input`, ...) with the gate in `gate`; `run`: `done`, `failed` or `blocked` |
+| `result` | string or null | `dispatch`: `submitted`, `failed`, `timeout`, `needs_input` or `blocked`, or `failover` for the attempt an automatic failover replaced (A392: its runtime, model, duration and the tokens and turns it reported; the step's own record follows); `step`: the recorded result lowercased (`pass`, `fail`, `done`, `blocked`, `needs_input`, ...) with the gate in `gate`; `run`: `done`, `failed` or `blocked` |
 
 Example (one line each, wrapped here):
 
@@ -70,7 +70,7 @@ record carries cost, the `step` record carries the gate verdict.
 ## Rules
 
 - **Tokens and turns are never estimated.** Claude's `--output-format json` result (`usage`, `num_turns`) and Codex's
-  `tokens used` trailer (the last non-empty lines of the log, after the final message when the log ends with it) are read when present. Numbers are never carried across runtimes: after a failover the record holds the last runtime's own. A runtime that reports nothing (a command-template runtime, a
+  `tokens used` trailer (the last non-empty lines of the log, after the final message when the log ends with it) are read when present. Numbers are never carried across runtimes: after a failover the record holds the last runtime's own, and the attempt that failed (a Codex reviewer at `reason=limit`, for example) gets a `dispatch` record of its own with `result: failover` and its own numbers; the ledger's `failover` note names the same cost (`failed_duration_s`, `failed_tokens_in`, `failed_tokens_out`, `failed_tokens_total`, `failed_turns`, `null` when the runtime reported none) (A392). A runtime that reports nothing (a command-template runtime, a
   crashed process, a runtime version without the field) leaves the keys `null`. `null` is not zero: sum only the
   non-null values and report how many records had none.
 - **No free text.** Findings, prompts, results and file paths are never written. Identifier strings (task, role,

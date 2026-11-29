@@ -10,6 +10,7 @@ import { describe, test } from 'node:test';
 import { skipOnWin32 } from '../lib/winpath.mjs';
 /** A test that starts a shell-script fake runtime (or fake worker) from a temp folder: skipped on Windows, where only a real .exe outside temp folders runs, by design (A252, A262). Tests that only read text or run `dispatch.sh codex-profile` stay on. */
 const fakeTest = skipOnWin32(test, 'starts a shell-script fake runtime from a temp folder; on Windows only a real .exe outside temp folders runs, by design (A252, A262)');
+import { insightsReport, insightsStream } from '../../control-plane/agents/scripts/core/insights.mjs';
 import { fixture } from './dispatch-lib.mjs';
 import { until as pollUntil } from './poll-lib.mjs';
 
@@ -384,6 +385,21 @@ describe('metrics (A80): one record per dispatch, from the runtime\'s own output
   });
   fakeTest('after a Codex to Claude failover the record carries Claude\'s numbers only and one retry', async () => {
     assert.match(await rec(['LC', 'reviewer', '--runtime', 'codex'], { FAKE_CODEX: 'limittok', FAKE_CLAUDE: 'usage' }), /"runtime":"claude".*"tokens_in":120,"tokens_out":30,"tokens_total":150,"turns":4,"retries":1,.*"result":"submitted"/);
+  });
+  fakeTest('A392 (issue 379 AC-12): the cost of the Codex attempt that hit reason=limit is recorded: a dispatch record of its own (result failover) and the failover ledger note name its runtime, duration and tokens', async () => {
+    await rec(['LC', 'reviewer', '--runtime', 'codex'], { FAKE_CODEX: 'limittok', FAKE_CLAUDE: 'usage' });
+    const m = metrics(fx);
+    assert.equal(m.length, 2, 'one record for the failed attempt, one for the step');
+    assert.match(m[0], /"role":"reviewer","focus":null,"gate":null,"runtime":"codex","model":"[a-z0-9.-]+","duration_s":\d+,"tokens_in":null,"tokens_out":null,"tokens_total":52623,"turns":null,"retries":0,.*"result":"failover"/);
+    assert.match(m[1], /"runtime":"claude".*"tokens_total":150,.*"result":"submitted"/);
+    assert.match(ledger(fx), /failover from=codex to=claude reason=limit worker=reviewer failed_duration_s=\d+ failed_tokens_in=null failed_tokens_out=null failed_tokens_total=52623 failed_turns=null/);
+    // the retries are split, not repeated (0 on the failover record, 1 on the step's own), and insights counts ONE dispatch whose cost holds both attempts
+    assert.match(m[1], /"retries":1,/);
+    const totals = JSON.parse(insightsReport(insightsStream(fx.dir, ''), { json: true, only: '', off: false })).totals;
+    assert.deepEqual([totals.dispatches, totals.retries, totals.tokens_total], [1, 1, 52623 + 150]);
+    // a failed runtime that reported nothing has null numbers, never an estimate
+    await rec(['LC', 'reviewer', '--runtime', 'codex'], { FAKE_CODEX: 'limit', FAKE_CLAUDE: 'usage' });
+    assert.match(metrics(fx)[0], /"runtime":"codex",.*"tokens_total":null,"turns":null,.*"result":"failover"/);
   });
   fakeTest('a resubmitted dispatch counts one retry; a failed one is recorded with result failed', async () => {
     assert.match(await rec(['LC', 'reviewer', '--runtime', 'codex'], { FAKE_CODEX: 'late' }), /"retries":1,.*"result":"submitted"/);

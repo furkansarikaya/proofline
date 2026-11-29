@@ -37,6 +37,7 @@ import { pathsExecutable, requireTaskDefects } from './handoff.mjs';
 import { sharedDirOf, sortedNames } from './approvals.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 import { bytes } from './config.mjs';
+import { rebindQaPlan, recordQaBind } from './qarebind.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -525,8 +526,23 @@ function refreezeLifecycle(ctx, id, amend, oldPlan) {
 /**
  * `freeze ID [refreeze AMENDMENT]`.
  * @param {Context} ctx @param {string} id @param {string} word `refreeze` for the refreeze command, else '' @param {string} amendment
+ * @param {boolean} [rebindQa] `refreeze ... --rebind-qa` (A392): rebind the QA plan's hash line first when nothing the QA plan rests on changed; atomic with the refreeze
  */
-export function freezeRun(ctx, id, word, amendment) {
+export function freezeRun(ctx, id, word, amendment, rebindQa = false) {
+  /** @type {{ rb: ReturnType<typeof rebindQaPlan> }} */ const st = { rb: null };
+  let rc;
+  try {
+    rc = freezeBody(ctx, id, word, amendment, rebindQa, st);
+  } catch (e) {
+    st.rb?.restore(); // A392: a refreeze that fails after the rebind leaves QA_PLAN.md byte for byte as it was, and no qa-rebind row
+    throw e;
+  }
+  st.rb?.commit();
+  return rc;
+}
+
+/** @param {Context} ctx @param {string} id @param {string} word @param {string} amendment @param {boolean} rebindQa @param {{ rb: ReturnType<typeof rebindQaPlan> }} st */
+function freezeBody(ctx, id, word, amendment, rebindQa, st) {
   ctx.fpMode = 'refresh';
   requireRun(ctx, id);
   dbGuardCheck(ctx, id);
@@ -571,7 +587,9 @@ export function freezeRun(ctx, id, word, amendment) {
   // A79: the mandatory `## Assumptions` registers are well-formed and no unverified high-risk assumption stands without the user's `accept` answer
   quietly(ctx, () => verifyAssumptions(ctx, id, true));
   if (gatesEnforced(ctx, dir)) requireMutationBudget(ctx, id);
-  if (gatesEnforced(ctx, dir)) { verifyPlanValidation(ctx, id); verifyQaPlanBound(ctx, id); }
+  if (rebindQa && mode !== 'refreeze') fail('--rebind-qa belongs to a refreeze: a first freeze has no earlier plan to compare with');
+  if (rebindQa && !gatesEnforced(ctx, dir)) fail('--rebind-qa refused (A392): this run does not enforce lifecycle gates, so its freeze records no qa-bind row and checks no QA plan binding; run the refreeze without --rebind-qa');
+  if (gatesEnforced(ctx, dir)) { verifyPlanValidation(ctx, id); if (rebindQa) st.rb = rebindQaPlan(ctx, id); verifyQaPlanBound(ctx, id); }
   checkTypeExemptions(ctx, dir);
   // A197: a document path in scope without a tdd_exemption has no RED/GREEN to show; freeze does not stop: one line, with the fix.
   const pk = new PathKinds(ctx);
@@ -628,6 +646,7 @@ export function freezeRun(ctx, id, word, amendment) {
   if (gatesEnforced(ctx, dir)) {
     if (mode === 'refreeze') refreezeLifecycle(ctx, id, amendment, oldPlan);
     else { const hs = sectionValue(ctx, dir, 'handoff', 'state'); led(ctx, id, 'freeze', hs, hs, sectionValue(ctx, dir, 'freeze', 'pipeline')); }
+    recordQaBind(ctx, id); // A392: what the QA plan was derived from, for a later `refreeze --rebind-qa`
     if (mode !== 'refreeze') led(ctx, id, 'test-exceptions', '-', '-', `sha=${exceptionsHash(fileText(ctx, `${dir}/PLAN.md`) ?? '')}${exceptionsApproval !== '' ? ` approval=${exceptionsApproval}` : ''}`);
     else if (exceptionsApproval !== '') led(ctx, id, 'test-exceptions', '-', '-', `sha=${exceptionsHash(fileText(ctx, `${dir}/PLAN.md`) ?? '')} approval=${exceptionsApproval}`);
     if (mode !== 'refreeze' || exceptionsApproval !== '') writeExceptionsBase(dir, fileText(ctx, `${dir}/PLAN.md`) ?? '');

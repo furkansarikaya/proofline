@@ -105,6 +105,11 @@ plan or contract change (an amendment included) means dispatching `qa` again. Be
 criterion has an acceptance scenario, no scenario for a criterion the plan lacks, no scenario that expects a
 term the plan's `## Contracts` removes or renames, and an `[invalid-input]` scenario naming every entry point the
 plan's `## Contracts` lists (A162). A failure is fixed by re-deriving the QA plan, never by editing the hash.
+One exception, by script (A392): an amendment that changes only free text (PLAN.md Architecture, Tests,
+Sibling tests, Risk, Assumptions, Test exceptions, Test review budget) is refrozen with
+`A refreeze <ID> <AMENDMENT> --rebind-qa`: the control plane compares TASK.md, the criterion ids and every
+other PLAN.md section with what the last freeze recorded, rewrites only the QA plan's `Plan sha256:` line and
+runs the coverage check above; any other change is refused and `qa` is dispatched again, as before.
 Before that, `freeze` refuses a plan whose `## Contracts` lists an entry point that takes external input (HTTP
 endpoint, form handler, CLI argument, queue consumer, webhook) without a `## Validation` line for it:
 `- <entry point>: accepts <what>; limits <limits>; rejected at <where, server side>`.

@@ -26,7 +26,14 @@ function start(ctx, args) { ctx.fpMode = 'refresh'; return startRun(ctx, args); 
 function freeze(ctx, args) { ctx.fpMode = 'refresh'; requireLead(ctx); return freezeRun(ctx, need(args, 0), '', ''); }
 
 /** @param {Context} ctx @param {string[]} args */
-function refreeze(ctx, args) { ctx.fpMode = 'refresh'; requireLead(ctx); const id = need(args, 0); return freezeRun(ctx, id, 'refreeze', need(args, 1)); }
+function refreeze(ctx, args) {
+  ctx.fpMode = 'refresh';
+  requireLead(ctx);
+  const id = need(args, 0);
+  // A392: `--rebind-qa` rebinds the QA plan's `Plan sha256:` line when the amendment changes nothing the QA plan rests on (qarebind.mjs)
+  if (args.length > 3 || (args.length === 3 && args[2] !== '--rebind-qa')) fail('usage: agent.sh refreeze <ID> <AMENDMENT-FILE> [--rebind-qa]');
+  return freezeRun(ctx, id, 'refreeze', need(args, 1), args[2] === '--rebind-qa');
+}
 
 /** @param {Context} ctx @param {string[]} args */
 function handoff(ctx, args) {

@@ -13,7 +13,7 @@ import { Context } from '../../control-plane/agents/scripts/core/context.mjs';
 import { Config, configLines } from '../../control-plane/agents/scripts/core/config.mjs';
 import { ledgerAppend } from '../../control-plane/agents/scripts/core/lock.mjs';
 import { DEFAULTS, KINDS, budgetCheck, budgetTable, doubleRun, durationsExceedWall, greenRecords, kindOf, parseDurations, planKinds, realRunner, testCmdPin, toleranceOf, withinTolerance } from '../../control-plane/agents/scripts/core/testmeasure.mjs';
-import { A, accepted, cached, codeKey, copyOf, project, refused, sha256, tmp, wclose, wev, wopen } from '../lib/harness.mjs';
+import { A, accepted, cached, codeKey, copyOf, plantGreen, project, refused, sha256, tmp, wclose, wev, wopen } from '../lib/harness.mjs';
 import { supersededGreens } from '../../control-plane/agents/scripts/core/testmeasure.mjs';
 import { missingFindings } from '../../control-plane/agents/scripts/core/testreview.mjs';
 import { posix } from '../lib/winpath.mjs';
@@ -245,19 +245,48 @@ function seeded(o = {}) {
 const verif = (command) => `\n## Verification commands\n\n- \`${command}\`\n`;
 /** @param {string} d @param {string} command @param {string} [extra] */
 const green = (d, command, extra = '') => A(d, ['worker-evidence', 'LC', 'GREEN', 'pass'], { role: 'implementer', input: `command: ${command}\ntarget: impl.txt,impl_test.txt\n${extra}` });
+/**
+ * A GREEN record with a command the recorder refuses since A392 (neither plan-listed nor the pinned test command), planted as a file the way an older version recorded it: the handoff must still judge it.
+ * @param {string} d @param {string} command @param {string} extra the `test_durations:` line
+ */
+const planted = (d, command, extra) => plantGreen(d, command, extra.replace(/^test_durations: /, '').trim());
+const evidenceFiles = (/** @type {string} */ d) => readdirSync(path.join(d, '.agents/runs/LC/worker-evidence')).sort();
 
 test('a run started with the stamp must report test_durations with GREEN; a run started before it need not (old recordings stay valid)', () => {
-  const s = seeded();
-  refused(green(s.d, 'go test ./...'), 'GREEN without durations in a stamped run', 'GREEN evidence requires `test_durations');
-  accepted(green(s.d, 'go test ./...', 'test_durations: lookup=1\n'), 'GREEN with durations');
+  const s = seeded({ scaffold: { planExtra: verif('node -e 0') } });
+  refused(green(s.d, 'node -e 0'), 'GREEN without durations in a stamped run', 'GREEN evidence requires `test_durations');
+  accepted(green(s.d, 'node -e 0', 'test_durations: lookup=1\n'), 'GREEN with durations');
   const o = seeded({ stamped: false });
   accepted(green(o.d, 'go test ./...'), 'GREEN without durations in a run that has no stamp');
+});
+
+test('A392 (issue 379 AC-7): a stamped run refuses at record time a GREEN command that is neither plan-listed nor the pinned test command, names the rule and records nothing; the allowed ones are recorded', () => {
+  const s = seeded();
+  const before = evidenceFiles(s.d);
+  const r = green(s.d, 'go test ./...', 'test_durations: lookup=1\n');
+  refused(r, 'an unlisted GREEN command with no test command configured', 'GREEN evidence rejected (rule A392, the GREEN command rule of the IMPLEMENTED handoff, A275): the GREEN command `go test ./...` is neither an entry of the plan\'s ## Verification commands nor the configured test command');
+  assert.match(r.text, /a plan amendment and a refreeze must list the narrow command/);
+  assert.match(r.text, /nothing was recorded/);
+  assert.deepEqual(evidenceFiles(s.d), before, 'no GREEN file was written');
+
+  const p = seeded({ testCmd: 'node --version' });
+  setCmd(p.d, 'test', 'node --version');
+  const rp = green(p.d, 'node -e 0', 'test_durations: lookup=1\n');
+  refused(rp, 'an unlisted command next to a pinned test command', 'GREEN evidence rejected (rule A392');
+  assert.match(rp.text, /re-record GREEN with the project test command \(`node --version`\)/);
+  accepted(green(p.d, 'node --version', 'test_durations: lookup=1\n'), 'the pinned project test command');
+
+  const l = seeded({ scaffold: { planExtra: verif('node -e 0') } });
+  accepted(green(l.d, 'node -e 0', 'test_durations: lookup=1\n'), 'a plan-listed command');
+  setCmd(l.d, 'lint', 'node --version');
+  refused(green(l.d, 'node --version', 'test_durations: lookup=1\n'), 'a configured lint command is no test command', 'a configured build or lint command does not count');
+  assert.ok(!/^GREEN/m.test(evidenceFiles(l.d).filter((n) => n !== 'GREEN-1.yaml').join('\n')), 'only the listed command was recorded');
 });
 
 test('the build record holds the duration per test and the budget findings, and show prints them', () => {
   const { d, w } = seeded({ scaffold: { planExtra: PLAN } });
   setCmd(d, 'test', 'node --version');
-  accepted(green(d, 'node --version', 'test_durations: slow one=5000; fast one=40\n'), 'GREEN');
+  planted(d, 'node --version', 'test_durations: slow one=5000; fast one=40\n');
   wclose(d, w);
   const r = A(d, ['build-record', 'LC', 'run']);
   assert.match(r.out, /^test-durations:\n {2}slow one \(unit\): 5000 ms\n {2}fast one \(unit\): 40 ms$/m);
@@ -334,7 +363,7 @@ test('IMPLEMENTED with a stable test passes, records one ledger row, and runs th
 
 test('a measured run blocks on a GREEN command that is neither configured nor in the plan; listed in the plan it is run twice; an older run only gets a note', () => {
   const blocked = seeded();
-  accepted(green(blocked.d, 'node -e 0', 'test_durations: lookup=1\n'), 'GREEN');
+  planted(blocked.d, 'node -e 0', 'test_durations: lookup=1\n');
   wclose(blocked.d, blocked.w);
   const r = A(blocked.d, ['handoff', 'LC', 'IMPLEMENTED']);
   refused(r, 'a narrow command not in the plan', 'is neither an entry of the plan\'s ## Verification commands nor the configured test command');
@@ -372,7 +401,8 @@ test('the configured test command (as the run started) needs no plan listing: it
 test('commands.test edited after the run started does not count: an uncommitted edit to `true` and GREEN `true` stays blocked and the plan command is not skipped', () => {
   const { d, w, c } = counterProject('1');
   setCmd(d, 'test', 'true');
-  accepted(green(d, 'true', 'test_durations: lookup=1\n'), 'GREEN with the tampered command');
+  refused(green(d, 'true', 'test_durations: lookup=1\n'), 'the tampered command at record time', 'commands.test changed since the run started to `true`; only the command the run started with counts');
+  planted(d, 'true', 'test_durations: lookup=1\n');
   wclose(d, w);
   const r = A(d, ['handoff', 'LC', 'IMPLEMENTED']);
   refused(r, 'a tampered commands.test', 'is neither an entry of the plan\'s ## Verification commands nor the configured test command');
@@ -386,7 +416,8 @@ test('commands.test changed by a commit after the start is blocked too', () => {
   const id = ['-c', 'user.email=a@b.c', '-c', 'user.name=a'];
   execFileSync('git', [...id, 'add', '-f', '.agents/config.yaml'], { cwd: d });
   execFileSync('git', [...id, 'commit', '-q', '-m', 'tamper'], { cwd: d });
-  accepted(green(d, 'true', 'test_durations: lookup=1\n'), 'GREEN with the tampered command');
+  refused(green(d, 'true', 'test_durations: lookup=1\n'), 'the committed tampered command at record time', 'GREEN evidence rejected (rule A392');
+  planted(d, 'true', 'test_durations: lookup=1\n');
   wclose(d, w);
   const r = A(d, ['handoff', 'LC', 'IMPLEMENTED']);
   assert.notEqual(r.status, 0);
@@ -399,7 +430,10 @@ test('a stamped run with no pin row accepts plan-listed commands only, and its b
   const ledger = path.join(d, '.agents/runs/LC/LEDGER.log');
   // a run started before the pin existed has no test-cmd-pin row
   writeFileSync(ledger, readFileSync(ledger, 'utf8').split('\n').filter((l) => !l.includes(' event=test-cmd-pin ')).join('\n'));
-  accepted(green(d, 'node --version', 'test_durations: lookup=1\n'), 'GREEN');
+  const rr = green(d, 'node --version', 'test_durations: lookup=1\n');
+  refused(rr, 'a run without a pin row at record time', 'GREEN evidence rejected (rule A392');
+  assert.doesNotMatch(rr.text, /re-record GREEN with the project test command/);
+  planted(d, 'node --version', 'test_durations: lookup=1\n');
   wclose(d, w);
   const r = A(d, ['handoff', 'LC', 'IMPLEMENTED']);
   assert.notEqual(r.status, 0);
@@ -409,7 +443,7 @@ test('a stamped run with no pin row accepts plan-listed commands only, and its b
 
 test('only the latest GREEN record decides: an earlier unlisted command that a later listed one replaced is a note, a later unlisted one after a listed one blocks', () => {
   const a = counterProject('0');
-  accepted(green(a.d, 'node -e 0', 'test_durations: lookup=1\n'), 'GREEN-1, an unlisted direct runner');
+  planted(a.d, 'node -e 0', 'test_durations: lookup=1\n'); // GREEN-1, an unlisted direct runner
   wclose(a.d, a.w);
   const w2 = wopen(a.d);
   accepted(green(a.d, a.c.command, 'test_durations: lookup=1\n'), 'GREEN-2, the listed command');
@@ -422,7 +456,7 @@ test('only the latest GREEN record decides: an earlier unlisted command that a l
   accepted(green(b.d, b.c.command, 'test_durations: lookup=1\n'), 'GREEN-1, the listed command');
   wclose(b.d, b.w);
   const w3 = wopen(b.d);
-  accepted(green(b.d, 'node -e 0', 'test_durations: lookup=1\n'), 'GREEN-2, an unlisted command');
+  planted(b.d, 'node -e 0', 'test_durations: lookup=1\n'); // GREEN-2, an unlisted command
   wclose(b.d, w3);
   refused(A(b.d, ['handoff', 'LC', 'IMPLEMENTED']), 'the latest GREEN is unlisted', 'the GREEN command `node -e 0` is neither an entry');
 });
@@ -430,14 +464,14 @@ test('only the latest GREEN record decides: an earlier unlisted command that a l
 test('the block message says what to do without a plan amendment when a test command is configured, and asks for an amendment only when none is', () => {
   const a = seeded({ testCmd: 'node --version' });
   setCmd(a.d, 'test', 'node --version');
-  accepted(green(a.d, 'node -e 0', 'test_durations: lookup=1\n'), 'GREEN');
+  planted(a.d, 'node -e 0', 'test_durations: lookup=1\n');
   wclose(a.d, a.w);
   const ra = A(a.d, ['handoff', 'LC', 'IMPLEMENTED']);
   refused(ra, 'an unlisted command with a configured test command', 're-record GREEN with the project test command (`node --version`)');
   assert.match(ra.text, /no plan amendment is needed/);
   assert.doesNotMatch(ra.text, /refreeze/);
   const b = seeded();
-  accepted(green(b.d, 'node -e 0', 'test_durations: lookup=1\n'), 'GREEN');
+  planted(b.d, 'node -e 0', 'test_durations: lookup=1\n');
   wclose(b.d, b.w);
   refused(A(b.d, ['handoff', 'LC', 'IMPLEMENTED']), 'nothing configured, nothing listed', 'a plan amendment and a refreeze must list the narrow command');
 });
@@ -445,7 +479,7 @@ test('the block message says what to do without a plan amendment when a test com
 test('a configured command that the plan does not list does not satisfy the double run (it never has to run the new tests): the handoff is blocked', () => {
   const { d, w } = seeded();
   setCmd(d, 'lint', 'node --version');
-  accepted(green(d, 'node --version', 'test_durations: lookup=1\n'), 'GREEN');
+  planted(d, 'node --version', 'test_durations: lookup=1\n');
   wclose(d, w);
   const r = A(d, ['handoff', 'LC', 'IMPLEMENTED']);
   refused(r, 'a configured lint command as the GREEN command', 'is neither an entry of the plan\'s ## Verification commands nor the configured test command');
@@ -598,7 +632,7 @@ test('A336 supersededGreens: the COMPLEX sequence (a narrow command, then the al
 
 test('A336 handoff: an earlier unlisted command is superseded only when the later listed record covers its tests; one that is the only coverage of a test blocks', () => {
   const a = counterProject('0');
-  accepted(green(a.d, 'node -e 0', 'test_durations: lookup=1; other=2\n'), 'GREEN-1, an unlisted direct runner with two tests');
+  planted(a.d, 'node -e 0', 'test_durations: lookup=1; other=2\n'); // GREEN-1, an unlisted direct runner with two tests
   wclose(a.d, a.w);
   const w2 = wopen(a.d);
   accepted(green(a.d, a.c.command, 'test_durations: lookup=1\n'), 'GREEN-2, the listed command covers only one');
@@ -609,10 +643,10 @@ test('A336 handoff: an earlier unlisted command is superseded only when the late
   assert.doesNotMatch(r.text, /"lookup"/, 'the covered test is not listed');
 
   const b = counterProject('0');
-  accepted(green(b.d, 'node -e 0', 'test_durations: lookup=1\n'), 'GREEN-1');
+  planted(b.d, 'node -e 0', 'test_durations: lookup=1\n'); // GREEN-1
   wclose(b.d, b.w);
   const w3 = wopen(b.d);
-  accepted(green(b.d, 'node -e 1', 'test_durations: lookup=1\n'), 'GREEN-2, another unlisted command');
+  planted(b.d, 'node -e 1', 'test_durations: lookup=1\n'); // GREEN-2, another unlisted command
   wclose(b.d, w3);
   const rb = A(b.d, ['handoff', 'LC', 'IMPLEMENTED']);
   refused(rb, 'the later record has a command that is not allowed', 'is neither an entry');
@@ -622,7 +656,7 @@ test('A336 handoff: an earlier unlisted command is superseded only when the late
 test('A336 handoff: a covering record that an evidence-repair row names, or with a forged plan hash, does not supersede the narrow command', () => {
   const make = () => {
     const a = counterProject('0');
-    accepted(green(a.d, 'node -e 0', 'test_durations: lookup=1\n'), 'GREEN-1, the narrow command');
+    planted(a.d, 'node -e 0', 'test_durations: lookup=1\n'); // GREEN-1, the narrow command
     wclose(a.d, a.w);
     const w2 = wopen(a.d);
     accepted(green(a.d, a.c.command, 'test_durations: lookup=1\n'), 'GREEN-2, the listed command');
@@ -646,7 +680,7 @@ test('A336 REVIEW_TESTS: the superseded narrow command is shown as such and is n
   const ledgerOf = (/** @type {string} */ d) => path.join(d, '.agents/runs/LC/LEDGER.log');
   const base = () => {
     const a = counterProject('0');
-    accepted(green(a.d, 'node -e 0', 'test_durations: lookup=1\n'), 'GREEN-1, the narrow command');
+    planted(a.d, 'node -e 0', 'test_durations: lookup=1\n'); // GREEN-1, the narrow command
     wclose(a.d, a.w);
     const w2 = wopen(a.d);
     accepted(green(a.d, a.c.command, 'test_durations: lookup=1\n'), 'GREEN-2, the listed command');
