@@ -1,7 +1,7 @@
 // @ts-check
 // The git queries of the control plane. Every call goes through proc.mjs (counted); output is kept as byte strings (latin1) so that
 // quoted paths and byte order are what the shell saw. `git -C <root>` with LC_ALL=C, like agent.sh.
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { unsupported } from './errors.mjs';
 import { blankNames, hermeticEnv } from './hgit.mjs';
@@ -74,16 +74,23 @@ function excludeFile(ctx) {
 const excludeLine = (rel) => `/${rel.replace(/[\\*?[]/g, (c) => `\\${c}`).replace(/ $/, '\\ ')}`;
 
 /**
- * A395: is REL a task copy that an earlier tracker-sourced run left (A389)? Only when `info/exclude` holds the line `excludeLocalFile` wrote for exactly this path and
- * git tracks no file there: a file the project tracks, or one proofline did not exclude itself, is never one. @param {Context} ctx @param {string} rel
+ * A395: does git ignore REL BECAUSE of the line `excludeLocalFile` wrote for exactly this path? `git check-ignore -v` names the pattern that decides: it must be that
+ * anchored line of the repository's `info/exclude` (a later `!` line, a `.gitignore` negation or another rule that decides is no), and git must track nothing there.
+ * Only one part of the task-copy test (taskcopy.mjs adds the name, the place, the file kind and the recorded source). ROOT: the working tree REL is in (a run worktree).
+ * @param {Context} ctx @param {string} rel @param {string} [root]
  */
-export function isLocalTaskCopy(ctx, rel) {
-  const f = excludeFile(ctx);
+export function excludedByProofline(ctx, rel, root = ctx.root) {
+  const pre = root === ctx.root ? [] : ['-C', root];
+  const r = git(ctx, [...pre, 'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude']);
+  const f = r.status === 0 ? r.out.replace(/\n+$/, '') : '';
   if (f === '') return false;
-  let have = '';
-  try { have = readFileSync(f, 'latin1'); } catch { return false; }
-  if (!have.split('\n').includes(excludeLine(rel))) return false;
-  return git(ctx, ['ls-files', '--error-unmatch', '--', rel]).status !== 0;
+  const v = git(ctx, [...pre, 'check-ignore', '-v', '-z', '--stdin'], { input: Buffer.from(`${rel}\0`, 'latin1') }); // a negation (`!`) that decides is printed too, with its `!`
+  if (v.status !== 0) return false;
+  const [src = '', , pattern = '', p = ''] = v.out.split('\0');
+  if (pattern !== excludeLine(rel) || p !== rel) return false;
+  let same = false;
+  try { same = realpathSync(path.resolve(root, src)) === realpathSync(f); } catch { same = false; }
+  return same && git(ctx, [...pre, 'ls-files', '--error-unmatch', '--', rel]).status !== 0;
 }
 
 /**
