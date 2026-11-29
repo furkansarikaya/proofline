@@ -88,6 +88,17 @@ half done goes on from its run. `/proofline batch --replace <ID...|all>` plans a
 
 **A re-plan keeps your pre-flight answers (A355).** When the plan or a task file is edited and `batch-plan --replace` makes a new batch, your recorded answers to the split and scope questions are carried to it, so the same question is not asked again. An answer is bound to the task, to its scope list and to the content of the task file (two sha256 in `scopes.tsv`; the `**Status:**` line and completion-report blocks do not count), not to the plan hash or the number of paths: if the task has no scope list, the list changed, the Goal, criteria, risks or Context changed, your original message no longer gives that option to that question, is older than the summary that asked, the scope question names other paths, the option no longer exists or your original message is no longer in the recorded prompt history, the answer is not carried and the question is asked again. A carried answer is written for the new batch id with your original message and `carried:<old batch id>` and `answered_by=user`, and the summary says so under the question. Other answers (class, exemption, dependency, criteria, accept) and every approval are never carried: they are asked or approved again.
 
+## Cancelling a batch
+
+Say so in the session ("cancel the batch and clean up"). The lead runs `agent.sh cleanup --batch` in the main working tree; you get no `rm` command. For the
+tasks of the batch in force only (`order.tsv`) it removes each run worktree (`.agents/local/worktrees/<ID>`, its run records archived under `.agents/local/archive/<ID>/`
+first, a `batch-cancel` row in the run's ledger), a run folder of such a task in the main tree, its assignments and delivery folders, its evidence worktrees
+(`$TMPDIR/verify-<ID>` and `verify-<ID>.<focus>`, the A327 rule), then the batch's own files; the records of earlier batches (`history/`) stay. A run, worktree or
+evidence worktree of any other task is never touched. Work is never destroyed silently: when a run worktree of the batch holds a change in no commit (a git-ignored
+build output, the run's own records and its task file do not count) or a commit no branch holds, nothing at all is removed and the files are named; the lead asks
+you, and adds `--discard-changes` only after you said to discard that work. Task branches and pull requests stay for you to delete or close; the sleep inhibitor
+ends with the session as always (issue 370).
+
 ## One worktree per task (A169)
 
 Every task runs in a git worktree of its own, `.agents/local/worktrees/<ID>` (git-ignored), made from the

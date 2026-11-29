@@ -253,6 +253,7 @@ After the user's "approve batch" (A157) you run the batch yourself, in this sess
 3. A red CI after the pull request is open is not a question: run the CI-fix round ([DELIVERY.md](references/DELIVERY.md#6-a-red-ci-is-a-finding-the-ci-fix-round-a169)), pushed to the same PR branch, at most 2 attempts. When `ci-fix` stops with its question, the task is parked: go back to `A batch-next`.
 4. A pull request that is open but not merged when `proofline merge` refused parks the task as `awaiting merge`: tasks that depend on it do not start until it is merged, the others go on. A merged task's worktree is removed (`A worktree-remove <ID>`); a parked task keeps its worktree.
 5. Interrupted (session closed, limit hit, computer asleep): nothing to clean up. The user runs `/proofline batch` again; `A batch-plan` with no IDs (or the same IDs) continues the approved batch, and `A batch-next` never lists a merged task as open.
+6. The user asks to cancel the batch (only then): in the main working tree run `A cleanup --batch`. It removes, for the tasks of this batch only, their run worktrees, run records (archived first), evidence worktrees and the batch files; other tasks' runs and worktrees stay, task branches and pull requests stay. Never give the user an `rm` command for these. When it refuses because a worktree holds work in no commit, relay the files it names and ask; add `--discard-changes` only after the user said in their own words to discard that work.
 
 ## Output
 

@@ -60,6 +60,8 @@ Control plane Node kodudur; `.agents/scripts/agent.sh` onu başlatan ince bir la
 - Boş bir `commands.lint`, batch özetinde `proofline doctor --commands` önerisiyle ve bir WARNING ile gösterilir; lint'in bilerek olmadığını söylemek için `commands.lint: none` yaz (A366).
 - 3'ten az veya 6'dan fazla kabul kriteri olan bir task, batch özetinde bir WARNING satırı alır (A377); yalnızca bir uyarıdır, task yine çalışır.
 - Pull request'lerde CI check'i olmayan bir proje de batch çalıştırır: her pull request yalnızca commit'inin temiz bir kopyasında build ve test geçtikten sonra birleştirilir ve "verified locally, no CI" der.
+- Bir batch'i iptal etmek için bunu oturumda söyle: lead `agent.sh cleanup --batch` çalıştırır; yalnızca o batch'in run worktree'lerini, run kayıtlarını (önce arşivlenir), kanıt worktree'lerini ve dosyalarını siler; sana bir `rm` komutu kalmaz. Commit'te olmayan iş taşıyan bir worktree işlemi durdurur ve adıyla gösterilir; yalnızca sen silinsin dedikten sonra gider. Task branch'leri ve pull request'ler kalır.
+- Ön kontrol, bir task'ın ters tırnak içinde yazdığı adlardan yalnızca repo yollarını sayar: bir sayfa adresi (`/login`, `https://...`, `example.com/page`) veya git'in yok saydığı bir derleme çıktısı (`dist/app.js`) kapsam yolu değildir.
 
 Ayrıntılar ve sınırlar: [night mode](../../concepts/night-mode.md).
 

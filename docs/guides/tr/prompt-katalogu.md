@@ -100,6 +100,7 @@ Ajan oturumuna yapıştırabileceğin prompt'lar. Claude Code'da `/proofline <al
 | Özetteki ön kontrol sorularını cevapla | `Q1 a, Q2 b` veya `all recommended` (beklenen bilinen sorunlar listesi için asla); lead bir soru için runtime'ın seçenek penceresini açtığında bir seçeneğe tıkla (A381; onayın kendisi her zaman yazılır) |
 | Bir kesintiden sonra devam et | `/proofline batch` |
 | Sabah tablosu, yalnızca kayıtlardan | `proofline batch status` |
+| Batch'i iptal et; run'larını, worktree'lerini ve batch dosyalarını temizle (başka task'lara dokunulmaz; commit edilmemiş iş adıyla gösterilir ve sen silinsin diyene kadar kalır) | `batch'i iptal et ve temizle` |
 
 Ayrıntılar: [night mode](../../concepts/night-mode.md).
 

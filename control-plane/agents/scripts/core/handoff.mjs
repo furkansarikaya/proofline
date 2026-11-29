@@ -165,6 +165,20 @@ function otherOpenRunEvidence(ctx, id, t, p, main) {
   return false;
 }
 
+/**
+ * Issue 370 item 4: remove the evidence worktrees of run ID only (`$TMPDIR/verify-<ID>` and `verify-<ID>.<focus>`, detached, real folders; the rule of `removeRunOwnedScratch`), for the
+ * cancel of a batch. Returns the removed paths; a worktree of another run, another name or a branch is never touched. @param {Context} ctx @param {string} id @returns {string[]}
+ */
+export function removeEvidenceWorktrees(ctx, id) {
+  const t = (ctx.env.TMPDIR || '/tmp').replace(/\/$/, '').replace(/^\/private/, '');
+  /** @type {string[]} */ const gone = [];
+  for (const p of git(ctx, ['worktree', 'list', '--porcelain']).out.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9))) {
+    if (removeRunOwnedScratch(ctx, id, t, p)) gone.push(p);
+  }
+  if (gone.length > 0) git(ctx, ['worktree', 'prune']);
+  return gone;
+}
+
 /** `verify_no_scratch_worktrees` (A327: with the run id it removes this run's own clean, detached `verify-<ID>` evidence worktree itself) @param {Context} ctx @param {string} [id] */
 export function verifyNoScratchWorktrees(ctx, id = '') {
   let t = (ctx.env.TMPDIR || '/tmp').replace(/\/$/, '');
