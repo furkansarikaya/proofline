@@ -79,6 +79,11 @@ export function checkConfigLines(lines) {
     }
     if (top === 'rules' && k !== 'rules') { if (!/^rules\.(budget_bytes|unused_after_reviews)$/.test(k)) bad(`unknown rules key: ${k} (want rules.budget_bytes or rules.unused_after_reviews)`); else num(k, v); }
     if (top === 'visual' && k !== 'visual') { if (!/^visual\.(ascii_turkish_words|ascii_turkish_allow)$/.test(k)) bad(`unknown visual key: ${k} (want visual.ascii_turkish_words or visual.ascii_turkish_allow)`); else if (!/^[A-Za-z]*([ ,]+[A-Za-z]+)*[ ,]*$/.test(v)) bad(`${k} must be ASCII words separated by spaces: ${v}`); }
+    // A390: tasks.status_map maps the five proofline states to the tracker's labels, states or transitions; one name each (a comma would split a label list)
+    if (top === 'tasks' && P(2) === 'status_map' && P(3) !== '') {
+      if (P(4) !== '' || !/^(todo|in-progress|review|done|parked)$/.test(P(3))) bad(`unknown tasks.status_map state: ${k} (want todo, in-progress, review, done or parked)`);
+      else if (v.includes(',') || /[\x00-\x1f\x7f]/.test(v)) bad(`${k} is one label, state or transition name, without a comma: ${v}`);
+    }
     if (top === 'contract' && k !== 'contract' && !/^contract\.(paths|ignore)$/.test(k)) bad(`unknown contract key: ${k} (want contract.paths or contract.ignore)`);
     if (top === 'commands' && P(2) !== '') {
       if (P(3) !== '') {

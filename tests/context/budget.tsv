@@ -4,8 +4,8 @@
 agents_md	2650
 claude_md	450
 session_start	250
-entry_skill	16150
-role.lead.skill	45650
+entry_skill	16300
+role.lead.skill	45750
 role.architect.agent	7850
 role.architect.skill	12700
 role.data_architect.agent	8000

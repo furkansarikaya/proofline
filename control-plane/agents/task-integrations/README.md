@@ -25,7 +25,9 @@ The shared helper code (ID validation, the import engine, the status block check
 <adapter> publish  <TASK-ID> <report-file>        # write the completion report back + update status; print a receipt
 <adapter> verify   <TASK-ID> <receipt>            # re-read; exit 0 iff the published report is still there
 <adapter> followup <TASK-ID> <waiver-file>        # create a follow-up task; print a receipt (path, key or URL)
-<adapter> status   <TASK-ID> <backlog|todo|in-progress|done>
+<adapter> status   <TASK-ID> <backlog|todo|in-progress|review|done|parked>
+<adapter> close    <TASK-ID>                      # github, gitlab, jira, linear: done (+ close the issue as completed), A390
+<adapter> reopen   <TASK-ID> <state>              # github, gitlab, jira, linear: reopen a closed issue and set STATE, A390
 <adapter> statusblock <TASK-ID> <block-file>       # the one live status block of the task, created or replaced in place (A202)
 markdown create    <TASK-ID> <title> <body-file>  # create in-progress task for agent.sh start
 ```
@@ -94,7 +96,8 @@ missing or `gh auth status` fails, the adapter exits 1 with a clear message befo
 - `publish` comments `<!-- proofline:completion-report:<ID> sha256:<hash> -->` plus the report, then swaps the issue
   to label `proofline:done` (best effort; a failed label never fails the publish). `verify` looks for that marker
   and hash among the issue's comments. `status` keeps exactly one `proofline:<state>` label (labels must exist in
-  the repository). Issues are never closed by the adapter. `followup` runs `gh issue create` and prints the URL.
+  the repository). `followup` runs `gh issue create` and prints the URL.
+- A390: `close` sets the done label and runs `gh issue close N --reason completed` (only when the issue is open); `reopen` runs `gh issue reopen N` (only when closed) and sets the state label. The core calls them when a merge is recorded and when a run is reopened or its batch cancelled, only for the issue the run's recorded `Source:` line names, and a failure is a warning (docs/concepts/task-sources.md). `tasks.status_map` replaces the `proofline:<state>` label per state; the single-label rule removes only `proofline:` labels and mapped labels. GitLab does the same with `state_event=close|reopen`; Jira walks the offered transitions to the mapped state (at most 8 steps, each printed as `step: A -> B`), Linear sets the mapped state directly. A project's own adapter script is never sent `close` or `reopen`.
 
 ## gitlab (not tested)
 

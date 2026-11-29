@@ -27,6 +27,7 @@ import { pipelineClass } from './signals.mjs';
 import { hookTime } from './commands/hookcmds.mjs';
 import { freshness, verifyHandoff, verifyKnowledgeScope } from './commands/verify.mjs';
 import { statusBlockUpdate } from './statusblock.mjs';
+import { trackerSync } from './trackersync.mjs';
 import { pruneEmptyRunFolders } from './tidy.mjs';
 import { leadToolsRecord } from './leadlog.mjs';
 import { latin1Buf } from './wirebytes.mjs';
@@ -115,6 +116,7 @@ export function terminateRun(ctx, id, outcome) {
   led(ctx, id, 'terminate', prev, outcome, `reason: ${reason}; evidence: ${evidence}`);
   metricsRun(ctx, id, asciiLower(outcome));
   statusBlockUpdate(ctx, id, 'failed');
+  trackerSync(ctx, id, 'parked');
   ctx.out(`run terminated: ${id} ${outcome}\n`);
   return 0;
 }
@@ -288,7 +290,8 @@ export function cleanupRun(ctx, id, mergeProved = false) {
   { const mark = ctx.chunks.length; try { rulesCommand(ctx, ['tally']); } catch { /* the counter is a courtesy */ } ctx.chunks.length = mark; }
   if (term) {
     verifySeal(ctx, id, dir);
-    const rows = ledgerRows(ctx, dir, /^/).filter((r) => r.event !== 'hook' && r.event !== 'hook-timeout');
+    // A390: a tracker-state row (the tracker step of terminate) is a note, not a lifecycle transition
+    const rows = ledgerRows(ctx, dir, /^/).filter((r) => r.event !== 'hook' && r.event !== 'hook-timeout' && r.event !== 'tracker-state');
     const last = rows.pop();
     const ok = last !== undefined && (last.event === 'terminate' || last.event === 'knowledge-done') && ledgerRows(ctx, dir, 'terminate').length > 0;
     if (!ok) fail(`cleanup of a ${state} run requires its ledgered terminate transition: ${id}`);
@@ -316,6 +319,9 @@ export function cleanupRun(ctx, id, mergeProved = false) {
   const adir = `${ctx.root}/.agents/local/assignments/${id}`;
   for (const p of [`${ctx.root}/.agents/local`, `${ctx.root}/.agents/local/assignments`]) if (isLink(p)) fail(`refusing to remove assignments under ${p}: it is a symlink`);
   if (existsSync(adir) || isLink(adir)) { if (isLink(adir) || !isDir(adir)) fail(`refusing to remove ${adir}: not a plain assignments directory`); }
+  // A390 (review REV-1): a FAILED or BLOCKED run is never delivered: its cleanup sends the issue back to todo, reopened when closed, before its records go (a DONE run may
+  // have been merged by hand, so it is left alone); a failure is a warning
+  if (term && !mergeProved) trackerSync(ctx, id, 'abandon', { dir });
   archiveRun(ctx, id, dir);
   const marker = `${ctx.root}/${ctx.config().get('active_run_file', '.agents/local/ACTIVE_RUN')}`;
   if (isFile(marker) && textLines(fileText(ctx, marker) ?? '').filter((l) => !/^[ \t\n\v\f\r]*$/.test(l)).join('\n') === id) writeFileSync(marker, '');

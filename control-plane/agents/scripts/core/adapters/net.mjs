@@ -6,8 +6,9 @@
 //   linear: LINEAR_API_KEY (and LINEAR_API_URL, https only)         the task ID is the issue identifier
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { checkId, die, importEngine, isFile, readText, sha, statusCheck, statusComment, usage } from './lib.mjs';
+import { MAP_STATES, MAX_STEPS, STATUS_STATES, checkId, die, importEngine, isFile, printSteps, readText, sha, statusCheck, statusComment, usage } from './lib.mjs';
 import { latin1Buf } from '../wirebytes.mjs';
+import { asciiLower } from '../shellglob.mjs';
 
 /** @typedef {import('./lib.mjs').Adapter} Adapter */
 
@@ -40,6 +41,20 @@ function adf(text) {
 }
 /** The pull of a list. @param {unknown} x */
 const arr = (x) => (Array.isArray(x) ? x : []);
+const lc = (/** @type {unknown} */ s) => asciiLower(String(s ?? ''));
+
+/** @typedef {{ ok: boolean, steps: string[], notes: string[], why?: string, skipped?: string }} Moved the result of one state change (A390) */
+
+/**
+ * Print the result of a state change and end the operation: a skip is a warning and exit 0, a failure names the issue and exits 1 (the steps already applied are printed first).
+ * @param {Adapter} a @param {string} id @param {string} state @param {Moved} r @param {string} word what stdout ends with on success
+ */
+function finish(a, id, state, r, word) {
+  printSteps(a, r);
+  if (r.skipped) { a.err(`${a.name}: ${id}: ${r.skipped}; nothing was changed\n`); a.out('skipped\n'); return; }
+  if (!r.ok) die(a, `could not move ${id} to ${state}: ${r.why ?? 'the tracker refused'}`);
+  a.out(`${word}\n`);
+}
 
 // ---- Jira -----------------------------------------------------------------------------------------------------------------------
 
@@ -47,7 +62,7 @@ const arr = (x) => (Array.isArray(x) ? x : []);
 export async function runJira(a, argv) {
   const op = argv[0] ?? '';
   const n = argv.length;
-  if (!['import', 'publish', 'verify', 'followup', 'status', 'statusblock'].includes(op)) usage(a, 'jira.sh <import|publish|verify|followup|status|statusblock> ...');
+  if (!['import', 'publish', 'verify', 'followup', 'status', 'statusblock', 'close', 'reopen'].includes(op)) usage(a, 'jira.sh <import|publish|verify|followup|status|statusblock|close|reopen> ...');
   const keyOk = (/** @type {string} */ k) => { checkId(a, k); if (!/^[A-Z].*-[0-9]/s.test(k)) die(a, `not a Jira issue key (expected PROJ-123): ${k}`); };
   const base = a.env.JIRA_BASE_URL ?? ''; const email = a.env.JIRA_EMAIL ?? ''; const token = a.env.JIRA_API_TOKEN ?? '';
   const ready = () => {
@@ -71,8 +86,84 @@ export async function runJira(a, argv) {
       return true;
     } catch { return false; }
   };
+  const map = a.statusMap ?? {};
+  const mapped = Object.keys(map).length > 0;
+  const DEFAULT = /** @type {Record<string, string>} */ ({ backlog: 'backlog', todo: 'to do', 'in-progress': 'in progress', done: 'done' });
+  const RANK = /** @type {Record<string, number>} */ ({ new: 0, indeterminate: 1, done: 2 });
+  /**
+   * A390: move KEY to the workflow state (or transition) named for STATE. A transition offered from the current status that is named like the target, or leads to it, is
+   * taken. Otherwise the walk takes one of the offered transitions toward it and asks again, at most MAX_STEPS times and never to a status it has been in: first a status of
+   * the project's line (the mapped or default names of todo, in-progress, review, done, in that order) between here and the target, nearest to the target; then one whose
+   * status category (new, indeterminate, done) moves the least in the direction of the target (forward unless the target comes earlier on the line, or is todo or backlog);
+   * then the tracker's own order. A status the map does not know is no stop: the walk starts from it and says so (`unmapped:`).
+   * @param {string} key @param {string} state @returns {Promise<Moved>}
+   */
+  const walk = async (key, state) => {
+    /** @type {Moved} */ const r = { ok: false, steps: [], notes: [] };
+    const target = map[state] ?? DEFAULT[state];
+    if (target === undefined) return { ...r, skipped: `no tracker state is mapped for ${state} (set tasks.status_map.${state})` };
+    const line = MAP_STATES.filter((s) => s !== 'parked').map((s) => lc(map[s] ?? DEFAULT[s] ?? '')).filter((s) => s !== '');
+    const ti = line.indexOf(lc(target));
+    let cur = ''; let cat = '';
+    try { const i = await api('GET', `/rest/api/3/issue/${key}?fields=status`); cur = String(i?.fields?.status?.name ?? ''); cat = String(i?.fields?.status?.statusCategory?.key ?? ''); } catch { return { ...r, why: 'its status could not be read' }; }
+    if (lc(cur) === lc(target)) return { ...r, ok: true };
+    const known = [...Object.values(map), ...Object.values(DEFAULT)].map(lc);
+    if (cur !== '' && !known.includes(lc(cur))) r.notes.push(`unmapped: ${cur}`);
+    const ci0 = line.indexOf(lc(cur));
+    const forward = ci0 >= 0 && ti >= 0 ? ti > ci0 : state !== 'todo' && state !== 'backlog';
+    const visited = new Set([lc(cur)]);
+    const toName = (/** @type {any} */ x) => String(x?.to?.name ?? x?.name ?? '');
+    for (let n2 = 0; n2 < MAX_STEPS; n2++) {
+      let offered;
+      try { offered = arr((await api('GET', `/rest/api/3/issue/${key}/transitions`))?.transitions); } catch { return { ...r, why: 'its transitions could not be read' }; }
+      const hit = offered.find((x) => lc(x?.name) === lc(target) || lc(toName(x)) === lc(target));
+      const ci = line.indexOf(lc(cur));
+      const rank = (/** @type {string} */ k) => RANK[k] ?? RANK[cat] ?? 1;
+      const scored = offered.map((x, i) => {
+        const li = line.indexOf(lc(toName(x)));
+        const onLine = ti >= 0 && li >= 0 && (forward ? li > ci && li < ti : li < ci && li > ti);
+        const d = rank(String(x?.to?.statusCategory?.key ?? '')) - rank(cat);
+        return { x, i, onLine, dist: onLine ? Math.abs(ti - li) : 0, d, ok: toName(x) !== '' && !visited.has(lc(toName(x))) && (onLine || (forward ? d >= 0 : d <= 0)) };
+      }).filter((s) => s.ok).sort((p, q) => Number(q.onLine) - Number(p.onLine) || p.dist - q.dist || Math.abs(p.d) - Math.abs(q.d) || p.i - q.i);
+      const pick = hit ?? scored[0]?.x;
+      if (!pick) return { ...r, why: `no transition leads from ${cur} toward ${target}` };
+      try { await api('POST', `/rest/api/3/issue/${key}/transitions`, { transition: { id: String(pick.id) } }); } catch { return { ...r, why: `the transition from ${cur} to ${toName(pick)} was refused` }; }
+      r.steps.push(`${cur} -> ${toName(pick)}`);
+      if (pick === hit) return { ...r, ok: true };
+      cur = toName(pick); cat = String(pick?.to?.statusCategory?.key ?? cat);
+      visited.add(lc(cur));
+    }
+    return { ...r, why: `${target} was not reached in ${MAX_STEPS} steps` };
+  };
+  /** The tracker operations of Jira (A390), the table #378 extends. Without tasks.status_map a state change is the transition named like the state, as before. */
+  const ops = {
+    /** @param {string} key @param {string} state @returns {Promise<Moved>} */
+    setState: async (key, state) => {
+      if (mapped) return walk(key, state);
+      if (DEFAULT[state] === undefined) return { ok: false, steps: [], notes: [], skipped: `no tracker state is mapped for ${state} (set tasks.status_map.${state})` };
+      return (await transition(key, state)) ? { ok: true, steps: [], notes: [] } : { ok: false, steps: [], notes: [], why: `no matching workflow transition for ${state}` };
+    },
+    /** @param {string} key @returns {Promise<Moved>} */
+    close: (key) => ops.setState(key, 'done'),
+    /** @param {string} key @param {string} state @returns {Promise<Moved>} */
+    reopen: (key, state) => ops.setState(key, state),
+  };
   const id = argv[1];
   switch (op) {
+    case 'close': {
+      if (n !== 2) usage(a, 'jira.sh close <KEY-N>');
+      keyOk(id); ready();
+      finish(a, id, 'done', await ops.close(id), 'closed');
+      return;
+    }
+    case 'reopen': {
+      if (n !== 3) usage(a, 'jira.sh reopen <KEY-N> <state>');
+      keyOk(id);
+      if (!STATUS_STATES.includes(argv[2])) die(a, `unknown status: ${argv[2]} (${STATUS_STATES.join('|')})`);
+      ready();
+      finish(a, id, argv[2], await ops.reopen(id, argv[2]), argv[2]);
+      return;
+    }
     case 'import': {
       if (n !== 3) usage(a, 'jira.sh import <KEY-N> <out TASK.md>');
       keyOk(id); ready();
@@ -93,7 +184,7 @@ export async function runJira(a, argv) {
       ready();
       const hash = sha(rep);
       try { await api('POST', `/rest/api/3/issue/${id}/comment`, { body: adf(utf8(`proofline-completion-report ${id} sha256:${hash}\n${rep}`)) }); } catch { die(a, `could not comment on ${id}`); }
-      if (!(await transition(id, 'done'))) a.err(`${a.name}: report published, but the Done transition could not be applied to ${id}\n`);
+      if (!(await ops.setState(id, 'done')).ok) a.err(`${a.name}: report published, but the Done transition could not be applied to ${id}\n`);
       a.out(`${id}#${hash}\n`);
       return;
     }
@@ -143,10 +234,17 @@ export async function runJira(a, argv) {
       return;
     }
     default: {
-      if (n !== 3) usage(a, 'jira.sh status <KEY-N> <backlog|todo|in-progress|done>');
+      if (n !== 3) usage(a, 'jira.sh status <KEY-N> <backlog|todo|in-progress|review|done|parked>');
       keyOk(id); ready();
-      if (!(await transition(id, argv[2]))) die(a, `no matching workflow transition for ${argv[2]} on ${id}`);
-      a.out(`${argv[2]}\n`);
+      if (!mapped) {
+        // unchanged without tasks.status_map (the golden calls of A390)
+        if (DEFAULT[argv[2]] === undefined && STATUS_STATES.includes(argv[2])) { finish(a, id, argv[2], await ops.setState(id, argv[2]), argv[2]); return; }
+        if (!(await transition(id, argv[2]))) die(a, `no matching workflow transition for ${argv[2]} on ${id}`);
+        a.out(`${argv[2]}\n`);
+        return;
+      }
+      if (!STATUS_STATES.includes(argv[2])) die(a, `unknown status: ${argv[2]} (${STATUS_STATES.join('|')})`);
+      finish(a, id, argv[2], await ops.setState(id, argv[2]), argv[2]);
     }
   }
 }
@@ -157,7 +255,7 @@ export async function runJira(a, argv) {
 export async function runLinear(a, argv) {
   const op = argv[0] ?? '';
   const n = argv.length;
-  if (!['import', 'publish', 'verify', 'followup', 'status', 'statusblock'].includes(op)) usage(a, 'linear.sh <import|publish|verify|followup|status|statusblock> ...');
+  if (!['import', 'publish', 'verify', 'followup', 'status', 'statusblock', 'close', 'reopen'].includes(op)) usage(a, 'linear.sh <import|publish|verify|followup|status|statusblock|close|reopen> ...');
   const keyOk = (/** @type {string} */ k) => { checkId(a, k); if (!/^[A-Za-z].*-[0-9]/s.test(k)) die(a, `not a Linear issue identifier (expected TEAM-123): ${k}`); };
   const key = a.env.LINEAR_API_KEY ?? '';
   const url = a.env.LINEAR_API_URL || 'https://api.linear.app/graphql'; // an empty value is unset (the shell's :-)
@@ -185,8 +283,59 @@ export async function runLinear(a, argv) {
       return true;
     } catch { return false; }
   };
+  const map = a.statusMap ?? {};
+  const mapped = Object.keys(map).length > 0;
+  const TYPES = /** @type {Record<string, string>} */ ({ backlog: 'backlog', todo: 'unstarted', 'in-progress': 'started', done: 'completed' });
+  /**
+   * A390: Linear has no transition rules (any workflow state can be set), so a mapped state is always one step: the team's state of that name, else (no mapping) the first
+   * state of the default type. A current state the map does not name is no stop (`unmapped:`); a name the team lacks is a failure.
+   * @param {string} id @param {string} state @returns {Promise<Moved>}
+   */
+  const moveTo = async (id, state) => {
+    /** @type {Moved} */ const r = { ok: false, steps: [], notes: [] };
+    if (map[state] === undefined && TYPES[state] === undefined) return { ...r, skipped: `no tracker state is mapped for ${state} (set tasks.status_map.${state})` };
+    let q;
+    try { q = await gql('query($id:String!){issue(id:$id){state{id name} team{states{nodes{id name type position}}}}}', { id }); } catch { return { ...r, why: 'its workflow states could not be read' }; }
+    const nodes = arr(q?.data?.issue?.team?.states?.nodes).slice().sort((x, y) => Number(x?.position ?? 0) - Number(y?.position ?? 0));
+    const cur = q?.data?.issue?.state ?? {};
+    const hit = map[state] !== undefined ? nodes.find((x) => lc(x?.name) === lc(map[state])) : nodes.find((x) => x?.type === TYPES[state]);
+    if (!hit?.id) return { ...r, why: map[state] !== undefined ? `the team has no workflow state named ${map[state]}` : `the team has no ${TYPES[state]} state` };
+    if (String(cur.id ?? '') === String(hit.id)) return { ...r, ok: true };
+    const curName = String(cur.name ?? '');
+    if (curName !== '' && !Object.values(map).map(lc).includes(lc(curName))) r.notes.push(`unmapped: ${curName}`);
+    try { await gql('mutation($id:String!,$s:String!){issueUpdate(id:$id,input:{stateId:$s}){success}}', { id, s: hit.id }); } catch { return { ...r, why: `setting ${String(hit.name ?? '')} was refused` }; }
+    r.steps.push(`${curName} -> ${String(hit.name ?? '')}`);
+    return { ...r, ok: true };
+  };
+  /** The tracker operations of Linear (A390), the table #378 extends. Without tasks.status_map a state change is the first state of the default type, as before. */
+  const ops = {
+    /** @param {string} id @param {string} state @returns {Promise<Moved>} */
+    setState: async (id, state) => {
+      if (mapped) return moveTo(id, state);
+      if (TYPES[state] === undefined) return { ok: false, steps: [], notes: [], skipped: `no tracker state is mapped for ${state} (set tasks.status_map.${state})` };
+      return (await setState(id, state)) ? { ok: true, steps: [], notes: [] } : { ok: false, steps: [], notes: [], why: `no ${TYPES[state]} state could be set` };
+    },
+    /** @param {string} id @returns {Promise<Moved>} */
+    close: (id) => ops.setState(id, 'done'),
+    /** @param {string} id @param {string} state @returns {Promise<Moved>} */
+    reopen: (id, state) => ops.setState(id, state),
+  };
   const id = argv[1];
   switch (op) {
+    case 'close': {
+      if (n !== 2) usage(a, 'linear.sh close <TEAM-N>');
+      keyOk(id); ready();
+      finish(a, id, 'done', await ops.close(id), 'closed');
+      return;
+    }
+    case 'reopen': {
+      if (n !== 3) usage(a, 'linear.sh reopen <TEAM-N> <state>');
+      keyOk(id);
+      if (!STATUS_STATES.includes(argv[2])) die(a, `unknown status: ${argv[2]} (${STATUS_STATES.join('|')})`);
+      ready();
+      finish(a, id, argv[2], await ops.reopen(id, argv[2]), argv[2]);
+      return;
+    }
     case 'import': {
       if (n !== 3) usage(a, 'linear.sh import <TEAM-N> <out TASK.md>');
       keyOk(id); ready();
@@ -207,7 +356,7 @@ export async function runLinear(a, argv) {
       const hash = sha(rep);
       const text = `<!-- proofline:completion-report ${id} sha256:${hash} -->\n${rep.replace(/\n+$/, '')}`; // a command substitution drops the trailing newlines
       try { await gql('mutation($i:String!,$b:String!){commentCreate(input:{issueId:$i,body:$b}){success}}', { i: id, b: utf8(text) }); } catch { die(a, `could not comment on ${id}`); }
-      if (!(await setState(id, 'done'))) a.err(`${a.name}: report published, but the completed state could not be set on ${id}\n`);
+      if (!(await ops.setState(id, 'done')).ok) a.err(`${a.name}: report published, but the completed state could not be set on ${id}\n`);
       a.out(`${id}#${hash}\n`);
       return;
     }
@@ -259,10 +408,17 @@ export async function runLinear(a, argv) {
       return;
     }
     default: {
-      if (n !== 3) usage(a, 'linear.sh status <TEAM-N> <backlog|todo|in-progress|done>');
+      if (n !== 3) usage(a, 'linear.sh status <TEAM-N> <backlog|todo|in-progress|review|done|parked>');
       keyOk(id); ready();
-      if (!(await setState(id, argv[2]))) die(a, `could not set ${argv[2]} on ${id}`);
-      a.out(`${argv[2]}\n`);
+      if (!mapped) {
+        // unchanged without tasks.status_map (the golden calls of A390)
+        if (TYPES[argv[2]] === undefined && STATUS_STATES.includes(argv[2])) { finish(a, id, argv[2], await ops.setState(id, argv[2]), argv[2]); return; }
+        if (!(await setState(id, argv[2]))) die(a, `could not set ${argv[2]} on ${id}`);
+        a.out(`${argv[2]}\n`);
+        return;
+      }
+      if (!STATUS_STATES.includes(argv[2])) die(a, `unknown status: ${argv[2]} (${STATUS_STATES.join('|')})`);
+      finish(a, id, argv[2], await ops.setState(id, argv[2]), argv[2]);
     }
   }
 }

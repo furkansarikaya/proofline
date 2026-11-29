@@ -1,6 +1,6 @@
 # Günlük kullanım
 
-<!-- translated-from: docs/guides/daily-use.md; blob: ae186c5d6e962a74b106d692a34540e3d6841da5 -->
+<!-- translated-from: docs/guides/daily-use.md; blob: ade9f3b5383c1518d88d9e7d37b1207ae495bd29 -->
 
 Bu belge, [daily-use.md](../daily-use.md) İngilizce sayfasının Türkçe çevirisidir; çevirinin izlediği İngilizce metnin git blob kimliği dosya başındaki `translated-from` satırındadır. İngilizce sürüm esastır, çeviri geride kalabilir (CI bunu uyarı olarak bildirir).
 
@@ -28,7 +28,7 @@ Control plane Node kodudur; `.agents/scripts/agent.sh` onu başlatan ince bir la
 | `proofline init`, `upgrade`, `doctor`, `version` | kurulum, güncelleme (senin değişikliklerini korur, çakışmaları raporlar), doğrulama, sürüm |
 | `proofline status`, `resume`, `queue` | ajan oturumu olmadan durum; `resume` duraklama veya runtime değişiminden sonra |
 | `proofline task [--grill] <metin>` | task dosyası yaz |
-| `proofline task --import <issue-url\|numara>` | önerilen: bir GitHub issue task olur; tamamlanma raporu issue'ya yorum olarak yazılır ([task kaynakları](../../concepts/task-sources.md)) |
+| `proofline task --import <issue-url\|numara>` | önerilen: bir GitHub issue task olur; tamamlanma raporu issue'ya yorum olarak yazılır ve teslim issue'yu kapatır (`tasks.status_map` durumları tracker'ınıza eşler; [task kaynakları](../../concepts/task-sources.md)) |
 | `proofline run <TASK>` | tam workflow |
 | `proofline design system\|data\|api\|ui [--check]` | tasarım dokümanları; `--check` sapmayı raporlar |
 | `proofline design ui <mod> <hedef>` | tek bir UI hedefinde odaklı değişiklik, normal bir run olarak; modlar: `bolder quieter polish animate typeset colorize layout delight harden adapt`; mevcut design system'i korur ve yalnızca hedefe dokunur |

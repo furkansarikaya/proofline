@@ -65,6 +65,15 @@ test('the README command list names exactly the commands of proofline help, and 
   assert.ok(readme(text.split('\n').flatMap((l) => (l.startsWith('debt  ') ? [l, 'frobnicate                            invented command'] : [l])).join('\n')).includes('frobnicate'));
 });
 
+test('A390: help, the entry skill, the lead Commands table, the README and the task-sources page name tasks.status_map and the close on delivery', () => {
+  assert.match(help, /delivery closes a GitHub or GitLab issue as completed/);
+  assert.match(help, /tasks\.status_map maps todo\|in-progress\|review\|done\|parked/);
+  for (const f of ['skills/proofline/SKILL.md', 'skills/proofline-lead/SKILL.md', 'README.md', 'docs/concepts/task-sources.md']) assert.ok(read(`${repo}/${f}`).includes('tasks.status_map'), f);
+  // AC-6: one line per tracker saying what it was tried against
+  const ts = read(`${repo}/docs/concepts/task-sources.md`);
+  for (const t of ['GitHub', 'GitLab', 'Jira', 'Linear']) assert.equal(ts.split('\n').filter((l) => new RegExp(`^- ${t}: (tried against a real service|fakes only)\\b`).test(l)).length, 1, t);
+});
+
 test('help shows docs, explain, wiki and init --role; its text is the one module the CLI prints', () => {
   assert.ok(help.includes('wiki ingest|query|lint'));
   assert.ok(help.includes('--role ROLE=RUNTIME (repeatable)'));

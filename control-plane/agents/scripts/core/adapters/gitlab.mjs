@@ -3,12 +3,13 @@
 // is read, stored or logged here, authentication is glab's own (`glab auth login`, or GITLAB_TOKEN in the user's environment). NOT TESTED against a real GitLab:
 // written to the adapter contract and to the GitLab REST API v4, tested with a fake glab. The task ID of a run is GL-<issue iid>.
 //   import <N|#N|GL-N|group/project#N> <out> | publish <GL-N> <report> | verify <GL-N> <receipt|report> | followup <GL-N> <waiver-file>
-//   status <GL-N> <backlog|todo|in-progress|done> | statusblock <GL-N> <block-file>
+//   status <GL-N> <backlog|todo|in-progress|review|done|parked> | statusblock <GL-N> <block-file> | close <GL-N> | reopen <GL-N> <state>
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { die, importEngine, isFile, readText, sha, statusCheck, statusComment, usage } from './lib.mjs';
+import { STATUS_STATES, die, importEngine, isFile, printSteps, readText, recordedIssue, sha, statusCheck, statusComment, usage } from './lib.mjs';
 import { latin1Buf } from '../wirebytes.mjs';
+import { asciiLower } from '../shellglob.mjs';
 import { commentMarkerStart, reportComment } from './comment.mjs';
 import { textHoldsSecret } from '../secretscan.mjs';
 
@@ -25,7 +26,8 @@ const arr = (/** @type {unknown} */ x) => (Array.isArray(x) ? x : []);
 export function runGitlab(a, argv) {
   const op = argv[0] ?? '';
   const n = argv.length;
-  if (!['import', 'publish', 'verify', 'followup', 'status', 'statusblock'].includes(op)) usage(a, 'gitlab <import|publish|verify|followup|status|statusblock> ...');
+  if (!['import', 'publish', 'verify', 'followup', 'status', 'statusblock', 'close', 'reopen'].includes(op)) usage(a, 'gitlab <import|publish|verify|followup|status|statusblock|close|reopen> ...');
+  const map = a.statusMap ?? {};
   let proj = ':id'; // glab fills :id with the project of the current remote
   /** @param {string[]} args @returns {ToolResult} */
   const api = (args) => a.glab(['api', ...args]) ?? { status: 127, out: '', err: '' };
@@ -49,22 +51,48 @@ export function runGitlab(a, argv) {
   const issue = (/** @type {string} */ iid) => `projects/${proj}/issues/${iid}`;
   /** a run imported from another project's issue is never reported on this project's issue of the same number (as github, A369). @param {string} id */
   const sourceProjectCheck = (id) => {
-    const t = readText(`${a.root}/.agents/runs/${id}/TASK.md`);
-    const m = t === null ? null : /^Source: gitlab https:\/\/[^/\s]+\/(\S+?)\/-\/issues\//m.exec(t);
-    if (!m) return;
+    // A390 (review SEC-1): the anchored first line of the run's `## Context` section only (recordedSource); its project AND its number must match
+    const src = recordedIssue('gitlab', readText(`${a.root}/.agents/runs/${id}/TASK.md`));
+    if (src === null) return;
+    if (src.repo === '' || `GL-${src.num}` !== id) die(a, `${id} is not the issue its run recorded as its source (${src.repo !== '' ? `${src.repo}#${src.num}` : 'an unreadable source line'}); nothing was posted or changed`);
     const own = String(get('projects/:id')?.path_with_namespace ?? '');
-    if (own === '') die(a, `cannot tell this project's GitLab project, and ${id} came from ${m[1]}; nothing was posted`);
-    if (own.toLowerCase() !== m[1].toLowerCase()) die(a, `${id} came from an issue of ${m[1]}, this project is ${own}; nothing was posted`);
+    if (own === '') die(a, `cannot tell this project's GitLab project, and ${id} came from ${src.repo}; nothing was posted`);
+    if (asciiLower(own) !== asciiLower(src.repo)) die(a, `${id} came from an issue of ${src.repo}, this project is ${own}; nothing was posted`);
   };
-  /** exactly one proofline:<state> label. @param {string} iid @param {string} state */
-  const setState = (iid, state) => {
-    const j = get(issue(iid));
-    if (!j) return false;
-    const have = arr(j.labels).map(String);
-    const rm = have.filter((l) => l.startsWith('proofline:') && l !== `proofline:${state}`);
-    if (have.includes(`proofline:${state}`) && rm.length === 0) return true;
-    return api(['-X', 'PUT', issue(iid), '-f', `add_labels=proofline:${state}`, ...(rm.length > 0 ? ['-f', `remove_labels=${rm.join(',')}`] : [])]).status === 0;
+  /**
+   * The tracker operations of GitLab (A390), the table #378 extends: exactly one state label (the mapped one, else `proofline:<state>`; only `proofline:` labels and
+   * labels the map names are removed), close and reopen through `state_event`, each only when the issue is not already so. Changes are pushed to `steps`.
+   */
+  const ops = {
+    steps: /** @type {string[]} */ ([]),
+    labelOf: (/** @type {string} */ st) => map[st] ?? `proofline:${st}`,
+    /** @param {string} iid @param {string} st */
+    setState(iid, st) {
+      const want = ops.labelOf(st);
+      const j = get(issue(iid));
+      if (!j) return false;
+      const have = arr(j.labels).map(String);
+      const rm = have.filter((l) => (l.startsWith('proofline:') || Object.values(map).includes(l)) && l !== want);
+      if (have.includes(want) && rm.length === 0) return true;
+      const ok = api(['-X', 'PUT', issue(iid), '-f', `add_labels=${want}`, ...(rm.length > 0 ? ['-f', `remove_labels=${rm.join(',')}`] : [])]).status === 0;
+      if (ok) ops.steps.push(`label ${rm.length > 0 ? rm.join(',') : '-'} -> ${want}`);
+      return ok;
+    },
+    /** @param {string} iid @param {'close' | 'reopen'} ev */
+    stateEvent(iid, ev) {
+      const s = String(get(issue(iid))?.state ?? '');
+      if (s !== 'opened' && s !== 'closed') return false;
+      if ((ev === 'close') === (s === 'closed')) return true;
+      const ok = api(['-X', 'PUT', issue(iid), '-f', `state_event=${ev}`]).status === 0;
+      if (ok) ops.steps.push(ev === 'close' ? 'open -> closed' : 'closed -> open');
+      return ok;
+    },
+    /** @param {string} iid @returns {boolean} */
+    close: (iid) => ops.stateEvent(iid, 'close'),
+    /** @param {string} iid @returns {boolean} */
+    reopen: (iid) => ops.stateEvent(iid, 'reopen'),
   };
+  const setState = ops.setState;
   let viewerName = /** @type {string | null | undefined} */ (undefined);
   const viewer = () => {
     if (viewerName === undefined) { const l = String(get('user')?.username ?? ''); viewerName = /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(l) ? l : null; }
@@ -123,7 +151,7 @@ export function runGitlab(a, argv) {
       const c = reportComment(id, hash, rep);
       if (c.truncated) a.err(`${a.name}: the report is longer than one note carries; the note is cut and says where the full report is\n`);
       upsertNote(iid, commentMarkerStart(id), c.body, `. The report is kept in .agents/runs/${id}/COMPLETION_REPORT.md; fix the cause (network, glab access) and run publish-completion-report ${id} again`);
-      if (!setState(iid, 'done')) a.err(`${a.name}: report published, but the proofline:done label could not be set on issue ${iid}\n`);
+      if (!setState(iid, 'done')) a.err(`${a.name}: report published, but the ${ops.labelOf('done')} label could not be set on issue ${iid}\n`);
       a.out(`${iid}#${hash}\n`);
       return;
     }
@@ -166,15 +194,48 @@ export function runGitlab(a, argv) {
       const iid = idNumber(id);
       const block = statusCheck(a, id, argv[2]);
       ready();
+      sourceProjectCheck(id);
       upsertNote(iid, `<!-- proofline:status:${id} -->`, statusComment(id, block));
       return;
     }
-    default: { // status
-      if (n !== 3) usage(a, 'gitlab status <GL-N> <backlog|todo|in-progress|done>');
-      const iid = idNumber(argv[1]);
-      if (!['backlog', 'todo', 'in-progress', 'done'].includes(argv[2])) die(a, `unknown status: ${argv[2]} (backlog|todo|in-progress|done)`);
+    case 'close': {
+      // A390: the delivery's close (the core checked the number against the run's recorded source); a run from another project is refused
+      if (n !== 2) usage(a, 'gitlab close <GL-N>');
+      const id = argv[1];
+      const iid = idNumber(id);
       ready();
+      sourceProjectCheck(id);
+      if (!setState(iid, 'done')) a.err(`${a.name}: the ${ops.labelOf('done')} label could not be set on issue ${iid}\n`);
+      const closed = ops.close(iid);
+      printSteps(a, ops);
+      if (!closed) die(a, `issue ${iid} could not be closed`);
+      a.out('closed\n');
+      return;
+    }
+    case 'reopen': {
+      // A390: the rollback of a reopened or cancelled run
+      if (n !== 3) usage(a, 'gitlab reopen <GL-N> <state>');
+      const id = argv[1];
+      const iid = idNumber(id);
+      if (!STATUS_STATES.includes(argv[2])) die(a, `unknown status: ${argv[2]} (${STATUS_STATES.join('|')})`);
+      ready();
+      sourceProjectCheck(id);
+      const opened = ops.reopen(iid);
+      const labelled = opened && setState(iid, argv[2]);
+      printSteps(a, ops);
+      if (!opened) die(a, `issue ${iid} could not be reopened`);
+      if (!labelled) die(a, `issue ${iid} was reopened, but its labels could not be updated`);
+      a.out(`${argv[2]}\n`);
+      return;
+    }
+    default: { // status
+      if (n !== 3) usage(a, 'gitlab status <GL-N> <backlog|todo|in-progress|review|done|parked>');
+      const iid = idNumber(argv[1]);
+      if (!STATUS_STATES.includes(argv[2])) die(a, `unknown status: ${argv[2]} (${STATUS_STATES.join('|')})`);
+      ready();
+      sourceProjectCheck(argv[1]);
       if (!setState(iid, argv[2])) die(a, `could not update labels on issue ${iid}`);
+      if (Object.keys(map).length > 0) printSteps(a, ops);
       a.out(`${argv[2]}\n`);
     }
   }
