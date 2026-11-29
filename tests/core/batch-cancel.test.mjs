@@ -13,9 +13,10 @@ process.on('exit', () => { rmSync(TMP, { recursive: true, force: true }); });
 const AB = (F, dir, args) => AB0(F, dir, args, { env: { TMPDIR: TMP } });
 
 /** A project with the batch B-1 B-2 approved and both runs started in their worktrees, and task X-1 outside the batch with its own worktree and run. */
-function setup() {
+function setup(gitignore = '') {
   const F = fakes(); const dir = bnew();
   for (const id of ['B-1', 'B-2', 'X-1']) mktask(dir, id, 'STANDARD');
+  if (gitignore !== '') put(`${dir}/.gitignore`, gitignore);
   gOk(dir, ['add', '-A']); gOk(dir, ['commit', '-qm', 'tasks']);
   binstall(dir, { remote: false });
   const p = AB(F, dir, ['batch-plan', 'B-1', 'B-2']);
@@ -27,6 +28,8 @@ function setup() {
   for (const id of ['B-1', 'X-1']) gOk(dir, ['worktree', 'add', '-q', '--detach', `${tmp}/verify-${id}.qa`, 'HEAD']);
   return { F, dir, tmp };
 }
+/** Remove the evidence worktrees a test left (a refused cancel keeps B-1's). @param {string} dir @param {string} tmp */
+const drop = (dir, tmp) => { for (const id of ['B-1', 'X-1']) if (has(`${tmp}/verify-${id}.qa`)) gOk(dir, ['worktree', 'remove', '--force', `${tmp}/verify-${id}.qa`]); };
 const listed = (/** @type {string} */ dir) => g(dir, ['worktree', 'list', '--porcelain']).split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9));
 
 test('cleanup --batch removes only the batch: its worktrees, runs (archived), evidence worktrees and batch files; X-1 is untouched', () => {
@@ -48,7 +51,7 @@ test('cleanup --batch removes only the batch: its worktrees, runs (archived), ev
     const again = AB(F, dir, ['cleanup', '--batch']);
     assert.notEqual(again.status, 0, 'a second cancel found a batch');
     assert.match(again.text, /no batch to cancel/);
-  } finally { gOk(dir, ['worktree', 'remove', '--force', `${tmp}/verify-X-1.qa`]); }
+  } finally { drop(dir, tmp); }
 });
 
 test('a worktree with uncommitted work stops the cancel and nothing is removed; --discard-changes after the user says so removes it', () => {
@@ -70,7 +73,7 @@ test('a worktree with uncommitted work stops the cancel and nothing is removed; 
     assert.equal(d.status, 0, d.text);
     assert.ok(!has(wtp(dir, 'B-2')), 'the discarded worktree is still there');
     assert.ok(has(`${wtp(dir, 'X-1')}/.agents/runs/X-1/RUN.yaml`), 'X-1 was touched');
-  } finally { gOk(dir, ['worktree', 'remove', '--force', `${tmp}/verify-X-1.qa`]); }
+  } finally { drop(dir, tmp); }
 });
 
 test('a commit on the detached HEAD of a batch worktree that no branch holds is work too', () => {
@@ -83,5 +86,24 @@ test('a commit on the detached HEAD of a batch worktree that no branch holds is 
     const r = AB(F, dir, ['cleanup', '--batch']);
     assert.notEqual(r.status, 0, r.text);
     assert.match(r.text, /B-1: \(commits on its HEAD that no branch holds\)/);
-  } finally { gOk(dir, ['worktree', 'remove', '--force', `${tmp}/verify-X-1.qa`]); }
+  } finally { drop(dir, tmp); }
+});
+
+test('a git-ignored file in a batch worktree is work too (named, kept without --discard-changes); a dependency folder is not', () => {
+  const { F, dir, tmp } = setup('notes/\n.env.local\nnode_modules/\n');
+  try {
+    const wt = wtp(dir, 'B-1');
+    put(`${wt}/notes/design.md`, 'hand-written design notes\n');
+    put(`${wt}/.env.local`, 'API_KEY=x\n');
+    put(`${wt}/node_modules/dep/index.js`, 'module.exports = 1;\n');
+    const r = AB(F, dir, ['cleanup', '--batch']);
+    assert.notEqual(r.status, 0, `git-ignored work was removed silently: ${r.text}`);
+    assert.match(r.text, /B-1: .*notes\//);
+    assert.match(r.text, /\.env\.local/);
+    assert.doesNotMatch(r.text, /node_modules/, 'a regenerable dependency folder was named as work');
+    assert.ok(has(`${wt}/notes/design.md`), 'the refused cancel removed the file');
+    const d = AB(F, dir, ['cleanup', '--batch', '--discard-changes']);
+    assert.equal(d.status, 0, d.text);
+    assert.ok(!has(wt), 'the discarded worktree is still there');
+  } finally { drop(dir, tmp); }
 });

@@ -94,8 +94,8 @@ Say so in the session ("cancel the batch and clean up"). The lead runs `agent.sh
 tasks of the batch in force only (`order.tsv`) it removes each run worktree (`.agents/local/worktrees/<ID>`, its run records archived under `.agents/local/archive/<ID>/`
 first, a `batch-cancel` row in the run's ledger), a run folder of such a task in the main tree, its assignments and delivery folders, its evidence worktrees
 (`$TMPDIR/verify-<ID>` and `verify-<ID>.<focus>`, the A327 rule), then the batch's own files; the records of earlier batches (`history/`) stay. A run, worktree or
-evidence worktree of any other task is never touched. Work is never destroyed silently: when a run worktree of the batch holds a change in no commit (a git-ignored
-build output, the run's own records and its task file do not count) or a commit no branch holds, nothing at all is removed and the files are named; the lead asks
+evidence worktree of any other task is never touched. Work is never destroyed silently: when a run worktree of the batch holds a change in no commit (a changed, untracked or git-ignored
+file; only a dependency folder of `worktree_deps.folders`, a copied file still equal to the main tree's, the run's own records and its task file do not count) or a commit no branch holds, nothing at all is removed and the files are named; the lead asks
 you, and adds `--discard-changes` only after you said to discard that work. Task branches and pull requests stay for you to delete or close; the sleep inhibitor
 ends with the session as always (issue 370).
 

@@ -17,7 +17,7 @@ import { hgit } from './hgit.mjs';
 import { ledgerAppend } from './lock.mjs';
 import { isDir, isFile } from './paths.mjs';
 import { fileText, readBytes, textLines, validTaskId } from './records.mjs';
-import { archiveRun, sbBlockOnly } from './runend.mjs';
+import { archiveRun, sbBlockOnly, worktreeDepFolders } from './runend.mjs';
 import { rwDir, rwRegistered, worktreeRemove } from './worktree.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -29,17 +29,24 @@ function isLink(p) { try { return lstatSync(p).isSymbolicLink(); } catch { retur
 function runsIn(d) { try { return readdirSync(d).filter((n) => !n.startsWith('.') && isDir(`${d}/${n}`) && !isLink(`${d}/${n}`)).sort(); } catch { return []; } }
 
 /**
- * The work in a run worktree that removing it would destroy: changed or untracked files (not the run's own records under `.agents/runs/` and `.agents/local/`, not the
- * files the preparation copied in, not a git-ignored file such as a build output or a dependency folder, not the task's own file under the tasks folder, which `start` moves
+ * The work in a run worktree that removing it would destroy: changed, untracked and git-ignored files (not the run's own records under `.agents/runs/` and `.agents/local/`,
+ * not a file the preparation copied in that is still the main tree's exact copy, not a regenerable dependency folder of `worktree_deps.folders`, not the task's own file under the tasks folder, which `start` moves
  * to in-progress/ and the status block edits; the main tree keeps its copy), and
  * a HEAD that no branch or remote branch holds (commits made on the detached HEAD). `null` when git cannot tell (the worktree is then kept as work).
  * @param {Context} ctx @param {string} wt @param {string} id @returns {string[] | null}
  */
 export function unsavedWork(ctx, wt, id) {
-  const st = hgit(ctx, wt, ['status', '--porcelain', '--untracked-files=all']);
+  // git-ignored files count too (a notes folder, a local .env): only the regenerable dependency folders of the ecosystems (worktree_deps.folders) and a copied file that is
+  // still byte-for-byte the main tree's copy are left out
+  const st = hgit(ctx, wt, ['status', '--porcelain', '--ignored=matching', '--untracked-files=all']);
   if (st.status !== 0) return null;
   const copied = textLines(fileText(ctx, `${wt}/.agents/local/worktree-copied`) ?? '');
-  let out = textLines(st.stdout.toString('latin1')).map((l) => l.slice(3)).filter((p) => p !== '' && !p.startsWith('.agents/runs/') && !p.startsWith('.agents/local/') && !copied.includes(p));
+  const deps = worktreeDepFolders(ctx);
+  const main = ctx.sharedMain();
+  const sameAsMain = (/** @type {string} */ p) => { const a = readBytes(`${wt}/${p}`); const b = readBytes(`${main}/${p}`); return a !== null && b !== null && a === b; };
+  let out = textLines(st.stdout.toString('latin1')).map((l) => l.slice(3)).filter((p) => p !== '' && !p.startsWith('.agents/runs/') && !p.startsWith('.agents/local/')
+    && !deps.some((f) => p === f || p === `${f}/` || p.startsWith(`${f}/`) || p.includes(`/${f}/`))
+    && !(copied.includes(p) && sameAsMain(p)));
   // the run's own bookkeeping of its task file: `start` moves it to in-progress/ and the status block changes it (the task file of the main tree stays)
   const td = ctx.config().get('tasks.dir', '.agents/tasks').replace(/\/+$/, '');
   const own = (/** @type {string} */ p) => { const b = p.slice(p.lastIndexOf('/') + 1); return p.startsWith(`${td}/`) && b.endsWith('.md') && (b === `${id}.md` || b.startsWith(`${id}-`)); };
@@ -71,7 +78,7 @@ export function batchCancel(ctx, args) {
     else if (w.length > 0) held.push(`${id}: ${w.slice(0, 6).join(' ')}${w.length > 6 ? ` (+${w.length - 6} more)` : ''}`);
   }
   if (held.length > 0 && !discard) {
-    fail(`cleanup --batch refused, nothing was removed: a task worktree of the batch holds work that is in no commit:\n  ${held.join('\n  ')}\nTell the user which files these are and ask: they commit or keep them, or they say in their own words to discard them; only then run: agent.sh cleanup --batch --discard-changes`);
+    fail(`cleanup --batch refused, nothing was removed: a task worktree of the batch holds work that is in no commit (changed, untracked or git-ignored files):\n  ${held.join('\n  ')}\nTell the user which files these are and ask: they commit or keep them, or they say in their own words to discard them; only then run: agent.sh cleanup --batch --discard-changes`);
   }
   for (const id of ids) {
     const wt = rwDir(ctx, id);
