@@ -33,6 +33,11 @@ test('sc_approvals: request, capture freshness/phrase/sha, single-use, commit bi
   accepted(a(d, ['approve', 'LC', 'plan']), 'approve');
   refused(a(d, ['approve', 'LC', 'plan']), 'one request approved twice', 'already approved');
   accepted(a(d, ['request-approval', 'LC', 'plan']), 'second request');
+  // The capture is dated 3 s ahead of the clock; a slow runner (Windows) can take longer than that between `say` and this request, and the reuse is then
+  // refused as stale instead of single-use. The request is dated one second before the capture, as on a fast machine, so the test does not depend on the speed.
+  const capTime = Number(/"time":\s*"?(\d+)/.exec(readFileSync(cf, 'utf8'))?.[1]);
+  const req2 = path.join(d, RUN, 'approvals', approvalsOf(d, /^\d{3}-request-plan\.yaml$/).sort().pop() ?? '');
+  writeFileSync(req2, readFileSync(req2, 'utf8').replace(/^requested_at: \d+/m, `requested_at: ${capTime - 1}`));
   refused(a(d, ['approve', 'LC', 'plan']), 'a prompt reused for a second approval', 'single-use');
   assert.ok(anyHas(d, /-plan\.yaml$/, /^answered_by: "user"/m), 'no plan approval answered_by user');
   // commit approvals bind the content fingerprint and are consumed once
