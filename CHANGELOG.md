@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.218 — 2026-11-30
+
+- Fix (A397): when `proofline merge` verifies a pull request without checks locally and a command fails, the refusal names only the failed commands with their exit codes and the real build record (`.agents/local/builds/<key>/`), not every command and a literal `<ID>`; the `Next step:` line after a refused merge no longer points at an unrelated active run (`/proofline status`).
+
 ## 0.0.217 — 2026-11-30
 
 - Fix (A396, real GitHub trial): a fresh GitHub repository has none of the `proofline:<state>` labels and gh refuses an edit that names one, so every state change was dropped; the first label write that needs one now creates the six (`gh label create`, never `--force`, once per process; a `tasks.status_map` label is never created) and tries again; without write access it is one warning naming the command. `proofline doctor` warns when they are missing.

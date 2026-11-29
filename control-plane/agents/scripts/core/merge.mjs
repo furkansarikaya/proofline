@@ -38,8 +38,24 @@ function gitOut(ctx, args, cwd = ctx.cwd) {
   return r.status === 0 ? r.stdout.toString('utf8').replace(/\n+$/, '') : '';
 }
 
+/**
+ * The failed commands of a build record's text (`<label>: <command>` then `exit: <n>`, buildrecord.mjs showRecord), as `<label>: <command> (exit <n>)` (A397):
+ * a command that passed is not named. @param {string} text @returns {string[]}
+ */
+export function failedSteps(text) {
+  const lines = text.split('\n');
+  /** @type {string[]} */
+  const fails = [];
+  for (let i = 1; i < lines.length; i++) {
+    const m = /^exit: (.*)$/.exec(lines[i]);
+    if (m === null || m[1] === '0' || !/^(install|build|test)(\[[0-9]+\/[0-9]+\])?: /.test(lines[i - 1])) continue;
+    fails.push(`${lines[i - 1]} (exit ${m[1]})`);
+  }
+  return fails;
+}
+
 /** @param {unknown} x */
-const str = (x) => (x === undefined || x === null ? '' : String(x));
+const str =(x) => (x === undefined || x === null ? '' : String(x));
 
 /**
  * `proofline merge`: returns the exit code.
@@ -123,8 +139,13 @@ function run(ctx, argv) {
     const r = buildRecord(new Context({ ...ctx.io, cwd: top, scriptPath: script }, script), 'run', sha);
     const out = (r.out + r.err).replace(/\n+$/, '');
     if (r.status === 2) refuse(`pull request ${pr} has no checks and the verification commands are not configured (commands.build / commands.test in .agents/config.yaml): ${head200(out.split('\n')[0] ?? '')}`);
-    if (r.status !== 0) refuse(`pull request ${pr} has no checks and the verification commands FAILED in a clean copy of ${sha}: ${out.split('\n').filter((l) => /^(build|test|install)|^failed:/.test(l)).slice(0, 4).map((l) => `${l} `).join('')}(see the record: sh .agents/scripts/agent.sh build-record <ID> show)`);
     const key = (out.split('\n').find((l) => l.startsWith('key: ')) ?? '').slice(5);
+    if (r.status !== 0) {
+      // A397: only the commands that failed, each with its exit code, and the real record key (agent.sh build-record takes a run, not this commit's record)
+      const fails = failedSteps(out);
+      const what = fails.length > 0 ? fails.slice(0, 4).join('; ') : head200(out.split('\n').find((l) => l !== '') ?? 'no command result was recorded');
+      refuse(`pull request ${pr} has no checks and the verification commands FAILED in a clean copy of ${sha}: ${what}${key !== '' ? ` (see the build record ${key}: .agents/local/builds/${key}/)` : ''}`);
+    }
     say(`proofline merge: no CI for pull request ${pr}: verified locally at ${sha} (build record ${key})`);
     return `verified locally, no CI (proofline merge: commands.build and commands.test passed in a clean copy of ${sha}, build record ${key})`;
   };

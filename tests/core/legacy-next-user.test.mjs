@@ -84,6 +84,8 @@ test('an error suggestion is the command that fixes the error; an unknown comman
   assert.ok(line(d, 'doctor', '--error=doctor').includes('run /proofline doctor again'));
   d = stateRun('failed');
   assert.equal(line(d, 'run', 'LC', '--error'), 'Next step: /proofline reopen LC');
+  // A397: a refused merge (its argument is a pull request) never points at the active run, here a failed one of another task
+  assert.equal(line(d, 'merge', '--error'), 'Next step: /proofline status');
   for (const k of ['not-installed', 'dirty-tree', 'knowledge', 'failed-run', 'doctor', 'usage', 'nonsense']) assert.ok(!NU(d, 'status', 'LC', `--error=${k}`).out.includes('agent.sh'), `--error=${k} names an internal command`);
   refused(NU(d, 'frobnicate'), 'an unknown command was accepted', 'next-user: unknown command: frobnicate');
   // outside an installed project (no config) the fix is to install it
