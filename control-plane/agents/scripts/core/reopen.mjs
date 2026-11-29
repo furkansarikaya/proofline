@@ -63,7 +63,7 @@ export function amendRun(ctx, id, input) {
   if (state !== 'CODE_DONE') fail(`amend reopens a CODE_DONE/DONE run only (execution.state is '${state}'); before CODE_DONE, findings go through the gates and the fix loop`);
   enforceTaskBranch(ctx, id); verifySeal(ctx, id, dir);
   quietly(ctx, () => { must(freshness(ctx, id)); must(verifyHandoff(ctx, id, true)); });
-  const text = input ?? readStdin();
+  const text = input ?? readStdin(ctx);
   const reason = fieldFromText(text, 'reason'); const fscope0 = fieldFromText(text, 'fix_scope'); const finstr = fieldFromText(text, 'fix_instruction');
   const auth = fieldFromText(text, 'authorized_by'); const pchange = fieldFromText(text, 'plan_change');
   if (!justificationOk(reason)) fail(`amend requires a specific reason (>=20 chars). ${amendHint(id)}`);
@@ -139,7 +139,7 @@ export function reopenRun(ctx, id) {
   const st = sectionValue(ctx, dir, 'execution', 'state');
   if (st !== 'FAILED' && st !== 'BLOCKED') fail(`reopen takes a FAILED or BLOCKED run only (${id} is ${st}); a CODE_DONE run is reopened with 'agent.sh amend'`);
   verifySeal(ctx, id, dir);
-  const reason = fieldFromText(readStdin(), 'reason');
+  const reason = fieldFromText(readStdin(ctx), 'reason');
   if (!justificationOk(reason)) fail("reopen requires a specific 'reason:' on stdin (>=20 chars: what changed since the run ended)");
   const termRow = ledgerRows(ctx, dir, 'terminate').pop();
   const prev = termRow === undefined ? '' : termRow.from;

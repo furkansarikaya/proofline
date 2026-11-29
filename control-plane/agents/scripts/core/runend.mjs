@@ -13,6 +13,8 @@ import { ecosystemRows } from './ecodata.mjs';
 import { fail } from './errors.mjs';
 import { fixRoundsUsed, maxFixRounds, taskOwnedPaths } from './gates.mjs';
 import { git, isAncestor, headSha } from './git.mjs';
+import { isTaskCopy, retireCopy } from './taskcopy.mjs';
+import { recordedSource } from './adapters/lib.mjs';
 import { verifySeal } from './ledger.mjs';
 import { enforceTaskBranch, setRunValue } from './lifecycle.mjs';
 import { fieldFromText, justificationOk, led, must, quietly, readStdin } from './lifeutil.mjs';
@@ -102,7 +104,7 @@ export function terminateRun(ctx, id, outcome) {
   if (sectionValue(ctx, dir, 'execution', 'state') === 'CODE_DONE') fail('a CODE_DONE run is complete, not terminated');
   enforceTaskBranch(ctx, id);
   verifySeal(ctx, id, dir);
-  const text = readStdin();
+  const text = readStdin(ctx);
   const reason = fieldFromText(text, 'reason');
   const evidence = fieldFromText(text, 'evidence');
   if (!justificationOk(reason)) fail('terminate requires a specific reason (>=20 chars)');
@@ -237,9 +239,9 @@ export function leaveFolder(dir, main, platform = process.platform, cwd = () => 
  * `cleanup_worktree ID TERMINAL` (A169). The worktree of a delivered run is removed only when the merge is proved: IN PROCESS by the delivery code that
  * calls `cleanupRun` with `mergeProved` after its own proof (a pull request seen merged, or git), or by a `batch/merged.tsv` row of this run that is not
  * older than the nonce of this delivery's summary. There is no file, flag, lock or environment value that says "merged" (A215).
- * @param {Context} ctx @param {string} id @param {boolean} terminal @param {boolean} [mergeProved]
+ * @param {Context} ctx @param {string} id @param {boolean} terminal @param {boolean} [mergeProved] @param {string} [source] the run's recorded tracker source (`<tracker> <url>`, A395), '' for none
  */
-function cleanupWorktree(ctx, id, terminal, mergeProved = false) {
+function cleanupWorktree(ctx, id, terminal, mergeProved = false, source = '') {
   const main = ctx.sharedMain();
   if (terminal || main === ctx.root) return;
   let p;
@@ -266,8 +268,18 @@ function cleanupWorktree(ctx, id, terminal, mergeProved = false) {
   if (sm.length > 0) { ctx.out(`note: the worktree ${p} is kept: it holds a checked out submodule (${sm[0]}), which is not inspected here\n`); return; }
   let extra = textLines(st.stdout.toString('latin1')).map((l) => l.slice(3)).filter((l) => !l.startsWith('.agents/runs/') && !l.startsWith('.agents/local/') && !list.includes(l));
   if (extra.length > 0) extra = extra.filter((q) => !sbBlockOnly(ctx, p, q, id));
+  // A395: the local task copy of THIS tracker-sourced run (isTaskCopy: in tasks.dir, named like the task, its recorded source the run's, ignored by start's own exclude
+  // line) is the run's transcript of the issue, not work of the user's (it kept every merged tracker run's worktree before). Any other ignored file (an .env, notes, a
+  // copy a `!` line un-ignores) still keeps the worktree. The copy is retired only once nothing else keeps it: removed when unchanged, else moved out first.
+  const copies = source === '' ? [] : extra.filter((q) => isTaskCopy(ctx, q, id, source));
+  extra = extra.filter((q) => !copies.includes(q));
   for (const f of worktreeDepFolders(ctx)) extra = extra.filter((x) => !x.startsWith(`${f}/`) && x !== f);
   if (extra.length > 0) { ctx.out(`note: the worktree ${p} is kept: it holds files git does not track (not removed): ${extra.slice(0, 3).map((x) => `${x} `).join('')}\n`); return; }
+  for (const q of copies) {
+    const said = retireCopy(ctx, id, q);
+    if (said.startsWith('warning:')) { ctx.out(`note: the worktree ${p} is kept: ${said.slice('warning: '.length)}`); return; }
+    if (said.includes('was moved')) ctx.out(said);
+  }
   leaveFolder(p, main);
   const rm = hgit(ctx, main, ['worktree', 'remove', '--force', p], { cwd: main, stdio: ['ignore', 'ignore', 'ignore'] });
   const pr = rm.status === 0 ? hgit(ctx, main, ['worktree', 'prune'], { cwd: main, stdio: ['ignore', 'pipe', 'pipe'] }) : null;
@@ -322,6 +334,8 @@ export function cleanupRun(ctx, id, mergeProved = false) {
   // A390 (review REV-1): a FAILED or BLOCKED run is never delivered: its cleanup sends the issue back to todo, reopened when closed, before its records go (a DONE run may
   // have been merged by hand, so it is left alone); a failure is a warning
   if (term && !mergeProved) trackerSync(ctx, id, 'abandon', { dir });
+  const rs = recordedSource(fileText(ctx, `${dir}/TASK.md`) ?? ''); // A395: read before the run goes (its worktree's task copy is told by it)
+  const source = rs !== null && rs.tracker !== 'markdown' ? `${rs.tracker} ${rs.url}` : '';
   archiveRun(ctx, id, dir);
   const marker = `${ctx.root}/${ctx.config().get('active_run_file', '.agents/local/ACTIVE_RUN')}`;
   if (isFile(marker) && textLines(fileText(ctx, marker) ?? '').filter((l) => !/^[ \t\n\v\f\r]*$/.test(l)).join('\n') === id) writeFileSync(marker, '');
@@ -332,6 +346,6 @@ export function cleanupRun(ctx, id, mergeProved = false) {
   // A357: folders under .agents/runs that hold nothing at all (an empty scratch folder of a role) go with the run
   const empty = pruneEmptyRunFolders(`${ctx.root}/.agents/runs`);
   if (empty.length > 0) ctx.out(`removed empty run folders: ${empty.join(' ')}\n`);
-  cleanupWorktree(ctx, id, term, mergeProved);
+  cleanupWorktree(ctx, id, term, mergeProved, source);
   return 0;
 }

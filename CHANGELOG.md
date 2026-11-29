@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.0.216 — 2026-11-29
+
+- Fix (A395, tracker runs): a later run of the same GitHub, GitLab, Jira, Linear or MCP issue was refused (`task file already exists for GH-42`) because the earlier run's local task copy stayed in `tasks.dir`; `start` now retires exactly that copy (in tasks.dir, named like the task, the same recorded source, ignored by the very line start wrote into `info/exclude`, nothing tracked there) and says so: removed when unchanged since its run started (start records its sha256), otherwise moved to `.agents/local/task-copies/<ID>-<n>.md`, never deleted. A tracked task file is never touched.
+- Fix (A395): the worktree of a merged tracker run (a single run with `worktree-add`, every night-mode task) was kept because its ignored task copy counted as the user's work; it is removed after the proven merge now. Any other file the user keeps out of git (an excluded `.env` or notes file, a copy a `!` line un-ignores) still keeps the worktree, and `cleanup --batch` counts only an unchanged copy as no work.
+- Fix (A395): a tracker key started from text without the import's `Source:` line as the first line under `## Context` gets one `note:` (the issue state is never changed for that run). The lead's delivery text names `agent.sh deliver-merged <ID>` after a merge the user made (a plain `cleanup` left the issue open).
+- Tests (A395): `tests/core/tracker-run-path.test.mjs` drives the single-task run of a tracker task through the real commands for GitHub and GitLab in full, Jira, Linear and mcp, in process with fake tools (`io.tools`, `io.stdinText`), and asserts the tracker calls in order, one state label, and no task copy in any commit or the index.
+
 ## 0.0.215 — 2026-11-29
 
 - Fix (A394, all trackers): `agent.sh start` kept `Source: markdown <path>` as the first Source line of a tracker run's TASK.md, so the close on delivery, `tasks.status_map`, the rollback and `cli task-op` never reached the issue of a real GitHub, GitLab, Jira or Linear run (only runs whose TASK.md a test wrote by hand). The run now keeps the import's own source line, once, when it names the run's ID and the project's tracker (stdin import, batch copy, stored MCP read). The mcp source also refuses a `--title`/stdin start of a tracker reference, neutralises frame-like lines in outgoing text (`(text) MCP-...`, end line with bytes and sha256) and never follows a symbolic link in its read store.

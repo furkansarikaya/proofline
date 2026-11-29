@@ -62,7 +62,9 @@ export function runTaskAdapter(ctx, name, args, opt = {}) {
     return { status: r.status, stdout: r.stdout, stderr: r.stderr };
   }
   if (!BUILTIN.includes(name)) return null;
+  const tools = ctx.io?.tools; // A395: the tools of an in-process call (tests); never set from a command line, file or variable
   if (name === 'jira' || name === 'linear') {
+    if (tools?.net) return tools.net(name, args);
     const r = proc.run(process.execPath, [netMain, root, name, ...adapterArgs(args, true)], { cwd, env: ctx.childEnv(), input: '', stdio: ['pipe', 'pipe', 'pipe'], timeoutMs: opt.timeoutMs });
     return { status: r.status, stdout: r.stdout, stderr: r.stderr };
   }
@@ -78,6 +80,7 @@ export function runTaskAdapter(ctx, name, args, opt = {}) {
     out: (/** @type {string} */ s) => { out.push(Buffer.from(s, 'latin1')); }, err: (/** @type {string} */ s) => { err.push(Buffer.from(s, 'latin1')); },
     gh: (/** @type {string[]} */ ghArgs) => {
       if (left() < 1) return late;
+      if (tools?.gh) return tools.gh(ghArgs);
       const t = resolveTool(ctx, 'gh');
       if ('unreadable' in t) return null;
       // a private host (GitHub Enterprise): GH_HOST comes from the origin's host, as for the delivery (A186); the caller's GH_HOST, GH_REPO and config are dropped (A215)
@@ -87,6 +90,7 @@ export function runTaskAdapter(ctx, name, args, opt = {}) {
     },
     glab: (/** @type {string[]} */ glArgs) => {
       if (left() < 1) return late;
+      if (tools?.glab) return tools.glab(glArgs);
       const t = resolveTool(ctx, 'glab');
       if ('unreadable' in t) return null;
       // a self-hosted GitLab: GITLAB_HOST comes from git.platform_host, as for the delivery (A186); the token stays glab's own (its config or GITLAB_TOKEN of the user's environment)

@@ -358,8 +358,10 @@ export function detectPlatform(ctx, opt = {}) {
     if (platform === 'github' && owner === '') platform = 'other';
   }
   let cli = 'none';
-  if (platform === 'github' && commandV('gh', ctx.env) !== null) cli = 'gh';
-  else if (platform === 'gitlab' && commandV('glab', ctx.env) !== null) cli = 'glab';
+  // A395: a tool an in-process caller hands over (io.tools, tests) counts as installed
+  const has = (/** @type {'gh' | 'glab'} */ n) => ctx.io?.tools?.[n] !== undefined || commandV(n, ctx.env) !== null;
+  if (platform === 'github' && has('gh')) cli = 'gh';
+  else if (platform === 'gitlab' && has('glab')) cli = 'glab';
   else if (platform === 'azure' && commandV('az', ctx.env) !== null) cli = 'az';
   let merge = cli === 'none' ? 'manual' : 'cli';
   if (platform === 'bitbucket' || platform === 'other') merge = 'manual';

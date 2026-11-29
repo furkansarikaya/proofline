@@ -1,19 +1,20 @@
 // @ts-check
 // Stage 4, package 4B: `start`. The task adapter (markdown import, status, create) is the built-in one of core/adapters (a project script of the same name wins, A216).
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { bytes } from './config.mjs';
 import { dbSnapshot, dbBaselineFile } from './dbguard.mjs';
 import { fail, unsupported } from './errors.mjs';
 import { excludeLocalFile } from './git.mjs';
+import { copyName, isTaskCopy, recordCopy, retireCopy } from './taskcopy.mjs';
 import { requireLead } from './approve.mjs';
 import { batchApproval, sharedDirOf } from './approvals.mjs';
 import { sha256File } from './hash.mjs';
 import { batchMember } from './next.mjs';
 import { testCmdPin } from './testmeasure.mjs';
 import { ecoPin } from './testreview.mjs';
-import { led } from './lifeutil.mjs';
+import { led, readStdin } from './lifeutil.mjs';
 import { isFile } from './paths.mjs';
 import { notRunRelative } from './pathin.mjs';
 import { runTaskAdapter } from './adapters/index.mjs';
@@ -57,6 +58,28 @@ function adapterRun(ctx, args, capture, keep = '') {
   if (!capture && out !== '') ctx.out(out);
   return { status: r.status, out: out.replace(/\n+$/, '') };
 }
+
+/**
+ * A395: a new run of a tracker task whose earlier run ended (delivered, parked, cancelled) finds that run's local task copy still in tasks.dir (A389 keeps it on disk,
+ * ignored); the markdown create would refuse the task ("task file already exists") and the issue could never be run again. Only exactly such a copy (isTaskCopy of
+ * taskcopy.mjs: the place, the name, a regular file, this start's recorded source, ignored by start's own exclude line) is retired: removed when unchanged since its run
+ * started, else moved to .agents/local/task-copies/ (retireCopy, never a throw). Anything else stays, and the create refuses as before.
+ * @param {Context} ctx @param {string} tasks tasks.dir @param {string} id @param {string} keep the recorded source of this start (`<tracker> <url>`)
+ */
+function dropStaleCopies(ctx, tasks, id, keep) {
+  const td = `${ctx.root}/${Buffer.from(tasks, 'latin1').toString('utf8')}`;
+  /** @param {string} d */
+  const list = (d) => { try { return readdirSync(d, { withFileTypes: true }); } catch { return []; } };
+  /** @type {string[]} */ const found = [];
+  for (const e of list(td)) {
+    if (e.isFile() && copyName(e.name, id)) found.push(`${tasks}/${e.name}`);
+    if (e.isDirectory()) for (const f of list(`${td}/${e.name}`)) if (f.isFile() && copyName(f.name, id)) found.push(`${tasks}/${e.name}/${f.name}`);
+  }
+  for (const rel of found) if (isTaskCopy(ctx, rel, id, keep)) ctx.err(retireCopy(ctx, id, rel));
+}
+
+/** A395: the task id form of an issue of each built-in tracker (a local T-<n> task is never one). @type {Record<string, RegExp>} */
+const TRACKER_KEY = { github: /^GH-[0-9]+$/, gitlab: /^GL-[0-9]+$/, jira: /^(?!T-[0-9]+$)[A-Z][A-Z0-9_]*-[0-9]+$/, linear: /^(?!T-[0-9]+$)[A-Z][A-Z0-9]*-[0-9]+$/ };
 
 /** @param {string} s a path or an adapter name that goes into RUN.yaml */
 function plainValue(s) {
@@ -149,13 +172,17 @@ export function startRun(ctx, argv) {
         if (r.status !== 0) fail(`${id}: the stored MCP read was refused (above); nothing was started`);
         body = readFileSync(tmp, 'latin1');
       }
-      else try { body = readFileSync(0, 'latin1'); } catch { body = ''; }
+      else body = readStdin(ctx);
       // A394 (bug fix, every tracker): the recorded source of the import (the batch copy, the stored MCP read, or the tracker import the lead pipes on stdin, never an
       // mcp source from stdin) stays the first Source line of the run's TASK.md, so the tracker sync, task-op and the adapters' run guard find their issue
       const keep = adapter === 'mcp' && copied === null && local ? '' : keptSource(adapter, body, id);
       writeFileSync(tmp, latin1Buf(body));
       if (title === '') { const m = /^# Task: [^ ]* — (.*)$/.exec(Buffer.from(textLines(body)[0] ?? '', 'latin1').toString('utf8')); title = m ? bytes(m[1]) : ''; }
       if (title === '') { ctx.out('MISSING title\n'); return 3; }
+      if (keep !== '') dropStaleCopies(ctx, tasks, id, keep);
+      // A395: an issue key of the tracker started from text that lost the import's Source line (a hand-written or rewritten body) is a run the tracker never hears of
+      // (no state, no report comment, no close): said once, the run still starts (a local task may use the same key form)
+      if (keep === '' && copied === null && Object.hasOwn(TRACKER_KEY, adapter) && TRACKER_KEY[adapter].test(id)) ctx.err(`note: ${id} was started without the recorded ${adapter} source (the first line under ## Context of the text on stdin is not the import's "Source: ${adapter} <url>" line), so the issue state is never changed for this run (no in-progress, done, close or reopen); to link it, clean the run up and start it again from the text of: node .agents/scripts/proofline-core.mjs cli task-adapter ${adapter} import ${id} <file>\n`);
       const cr = adapterRun(ctx, ['create', id, toArg(title), tmp], true, keep);
       if (cr.status !== 0) { ctx.out(`${cr.out}\n`); return cr.status; }
       taskPath = cr.out;
@@ -168,6 +195,7 @@ export function startRun(ctx, argv) {
     if (file === '' && (copied !== null || adapter !== 'markdown')) {
       const why = excludeLocalFile(ctx, taskPath);
       if (why !== '') ctx.err(`note: ${taskPath} could not be kept out of commits (${why}); leave it out of the delivery commit by hand: git restore --staged -- ${taskPath}\n`);
+      else recordCopy(ctx, id, taskPath); // A395: its bytes, so a later retire removes only an unchanged copy (an edited one is moved)
     }
     const template = readFileSync(`${ctx.agents}/templates/RUN.yaml`, 'latin1');
     let section = '';

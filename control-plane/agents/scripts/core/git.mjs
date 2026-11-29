@@ -1,7 +1,7 @@
 // @ts-check
 // The git queries of the control plane. Every call goes through proc.mjs (counted); output is kept as byte strings (latin1) so that
 // quoted paths and byte order are what the shell saw. `git -C <root>` with LC_ALL=C, like agent.sh.
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { unsupported } from './errors.mjs';
 import { blankNames, hermeticEnv } from './hgit.mjs';
@@ -65,6 +65,47 @@ export function trackedPaths(ctx) {
   return sortUnique(nonEmpty(git(ctx, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', base]).out));
 }
 
+/** The repository's `info/exclude` (absolute), or '' outside a repository. @param {Context} ctx */
+function excludeFile(ctx) {
+  const r = git(ctx, ['rev-parse', '--path-format=absolute', '--git-path', 'info/exclude']);
+  return r.status === 0 ? r.out.replace(/\n+$/, '') : '';
+}
+/** The anchored, escaped `info/exclude` line of one path (A389). @param {string} rel */
+const excludeLine = (rel) => `/${rel.replace(/[\\*?[]/g, (c) => `\\${c}`).replace(/ $/, '\\ ')}`;
+
+/**
+ * A395: does git ignore REL BECAUSE of the line `excludeLocalFile` wrote for exactly this path? `git check-ignore -v` names the pattern that decides: it must be that
+ * anchored line of the repository's `info/exclude` (a later `!` line, a `.gitignore` negation or another rule that decides is no), and git must track nothing there.
+ * Only one part of the task-copy test (taskcopy.mjs adds the name, the place, the file kind and the recorded source). ROOT: the working tree REL is in (a run worktree).
+ * @param {Context} ctx @param {string} rel @param {string} [root]
+ */
+export function excludedByProofline(ctx, rel, root = ctx.root) { return ignoreRule(ctx, rel, root) === 'proofline'; }
+
+/**
+ * A395 (re-review item 7): is REL untracked and ignored by ANY rule that decides (a negation that decides is no)? For the copy start recorded, which a project's own
+ * `.gitignore` (`*.md`, `.agents/tasks/`) may already ignore before start's line. @param {Context} ctx @param {string} rel @param {string} [root]
+ */
+export function ignoredUntracked(ctx, rel, root = ctx.root) { const w = ignoreRule(ctx, rel, root); return w === 'proofline' || w === 'other'; }
+
+/**
+ * Which rule makes git ignore REL: 'proofline' (start's own anchored line of info/exclude), 'other' (any other ignoring rule), '' (not ignored, a negation decides, or git
+ * tracks a file there). @param {Context} ctx @param {string} rel @param {string} root @returns {'proofline' | 'other' | ''}
+ */
+function ignoreRule(ctx, rel, root) {
+  const pre = root === ctx.root ? [] : ['-C', root];
+  const r = git(ctx, [...pre, 'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude']);
+  const f = r.status === 0 ? r.out.replace(/\n+$/, '') : '';
+  if (f === '') return '';
+  const v = git(ctx, [...pre, 'check-ignore', '-v', '-z', '--stdin'], { input: Buffer.from(`${rel}\0`, 'latin1') }); // a negation (`!`) that decides is printed too, with its `!`
+  if (v.status !== 0) return '';
+  const [src = '', , pattern = '', p = ''] = v.out.split('\0');
+  if (p !== rel || pattern === '' || pattern.startsWith('!')) return '';
+  if (git(ctx, [...pre, 'ls-files', '--error-unmatch', '--', rel]).status === 0) return '';
+  let same = false;
+  try { same = realpathSync(path.resolve(root, src)) === realpathSync(f); } catch { same = false; }
+  return same && pattern === excludeLine(rel) ? 'proofline' : 'other';
+}
+
 /**
  * Keep one untracked file out of every commit (A389): an anchored, escaped line for PATH (relative to the root, a byte string) in the repository's `info/exclude`
  * (the common git folder, so the main tree and every worktree see it), written once. Returns '' when git now ignores the file, else the reason it does not
@@ -72,10 +113,9 @@ export function trackedPaths(ctx) {
  * @param {Context} ctx @param {string} rel @returns {string}
  */
 export function excludeLocalFile(ctx, rel) {
-  const r = git(ctx, ['rev-parse', '--path-format=absolute', '--git-path', 'info/exclude']);
-  const f = r.out.replace(/\n+$/, '');
-  if (r.status !== 0 || f === '') return 'not a git repository';
-  const line = `/${rel.replace(/[\\*?[]/g, (c) => `\\${c}`).replace(/ $/, '\\ ')}`;
+  const f = excludeFile(ctx);
+  if (f === '') return 'not a git repository';
+  const line = excludeLine(rel);
   try {
     const have = existsSync(f) ? readFileSync(f, 'latin1') : '';
     if (!have.split('\n').includes(line)) {

@@ -20,6 +20,14 @@ import { projectRoot, sharedRoot } from './paths.mjs';
  * @property {string} [argv0] agent.sh's own $0 as typed, already checked to name the core's sibling agent.sh (see main() in proofline-core.mjs)
  * @property {(req: { url: string, body: string, timeoutMs: number, maxBytes: number }) => ({ status: number, body: Buffer | string } | { error: 'timeout' | 'redirect' | 'network' | 'too_large' | 'scheme' | 'unsupported' })} [http] the one HTTP POST of `advisory-check` (A373), synchronous; absent = the real request by a child process. Only code that builds the Io sets it (tests); never a command line, file or variable
  * @property {string} [scriptPath] the file whose folder is <root>/.agents/scripts (agent.sh or proofline-core.mjs); default: this core
+ * @property {string} [stdinText] the text on stdin of a command run in process: the Node hook hands over the stdin of the command it runs in its own process (adapters/claude/hooks/lib/agent.mjs), tests hand over theirs; absent = descriptor 0. Read by answer, questions, the hook commands, tools and (A395) lifeutil.readStdin(ctx). Only code that builds the Io sets it, never a command line, file or variable
+ * @property {TrackerTools} [tools] A395: the tracker and platform tools of a call made in process (tests): `gh` and `glab` answer in place of the programs (the task adapters and the
+ *   pull request view of the delivery), `net` answers a Jira or Linear adapter operation in place of its child process. Only code that builds the Io sets it (tests), like `http`
+ */
+
+/**
+ * @typedef {{ status: number, out: string, err: string }} ToolAnswer
+ * @typedef {{ gh?: (args: string[]) => ToolAnswer, glab?: (args: string[]) => ToolAnswer, net?: (name: string, args: string[]) => { status: number, stdout: Buffer, stderr: Buffer } }} TrackerTools
  */
 
 /** @param {string} role */

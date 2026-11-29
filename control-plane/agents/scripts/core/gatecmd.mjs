@@ -157,7 +157,7 @@ export function workerEvidenceCommand(ctx, args) {
   verifyFreeze(ctx, id); // prints `freeze verified: ID`, as the shell did
   enforceTaskBranch(ctx, id);
   verifySeal(ctx, id, dir);
-  const stdin = readStdin();
+  const stdin = readStdin(ctx);
   if (result === 'rerun') return evidenceRepair(ctx, id, dir, topology, stdin);
   return recordEvidence(ctx, id, dir, topology, phase, result, stdin);
 }
