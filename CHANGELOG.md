@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.205 — 2026-11-29
+
+- Change (A384, #370 items 4-6): (4) `agent.sh cleanup --batch [--discard-changes]` cancels the batch in force and removes only that batch's run worktrees, run records (archived), `verify-<ID>` evidence worktrees, assignments, deliver folders and batch files; another task's records are never touched; work in no commit (uncommitted, git-ignored files other than the dependency folders, a commit no branch holds) stops it, with the files named, until the lead adds `--discard-changes` after the user said so. (5) A closed question of a run (a specialist's NEEDS_INPUT, the lead's `ask`) gets `ask=` and `ask-codex=` blocks, one picker call for up to four questions, recorded as `answered_by: user`, `source: ui` under the checks of A367. (6) The batch pre-flight no longer counts page addresses, routes and git-ignored build outputs in backticks as scope paths.
+
 ## 0.0.204 — 2026-11-29
 
 - Fix (A383, CI repair of the nightly run of 2026-11-28): the `windows-core` leg `core 4/4` is green again. One test, `sc_approvals` in `tests/core/gates-s2.test.mjs`, dated its capture 3 s ahead of the clock and relied on the second approval request being made within that time; on a slow Windows runner the request came later and the reuse was refused as a stale capture instead of single-use. The test now dates that request one second before the capture, so it no longer depends on the speed of the machine. No product change.

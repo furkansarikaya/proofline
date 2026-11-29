@@ -97,7 +97,7 @@ first, a `batch-cancel` row in the run's ledger), a run folder of such a task in
 evidence worktree of any other task is never touched. Work is never destroyed silently: when a run worktree of the batch holds a change in no commit (a changed, untracked or git-ignored
 file; only a dependency folder of `worktree_deps.folders`, a copied file still equal to the main tree's, the run's own records and its task file do not count) or a commit no branch holds, nothing at all is removed and the files are named; the lead asks
 you, and adds `--discard-changes` only after you said to discard that work. Task branches and pull requests stay for you to delete or close; the sleep inhibitor
-ends with the session as always (issue 370).
+ends with the session as always (A384).
 
 ## One worktree per task (A169)
 
