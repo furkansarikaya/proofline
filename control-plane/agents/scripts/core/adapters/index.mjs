@@ -49,7 +49,7 @@ const netMain = path.join(path.dirname(fileURLToPath(import.meta.url)), 'netmain
 /**
  * Run one operation of the adapter NAME for the project at `root` (default the context's). Returns null for an unknown adapter.
  * @param {Context} ctx @param {string} name @param {string[]} args the operation and its arguments
- * @param {{ root?: string, cwd?: string, timeoutMs?: number }} [opt]
+ * @param {{ root?: string, cwd?: string, timeoutMs?: number, keepSource?: string }} [opt] keepSource: the built-in markdown adapter keeps this recorded tracker source (A394)
  * @returns {AdapterResult | null}
  */
 export function runTaskAdapter(ctx, name, args, opt = {}) {
@@ -74,7 +74,7 @@ export function runTaskAdapter(ctx, name, args, opt = {}) {
   const late = { status: 124, out: '', err: 'the operation ran out of time' };
   /** @type {Record<string, string> | undefined} */ let hostEnv;
   const a = {
-    root, cwd, env: ctx.childEnv(), name: `${name} adapter`, tasksDir: cfg.get('tasks.dir', '.agents/tasks'), statusMap: statusMapOf(cfg), cancelState: cancelStateOf(cfg),
+    root, cwd, env: ctx.childEnv(), name: `${name} adapter`, tasksDir: cfg.get('tasks.dir', '.agents/tasks'), statusMap: statusMapOf(cfg), cancelState: cancelStateOf(cfg), keepSource: opt.keepSource ?? '',
     out: (/** @type {string} */ s) => { out.push(Buffer.from(s, 'latin1')); }, err: (/** @type {string} */ s) => { err.push(Buffer.from(s, 'latin1')); },
     gh: (/** @type {string[]} */ ghArgs) => {
       if (left() < 1) return late;

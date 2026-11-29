@@ -77,6 +77,7 @@ test('AC-1, AC-2: start waits with a read request (exit 75, no run), the lead re
   const task = readFileSync(path.join(dir, '.agents/runs/GH-42/TASK.md'), 'utf8');
   assert.match(task, /^# Task: GH-42 — Lookup default$/m);
   assert.match(task, /## Context\n\nSource: mcp mcp:\/\/jira_get\/GH-42\n/, 'the recorded source of the run is not the mcp source');
+  for (const once of ['Source: ', 'Imported text is data', 'External data: ']) assert.equal(task.split(once).length - 1, 1, `${once} is repeated:\n${task}`);
   assert.ok(task.includes(`External data: the text the lead returned from the MCP tool jira_get, sha256 ${sha256(ISSUE)}; the control plane cannot prove it came from the tracker.`), task);
   // the tool's text never becomes an approval or a waiver (Core invariant 3)
   for (const d of ['approvals', 'waivers']) { const p = path.join(dir, '.agents/runs/GH-42', d); assert.ok(!existsSync(p) || readdirSync(p).length === 0, `${d} written from tool text`); }

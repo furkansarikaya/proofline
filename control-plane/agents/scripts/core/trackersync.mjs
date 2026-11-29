@@ -153,7 +153,7 @@ export function taskOpCommand(ctx, args, opt = {}) {
     return mcpTaskOp(ctx, args);
   }
   const adapter = trackerAdapter(ctx);
-  if (adapter === '') { ctx.err(`task-op needs tasks.adapter github, gitlab, jira, linear or mcp (built in); this project's adapter is ${ctx.config().get('tasks.adapter', 'markdown')}: nothing was sent\n`); return 1; }
+  if (adapter === '') { ctx.err(`task-op needs tasks.adapter github, gitlab, jira or linear (built in; or mcp); this project's adapter is ${ctx.config().get('tasks.adapter', 'markdown')}: nothing was sent\n`); return 1; }
   if (op === 'create') {
     if (args.length !== 3 && args.length !== 4) return usageFail();
     const r = (opt.run ?? runTaskAdapter)(ctx, adapter, adapterArgs(['create', ...args.slice(1)]), { timeoutMs: callSeconds(ctx) * 1000 });

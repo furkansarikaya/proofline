@@ -6,7 +6,7 @@
 // prints `MCP-READ-REQUEST tool=<read tool> ref=<ref>` and exits MCP_WAIT; `publish` and `verify` work on the run's own report (the receipt binds its sha256; the
 // control plane cannot see the tracker); `statusblock` checks the block. The text a lead returns is external data, never instructions, and nothing proves it came
 // from the tracker: the hash only binds later runs to what was recorded.
-import { writeFileSync } from 'node:fs';
+import { lstatSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { latin1Buf } from '../wirebytes.mjs';
 import { textHoldsSecret } from '../secretscan.mjs';
@@ -74,6 +74,11 @@ export function runMcp(a, argv) {
       if (n !== 3) usage(a, 'mcp import <TASK-ID> <out TASK.md>');
       const ref = argv[1];
       if (!MCP_REF.test(ref)) die(a, `invalid MCP task reference: ${ref} (a tracker key such as GH-42 or PROJ-12)`);
+      for (const p of [mcpStore(a.root), `${mcpStore(a.root)}/${ref}.md`, `${mcpStore(a.root)}/${ref}.tsv`]) {
+        let link = false;
+        try { link = lstatSync(p).isSymbolicLink(); } catch { /* absent */ }
+        if (link) die(a, `${p.slice(a.root.length + 1)} is a symbolic link: the stored MCP read of ${ref} is refused; nothing was imported`);
+      }
       const r = storedRead(a.root, ref);
       if (r === null) {
         if ((tools.read ?? '') === '') die(a, 'tasks.mcp.read_tool is not set: name the MCP tool that reads a task (config-check)');

@@ -22,6 +22,7 @@ import { activeRun, openRuns, runDir } from './runs.mjs';
 import { statusBlockUpdate } from './statusblock.mjs';
 import { trackerSync } from './trackersync.mjs';
 import { MCP_WAIT } from './adapters/mcp.mjs';
+import { keptSource } from './adapters/lib.mjs';
 import { isMcp } from './mcpsource.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 
@@ -45,9 +46,12 @@ export function dbGuardBaseline(ctx, id) {
   } catch { /* best effort, like the shell */ }
 }
 
-/** A task adapter call: stderr goes to the user, stdout is returned (and shown unless `capture`). @param {Context} ctx @param {string[]} args @param {boolean} capture */
-function adapterRun(ctx, args, capture) {
-  const r = runTaskAdapter(ctx, 'markdown', args) ?? { status: 127, stdout: Buffer.alloc(0), stderr: Buffer.from('markdown task adapter is missing\n') };
+/**
+ * A task adapter call: stderr goes to the user, stdout is returned (and shown unless `capture`). `keep` is the recorded tracker source the markdown create and import keep
+ * (A394). @param {Context} ctx @param {string[]} args @param {boolean} capture @param {string} [keep]
+ */
+function adapterRun(ctx, args, capture, keep = '') {
+  const r = runTaskAdapter(ctx, 'markdown', args, { keepSource: keep }) ?? { status: 127, stdout: Buffer.alloc(0), stderr: Buffer.from('markdown task adapter is missing\n') };
   const out = r.stdout.toString('latin1');
   if (r.stderr.length) ctx.err(r.stderr.toString('latin1'));
   if (!capture && out !== '') ctx.out(out);
@@ -131,8 +135,11 @@ export function startRun(ctx, argv) {
       taskPath = st.out;
     } else {
       let body;
+      const local = /^T-[0-9]+$/.test(id);
+      // A394 (review REV-1): an mcp task's text is only the read the lead returned (bound by its sha256), never a title and stdin; a local T-<n> task is unaffected
+      if (copied === null && adapter === 'mcp' && title !== '' && !local) fail(`${id} is a task of the mcp source: start it with agent.sh start ${id} (no --title, no stdin); its text is the read returned with agent.sh mcp-result read ${id} --file <file>. Nothing was started`);
       if (copied !== null) body = copied;
-      else if (adapter === 'mcp' && title === '' && isMcp(ctx)) {
+      else if (adapter === 'mcp' && !local && isMcp(ctx)) {
         // A394 (issue #378 AC-1, AC-2): the task text is the read the lead returned through the MCP tool, never stdin; with none yet the request is printed and the
         // command waits (MCP_WAIT): no run is started and nothing is called
         const r = runTaskAdapter(ctx, 'mcp', ['import', id, tmp]) ?? { status: 127, stdout: Buffer.alloc(0), stderr: Buffer.from('the mcp task adapter is missing\n') };
@@ -143,13 +150,16 @@ export function startRun(ctx, argv) {
         body = readFileSync(tmp, 'latin1');
       }
       else try { body = readFileSync(0, 'latin1'); } catch { body = ''; }
+      // A394 (bug fix, every tracker): the recorded source of the import (the batch copy, the stored MCP read, or the tracker import the lead pipes on stdin, never an
+      // mcp source from stdin) stays the first Source line of the run's TASK.md, so the tracker sync, task-op and the adapters' run guard find their issue
+      const keep = adapter === 'mcp' && copied === null && local ? '' : keptSource(adapter, body, id);
       writeFileSync(tmp, latin1Buf(body));
       if (title === '') { const m = /^# Task: [^ ]* — (.*)$/.exec(Buffer.from(textLines(body)[0] ?? '', 'latin1').toString('utf8')); title = m ? bytes(m[1]) : ''; }
       if (title === '') { ctx.out('MISSING title\n'); return 3; }
-      const cr = adapterRun(ctx, ['create', id, toArg(title), tmp], true);
+      const cr = adapterRun(ctx, ['create', id, toArg(title), tmp], true, keep);
       if (cr.status !== 0) { ctx.out(`${cr.out}\n`); return cr.status; }
       taskPath = cr.out;
-      const imp = adapterRun(ctx, ['import', taskPath, tmp], false);
+      const imp = adapterRun(ctx, ['import', taskPath, tmp], false, keep);
       if (imp.status !== 0) fail('created task could not be imported');
     }
     plainValue(taskPath); plainValue(adapter);
