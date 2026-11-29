@@ -12,7 +12,7 @@ With a plain session, "done" is the model's word. proofline makes it show why:
 - **The test fails first.** The implementer records RED, then GREEN evidence, and the gates reproduce it independently.
 - **Whoever wrote a change never reviews it.** Reviews, QA and security run in separate roles.
 - **Approvals come only from your own message.** The prompt hook records them; no agent can approve or waive for you. A design rationale or a waiver of a finding that was already there is kept for the project only when you add the word `standing` to the approval, and is then carried while its line, file and finding stay the same (`agent.sh standing` lists it; "revoke <rule>" removes it); a waived measured visual item is kept per page kind, only at a value no worse than the one you approved.
-- **Closed-choice questions use the runtime's own option picker** (Claude Code, Codex; batch questions too; written options elsewhere): your click is recorded by the runtime hook as your answer; nothing else is.
+- **Closed-choice questions use the runtime's own option picker** (Claude Code, Codex; run and batch questions; written options elsewhere): your click is recorded by the runtime hook as your answer; nothing else is.
 - **Secret and security gates cannot be waived.** They run on every round that changes code, dependencies or configuration. The dependency check asks the registry once, by the control plane, only after you set `security.advisory_check: on` (it sends the lock file's package names and versions).
 
 These restate five of the six [core invariants](CONTRIBUTING.md#core-invariants); each has at least one test that attempts the forbidden action against the real scripts, and the test headers name any part that is not yet mechanical.

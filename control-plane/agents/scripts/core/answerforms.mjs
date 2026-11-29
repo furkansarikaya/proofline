@@ -87,42 +87,90 @@ function optionItems(lines) {
 const QUESTION_MARKER = /^[ \t]+(USER_ONLY|SPLIT|ASSUMPTION|options|seçenekler|secenekler|recommended|önerilen|why|neden|source|kaynak):/iu;
 
 /**
- * The input of Claude Code's AskUserQuestion for a question of the control plane, or null when the question is not offered as options. Only a question that carries a
- * user-only marker (`SPLIT:`, `USER_ONLY:`, never an `ASSUMPTION:` token, whose second answer is free text) with 2 to 4 listed forms, each of which is itself an
- * accepted answer, is offered. The text, the header and the options are DERIVED from the question file (nothing else is stored); the hook accepts a selection only
- * when the tool input is exactly this value. Real text (not bytes). @param {string[]} lines the question file's lines (byte strings)
- * @returns {{ questions: Array<{ question: string, header: string, multiSelect: false, options: Array<{ label: string, description: string }> }> } | null}
+ * The numbered questions of a question file, in order: the number and the lines from its `N. ` line to the next one (byte strings). @param {string[]} lines
+ * @returns {Array<{ n: number, lines: string[] }>}
  */
-export function askSpec(lines) {
-  const kind = userOnlyKind(lines);
-  if (kind === '' || lines.some((l) => /^[ \t]*ASSUMPTION: /.test(l))) return null;
+export function questionBlocks(lines) {
+  /** @type {Array<{ n: number, lines: string[] }>} */ const out = [];
+  for (const l of lines) {
+    const m = /^([0-9]+)\. /.exec(l);
+    if (m) out.push({ n: Number(m[1]), lines: [l] });
+    else if (out.length > 0) out[out.length - 1].lines.push(l);
+  }
+  return out;
+}
+
+/** An option that asks for the user's own words cannot be a click (as for the batch pre-flight, A381). */
+const OWN_WORDS = /in your answer|your own words|say which|name (it|them|which)/i;
+
+/**
+ * One question of the option UI from the lines of ONE numbered question: the question text, HEADER, and one option per listed form (2 to 4, each at most 60 characters,
+ * no quote or question mark, each itself an accepted answer of those lines); REC marks the form of the `recommended:` line in its description. null when not offered.
+ * @param {string[]} lines @param {string} header @param {boolean} rec
+ */
+function oneAsk(lines, header, rec) {
   const items = optionItems(lines);
   if (items.length < 2 || items.length > 4) return null;
-  for (const it of items) if (it.form.length > 60 || /["?]/.test(it.form) || !matchesAcceptedForm(bytes(it.form), lines)) return null;
+  for (const it of items) if (it.form.length > 60 || /["?]/.test(it.form) || (rec && (OWN_WORDS.test(it.form) || OWN_WORDS.test(it.desc))) || !matchesAcceptedForm(bytes(it.form), lines)) return null;
   const at = lines.findIndex((l) => /^[0-9]+\. /.test(l));
   if (at < 0) return null;
   const parts = [text(lines[at]).replace(/^[0-9]+\.[ \t]+/, '')];
   for (let i = at + 1; i < lines.length && !QUESTION_MARKER.test(text(lines[i])) && !/^[0-9]+\. /.test(lines[i]); i++) parts.push(text(lines[i]));
   const q = parts.join(' ').replace(/\s+/g, ' ').trim();
   if (q === '') return null;
-  const m = /^[ \t]*USER_ONLY:[ \t]*([^ \t]+)/.exec(lines.find((l) => /^[ \t]*USER_ONLY:/.test(l)) ?? '');
-  const word = kind === 'SPLIT' ? 'Split' : (m?.[1] ?? 'Question');
-  const header = [...word.replace(/^[a-z]/, (c) => String.fromCharCode(c.charCodeAt(0) - 32))].slice(0, 12).join('');
-  return { questions: [{ question: [...q].slice(0, 500).join(''), header, multiSelect: false, options: items.map((it) => ({ label: it.form, description: [...(it.desc === '' ? it.form : it.desc)].slice(0, 200).join('') })) }] };
+  let best = '';
+  if (rec) { const r = lines.map((l) => /^[ \t]*(recommended|önerilen|onerilen):[ \t]*(.*)$/iu.exec(text(l))).find((x) => x !== null); best = fold((r?.[2] ?? '').trim().replace(/^["'`]|["'`]$/g, '').trim()); }
+  return {
+    question: [...q].slice(0, 500).join(''), header, multiSelect: /** @type {false} */ (false),
+    options: items.map((it) => { const d = it.desc === '' ? it.form : it.desc; return { label: it.form, description: [...(best !== '' && fold(it.form) === best ? `${d} (recommended)` : d)].slice(0, 200).join('') }; }),
+  };
+}
+
+/**
+ * The input of Claude Code's AskUserQuestion for a question file of the control plane, or null when it is not offered as options. Never for an `ASSUMPTION:` token (its second
+ * answer is free text). A user-only question (`SPLIT:`, `USER_ONLY:`, A367) is ONE question, header `Split` or the word after `USER_ONLY:`. Any other question file (a
+ * specialist's NEEDS_INPUT, the lead's `ask`; issue 370 item 5) is offered when it holds 1 to 4 numbered questions and EVERY one is closed (2 to 4 short listed forms, none
+ * asking for the user's own words): one tool call answers them all, header `Question` (several: `Question <n>`), the recommended form marked in its description. The text,
+ * headers and options are DERIVED from the question file (nothing else is stored); the hook accepts a selection only when the tool input is exactly this value. Real text
+ * (not bytes). @param {string[]} lines the question file's lines (byte strings)
+ * @returns {{ questions: Array<{ question: string, header: string, multiSelect: false, options: Array<{ label: string, description: string }> }> } | null}
+ */
+export function askSpec(lines) {
+  if (lines.some((l) => /^[ \t]*ASSUMPTION: /.test(l))) return null;
+  const kind = userOnlyKind(lines);
+  if (kind !== '') {
+    const m = /^[ \t]*USER_ONLY:[ \t]*([^ \t]+)/.exec(lines.find((l) => /^[ \t]*USER_ONLY:/.test(l)) ?? '');
+    const word = kind === 'SPLIT' ? 'Split' : (m?.[1] ?? 'Question');
+    const header = [...word.replace(/^[a-z]/, (c) => String.fromCharCode(c.charCodeAt(0) - 32))].slice(0, 12).join('');
+    const one = oneAsk(lines, header, false);
+    return one === null ? null : { questions: [one] };
+  }
+  const blocks = questionBlocks(lines);
+  if (blocks.length < 1 || blocks.length > 4) return null;
+  const qs = blocks.map((b) => oneAsk(b.lines, blocks.length === 1 ? 'Question' : `Question ${b.n}`.slice(0, 12), true));
+  if (qs.some((q) => q === null)) return null;
+  const all = /** @type {NonNullable<ReturnType<typeof oneAsk>>[]} */ (qs);
+  // Claude Code keys the answers by the question text: two questions with one text cannot be told apart
+  if (new Set(all.map((q) => q.question)).size !== all.length) return null;
+  return { questions: all };
 }
 
 /** @typedef {NonNullable<ReturnType<typeof askSpec>>} AskSpec */
 /** @param {unknown} o @param {string[]} keys */
 const keysAre = (o, keys) => typeof o === 'object' && o !== null && !Array.isArray(o) && Object.keys(o).every((k) => keys.includes(k));
 
-/** Does the tool input the runtime ran equal the spec exactly (the same keys, text, header and options, in order)? @param {unknown} input @param {AskSpec} spec */
+/** The options of one asked question equal the spec's exactly (labels, descriptions, order, no other key). @param {any} q @param {AskSpec['questions'][number]} w */
+const sameOptions = (q, w) => Array.isArray(q.options) && q.options.length === w.options.length
+  && w.options.every((o, k) => keysAre(q.options[k], ['label', 'description']) && q.options[k].label === o.label && q.options[k].description === o.description);
+
+/** Does the tool input the runtime ran equal the spec exactly (the same questions in order, each with the same keys, text, header and options)? @param {unknown} input @param {AskSpec} spec */
 export function sameAsk(input, spec) {
   const i = /** @type {any} */ (input);
-  if (!keysAre(i, ['questions']) || !Array.isArray(i.questions) || i.questions.length !== 1) return false;
-  const q = i.questions[0]; const w = spec.questions[0];
-  if (!keysAre(q, ['question', 'header', 'multiSelect', 'options']) || q.question !== w.question || q.header !== w.header || (q.multiSelect !== undefined && q.multiSelect !== false)) return false;
-  if (!Array.isArray(q.options) || q.options.length !== w.options.length) return false;
-  return w.options.every((o, k) => keysAre(q.options[k], ['label', 'description']) && q.options[k].label === o.label && q.options[k].description === o.description);
+  if (!keysAre(i, ['questions']) || !Array.isArray(i.questions) || i.questions.length !== spec.questions.length) return false;
+  return spec.questions.every((w, k) => {
+    const q = i.questions[k];
+    return keysAre(q, ['question', 'header', 'multiSelect', 'options']) && q.question === w.question && q.header === w.header && (q.multiSelect === undefined || q.multiSelect === false) && sameOptions(q, w);
+  });
 }
 
 // A381 (issue 338 U1): the option tool of each runtime. Claude Code: AskUserQuestion with the ask= block; Codex: request_user_input with the ask-codex= block, the same question,
@@ -133,46 +181,69 @@ export const UI_TOOLS = { claude: 'AskUserQuestion', codex: 'request_user_input'
 /** How the lead uses the blocks (printed by `questions` and `batch-plan`). */
 export const ASK_USE = "Claude Code (interactive): call AskUserQuestion ONCE per ask= line with exactly its JSON (not one character changed); Codex (plan mode, or the feature default_mode_request_user_input): call request_user_input ONCE per ask-codex= line with exactly its JSON; then stop: the runtime hook records the user's selection. fallback: written options (no such tool, headless or -p mode, codex exec, or the tool is refused): relay the question and its options as written text; the user types an accepted answer";
 
-/** The Codex input of the same question: the id first, no multiSelect key (Codex has none). @param {AskSpec} spec @param {string} id */
+/** The Codex id of question K of a spec: ID itself for one question, `<ID>_<k>` (1-based) for several. @param {AskSpec} spec @param {string} id @param {number} k */
+const codexId = (spec, id, k) => (spec.questions.length === 1 ? id : `${id}_${k + 1}`);
+
+/** The Codex input of the same questions: the id first, no multiSelect key (Codex has none). @param {AskSpec} spec @param {string} id */
 export function codexAsk(spec, id) {
-  const w = spec.questions[0];
-  return { questions: [{ id, header: w.header, question: w.question, options: w.options.map((o) => ({ label: o.label, description: o.description })) }] };
+  return { questions: spec.questions.map((w, k) => ({ id: codexId(spec, id, k), header: w.header, question: w.question, options: w.options.map((o) => ({ label: o.label, description: o.description })) })) };
 }
 
-/** Does the tool input of RUNTIME equal the spec exactly (Codex: also the question id, and no other key such as isSecret or isOther)? @param {string} runtime @param {unknown} input @param {AskSpec} spec @param {string} id */
+/** Does the tool input of RUNTIME equal the spec exactly (Codex: also the question ids, and no other key such as isSecret or isOther)? @param {string} runtime @param {unknown} input @param {AskSpec} spec @param {string} id */
 export function sameUiAsk(runtime, input, spec, id) {
   if (runtime === 'claude') return sameAsk(input, spec);
   if (runtime !== 'codex') return false;
   const i = /** @type {any} */ (input);
-  if (!keysAre(i, ['questions']) || !Array.isArray(i.questions) || i.questions.length !== 1) return false;
-  const q = i.questions[0]; const w = spec.questions[0];
-  if (!keysAre(q, ['id', 'header', 'question', 'options']) || q.id !== id || q.question !== w.question || q.header !== w.header) return false;
-  if (!Array.isArray(q.options) || q.options.length !== w.options.length) return false;
-  return w.options.every((o, k) => keysAre(q.options[k], ['label', 'description']) && q.options[k].label === o.label && q.options[k].description === o.description);
+  if (!keysAre(i, ['questions']) || !Array.isArray(i.questions) || i.questions.length !== spec.questions.length) return false;
+  return spec.questions.every((w, k) => {
+    const q = i.questions[k];
+    return keysAre(q, ['id', 'header', 'question', 'options']) && q.id === codexId(spec, id, k) && q.question === w.question && q.header === w.header && sameOptions(q, w);
+  });
 }
 
 /**
- * The user's answer in the tool result of RUNTIME as text, or null when the result holds none for this question (cancelled, refused, an error string, another question,
- * more than one answer). Claude Code: `answers` keyed by the question text; Codex: the JSON text (or object) `answers` keyed by the question id, exactly one string.
- * @param {string} runtime @param {unknown} response @param {AskSpec} spec @param {string} id
+ * The user's answers in the tool result of RUNTIME as text, one per question of the spec in order, or null when the result does not hold exactly one answer to every
+ * question (cancelled, refused, an error string, another question, more than one answer). Claude Code: `answers` keyed by the question text (several questions: no other
+ * key); Codex: the JSON text (or object) `answers` keyed by the question ids, exactly one string each and no other id.
+ * @param {string} runtime @param {unknown} response @param {AskSpec} spec @param {string} id @returns {string[] | null}
  */
-export function uiPick(runtime, response, spec, id) {
-  const qtext = spec.questions[0].question;
+export function uiPicks(runtime, response, spec, id) {
+  const n = spec.questions.length;
   if (runtime === 'claude') {
     const r = /** @type {any} */ (response);
     const answers = r !== null && typeof r === 'object' ? r.answers : null;
-    if (answers === null || typeof answers !== 'object' || !Object.hasOwn(answers, qtext) || typeof answers[qtext] !== 'string') return null;
-    if (Array.isArray(r.questions) && r.questions.length > 0 && r.questions[0]?.question !== qtext) return null;
-    return answers[qtext];
+    if (answers === null || typeof answers !== 'object') return null;
+    if (n > 1 && Object.keys(answers).length !== n) return null;
+    /** @type {string[]} */ const out = [];
+    for (let k = 0; k < n; k++) {
+      const qtext = spec.questions[k].question;
+      if (!Object.hasOwn(answers, qtext) || typeof answers[qtext] !== 'string') return null;
+      if (Array.isArray(r.questions) && r.questions.length > 0 && r.questions[k]?.question !== qtext) return null;
+      out.push(answers[qtext]);
+    }
+    return out;
   }
   if (runtime !== 'codex') return null;
   let r = /** @type {any} */ (response);
   if (typeof r === 'string') { try { r = JSON.parse(r); } catch { return null; } }
   const answers = r !== null && typeof r === 'object' && !Array.isArray(r) ? r.answers : null;
-  if (answers === null || typeof answers !== 'object' || Array.isArray(answers) || Object.keys(answers).length !== 1 || !Object.hasOwn(answers, id)) return null;
-  const a = answers[id];
-  if (!keysAre(a, ['answers']) || !Array.isArray(a.answers) || a.answers.length !== 1 || typeof a.answers[0] !== 'string') return null;
-  return a.answers[0];
+  if (answers === null || typeof answers !== 'object' || Array.isArray(answers) || Object.keys(answers).length !== n) return null;
+  /** @type {string[]} */ const out = [];
+  for (let k = 0; k < n; k++) {
+    const qid = codexId(spec, id, k);
+    if (!Object.hasOwn(answers, qid)) return null;
+    const a = answers[qid];
+    if (!keysAre(a, ['answers']) || !Array.isArray(a.answers) || a.answers.length !== 1 || typeof a.answers[0] !== 'string') return null;
+    out.push(a.answers[0]);
+  }
+  return out;
+}
+
+/** The single answer of a one-question spec (the batch pre-flight and the user-only questions), or null. @param {string} runtime @param {unknown} response @param {AskSpec} spec @param {string} id */
+export function uiPick(runtime, response, spec, id) {
+  if (spec.questions.length !== 1) return null;
+  const p = uiPicks(runtime, response, spec, id);
+  return p === null ? null : p[0];
 }
 
 // ---- an answer beside approvals in one message (A350) -------------------------------------------------------------------------------------------------------
