@@ -434,7 +434,7 @@ function copyIdOf(bd, ref) {
     if (num === undefined) continue;
     if (ref === num || ref === `#${num}`) return id;
     const m = /^([A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+)#([0-9]+)$/.exec(ref);
-    if (m && m[2] === num && url.toLowerCase().includes(`/${m[1].toLowerCase()}/`)) return id;
+    if (m && m[2] === num && asciiLower(url).includes(`/${asciiLower(m[1])}/`)) return id;
   }
   return ref;
 }
