@@ -8,7 +8,7 @@ export const USAGE_LINES = Object.freeze([
   "setup",
   "  init [flags]            install the control plane, agents, skills and hooks into this git repository",
   "                            --yes  --dry-run  --runtimes claude,codex  --lead R  --worker R  --reviewers R",
-  "                            --profile max|balanced|economy  --task-adapter markdown|github|jira|linear",
+  "                            --profile max|balanced|economy  --task-adapter markdown|github|gitlab|jira|linear",
   "                            --protected-branches \"a b\"  --push-approval true|false",
   "                            --forbidden-identity PATTERN (repeatable)  --verify-commands",
   "                            --role ROLE=RUNTIME (repeatable)  run one role on another runtime",

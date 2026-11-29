@@ -1,8 +1,8 @@
 # Task-integration adapters (D18, D25)
 
 `agent.sh` never talks to a task tracker. It validates the Completion Report structure and delegates to the
-adapter `tasks.adapter` (config: `markdown` | `github` | `jira` | `linear`; `publish-completion-report <ID> [ADAPTER]`
-overrides it per call). The four adapters are Node code of the control plane (`core/adapters/`, A216) and run with
+adapter `tasks.adapter` (config: `markdown` | `github` | `gitlab` | `jira` | `linear`; `publish-completion-report <ID> [ADAPTER]`
+overrides it per call). The five adapters are Node code of the control plane (`core/adapters/`, A216) and run with
 no install step. A project can write its own adapter: an executable script `.agents/task-integrations/<name>.sh` that
 speaks the operations below is run as a child (`sh <script> <operation> ...`), and a script named like a built-in adapter
 (`markdown.sh`) takes its place. Provider logic (auth, API calls, formatting) stays inside the adapter. A new adapter needs no
@@ -12,6 +12,7 @@ change to `agent.sh`. Run one operation by hand: `node .agents/scripts/proofline
 |---|---|---|
 | `markdown` | default, fully supported, tested | files in `tasks.dir` |
 | `github` | fully supported, tested against a fake `gh` | `gh` CLI only (argument arrays, JSON read in process) |
+| `gitlab` | **not tested** against a real GitLab (fake `glab` only) | `glab api` only (argument arrays, JSON read in process) |
 | `jira` | **not tested** against a real service (fake `fetch` only) | REST via `fetch` |
 | `linear` | **not tested** against a real service (fake `fetch` only) | GraphQL via `fetch` |
 
@@ -40,7 +41,7 @@ file in place of the receipt in `verify`.
 
 A369 (issue 338 U3): the completion report never grows the task. `markdown publish` writes the report to `<tasks.dir>/<ID>/COMPLETION_REPORT.md` (a folder of the task that no task scan reads) and keeps in the task file, inside the `COMPLETION-REPORT` markers, a pointer of at most three lines: `Report: <path>`, `Report-sha256: <hash>` and the report's `Changed:` line; `verify` reads the sibling file and refuses a pointer to any other path or a block with more lines. An inline block that an earlier version wrote is still verified. `github publish` posts one comment (marker first line `<!-- proofline:completion-report:<ID> sha256:<hash> -->`, edited in place on a republish) and never edits the issue body; the body of the comment is made by `core/adapters/comment.mjs` (a report that holds a secret anywhere is refused, every possible `@mention` broken twice, as `＠` (U+FF20) plus a zero-width space (A377), remote content written as text, cut at 60000 bytes with a note that names the report in the run), `verify` needs a comment of the logged-in account whose body equals what `publish` makes of the report, and a run whose `Source:` line names another repository is refused.
 
-Receipts: markdown `<path>#<sha256 of report>`; github/jira/linear `<issue key or number>#<sha256 of report>`.
+Receipts: markdown `<path>#<sha256 of report>`; github/gitlab/jira/linear `<issue key or number>#<sha256 of report>`.
 Follow-up receipt: markdown the new task path, github the issue URL, jira/linear the new key.
 
 ## Import (D25)
@@ -94,6 +95,14 @@ missing or `gh auth status` fails, the adapter exits 1 with a clear message befo
   to label `proofline:done` (best effort; a failed label never fails the publish). `verify` looks for that marker
   and hash among the issue's comments. `status` keeps exactly one `proofline:<state>` label (labels must exist in
   the repository). Issues are never closed by the adapter. `followup` runs `gh issue create` and prints the URL.
+
+## gitlab (not tested)
+
+`glab api` only: `projects/:id/issues/<iid>` (read, labels through `add_labels`/`remove_labels`), `.../notes` (the report and the status block, edited in place by `PUT .../notes/<id>`), `projects/:id/issues` (follow-up), `user` (whose notes are ours). No token is read, stored or logged; authentication is `glab`'s own (`glab auth login` or `GITLAB_TOKEN` in your environment, passed through the allowlisted tool environment). The task ID is `GL-<iid>`; references `N`, `#N`, `GL-N`, `group/project#N`. The report goes through the same comment builder as GitHub (secret refusal, mentions broken, size bound), and a run imported from another project is refused. A self-hosted host comes from `git.platform_host` (`GITLAB_HOST`). Exercised only with a fake `glab`.
+
+## Night mode (issue #370)
+
+`batch-plan` with a non-markdown `tasks.adapter` calls `import <ref> <out>` once per named issue, at planning, and keeps the output as the task's local copy (`.agents/local/batch/tasks/<ID>.md`, sha256 in `tasks.tsv` and in the approved summary). `agent.sh start <ID> --batch-copy` starts the run from that copy; it never calls `import` again, and while the batch is approved a start of that task without `--batch-copy` is refused. GitLab notes are read page by page (100 per page), so a note past the first page is still found and edited in place. Any adapter that implements `import` works this way, a project script included.
 
 ## jira, linear (not tested)
 

@@ -341,7 +341,7 @@ class Dispatcher {
       if (submissions >= 2) {
         let hint = '';
         if (this.rt === 'codex' && dt.worktreeSandboxRefusal(this.logText())) {
-          hint = '; the Codex sandbox refused a git worktree or git metadata write (A384: a Codex worker writes what git needs for a commit and a new worktree, never its config, hooks or commondir, so an evidence worktree under $TMPDIR works; a refusal here is a path outside the workspace, $TMPDIR and the git folder): run this role with --runtime claude';
+          hint = '; the Codex sandbox refused a git worktree or git metadata write (A386: a Codex worker writes what git needs for a commit and a new worktree, never its config, hooks or commondir, so an evidence worktree under $TMPDIR works; a refusal here is a path outside the workspace, $TMPDIR and the git folder): run this role with --runtime claude';
         }
         throw this.blocked(`no valid submission from ${this.role} after one retry${err === '' ? '' : ` (last rejection: ${err})`}${hint}; nothing recorded`);
       }
@@ -417,7 +417,7 @@ class Dispatcher {
       if (e instanceof ProfileRefused) throw (this.role ? this.blocked(e.message) : this.die(e.message));   // a worktree whose git folders are not where its path says (A263): no profile, the dispatch stops
       throw e;
     }
-    // A384 (parity with a Claude worker): what git writes for a commit, a ref and an evidence worktree is writable, as git is for a Claude worker; the config, hooks, commondir,
+    // A386 (parity with a Claude worker): what git writes for a commit, a ref and an evidence worktree is writable, as git is for a Claude worker; the config, hooks, commondir,
     // config.worktree, info and modules are not (the hook refuses them for a Claude worker too: they would turn the git hooks off). The main tree: the workspace's own `.git`; a run worktree: the main tree's
     const plainDir = (/** @type {string} */ p) => { try { return lstatSync(p).isDirectory(); } catch { return false; } };
     const list = (/** @type {string} */ d) => { try { return readdirSync(d); } catch { return []; } };

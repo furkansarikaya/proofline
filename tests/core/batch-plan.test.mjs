@@ -139,14 +139,13 @@ test('the same approved batch is continued, only for tasks it knows; --replace i
   assert.ok(orderIds(dir).includes('T-9'), '--replace did not include T-9');
 });
 
-test('night mode runs markdown tasks only; another adapter is refused with the next step and nothing is written (sc_adapter_refused)', () => {
+test('a tasks.adapter with no adapter of that name is refused and nothing is written (sc_adapter_refused; tracker sources are pulled since #370, batch-sources.test.mjs)', () => {
   const F = fakes(); const dir = bnew();
   mktask(dir, 'T-1', 'COMPLEX');
-  writeFileSync(`${dir}/.agents/config.yaml`, read(`${dir}/.agents/config.yaml`).replace(/^ {2}adapter: markdown/m, '  adapter: github'));
+  writeFileSync(`${dir}/.agents/config.yaml`, read(`${dir}/.agents/config.yaml`).replace(/^ {2}adapter: markdown/m, '  adapter: nosuch'));
   binstall(dir, { remote: false });
-  const r = BP(F, dir, ['all']);
-  refused(r, 'batch-plan with tasks.adapter github', 'tasks.adapter is github');
-  assert.match(r.text, /Next step: set tasks\.adapter to markdown in \.agents\/config\.yaml, import each task with '\/proofline task <issue reference>' .*, then run '\/proofline batch <ID\.\.\.>' again\n?$/);
+  const r = BP(F, dir, ['T-1']);
+  refused(r, 'batch-plan with tasks.adapter nosuch', 'tasks.adapter is nosuch, and there is no adapter of that name');
   assert.equal(lines(`${bdir(dir)}/SUMMARY.md`).length, 0);
   assert.equal(nfiles(`${dir}/.agents/local/approvals`, /request-batch/), 0, 'a refused plan requested an approval');
 });

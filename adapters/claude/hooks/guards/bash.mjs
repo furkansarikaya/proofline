@@ -203,10 +203,10 @@ function globNames(w) {
     return { pl, cfg, bare, word: g };
   });
 }
-/** A384: command words that run a program text of their own (an interpreter, a shell, eval, source, xargs) or give a command a terminal: their arguments are not plain data */
+/** A386: command words that run a program text of their own (an interpreter, a shell, eval, source, xargs) or give a command a terminal: their arguments are not plain data */
 const CFG_RUNNERS = new RegExp(`^(${['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'fish', 'csh', 'tcsh', 'node', 'nodejs', 'bun', 'deno', 'npx', 'python[0-9.]*', 'perl', 'ruby', 'php', 'lua', 'awk', 'gawk', 'mawk', 'osascript', 'pwsh', 'powershell', 'tclsh', 'eval', 'source', '\\.', 'exec', 'xargs', 'parallel', 'env', ...PTY_WRAPPERS].join('|')})$`, 'i');
 /**
- * A384 (issue 370): the command only MENTIONS proofline and config, it cannot run `proofline config`: a commit message, a pull request title, an echo of one sentence, a report
+ * A386 (issue 370): the command only MENTIONS proofline and config, it cannot run `proofline config`: a commit message, a pull request title, an echo of one sentence, a report
  * body of a data here-document. Judged on the scanner's simple commands (quotes removed, `sh -c`, `$(...)` and backticks scanned as commands, here-document bodies of a data
  * sink not run). True only when the scanner saw every command literally (no X record), no command word runs a program text or gives a terminal (CFG_RUNNERS), no word or
  * argument could expand to either name (a glob or brace word), and no command has a word or argument that is `proofline` (any path, `.mjs`) while some word or argument of the
@@ -265,11 +265,11 @@ const SPEC_GIT_RE = new RegExp(`(^|[;&|(]|${SP})git${SP}+(reset|clean|restore|sw
 const SPEC_GIT_EXEMPT = new RegExp(`git${SP}+-C${SP}+|git${SP}+worktree|--work-tree`);
 const DISPATCH_GLOB = new RegExp(`\\.agents/[^/ \\t\\n\\v\\f\\r]*[*?[]|\\.agents/local/[^/ \\t\\n\\v\\f\\r]*[*?[]|find${SP}[^;&|]*\\.agents(/local)?/?(${SP}|$)`);
 
-/** A384: the message options of `git commit`, `git tag` and `gh pr|issue|release create|edit|comment|review`, whose value git or gh stores and never runs */
+/** A386: the message options of `git commit`, `git tag` and `gh pr|issue|release create|edit|comment|review`, whose value git or gh stores and never runs */
 const GIT_MSG = /^(-m|--message|-[A-Za-z]*m)$/;
 const GH_MSG = /^(-t|--title|-b|--body|-n|--notes)$/;
 /**
- * A384 (issue 370): COMMAND with the text of every message argument blanked (`-m 'text'` becomes `-m ''`), so a rule that reads the command text does not refuse a commit
+ * A386 (issue 370): COMMAND with the text of every message argument blanked (`-m 'text'` becomes `-m ''`), so a rule that reads the command text does not refuse a commit
  * message, a tag message or a pull request title or body that merely names what it guards (`docs: PROOFLINE_DISPATCH`, `fix: git stash`, `rm -rf /tmp/x`). Exact or nothing:
  * the text is returned unchanged unless it is plain POSIX quoting the lexer below reads exactly: no backslash, no `$(`, backtick, `$'` or `$"`, no here-document, no comment,
  * no function, alias, eval or source anywhere. Only a value that is ONE quoted span is blanked, single-quoted or double-quoted without `$`, of a simple command whose words
@@ -331,7 +331,7 @@ export function inertMessages(command) {
 
 /** On a volume that folds case the command is judged as typed and, in addition, in the LOWER-CASE WORLD (A278 round 4): the whole text folded (NFC and full case folding, no parsing, so the folded text has the structure of the original for every parser) against the context folded the same way. A case variant therefore gets the verdict of its lower-case twin by construction: a program name, a protected path, an environment name, a here-document body, a substitution, a misread `<<`. Text that the fold does not change needs no second pass. The second pass can only refuse more. @param {import('../lib/context.mjs').HookContext} ctx @param {string} typed */
 async function check(ctx, typed) {
-  // A384 (issue 370): a commit, tag or pull request message is data for git or gh, never a command: its text is blanked before any rule reads the command (inertMessages)
+  // A386 (issue 370): a commit, tag or pull request message is data for git or gh, never a command: its text is blanked before any rule reads the command (inertMessages)
   const cmd = inertMessages(typed);
   await checkOne(ctx, cmd);
   const lower = foldWorld(cmd);
@@ -350,7 +350,7 @@ async function checkOne(ctx, cmd, folded = false) {
   const act = ctx.act;
   const role = ctx.role;
   // A171: the dispatch marker is set by dispatch.sh alone; a model never sets it to record a decision ahead of a dispatch. Checked on the text as written
-  // and with quotes, backslashes and variable references removed. A384: the text-only tripwires down to the Node ones read the command without the bodies of data
+  // and with quotes, backslashes and variable references removed. A386: the text-only tripwires down to the Node ones read the command without the bodies of data
   // here-documents (a report or a commit message given to cat, tee, agent.sh or `git commit -F -`, which no shell runs; withoutDataBodies keeps any body a shell may run)
   const norm = normalForm(cmd);
   const tx = withoutDataBodies(cmd);

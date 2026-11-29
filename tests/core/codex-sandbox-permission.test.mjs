@@ -1,5 +1,5 @@
 // @ts-check
-// The Codex worker permission (A372, issue 338 U2; A384, issue 370: parity with a Claude worker): the profile always grants network, a loopback listener and the git folder
+// The Codex worker permission (A372, issue 338 U2; A386, issue 370: parity with a Claude worker): the profile always grants network, a loopback listener and the git folder
 // (config and hooks read-only); the retired keys network and local_server change nothing and are named by doctor; the line doctor and the batch summary show; the handover of a
 // sandbox-stopped Codex implementer to Claude only when the user granted it; the config check; and that no agent can write the config that holds the switch. A fake Codex
 // runtime, a throwaway project, no real wait.
@@ -38,7 +38,7 @@ describe('the permission value', () => {
     assert.match(permissionLine(d), /^codex network and local server: on \(as for a Claude worker\), failover to the Claude implementer on a sandbox block: off$/);
     assert.match(permissionLine(on), /sandbox block: ON$/);
   });
-  test('A384: the network table is always on (outbound network and a loopback listener, as a Claude worker has), and it names no filesystem key', () => {
+  test('A386: the network table is always on (outbound network and a loopback listener, as a Claude worker has), and it names no filesystem key', () => {
     const a = profileNetworkArgs();
     assert.deepEqual(a, ['-c', 'permissions.proofline-worker.network.enabled=true', '-c', 'permissions.proofline-worker.network.allow_local_binding=true']);
   });
@@ -76,7 +76,7 @@ describe('upgrade', () => {
 
 describe('the profile and the dispatch', () => {
   const fx = fixture();
-  fakeTest('A384: the profile grants network, a loopback listener and the git folder allowlist (never the folder itself, its config, hooks or commondir), whatever the retired keys say', async () => {
+  fakeTest('A386: the profile grants network, a loopback listener and the git folder allowlist (never the folder itself, its config, hooks or commondir), whatever the retired keys say', async () => {
     fx.reset();
     assert.equal((await fx.dispatch(['LC', 'reviewer', '--runtime', 'codex'])).code, 0);
     const def = argvOf(fx);
@@ -148,7 +148,7 @@ describe('what the user sees', () => {
     writeFileSync(conf, readFileSync(conf, 'utf8').replace(/^ {2}worker: claude$/m, '  worker: codex'));
     assert.equal(AB(F, dir, ['batch-plan', '--replace', 'T-1']).status, 0);
     const s = summaryOf(dir);
-    assert.match(s, /## Codex sandbox permission \(A372, A384\)/);
+    assert.match(s, /## Codex sandbox permission \(A372, A386\)/);
     assert.match(s, /- codex network and local server: on \(as for a Claude worker\), failover to the Claude implementer on a sandbox block: off/);
     assert.match(s, /- role implementer runs on Codex: the same reach as a Claude worker/);
     assert.doesNotMatch(s, /preflight|WARNING: a permission is ON/);
@@ -171,7 +171,7 @@ describe('doctor and the status block', () => {
     assert.doesNotMatch(ra.out, /codex sandbox:/);
     assert.match(rb.out, /^PASS codex sandbox: codex network and local server: on \(as for a Claude worker\), failover to the Claude implementer on a sandbox block: off$/m);
     assert.doesNotMatch(rb.out, /^WARN codex sandbox/m);
-    assert.match(rd.out, /^WARN codex sandbox: codex\.sandbox\.network and codex\.sandbox\.local_server no longer change anything \(A384/m);
+    assert.match(rd.out, /^WARN codex sandbox: codex\.sandbox\.network and codex\.sandbox\.local_server no longer change anything \(A386/m);
     assert.match(rd.out, /^WARN codex sandbox: codex\.sandbox\.failover: yes \(want claude\|off; read as off\)/m);
   });
   test('the status block has no codex_sandbox line, a retired key in the file or not', () => {

@@ -49,7 +49,9 @@ test('questions prints the ask= block and the written fallback for a closed-opti
     { label: 'split', description: 'the task-author splits it' }, { label: 'proceed without splitting', description: 'keep one run' }, { label: 'stop', description: 'park the task' }] }] });
   assert.match(out, /^ask-use: .*AskUserQuestion.*fallback: written options/m);
   assert.match(out, /options: "split"/, 'the written options stay');
-  for (const q of [TYPED, TOKEN]) assert.equal(block(asked(q)).input, null);
+  assert.equal(block(asked(TOKEN)).input, null, 'an assumption token is never offered');
+  // issue 370 item 5: a closed question without a user-only marker is offered too (tests/hook/posttool-ask-run.test.mjs), with header Question
+  assert.equal(block(asked(TYPED)).input?.questions?.[0]?.header, 'Question');
 });
 
 test('the user selecting an option is recorded as the user\'s answer, source ui, with a line for the lead', async () => {

@@ -1,5 +1,5 @@
 // @ts-check
-// A384 (issue 370): the PreToolUse hook refused legitimate work because a rule matched words anywhere in the command text: a commit message, a pull request title, a data
+// A386 (issue 370): the PreToolUse hook refused legitimate work because a rule matched words anywhere in the command text: a commit message, a pull request title, a data
 // here-document body that only NAMED what the rule guards (the dispatch marker, a test seam, a self-test switch, `git stash`, `rm -rf /tmp/x`, `proofline config`).
 // Such text is data for git, gh, cat or grep and never runs. The rules now read the command without it; every spelling that sets, runs or reads the guarded thing is still
 // refused, and a search that names a seam or a switch stays refused on purpose (a model has no use for it outside proofline's own repository). The hook only
@@ -42,7 +42,7 @@ const REV = /** @type {const} */ (['reviewer', { agent_type: 'proofline-reviewer
 const P = 'PROOF' + 'LINE_';
 const DISP = `${P}DISPATCH`; const SELF = `${P}SELF` + 'TEST'; const SEAM = `${P}TEST`; const PROBE = `${P}PROBE_ROOT`;
 
-/** each was refused before A384 for the role named; each only mentions the guarded word */
+/** each was refused before A386 for the role named; each only mentions the guarded word */
 const MENTIONS = /** @type {Array<[string, ReadonlyArray<typeof LEAD | typeof IMPL | typeof REV>]>} */ ([
   [`git commit -m "docs: explain ${DISP}"`, [LEAD, IMPL, REV]],
   ['git commit -m "fix: nonce-based check"', [LEAD, IMPL, REV]],
@@ -79,25 +79,25 @@ const STILL_REFUSED = [
   `git commit -m "$(env ${DISP}=1 true)"`, `git commit -m "x" && ${DISP}=1 true`, `git commit -m 'x' # '; ${DISP}=1 true '`, `git commit -m "a\\" ; ${DISP}=1 true ; echo \\""`,
   `git commit -m 'x'; eval "${DISP}=1"`, `grep x f > out; ${DISP}=1 true`, `grep ${SEAM} f | sh`, `git log --output=/tmp/x --grep ${DISP}`,
   `echo "${DISP}=1" >> .env`, `git commit -m "$${DISP}"`,
-  // kept on purpose (A384 narrowed only text no program reads): a search that names a seam, the marker or a switch
+  // kept on purpose (A386 narrowed only text no program reads): a search that names a seam, the marker or a switch
   `git log --grep "${DISP}"`, `grep -rn "${SEAM}" tests`, `grep -n "${SELF}" adapters/x.mjs`, `rg ${PROBE} docs`,
 ];
 
-test('A384: a commit message, a title or a data here-document body that only names a guarded word is not refused (each was before)', async () => {
+test('A386: a commit message, a title or a data here-document body that only names a guarded word is not refused (each was before)', async () => {
   for (const [c, roles] of MENTIONS) for (const [name, who, env] of roles) {
     const r = await pre(c, who, env);
     assert.equal(r, null, `[${name}] ${c}: ${r}`);
   }
 });
 
-test('A384: every spelling that sets, runs or reads the guarded thing is still refused', async () => {
+test('A386: every spelling that sets, runs or reads the guarded thing is still refused', async () => {
   for (const c of STILL_REFUSED) for (const [name, who, env] of [LEAD, IMPL]) {
     const r = await pre(c, who, env);
     assert.ok(r !== null, `[${name}] ${c} was allowed`);
   }
 });
 
-test('A384 review round 1: a data here-document body is still read when the same command runs the file it wrote (sh, ., source, an interpreter, the file as command word, bash < file)', async () => {
+test('A386 review round 1: a data here-document body is still read when the same command runs the file it wrote (sh, ., source, an interpreter, the file as command word, bash < file)', async () => {
   for (const c of BODY_RUN) {
     assert.equal(withoutDataBodies(c), c, `the body of ${JSON.stringify(c)} was dropped`);
     for (const [name, who, env] of [LEAD, IMPL]) assert.ok((await pre(c, who, env)) !== null, `[${name}] ${c} was allowed`);

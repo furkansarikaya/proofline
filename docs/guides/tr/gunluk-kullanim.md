@@ -1,6 +1,6 @@
 # Günlük kullanım
 
-<!-- translated-from: docs/guides/daily-use.md; blob: 56078ad782e6c478919ec4583b13931b7ad1433d -->
+<!-- translated-from: docs/guides/daily-use.md; blob: ae186c5d6e962a74b106d692a34540e3d6841da5 -->
 
 Bu belge, [daily-use.md](../daily-use.md) İngilizce sayfasının Türkçe çevirisidir; çevirinin izlediği İngilizce metnin git blob kimliği dosya başındaki `translated-from` satırındadır. İngilizce sürüm esastır, çeviri geride kalabilir (CI bunu uyarı olarak bildirir).
 
@@ -54,12 +54,15 @@ Control plane Node kodudur; `.agents/scripts/agent.sh` onu başlatan ince bir la
 
 `/proofline batch <ID...|all>` listelenen task'ların tek bir özetini bağımlılık sırasıyla gösterir. O özete bağlı tek bir yanıt, `approve batch`, bu task'ların plan ve teslim onaylarının yerini tutar; CRITICAL task'lar dışarıda bırakılır, waiver, kapsam genişletme, yeni bağımlılık, reopen veya yıkıcı veri değişikliği hiçbir zaman kapsanmaz (task park edilir, ona bağlı olanlar atlanır, bağımsız task'lar devam eder). Lead senin oturumunda çalışır; bu yüzden bilgisayarı uyanık ve oturumu açık tut; bir kesintiden sonra `/proofline batch` kaldığı yerden devam eder ve birleştirilmiş bir task'ı asla yeniden çalıştırmaz. `proofline batch status` sabah tablosunu yalnızca kayıtlardan yazdırır.
 
+- Task kaynağı bir tracker ise (`tasks.adapter`: github, gitlab, jira, linear) issue referanslarını ver: `/proofline batch 12 13`. Batch planlanırken her issue bir kez okunur ve yerel bir kopyaya yazılır (`.agents/local/batch/tasks/<ID>.md`); kopyanın sha256 değeri onayladığın özette yer alır. Gece çalışması task'ı bu kopyadan başlatır (`agent.sh start <ID> --batch-copy`), issue'yu bir daha okumaz ve değişmiş bir kopyayı reddeder; batch onaylıyken o task'ı `--batch-copy` olmadan (stdin veya bir task dosyasıyla) başlatmak da reddedilir. Plandan sonra issue'da yapılan bir değişiklik görülmez; almak için `--replace` ile yeniden planla. Tracker ile `all` reddedilir. GitLab, Jira ve Linear yalnızca sahte araçlarla denendi.
 - Batch, `depends_on` değerini task dosyalarından okur ve iki task'ı yalnızca ikisi de aynı dosyayı `## Expected scope` listesinde yazmışsa aynı dosyayı paylaşıyor sayar (Context metnindeki bir belge veya adres hiçbir zaman sayılmaz); park edilen bir task yalnızca ona bağlı olanları ve listelenmiş bir dosyayı onunla paylaşanları durdurur. Değişen bir batch'i `--replace` ile yeniden planladığında, task ve kapsam listesi aynıysa bölme ve kapsam sorularına verdiğin kendi cevapların yeni batch'e taşınır, değiştiyse yeniden sorulur (A355).
 - Özet, task dosyalarının bildirdiği `## Test exceptions` satırlarını da listeler; batch'i onaylamak tam olarak bu satırları kabul eder (A285), kimsenin bildirmediği bir istisna task'ı park ettirir.
 - Bir batch task'ının knowledge adımı notun nereye gideceğini asla sormaz: knowledge sayfası yoksa `batch default (A291)` gerekçesiyle `not_applicable` kaydeder ve sabah tablosuna bir öneri ekler (A291).
 - Boş bir `commands.lint`, batch özetinde `proofline doctor --commands` önerisiyle ve bir WARNING ile gösterilir; lint'in bilerek olmadığını söylemek için `commands.lint: none` yaz (A366).
 - 3'ten az veya 6'dan fazla kabul kriteri olan bir task, batch özetinde bir WARNING satırı alır (A377); yalnızca bir uyarıdır, task yine çalışır.
 - Pull request'lerde CI check'i olmayan bir proje de batch çalıştırır: her pull request yalnızca commit'inin temiz bir kopyasında build ve test geçtikten sonra birleştirilir ve "verified locally, no CI" der.
+- Bir batch'i iptal etmek için bunu oturumda söyle: lead `agent.sh cleanup --batch` çalıştırır; yalnızca o batch'in run worktree'lerini, run kayıtlarını (önce arşivlenir), kanıt worktree'lerini ve dosyalarını siler; sana bir `rm` komutu kalmaz. Commit'te olmayan iş taşıyan bir worktree işlemi durdurur ve adıyla gösterilir; yalnızca sen silinsin dedikten sonra gider. Task branch'leri ve pull request'ler kalır.
+- Ön kontrol, bir task'ın ters tırnak içinde yazdığı adlardan yalnızca repo yollarını sayar: bir sayfa adresi (`/login`, `https://...`, `example.com/page`) veya git'in yok saydığı bir derleme çıktısı (`dist/app.js`) kapsam yolu değildir.
 
 Ayrıntılar ve sınırlar: [night mode](../../concepts/night-mode.md).
 

@@ -1,0 +1,181 @@
+// @ts-check
+// The GitLab Issues task-integration adapter (issue #370). Only the `glab` CLI is used, and of it only `glab api` (argument arrays, JSON read in process): no token
+// is read, stored or logged here, authentication is glab's own (`glab auth login`, or GITLAB_TOKEN in the user's environment). NOT TESTED against a real GitLab:
+// written to the adapter contract and to the GitLab REST API v4, tested with a fake glab. The task ID of a run is GL-<issue iid>.
+//   import <N|#N|GL-N|group/project#N> <out> | publish <GL-N> <report> | verify <GL-N> <receipt|report> | followup <GL-N> <waiver-file>
+//   status <GL-N> <backlog|todo|in-progress|done> | statusblock <GL-N> <block-file>
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { die, importEngine, isFile, readText, sha, statusCheck, statusComment, usage } from './lib.mjs';
+import { latin1Buf } from '../wirebytes.mjs';
+import { commentMarkerStart, reportComment } from './comment.mjs';
+import { textHoldsSecret } from '../secretscan.mjs';
+
+/** @typedef {import('./lib.mjs').Adapter} Adapter */
+/** @typedef {{ status: number, out: string, err: string }} ToolResult */
+/** @typedef {Adapter & { glab: (args: string[]) => ToolResult | null }} GlabAdapter glab returns null when the tool is not usable */
+
+/** @param {unknown} t */
+const parse = (t) => { try { return JSON.parse(String(t)); } catch { return undefined; } };
+const u8 = (/** @type {unknown} */ s) => Buffer.from(String(s ?? ''), 'utf8').toString('latin1'); // API text as a byte string
+const arr = (/** @type {unknown} */ x) => (Array.isArray(x) ? x : []);
+
+/** One run of the adapter. @param {GlabAdapter} a @param {string[]} argv */
+export function runGitlab(a, argv) {
+  const op = argv[0] ?? '';
+  const n = argv.length;
+  if (!['import', 'publish', 'verify', 'followup', 'status', 'statusblock'].includes(op)) usage(a, 'gitlab <import|publish|verify|followup|status|statusblock> ...');
+  let proj = ':id'; // glab fills :id with the project of the current remote
+  /** @param {string[]} args @returns {ToolResult} */
+  const api = (args) => a.glab(['api', ...args]) ?? { status: 127, out: '', err: '' };
+  /** @param {string} p @returns {any} */
+  const get = (p) => { const r = api([p]); return r.status === 0 ? parse(r.out) : undefined; };
+  const ready = () => {
+    if (a.glab(['--version']) === null) die(a, 'the glab CLI is not installed (https://gitlab.com/gitlab-org/cli); nothing was changed');
+    if ((a.glab(['auth', 'status']) ?? { status: 1 }).status !== 0) die(a, "glab is not authenticated; run 'glab auth login' (this adapter never handles tokens); nothing was changed");
+  };
+  /** sets proj; returns the issue iid. @param {string} ref0 */
+  const ref = (ref0) => {
+    proj = ':id';
+    let m; let iid = '';
+    if ((m = /^([A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+)#([0-9]+)$/.exec(ref0))) { proj = encodeURIComponent(m[1]); iid = m[2]; }
+    else if ((m = /^(?:GL-|#)?([0-9]+)$/.exec(ref0))) iid = m[1];
+    if (iid === '') die(a, `not a GitLab issue reference (expected N, #N, GL-N or group/project#N): ${ref0}`);
+    return iid;
+  };
+  /** the run task ID (GL-<n> only). @param {string} id */
+  const idNumber = (id) => { if (!/^GL-[0-9]+$/.test(id)) die(a, `task id must be GL-<issue iid>: ${id}`); return ref(id); };
+  const issue = (/** @type {string} */ iid) => `projects/${proj}/issues/${iid}`;
+  /** a run imported from another project's issue is never reported on this project's issue of the same number (as github, A369). @param {string} id */
+  const sourceProjectCheck = (id) => {
+    const t = readText(`${a.root}/.agents/runs/${id}/TASK.md`);
+    const m = t === null ? null : /^Source: gitlab https:\/\/[^/\s]+\/(\S+?)\/-\/issues\//m.exec(t);
+    if (!m) return;
+    const own = String(get('projects/:id')?.path_with_namespace ?? '');
+    if (own === '') die(a, `cannot tell this project's GitLab project, and ${id} came from ${m[1]}; nothing was posted`);
+    if (own.toLowerCase() !== m[1].toLowerCase()) die(a, `${id} came from an issue of ${m[1]}, this project is ${own}; nothing was posted`);
+  };
+  /** exactly one proofline:<state> label. @param {string} iid @param {string} state */
+  const setState = (iid, state) => {
+    const j = get(issue(iid));
+    if (!j) return false;
+    const have = arr(j.labels).map(String);
+    const rm = have.filter((l) => l.startsWith('proofline:') && l !== `proofline:${state}`);
+    if (have.includes(`proofline:${state}`) && rm.length === 0) return true;
+    return api(['-X', 'PUT', issue(iid), '-f', `add_labels=proofline:${state}`, ...(rm.length > 0 ? ['-f', `remove_labels=${rm.join(',')}`] : [])]).status === 0;
+  };
+  let viewerName = /** @type {string | null | undefined} */ (undefined);
+  const viewer = () => {
+    if (viewerName === undefined) { const l = String(get('user')?.username ?? ''); viewerName = /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(l) ? l : null; }
+    return viewerName;
+  };
+  /** @param {{ author?: { username?: string } }} c */
+  const mine = (c) => { const v = viewer(); return v !== null && String(c?.author?.username ?? '') === v; };
+  /** every note of the issue: GitLab returns at most 100 per page, so pages are read until a short one (bounded at 100 pages). @param {string} iid */
+  const notesOf = (iid) => {
+    /** @type {any[]} */ const all = [];
+    for (let page = 1; page <= 100; page++) {
+      const got = arr(get(`${issue(iid)}/notes?per_page=100&sort=asc&page=${page}`));
+      all.push(...got);
+      if (got.length < 100) break;
+    }
+    return all;
+  };
+  /** a note on the issue, editing our own earlier note (found by the start of its body) in place. @param {string} iid @param {string} startsWith @param {string} text */
+  const upsertNote = (iid, startsWith, text, hint = '') => {
+    const tmp = mkdtempSync(path.join(tmpdir(), 'glab-note.'));
+    try {
+      const file = `${tmp}/body`;
+      writeFileSync(file, latin1Buf(text));
+      const own = notesOf(iid).filter((c) => mine(c) && u8(c.body).startsWith(startsWith));
+      const last = own.length > 0 ? own[own.length - 1] : null;
+      if (last && /^[0-9]+$/.test(String(last.id)) && api(['-X', 'PUT', `${issue(iid)}/notes/${last.id}`, '-F', `body=@${file}`]).status === 0) return;
+      if (api(['-X', 'POST', `${issue(iid)}/notes`, '-F', `body=@${file}`]).status !== 0) die(a, `could not comment on issue ${iid}${hint}`);
+    } finally { rmSync(tmp, { recursive: true, force: true }); }
+  };
+
+  switch (op) {
+    case 'import': {
+      if (n !== 3) usage(a, 'gitlab import <N|#N|GL-N|group/project#N> <out TASK.md>');
+      const iid = ref(argv[1]);
+      ready();
+      const j = get(issue(iid));
+      if (!j) die(a, `cannot read issue ${iid}`);
+      let work = `${u8(j.description)}\n`;
+      const labels = arr(j.labels).map(u8);
+      if (labels.length > 0 && !/^#+[ \t\n\v\f\r]+labels[ \t\n\v\f\r]*$/im.test(work)) work += `\n\n## Labels\n\n${labels.map((l) => `- ${l}\n`).join('')}`;
+      const text = importEngine(a, 'gitlab', work, `GL-${iid}`, u8(j.title), `gitlab ${u8(j.web_url)}`);
+      writeFileSync(path.resolve(a.cwd, argv[2]), latin1Buf(text));
+      return;
+    }
+    case 'publish': {
+      if (n !== 3) usage(a, 'gitlab publish <GL-N> <report-file>');
+      const id = argv[1];
+      const iid = idNumber(id);
+      const rep = isFile(argv[2]) ? readText(argv[2]) : null;
+      if (rep === null) die(a, `report file missing: ${argv[2]}`);
+      if (textHoldsSecret(rep)) die(a, `the report holds what looks like a secret (a key, a token or a private key); nothing was posted. Remove it from .agents/runs/${id}/COMPLETION_REPORT.md and run publish-completion-report ${id} again`);
+      ready();
+      sourceProjectCheck(id);
+      if (viewer() === null) die(a, 'cannot tell which GitLab account glab is logged in as (glab api user failed); nothing was posted');
+      const hash = sha(rep);
+      const c = reportComment(id, hash, rep);
+      if (c.truncated) a.err(`${a.name}: the report is longer than one note carries; the note is cut and says where the full report is\n`);
+      upsertNote(iid, commentMarkerStart(id), c.body, `. The report is kept in .agents/runs/${id}/COMPLETION_REPORT.md; fix the cause (network, glab access) and run publish-completion-report ${id} again`);
+      if (!setState(iid, 'done')) a.err(`${a.name}: report published, but the proofline:done label could not be set on issue ${iid}\n`);
+      a.out(`${iid}#${hash}\n`);
+      return;
+    }
+    case 'verify': {
+      if (n !== 3) usage(a, 'gitlab verify <GL-N> <receipt>');
+      const id = argv[1];
+      const iid = idNumber(id);
+      let receipt = argv[2];
+      if (isFile(receipt)) receipt = `${iid}#${sha(readText(receipt) ?? '')}`;
+      const at = receipt.indexOf('#');
+      const want = at < 0 ? '' : receipt.slice(at + 1);
+      if (!(at > 0 && receipt.slice(0, at) === iid && want !== '')) die(a, `malformed receipt: ${receipt}`);
+      ready();
+      const given = isFile(argv[2]) ? readText(argv[2]) : null;
+      const inRun = readText(`${a.root}/.agents/runs/${id}/COMPLETION_REPORT.md`);
+      const rep = given ?? (inRun !== null && sha(inRun) === want ? inRun : null);
+      const expect = rep !== null && sha(rep) === want ? reportComment(id, want, rep).body : null;
+      const ok = notesOf(iid).some((c) => mine(c) && (expect !== null ? u8(c.body).replace(/\n+$/, '') === expect.replace(/\n+$/, '') : u8(c.body).startsWith(`${commentMarkerStart(id)}${want} -->`)));
+      if (!ok) die(a, `no completion-report note of this account with that hash${expect !== null ? ' and that exact text' : ''} on issue ${iid}`);
+      return;
+    }
+    case 'followup': {
+      if (n !== 3) usage(a, 'gitlab followup <GL-N> <waiver-file>');
+      const id = argv[1];
+      idNumber(id);
+      const wf = isFile(argv[2]) ? readText(argv[2]) : null;
+      if (wf === null) die(a, `waiver file missing: ${argv[2]}`);
+      ready();
+      const h1 = wf.split('\n').find((l) => l.startsWith('# '));
+      const title = h1 !== undefined ? h1.slice(2) : `Follow-up of ${id}`;
+      const r = api(['-X', 'POST', 'projects/:id/issues', '-f', `title=${Buffer.from(title, 'latin1').toString('utf8')}`, '-F', `description=@${argv[2]}`]);
+      const url = r.status === 0 ? String(parse(r.out)?.web_url ?? '') : '';
+      if (url === '') die(a, 'could not create the follow-up issue');
+      a.out(`${u8(url)}\n`);
+      return;
+    }
+    case 'statusblock': {
+      if (n !== 3) usage(a, 'gitlab statusblock <GL-N> <block-file>');
+      const id = argv[1];
+      const iid = idNumber(id);
+      const block = statusCheck(a, id, argv[2]);
+      ready();
+      upsertNote(iid, `<!-- proofline:status:${id} -->`, statusComment(id, block));
+      return;
+    }
+    default: { // status
+      if (n !== 3) usage(a, 'gitlab status <GL-N> <backlog|todo|in-progress|done>');
+      const iid = idNumber(argv[1]);
+      if (!['backlog', 'todo', 'in-progress', 'done'].includes(argv[2])) die(a, `unknown status: ${argv[2]} (backlog|todo|in-progress|done)`);
+      ready();
+      if (!setState(iid, argv[2])) die(a, `could not update labels on issue ${iid}`);
+      a.out(`${argv[2]}\n`);
+    }
+  }
+}

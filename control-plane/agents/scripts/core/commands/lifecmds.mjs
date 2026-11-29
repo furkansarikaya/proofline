@@ -1,6 +1,7 @@
 // @ts-check
 // Stage 4, package 4B: start, freeze, refreeze, handoff, terminate, amend, reopen, cleanup (agent.sh 0.0.47 arms and functions, A213).
 import { realpathSync } from 'node:fs';
+import { batchCancel } from '../batchcancel.mjs';
 import { fail } from '../errors.mjs';
 import { freezeRun } from '../freeze.mjs';
 import { git } from '../git.mjs';
@@ -44,7 +45,7 @@ function amend(ctx, args) { ctx.fpMode = 'refresh'; requireLead(ctx); return ame
 /** @param {Context} ctx @param {string[]} args */
 function reopen(ctx, args) { ctx.fpMode = 'refresh'; requireLead(ctx); return reopenRun(ctx, need(args, 0)); }
 /**
- * `cleanup ID`. There is no flag that says "merged": the worktree of a delivered run is removed only when the merge is on record (a merged.tsv row of this run), or when
+ * `cleanup ID | --batch [--discard-changes]`. There is no flag that says "merged": the worktree of a delivered run is removed only when the merge is on record (a merged.tsv row of this run), or when
  * the delivery code (deliver-step cleanup, deliver-merged) proved the merge in this very process and called the cleanup itself (A215); a typed claim gains nothing.
  * @param {Context} ctx @param {string[]} args
  */
@@ -52,6 +53,8 @@ function cleanup(ctx, args) {
   ctx.fpMode = 'refresh';
   requireLead(ctx);
   const raw = args[0] ?? '';
+  // issue 370 item 4: the lead cancels the batch in force at the user's request; only that batch's tasks are touched (batchcancel.mjs)
+  if (raw === '--batch') return batchCancel(ctx, args.slice(1));
   // round 3: the run is already cleaned up but its worktree was left behind: from the main working tree it is removed once the merge is on record
   if (raw !== '' && validTaskId(raw) && !/^[^A-Za-z0-9]/.test(raw) && !raw.includes('..') && !isDir(runDir(ctx, raw)) && !wtLinked(ctx)) {
     const merged = fileText(ctx, `${ctx.sharedMain()}/.agents/local/batch/merged.tsv`);

@@ -362,7 +362,7 @@ export async function mergeGuard(ctx, cmd, scan) {
   };
 
   const flat = cmd.replace(/\n/g, ' ');
-  // A384 (issue 370): a data here-document body that names it (a report, a commit message) sets nothing
+  // A386 (issue 370): a data here-document body that names it (a report, a commit message) sets nothing
   if (withoutDataBodies(cmd).includes('PROOFLINE_SELFTEST')) deny(`PROOFLINE_SELFTEST is a self-test switch (it lifts the wrapper's PATH-shadowing rule); a model command never names it: ${MG_MSG}`);
   // (a) a variable, substitution or backtick where the gh subcommand goes
   if (RE_SUBCMD.test(flat)) deny(`a variable or substitution where the gh subcommand goes cannot be checked (gh pr $m, gh $SUB ...); write the subcommand literally: ${MG_MSG}`);

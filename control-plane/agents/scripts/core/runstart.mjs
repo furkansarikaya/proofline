@@ -7,6 +7,8 @@ import { bytes } from './config.mjs';
 import { dbSnapshot, dbBaselineFile } from './dbguard.mjs';
 import { fail, unsupported } from './errors.mjs';
 import { requireLead } from './approve.mjs';
+import { batchApproval, sharedDirOf } from './approvals.mjs';
+import { sha256File } from './hash.mjs';
 import { batchMember } from './next.mjs';
 import { testCmdPin } from './testmeasure.mjs';
 import { ecoPin } from './testreview.mjs';
@@ -58,12 +60,13 @@ function plainValue(s) {
 export function startRun(ctx, argv) {
   requireLead(ctx);
   const id = bytes(argv[0] ?? '');
-  if (id === '') fail('usage: agent.sh start <TASK-ID> [--title TITLE] [--task-file PATH]');
+  if (id === '') fail('usage: agent.sh start <TASK-ID> [--title TITLE] [--task-file PATH | --batch-copy]');
   if (!validTaskId(id)) fail(`invalid task id: ${id}`);
   if (/^[^A-Za-z0-9]/.test(id) || id.includes('..')) fail(`invalid task id: ${id}`);
-  let title = ''; let file = '';
+  let title = ''; let file = ''; let copy = false;
   const rest = argv.slice(1);
   while (rest.length > 0) {
+    if (rest[0] === '--batch-copy') { copy = true; rest.splice(0, 1); continue; }
     if (rest.length < 2) fail('start option needs a value');
     const opt = rest[0]; const val = bytes(rest[1]);
     if (opt === '--title') title = val; else if (opt === '--task-file') file = val; else fail(`unknown start option: ${bytes(opt)}`);
@@ -86,6 +89,26 @@ export function startRun(ctx, argv) {
   const tmp = `${tmpd}/task`;
   try {
     let taskPath;
+    /** @type {string | null} issue #370: the body of the task is the local copy pulled when the approved batch was planned, not the tracker */
+    let copied = null;
+    if (!copy) {
+      // a task of the approved batch that was pulled from a tracker starts from its approved copy only: other text (stdin, a task file) is text the user never approved
+      const bd = sharedDirOf(ctx, 'batch');
+      const listed = isFile(`${bd}/SUMMARY.md`) && textLines(readFileSync(`${bd}/SUMMARY.md`, 'latin1')).some((l) => l.startsWith(`- task copy ${id} sha256:`));
+      if ((listed || isFile(`${bd}/tasks/${id}.md`)) && batchApproval(ctx) !== null) fail(`${id} is a task of the approved batch pulled from the tracker: start it with agent.sh start ${id} --batch-copy (the copy the approved summary lists); other task text is refused and nothing was started`);
+    }
+    if (copy) {
+      if (file !== '') fail('--batch-copy and --task-file exclude each other');
+      const bd = sharedDirOf(ctx, 'batch');
+      const f = `${bd}/tasks/${id}.md`;
+      if (!isFile(f)) fail(`no local copy of ${id} in the batch (.agents/local/batch/tasks/${id}.md): only a task of a batch planned from a tracker has one`);
+      if (batchApproval(ctx) === null) fail(`the batch is not approved (or its summary changed): the local copy of ${id} starts a run only inside the approved batch`);
+      const row = textLines(existsSync(`${bd}/tasks.tsv`) ? readFileSync(`${bd}/tasks.tsv`, 'latin1') : '').map((l) => l.split('\t')).find((r) => r[0] === id);
+      const want = row?.[1] ?? '';
+      const listed = textLines(readFileSync(`${bd}/SUMMARY.md`, 'latin1')).includes(`- task copy ${id} sha256:${want}`);
+      if (want === '' || !listed || sha256File(f) !== want) fail(`the local copy of ${id} changed after the batch was planned (its sha256 is not the one the approved summary lists); nothing was started. Plan the batch again (agent.sh batch-plan --replace ...) to pull the issue anew`);
+      copied = readFileSync(f, 'latin1');
+    }
     if (file !== '') {
       const root = bytes(ctx.root);
       const rel = file.startsWith(`${root}/`) ? file.slice(root.length + 1) : file.replace(/^\.\//, '');
@@ -104,7 +127,8 @@ export function startRun(ctx, argv) {
       taskPath = st.out;
     } else {
       let body;
-      try { body = readFileSync(0, 'latin1'); } catch { body = ''; }
+      if (copied !== null) body = copied;
+      else try { body = readFileSync(0, 'latin1'); } catch { body = ''; }
       writeFileSync(tmp, latin1Buf(body));
       if (title === '') { const m = /^# Task: [^ ]* — (.*)$/.exec(Buffer.from(textLines(body)[0] ?? '', 'latin1').toString('utf8')); title = m ? bytes(m[1]) : ''; }
       if (title === '') { ctx.out('MISSING title\n'); return 3; }

@@ -210,7 +210,7 @@ export function sbBlockOnly(ctx, tree, p, id) {
 }
 
 /** `eco_union worktree_deps.folders` over ecosystems.json. @param {Context} ctx */
-function worktreeDepFolders(ctx) {
+export function worktreeDepFolders(ctx) {
   /** @type {string[]} */ const out = [];
   for (const f of ecosystemRows(ctx) ?? []) if (f[0] !== '*' && f[1] === 'worktree_deps.folders' && f[2] !== undefined && !out.includes(f[2])) out.push(f[2]);
   return out;

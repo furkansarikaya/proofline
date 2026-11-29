@@ -58,6 +58,8 @@ The control plane is Node code; `.agents/scripts/agent.sh` is a thin launcher th
 - An empty `commands.lint` is shown in the batch summary with the proposal of `proofline doctor --commands` and a WARNING; write `commands.lint: none` to say on purpose that there is no lint (A366).
 - A task with fewer than 3 or more than 6 acceptance criteria gets a WARNING line in the batch summary (A377); it is a warning only, the task still runs.
 - A project with no CI check on pull requests still runs a batch: each pull request is merged only after build and test pass in a clean copy of its commit and says "verified locally, no CI".
+- To cancel a batch, say so in the session: the lead runs `agent.sh cleanup --batch`, which removes the run worktrees, run records (archived first), evidence worktrees and files of that batch only; no `rm` command is left for you. A worktree with work in no commit stops it and is named; it goes only after you say to discard it. Task branches and pull requests stay.
+- The pre-flight counts only repository paths among the names a task writes in backticks: a page address (`/login`, `https://...`, `example.com/page`) or a build output git ignores (`dist/app.js`) is not a scope path.
 
 Details and limits: [night mode](../concepts/night-mode.md).
 

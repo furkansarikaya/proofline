@@ -87,3 +87,9 @@ QUESTIONS:
    recommended: <one option>
    why: <what depends on the answer>
 ```
+
+When `agent.sh questions <ID>` prints `ask=` and `ask-codex=` blocks (a closed question: a specialist's, your own
+`ask` or a user-only one), ask through the runtime's option tool as its `ask-use:` line says (AskUserQuestion in
+Claude Code, request_user_input in Codex), one call per block, exactly its JSON, then stop: the hook records the
+selection as the user's answer. No such tool: relay the written options (A367, A381, issue 370). An approval is
+never asked through the option tool.

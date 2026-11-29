@@ -4,7 +4,7 @@
 //
 // The grants are exactly three, whatever the platform: the main tree's `.agents/local/locks` (a worktree's lock commands write there), the worktree's own git folder, and the common
 // objects folder. Nothing is added and no deny is dropped; the profile of the run itself (the `.agents` read, the run folder, locks and submissions) is built by the caller.
-// A384: the caller adds the main tree's git folder after them, an allowlist (`gitFolderGrants`, `gitEntries`); the checks below still decide whether a profile is built.
+// A386: the caller adds the main tree's git folder after them, an allowlist (`gitFolderGrants`, `gitEntries`); the checks below still decide whether a profile is built.
 //
 // TRUST (A263, security rounds 1 to 3). The worker can write the worktree's own git folder (one of the grants) and its `.git` file, so NOTHING read from those places decides a grant:
 // not the `.git` file, not `commondir`, not the entry's `gitdir` file, not what `git rev-parse` derives from them. The anchors are (1) the PATH of the worktree itself: a proofline run
@@ -92,13 +92,13 @@ export function worktreeGrants(root, io, platform = process.platform) {
   return abs;
 }
 
-/** A384: what commit, `git worktree add` (an evidence worktree), a ref update and the reflog write in the git folder; nothing else of it is granted */
+/** A386: what commit, `git worktree add` (an evidence worktree), a ref update and the reflog write in the git folder; nothing else of it is granted */
 const GIT_WRITE = ['objects', 'refs', 'logs', 'worktrees', 'index', 'index.lock', 'HEAD', 'HEAD.lock', 'ORIG_HEAD', 'ORIG_HEAD.lock', 'COMMIT_EDITMSG', 'packed-refs', 'packed-refs.lock', 'FETCH_HEAD', 'AUTO_MERGE'];
-/** A384 review round 1: in an admin folder of a linked worktree, the files that name where git takes its config and hooks from */
+/** A386 review round 1: in an admin folder of a linked worktree, the files that name where git takes its config and hooks from */
 const ADMIN_READ = ['commondir', 'config.worktree', 'config', 'hooks'];
 
 /**
- * A384 (issue 370, parity with a Claude worker): the git folder G an allowlist at a time: the objects, the refs, the reflogs, the index, HEAD and the worktree admin folders
+ * A386 (issue 370, parity with a Claude worker): the git folder G an allowlist at a time: the objects, the refs, the reflogs, the index, HEAD and the worktree admin folders
  * (`worktrees/`, so a worker commits and creates an evidence worktree under $TMPDIR, as a Claude worker does under the hook). Never granted: the config, `config.worktree`,
  * `commondir`, `hooks`, `info`, `modules` and anything else of G (review round 1: a written `commondir` makes git take config and hooks from a folder the worker filled). An
  * admin folder that exists when the profile is built (the run worktree's own, an earlier evidence worktree) keeps its `commondir`, config and hooks read-only; an admin
@@ -117,7 +117,7 @@ export function gitEntries(g, names) {
 }
 
 /**
- * A384: the git entries of the main tree's git folder, after the grants of `worktreeGrants` (`gitEntries`). The main tree is the one `worktreeGrants` derived from the
+ * A386: the git entries of the main tree's git folder, after the grants of `worktreeGrants` (`gitEntries`). The main tree is the one `worktreeGrants` derived from the
  * worktree's path (its locks grant comes first); nothing is granted when GRANTS has no such grant or `<main>/.git` is not a plain folder (a link): the restrictive side.
  * @param {string} grants the text `worktreeGrants` returned @param {(p: string) => boolean} plainDir P is a folder and itself no link @param {(dir: string) => string[]} list the entries of a folder ([] when none)
  * @returns {string}

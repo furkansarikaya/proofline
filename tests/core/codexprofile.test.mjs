@@ -333,7 +333,7 @@ test('win32 variants of the three attacks: T1\'s .git naming T2\'s folder, a lin
   assert.throws(() => wgrants({ files: [`${WIN_WT}/.git`] }), /no record/);
 });
 
-test('A384: the git folder is an allowlist (objects, refs, logs, index, HEAD, worktrees, ...); never itself, its config, hooks, commondir, info or modules; an existing admin folder keeps commondir, config and hooks read-only', () => {
+test('A386: the git folder is an allowlist (objects, refs, logs, index, HEAD, worktrees, ...); never itself, its config, hooks, commondir, info or modules; an existing admin folder keeps commondir, config and hooks read-only', () => {
   const e = gitEntries('.git', ['LC', 'verify-LC.qa']);
   /** @type {Record<string, string>} */ const t = {};
   for (const m of e.matchAll(/,"([^"]+)"="(read|write)"/g)) t[m[1]] = m[2];
@@ -346,7 +346,7 @@ test('A384: the git folder is an allowlist (objects, refs, logs, index, HEAD, wo
   assert.throws(() => gitEntries('.git', ['..']), ProfileRefused);
 });
 
-test('A384: after the grants of a run worktree, the main tree\'s git folder allowlist, the objects folder not named twice; none without a worktree grant or when <main>/.git is a link', () => {
+test('A386: after the grants of a run worktree, the main tree\'s git folder allowlist, the objects folder not named twice; none without a worktree grant or when <main>/.git is a link', () => {
   const honest = worktreeGrants(WT, fakeIo(HONEST).io, 'linux');
   const list = (/** @type {string} */ d) => (d === `${MAIN}/.git/worktrees` ? ['LC'] : []);
   const got = gitFolderGrants(honest, (p) => p === `${MAIN}/.git`, list);

@@ -5,7 +5,7 @@ import { statusBlockUpdate } from './statusblock.mjs';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { now } from './clock.mjs';
 import { approvalNormSpace, latestCapture, quoteLines, sortedNames } from './approvals.mjs';
-import { acceptedForms, askSpec, bytes, hedged, matchesAcceptedForm, reduceToAnswer, sameUiAsk, uiPick, userOnlyKind } from './answerforms.mjs';
+import { acceptedForms, askSpec, bytes, hedged, matchesAcceptedForm, questionBlocks, reduceToAnswer, sameUiAsk, uiPicks, userOnlyKind } from './answerforms.mjs';
 import { captureField, safeSession } from './capture.mjs';
 import { requireLead } from './approve.mjs';
 import { fail } from './errors.mjs';
@@ -62,7 +62,7 @@ export function answer(ctx, args) {
   if (amend) { if (!existsSync(prev)) fail(`question ${n} has no answer to amend`); } else if (existsSync(prev)) fail(`question ${n} is already answered (a wrong answer is corrected with: agent.sh answer ${id} ${n} --amend, after the user's new message)`);
   const prompts = sharedDirOf(ctx, 'prompts');
   const consumed = () => (readBytes(`${prompts}/consumed`) ?? '').split('\n');
-  let uiTool = ''; let text = ''; let cm = false; let used = ''; let src = ''; let pick = '';
+  let uiClosed = false; let uiTool = ''; let text = ''; let cm = false; let used = ''; let src = ''; let pick = '';
   const handed = /** @type {{ promptCapture?: { session: string, time: number, sha256: string, text: string } }} */ (ctx.io).promptCapture;
   if (mode === '--captured' || amend) {
     // A210, #187 (option 2): an answer is the user's ONLY when the prompt hook records it, in process, from the message it is handling; the core never
@@ -91,7 +91,8 @@ export function answer(ctx, args) {
   } else if (ui) {
     // A367 (issue 338 U1): the user's selection in the runtime's own option UI, handed over by the posttool hook in process (never by a command line: the io of a
     // typed command has no uiAnswer). It is the user's answer only when the tool input the runtime ran is EXACTLY the input the control plane derives from this
-    // question (text, header, labels, descriptions), the question is a user-only question asked by this session, and this tool call has not answered anything yet.
+    // question (text, header, labels, descriptions), the question was asked by this session, and this tool call has not answered anything yet. Issue 370 item 5: also
+    // a closed question that carries no user-only marker (a specialist's NEEDS_INPUT, the lead's ask), one to four numbered questions in one tool call.
     // A381: the same for Codex's request_user_input (runtime `codex`): the ask-codex= block, keyed by the question id `q<N>`.
     const given = /** @type {{ uiAnswer?: { runtime?: string, session: string, toolUseId: string, input: unknown, response: unknown } }} */ (ctx.io).uiAnswer;
     if (!given) fail(`answer ${n} cannot be recorded as the user's from a command line: the runtime hook records a selection of the option UI; an answer the lead types is recorded as the lead's`);
@@ -106,9 +107,19 @@ export function answer(ctx, args) {
     if (typeof given.toolUseId !== 'string' || !/^[A-Za-z0-9_.-]{1,128}$/.test(given.toolUseId)) fail('the selection has no tool call id (nothing is recorded)');
     used = `ui:${given.toolUseId}`;
     if (consumed().includes(used)) fail(`this tool call (${given.toolUseId}) already recorded an answer`);
-    const picked = uiPick(runtime, given.response, spec, qid);
-    if (picked === null) fail('the tool result holds no answer to this question (cancelled, refused, an error or another question; nothing is recorded)');
-    text = bytes(picked);
+    const picks = uiPicks(runtime, given.response, spec, qid);
+    if (picks === null) fail('the tool result holds no answer to this question (cancelled, refused, an error or another question; nothing is recorded)');
+    if (userOnlyKind(fileLines(ctx, q)) !== '') text = bytes(picks[0]);
+    else {
+      // issue 370 item 5: a closed question of a specialist or of the lead's ask; every answer must be an accepted form of ITS question (a typed Other text without a hedge
+      // that names one listed form, as for a user-only question). One question: the answer as given; several: one numbered line per question, as the file numbers them.
+      const blocks = questionBlocks(fileLines(ctx, q));
+      for (let k = 0; k < picks.length; k++) {
+        if (!matchesAcceptedForm(approvalNormSpace(bytes(picks[k])), blocks[k].lines)) fail(`the selection for question ${n}.${blocks[k].n} is not one of its accepted answers (accepted: ${acceptedForms(blocks[k].lines).map((f) => `"${f}"`).join(' | ')}; nothing is recorded)`);
+      }
+      text = picks.length === 1 ? bytes(picks[0]) : blocks.map((b, k) => `${b.n}. ${bytes(picks[k])}\n`).join('');
+      uiClosed = true;
+    }
     src = '';
     uiTool = given.toolUseId;
   } else {
@@ -133,7 +144,8 @@ export function answer(ctx, args) {
       if (reduced !== norm && reduced !== null) resolved = reduced;
       if (reduced === null || !matchesAcceptedForm(approvalNormSpace(reduced), qtext)) fail(`this message is not one of the accepted answers of question ${n} (accepted: ${acceptedForms(qtext).map((f) => `"${f}"`).join(' | ')}; nothing is recorded; ask the user again)`);
       acc = true;
-    } else if (tok === '') fail(`question ${n} is not a question the user answers through the prompt hook (the lead types the answer; it is recorded as the lead's)`);
+    } else if (tok === '' && uiClosed) acc = true;   // every answer was checked against its question above
+    else if (tok === '') fail(`question ${n} is not a question the user answers through the prompt hook (the lead types the answer; it is recorded as the lead's)`);
     // the prompt hook tries every open user-only question with each message it handles: it records an acceptance or an accepted form and nothing else
     if (!acc) fail(`this message is not an acceptance of the assumption of question ${n} (only an acceptance is recorded as the user's answer from the hook)`);
   }

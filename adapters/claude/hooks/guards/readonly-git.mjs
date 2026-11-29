@@ -87,11 +87,11 @@ export function withoutDataBodies(cmd) {
   if (!dropped) return cmd;
   const rest = out.join('\n').replace(/\\\n/g, ' ').replace(/\n/g, ' ');
   if (SINK.test(rest) || SINK_EXT.test(rest) || /(^|[^A-Za-z0-9_.-])(eval|xargs|parallel)(\s|$)/.test(rest) || /(^|[;&|(]\s*)["']?\$\{?\w/.test(rest)) return cmd;
-  if (targets.length > 0 && runsFile(out.join('\n').replace(/\\\n/g, ' '), targets)) return cmd;   // A384 review round 1: the file the body went to is run later in the same command
+  if (targets.length > 0 && runsFile(out.join('\n').replace(/\\\n/g, ' '), targets)) return cmd;   // A386 review round 1: the file the body went to is run later in the same command
   return out.join('\n');
 }
 
-/** A384: the files a data here-document writes (`cat > F`, `cat >> F`, `<<EOF > F`, `tee [-a] F G`). @param {{ before: string, after: string }} h @returns {string[]} */
+/** A386: the files a data here-document writes (`cat > F`, `cat >> F`, `<<EOF > F`, `tee [-a] F G`). @param {{ before: string, after: string }} h @returns {string[]} */
 function heredocTargets(h) {
   const consumer = /** @type {string} */ (h.before.split(/&&|;/).pop()).trim();
   /** @type {string[]} */ const t = [];
@@ -101,10 +101,10 @@ function heredocTargets(h) {
   return t.map((x) => x.replace(/^["']|["']$/g, '')).filter((x) => x !== '' && x !== '-' && !x.startsWith('/dev/'));
 }
 
-/** A384: words that run the file named as one of their operands */
+/** A386: words that run the file named as one of their operands */
 const RUNS_OPERAND = new RegExp(`^(?:${INTERP}|\\.|source|exec|env|sudo|command|nohup|time|nice|timeout|xargs|bunx|npx|tsx|ts-node|pwsh|osascript|tclsh)$`);
 /**
- * A384 (review round 1): does TEXT run one of FILES: as a command word (`./x.sh`, `x.sh` after `chmod +x`), or as an operand of a shell, `.`/`source` or an interpreter
+ * A386 (review round 1): does TEXT run one of FILES: as a command word (`./x.sh`, `x.sh` after `chmod +x`), or as an operand of a shell, `.`/`source` or an interpreter
  * (`sh x.sh`, `. F`, `node x.mjs`, `bash < x.sh`)? Words are compared without quotes and a leading `./`; a path that ends in `/<file>` (or the other way round) is the same file.
  * @param {string} text @param {string[]} files
  */

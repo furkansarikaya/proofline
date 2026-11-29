@@ -20,10 +20,10 @@ const ADVANCED = '# ===== ADVANCED: defaults for the control plane; change only 
 /** @param {string} t the parsed keys and values, the version line left out (it moves with every release) */
 const parsed = (t) => configLines(t).filter((l) => !l.startsWith('proofline_version=')).sort();
 
-/** A384 (issue 370): the two Codex sandbox keys retired on purpose since 0.0.195; a project file that still has them is accepted and doctor names them */
+/** A386 (issue 370): the two Codex sandbox keys retired on purpose since 0.0.195; a project file that still has them is accepted and doctor names them */
 const RETIRED = ['codex.sandbox.network=', 'codex.sandbox.local_server='];
 const kept = (/** @type {string[]} */ ls) => ls.filter((l) => !RETIRED.some((r) => l.startsWith(r)));
-test('the shipped config parses to exactly the keys and values of 0.0.195 (no key renamed, moved or changed), but the two keys A384 retired', () => {
+test('the shipped config parses to exactly the keys and values of 0.0.195 (no key renamed, moved or changed), but the two keys A386 retired', () => {
   assert.deepEqual(parsed(shipped), kept(parsed(old)));
   assert.equal(configLines(shipped).length, kept(configLines(old)).length);
   assert.equal(parsed(old).length - kept(parsed(old)).length, 2, 'the 0.0.195 text had both retired keys');
