@@ -61,7 +61,8 @@ test('every wiring string equals a pinned template, wires all 7 events, and each
       assert.equal(hookStrictProblem(command, templates), '', `${form} ${event}`);
       // the plugin form and every other event start with node; the project and Codex PreToolUse strings first look for node and the hook file (A302) and keep the hook's exit status
       if (event !== 'PreToolUse' || form === 'plugin') assert.match(command, /^node "/, `${form} ${event} starts node`);
-      else assert.match(command, /^(R=\$\(git rev-parse --show-toplevel 2>\/dev\/null\); )?if command -v node >\/dev\/null 2>&1 && test -f "/, `${form} ${event} looks for node and the hook first`);
+      // A386 review round 2: the Codex form first fails closed when git gives no project root inside a git or proofline folder (a damaged .git/HEAD)
+      else assert.match(command, /^(R=\$\(git rev-parse --show-toplevel 2>\/dev\/null\); (if test -z "\$R"; then .*?failing closed" >&2; exit 2; fi; test "\$d" = \/ && break; d=\$\(dirname "\$d"\); done; fi; )?)?if command -v node >\/dev\/null 2>&1 && test -f "/, `${form} ${event} looks for node and the hook first`);
       assert.equal(/exit 2/.test(command), event === 'PreToolUse', `${form} ${event}: only PreToolUse carries the guard`);
     }
   }
