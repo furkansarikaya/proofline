@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.209 — 2026-11-29
+
+- Fix (A388, #379 items 1-4, AC-5): `exploit-proof`'s findings validator accepts the evidence worktree the role texts prescribe (`verify-<ID>[.<focus>]`) next to `exploit-proof-<slug>`; the hook's `proofline config` check reads a data here-document body line by line, so a test or findings file whose text names `proofline` and `config` on different lines is written even when a later command runs it; the GitHub adapter verifies a completion-report comment with characters above U+007F; the implementer's edit hook allows the `## Sibling tests` paths of the frozen plan; the lead's launch of `qa` or `verifier` waits while the other of the same run still runs (both build in the task tree); the language check skips tool output under `reviews/<skill>/<focus>/evidence/`.
+
 ## 0.0.208 — 2026-11-29
 
 - Fix (A387, CI repair of the manual full run 46219841965 of main 8f615c41): three tests of `tests/core/batch-sources.test.mjs` (the tracker task sources of A385) used a shell-script `gh` or `glab` in a temp folder, which the Windows core refuses by design (A252), so the `windows-core core 3/4` leg failed; they are skipped on Windows with that reason, as the batch-state and batch-golden tests already are. The tracker sources themselves are unchanged.

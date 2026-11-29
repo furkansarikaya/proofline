@@ -2,7 +2,7 @@
 // A333: the lead cannot launch the implementer subagent while its write window cannot be opened, and a long `next` answer ends with its first step.
 // The real hook (PreToolUse on the Agent tool) and the real dispatcher run on real projects; no runtime is started for a refused launch.
 import assert from 'node:assert/strict';
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { before, test } from 'node:test';
 import { A, copyOf, must, project, gfail, gpass, rec } from '../lib/harness.mjs';
@@ -65,8 +65,11 @@ test('A333 hook: the other roles are never judged at PLANNED, and a subagent is 
   const d = copyOf(launchBase);
   setHandoff(d, 'PLANNED');
   // designer, QA, explorer, reviewer, verifier, any other subagent, and a subagent that launches: not judged
-  for (const t of ['proofline:proofline-designer', 'proofline:proofline-qa', 'proofline:proofline-explorer', 'proofline:proofline-reviewer', 'proofline:proofline-verifier', 'general-purpose', 'Explore'])
+  // each launch stands alone: the pending qa/verifier marker of A388 (which holds the other of the two within one lead message, tests/core/gate-build-serial.test.mjs) is cleared between them
+  for (const t of ['proofline:proofline-designer', 'proofline:proofline-qa', 'proofline:proofline-explorer', 'proofline:proofline-reviewer', 'proofline:proofline-verifier', 'general-purpose', 'Explore']) {
     allowed(`${t} at PLANNED`, launch(d, t));
+    rmSync(path.join(d, '.agents/local/submissions/pending-LC-tree'), { force: true });
+  }
   allowed('a subagent is not the lead', launch(d, 'proofline:proofline-implementer', 'Agent', 'proofline-explorer'));
 });
 

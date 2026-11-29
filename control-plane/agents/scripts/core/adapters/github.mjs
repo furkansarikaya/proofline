@@ -151,7 +151,9 @@ export function runGithub(a, argv) {
       const rep = given ?? (inRun !== null && sha(inRun) === want ? inRun : null);
       const expect = rep !== null && sha(rep) === want ? reportComment(id, want, rep).body : null;
       const comments = Array.isArray(j?.comments) ? j.comments : [];
-      const ok = comments.some((/** @type {{ body: string, author?: { login?: string } }} */ c) => mine(c) && (expect !== null ? String(c.body).replace(/\n+$/, '') === expect.replace(/\n+$/, '') : String(c.body).startsWith(`${commentMarkerStart(id)}${want} -->`)));
+      // A388 (issue 379): gh gives the body as decoded UTF-8 text, `expect` is the report's bytes as a latin1 string (readText): compare the same form, as gitlab.mjs and import do
+      const u8 = (/** @type {unknown} */ b) => Buffer.from(String(b ?? ''), 'utf8').toString('latin1');
+      const ok = comments.some((/** @type {{ body: string, author?: { login?: string } }} */ c) => mine(c) && (expect !== null ? u8(c.body).replace(/\n+$/, '') === expect.replace(/\n+$/, '') : u8(c.body).startsWith(`${commentMarkerStart(id)}${want} -->`)));
       if (!ok) die(a, `no completion-report comment of this account with that hash${expect !== null ? ' and that exact text' : ''} on issue ${num}`);
       return;
     }

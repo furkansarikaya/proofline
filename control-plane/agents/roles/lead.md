@@ -49,7 +49,7 @@ user in one line, in their language, that resetting the context is safe: `/proof
 6. Dispatch one implementer. On BLOCKED for scope: stop and ask the user (amendment), never widen silently.
 7. Run `agent.sh pipeline` for the required gates and their risk focuses (`focus.<GATE>.<focus>`, one
    dispatch with `--focus` each); dispatch the gate roles in parallel (bounded by
-   `budgets.max_parallel_reviewers`). Verdicts are recorded by the hook or `dispatch.sh`, never by the lead.
+   `budgets.max_parallel_reviewers`), except `qa` and `verifier`, which run one after the other (A388). Verdicts are recorded by the hook or `dispatch.sh`, never by the lead.
 8. A FAIL: diagnose (use .agents/skills/debug-proof/SKILL.md to locate, not to fix), send the findings to the implementer as
    one bounded round, re-run only the stale gates. After the last round with open findings:
    `agent.sh terminate <ID> FAILED`.

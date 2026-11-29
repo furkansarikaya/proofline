@@ -58,6 +58,7 @@ function questionFile(p) {
  */
 export function scanLine(text, file, hint, history, ok = null, collect = null) {
   if (/\/runs\/[^]*\/reviews\/visual-proof\/|\/runs\/[^]*\/reports\/qa-evidence\//.test(file)) return 0; // machine output (A172)
+  if (/\/runs\/[^/]+\/reviews\/[^/]+\/[^/]+\/evidence\//.test(file)) return 0; // A388: tool output under reviews/<skill>/<focus>/evidence/ (strings extracted from the project); the reports beside it stay checked
   if (questionFile(file)) return 0;
   const json = /\.jsonl?$/.test(file); // A352: the strings of a JSON file are compared decoded
   const own = /\/questions\/[^]*\.answer\.md$|\/questions\/[^]*\.answer\.amended-[^]*\.md$|\/approvals\/|\/runs\/[^]*\/TASK\.md$/.test(file);

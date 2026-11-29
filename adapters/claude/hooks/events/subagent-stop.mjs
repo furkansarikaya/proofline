@@ -6,6 +6,7 @@ import { mkdirSync, statSync } from 'node:fs';
 import { closeWithRetry } from '../lib/windowclose.mjs';
 import { append, isFile, mkdirp, put, readText, rmf } from '../lib/fsx.mjs';
 import { jesc, nlToSpace } from '../lib/text.mjs';
+import { clearPending } from '../guards/launch.mjs';
 
 /** The value of the first `KEY=` line of a status file. @param {string} text @param {string} key */
 function firstValue(text, key) {
@@ -49,6 +50,7 @@ export async function handle(ctx) {
     try { put(`${sdir}/${aidf}.final`, ''); } catch { /* ignore */ }
   }
   rmf(`${sdir}/${aidf}.started`); // A127: the final stop; the status check above is done
+  clearPending(localDir, act, prole);   // A388: a pending launch of this role (SubagentStart missed) ends with its stop
   try { mkdirSync(`${rec}/${aidf}.lock`); } catch { return undefined; } // one record per subagent even when two hook layers fire
   const winFile = `${localDir}/windows/${aidf}`;
   if ((prole === 'implementer' || prole === 'designer') && isFile(winFile)) {
