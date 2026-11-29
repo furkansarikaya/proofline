@@ -182,6 +182,7 @@ describe('doctor and the status block', () => {
     const before = block();
     assert.doesNotMatch(before, /codex_sandbox/);
     edit(`${d}/.agents/config.yaml`, (t) => t.replace(/^ {4}failover: off$/m, '    network: on\n    failover: off'));
-    assert.equal(block(), before);
+    const noClock = (/** @type {string} */ t) => t.replace(/^- updated: .*\n/m, '');   // the block carries the time of the update, which may tick between the two
+    assert.equal(noClock(block()), noClock(before));
   });
 });
