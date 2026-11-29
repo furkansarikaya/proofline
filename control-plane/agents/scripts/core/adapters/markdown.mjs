@@ -9,7 +9,7 @@ import path from 'node:path';
 import { bytes } from '../config.mjs';
 import { slug as slugOf } from '../slug.mjs';
 import { notRunRelative } from '../pathin.mjs';
-import { AdapterExit, checkId, die, fsPath, importEngine, isFile, joinLines, lines, link, readText, sha, statusCheck, usage } from './lib.mjs';
+import { AdapterExit, checkId, die, fsPath, importEngine, isFile, joinLines, keptMcpSource, lines, link, readText, sha, statusCheck, usage } from './lib.mjs';
 import { latin1Buf } from '../wirebytes.mjs';
 
 /** @typedef {import('./lib.mjs').Adapter} Adapter */
@@ -133,7 +133,7 @@ export function runMarkdown(a, argv) {
       if (findTask(a, id) !== null) die(a, `task file already exists for ${id}`);
       const rel = `${tdir}/in-progress/${id}-${sl}.md`;
       if (existsSync(`${root}/${rel}`)) die(a, `task file already exists: ${rel}`);
-      const imported = importEngine(a, 'markdown', stripPlan(bodyText), id, title, `markdown ${rel}`);
+      const imported = importEngine(a, 'markdown', stripPlan(bodyText), id, title, keptMcpSource(bodyText) ?? `markdown ${rel}`);
       mkdirSync(`${root}/${tdir}/in-progress`, { recursive: true });
       // the planning block stays right after the H1, behind the Status line (import reads both)
       const fm = planBlock(getPlan(bodyText));
@@ -165,7 +165,7 @@ export function runMarkdown(a, argv) {
       }
       checkId(a, id);
       // planning block (`---` ... `---`) directly after the H1, or leading in a hand-written file: not copied into the body
-      let result = importEngine(a, 'markdown', stripPlan(text), id, title, `markdown ${src}`);
+      let result = importEngine(a, 'markdown', stripPlan(text), id, title, keptMcpSource(text) ?? `markdown ${src}`);
       // keep the optional planning front matter (size, sprint, assignee, depends_on) parseable at the top of the run's TASK.md
       const fm = planBlock(getPlan(text));
       if (fm !== '') { const il = result.split('\n'); result = `${il[0]}\n\n${fm}\n${il.slice(1).join('\n')}`; }

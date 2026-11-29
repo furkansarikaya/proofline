@@ -84,6 +84,11 @@ export function checkConfigLines(lines) {
       if (P(4) !== '' || !/^(todo|in-progress|review|done|parked|cancelled)$/.test(P(3))) bad(`unknown tasks.status_map state: ${k} (want todo, in-progress, review, done or parked, or cancelled for a cancel, A393)`);
       else if (v.includes(',') || /[\x00-\x1f\x7f]/.test(v)) bad(`${k} is one label, state or transition name, without a comma: ${v}`);
     }
+    // A394: tasks.mcp names the MCP tools of the mcp task source; a name goes into a request line and the recorded source, so no blank, `=` or slash
+    if (top === 'tasks' && P(2) === 'mcp' && P(3) !== '') {
+      if (P(4) !== '' || !/^(read|update|create|edit|comments|cancel|reopen)_tool$/.test(P(3))) bad(`unknown tasks.mcp key: ${k} (want read_tool, update_tool, create_tool, edit_tool, comments_tool, cancel_tool or reopen_tool)`);
+      else if (v !== '' && !/^[A-Za-z0-9_.:-]{1,128}$/.test(v)) bad(`${k} is one MCP tool name (letters, digits, _ . : -, at most 128): ${v}`);
+    }
     if (top === 'contract' && k !== 'contract' && !/^contract\.(paths|ignore)$/.test(k)) bad(`unknown contract key: ${k} (want contract.paths or contract.ignore)`);
     if (top === 'commands' && P(2) !== '') {
       if (P(3) !== '') {
@@ -114,7 +119,7 @@ export function checkConfigLines(lines) {
     else if (k === 'git.platform') en(k, v, 'github|gitlab|azure|bitbucket|other');
     else if (k === 'git.platform_host') { if (v !== '' && !/^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/.test(v)) bad(`git.platform_host is a bare host name such as gitlab.company.com (no scheme, port, path or spaces): ${v}`); }
     else if (k === 'git.commit_trailer' || /^git\.commit_trailer\.[0-9]+$/.test(k)) { if (v !== '') trailerItems.push(v); }
-    else if (k === 'tasks.adapter') en(k, v, 'markdown|github|gitlab|jira|linear');
+    else if (k === 'tasks.adapter') en(k, v, 'markdown|github|gitlab|jira|linear|mcp');
     else if (top === 'design_docs' && P(2) === 'design' && P(3) !== '') {
       if (P(3) === 'shared' && P(4) === '') { if (/^\//.test(v) || REL_UP.test(v)) bad(`${k} must be project-relative: ${v}`); }
       else if (P(3) === 'surfaces' && P(4) === '') hs = true;
@@ -199,6 +204,7 @@ export function checkConfigLines(lines) {
   if (!seen['canonical_branch']) bad('missing key: canonical_branch');
   if (!seen['git.branch_prefix']) bad('missing key: git.branch_prefix');
   if (seen['git.platform_host'] && gv['git.platform_host'] !== '' && (gv['git.platform'] ?? '') === '') bad('git.platform_host needs git.platform (the platform that host runs)');
+  if (gv['tasks.adapter'] === 'mcp') for (const t of ['read_tool', 'update_tool']) if ((gv[`tasks.mcp.${t}`] ?? '') === '') bad(`tasks.adapter mcp needs tasks.mcp.${t} (the MCP tool the lead uses)`);
   if (trailerItems.length > 0) for (const m of resolveTrailer(trailerItems).problems) bad(m);
   unordered(Object.keys(sn), (s) => {
     /** @type {string[]} */ const m = [];

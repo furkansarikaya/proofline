@@ -12,6 +12,7 @@ import { led, must, quietly } from './lifeutil.mjs';
 import { localTaskSource, localTaskSourceRun, setRunValue } from './lifecycle.mjs';
 import { isFile } from './paths.mjs';
 import { adapterExists, runTaskAdapter } from './adapters/index.mjs';
+import { isMcp, mcpReport } from './mcpsource.mjs';
 import * as proc from './proc.mjs';
 import { assumptionStates } from './questions.mjs';
 import { fileLines, fileText, gateField, gatesEnforced, ledgerRows, sectionValue } from './records.mjs';
@@ -549,6 +550,7 @@ export function publishCompletionReport(ctx, id, given) {
     led(ctx, id, 'publish-completion-report', 'CODE_DONE', 'CODE_DONE', `${adapter} ${receipt}`);
   }
   ctx.out(`completion report published: ${id} via ${adapter} -> ${receipt}\n`);
+  if (adapter === 'mcp' && isMcp(ctx)) mcpReport(ctx, id, report); // A394: the lead posts it with the update tool; a failed post is a warning (mcp-result update --failed)
   ctx.out(`final message: paste this line unchanged (A341), and state no visual, browser, screenshot or UI check of your own:\n${claims.line}\n`);
   return 0;
 }

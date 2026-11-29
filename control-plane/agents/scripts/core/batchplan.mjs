@@ -7,6 +7,7 @@ import path from 'node:path';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { BUILTIN, adapterExists, runTaskAdapter } from './adapters/index.mjs';
+import { MCP_WAIT } from './adapters/mcp.mjs';
 import { batchApproval, sharedDirOf } from './approvals.mjs';
 import { requestApproval, requireLead, shown } from './approve.mjs';
 import { BATCH_EXC_HEADING } from './exceptionsapproval.mjs';
@@ -322,6 +323,7 @@ export function batchPlan(ctx, argv) {
   let rc;
   try { rc = plan(ctx, argv, stage); } finally { if (stage.dir !== '') rmSync(stage.dir, { recursive: true, force: true }); }
   if (rc === 3) return 0; // the same approved batch continues: no new plan, no new approval
+  if (rc === MCP_WAIT) return MCP_WAIT; // A394: the lead returns the MCP reads first; nothing was written
   requestApproval(ctx, '-', 'batch');
   return 0;
 }
@@ -388,16 +390,17 @@ const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  * lists each copy's sha256, so the user's approval is bound to the exact text, and the night run starts from the copy (`agent.sh start <ID> --batch-copy`), never from the
  * tracker. An issue that lacks required fields is left out with the fields named; an issue that cannot be read refuses the whole plan (nothing is written).
  * @param {Context} ctx @param {string} adapter @param {string[]} refs @param {string} stage an empty folder
- * @returns {{ ids: string[], copies: Map<string, string>, out: string[] }} copies: id -> sha256; out: the "Not in this batch" lines of the incomplete issues
+ * @returns {{ ids: string[], copies: Map<string, string>, out: string[], waiting: string[] }} copies: id -> sha256; out: the "Not in this batch" lines of the incomplete issues
  */
 function pullTasks(ctx, adapter, refs, stage) {
-  /** @type {string[]} */ const ids = []; /** @type {Map<string, string>} */ const copies = new Map(); /** @type {string[]} */ const out = [];
+  /** @type {string[]} */ const ids = []; /** @type {Map<string, string>} */ const copies = new Map(); /** @type {string[]} */ const out = []; /** @type {string[]} */ const waiting = [];
   for (const ref of refs) {
     if (ref === 'run' || ref === 'status' || ref === '') die(`'${ref}' is a reserved word, not a task ID`);
     if (/[\x00-\x20\x7f]/.test(ref)) die(`invalid issue reference: ${shown(ref)}`);
     const tmp = `${stage}/.in.md`;
     rmSync(tmp, { force: true });
     const r = runTaskAdapter(ctx, adapter, ['import', ref, tmp], { timeoutMs: 120000 }) ?? { status: 127, stdout: Buffer.alloc(0), stderr: Buffer.from(`no task adapter named ${adapter}\n`) };
+    if (r.status === MCP_WAIT) { waiting.push(r.stdout.toString('latin1')); continue; } // A394: the read request of an mcp source; the plan waits for all of them
     if (r.status === 3) {
       const miss = textLines(r.stdout.toString('latin1')).filter((l) => l.startsWith('MISSING ')).map((l) => l.slice(8));
       out.push(`- ${ref}: the issue lacks required task fields (${miss.join(', ')}); complete it on the tracker (or with /proofline task --import) and plan again`);
@@ -416,7 +419,7 @@ function pullTasks(ctx, adapter, refs, stage) {
     copies.set(id, sha256File(`${stage}/${id}.md`));
     ids.push(id);
   }
-  return { ids, copies, out };
+  return { ids, copies, out, waiting };
 }
 
 /**
@@ -476,6 +479,11 @@ function plan(ctx, argv, stage) {
     if (args.includes('all')) die(`'all' reads the task files of tasks.dir; with tasks.adapter ${adapter} name the issues: /proofline batch <issue reference...> (each is pulled into a local copy now, and the night run works from that copy)`);
     stage.dir = mkdtempSync(path.join(tmpdir(), 'proofline-batch-pull.'));
     const p = pullTasks(ctx, adapter, args, stage.dir);
+    if (p.waiting.length > 0) {
+      for (const w of p.waiting) ctx.out(w);
+      ctx.err(`batch: waiting for the lead: read each task above with its MCP tool, return it with agent.sh mcp-result read <ID> --file <file>, then plan again (exit ${MCP_WAIT}); nothing was written\n`);
+      return MCP_WAIT;
+    }
     sel = p.ids; copies = p.copies; pulledOut = p.out;
     if (sel.length === 0) { for (const l of pulledOut) ctx.err(`${l}\n`); die('no issue could be pulled as a complete task; nothing was written'); }
   } else if (args[0] === 'all') {

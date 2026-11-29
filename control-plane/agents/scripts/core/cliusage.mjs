@@ -63,6 +63,8 @@ export const USAGE_LINES = Object.freeze([
   "                            tasks.status_map maps todo|in-progress|review|done|parked to your tracker's labels or states",
   "                            with a tracker adapter the lead also creates the task as a new issue, and on your request edits its text,",
   "                            reads its comments (as data), cancels or reopens it: cli task-op create|edit|comments|cancel|reopen",
+  "                            tasks.adapter mcp (a tracker behind an MCP server): the lead acts on each MCP-*-REQUEST line with your",
+  "                            MCP tool and returns the result with agent.sh mcp-result; a command that waits for one exits 75",
   "  design system|data|api|ui [--check]",
   "  (design documents: design_docs.design in .agents/config.yaml is one path, or one document per UI surface; see docs/concepts/design-surfaces.md)",
   "  design ui <mode> <target>  focused UI change of one target, as a normal run; mode: bolder quieter polish animate typeset",

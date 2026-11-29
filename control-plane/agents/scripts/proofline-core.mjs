@@ -108,7 +108,7 @@ function dispatch(ctx, locks, argv) {
   if (!validRole(ctx.role)) throw new ProoflineError(`invalid execution role: ${bytes(ctx.rawRole)}`, 1);
   // A169: a run that lives in its own worktree is served by that worktree's agent.sh (only for a command this core owns). A344: a run exists in the main tree only
   // with a RUN.yaml FILE; a stray folder a role made from the wrong directory (mkdir -p .agents/runs/T-2/scratch) does not switch the routing off
-  const id = args[0];
+  const id = command === 'mcp-result' ? args[1] : args[0]; // A394: `mcp-result <op> <ID>` names its task second
   // (the worktree and batch commands name a task but run in the folder they are given, as in agent.sh)
   if (handler && command !== 'start' && !/^(worktree-add|worktree-path|worktree-remove|batch-.*)$/.test(command) && id !== undefined && validTaskId(id) && !isFile(`${ctx.root}/.agents/runs/${id}/RUN.yaml`)
     && isDir(`${ctx.root}/.agents/local/worktrees/${id}/.agents/runs/${id}`) && isFile(`${ctx.root}/.agents/local/worktrees/${id}/.agents/scripts/agent.sh`)) {

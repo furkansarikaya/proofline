@@ -1,5 +1,5 @@
 // @ts-check
-// The 137 commands (the 132 of agent.sh 0.0.40, `diff-digest`, A235, `advance`, A258, `discard-untracked`, A357, `standing`, A361, and `advisory-check`, A373), in the order of its dispatch `case`. `readOnly` is the shell's read_only_commands list.
+// The 138 commands (the 132 of agent.sh 0.0.40, `diff-digest`, A235, `advance`, A258, `discard-untracked`, A357, `standing`, A361, `advisory-check`, A373, and `mcp-result`, A394), in the order of its dispatch `case`. `readOnly` is the shell's read_only_commands list.
 export const COMMAND_NAMES = [
   "role",
   "status",
@@ -67,6 +67,7 @@ export const COMMAND_NAMES = [
   "waive",
   "standing",
   "advisory-check",
+  "mcp-result",
   "questions",
   "metrics-dispatch",
   "friction-note",

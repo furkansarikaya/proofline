@@ -377,11 +377,11 @@ jobs:
           - name: run6b
             mode: files
             pattern: 'none'
-            files: tests/core/run6b-adapters.test.mjs tests/core/u3-report-comment.test.mjs tests/core/run6b-merge.test.mjs tests/core/merge-release-tag.test.mjs tests/core/run6b-wire.test.mjs tests/core/adapter-close.test.mjs tests/core/tracker-ops.test.mjs tests/core/status-map.test.mjs
+            files: tests/core/run6b-adapters.test.mjs tests/core/u3-report-comment.test.mjs tests/core/run6b-merge.test.mjs tests/core/merge-release-tag.test.mjs tests/core/run6b-wire.test.mjs tests/core/adapter-close.test.mjs tests/core/tracker-ops.test.mjs tests/core/status-map.test.mjs tests/core/mcp-source.test.mjs
           - name: batch-plan
             mode: files
             pattern: 'none'
-            files: tests/core/batch-plan.test.mjs tests/core/batch-lint.test.mjs tests/core/batch-plan-exception-lines.test.mjs tests/core/batch-golden.test.mjs tests/core/batch-criteria-count.test.mjs tests/core/batch-answers.test.mjs tests/core/batch-b5.test.mjs tests/core/batch-cancel.test.mjs tests/core/batch-scope-addresses.test.mjs tests/core/batch-sources.test.mjs tests/core/batch-copy-untracked.test.mjs
+            files: tests/core/batch-plan.test.mjs tests/core/batch-lint.test.mjs tests/core/batch-plan-exception-lines.test.mjs tests/core/batch-golden.test.mjs tests/core/batch-criteria-count.test.mjs tests/core/batch-answers.test.mjs tests/core/batch-b5.test.mjs tests/core/batch-cancel.test.mjs tests/core/batch-scope-addresses.test.mjs tests/core/batch-sources.test.mjs tests/core/batch-copy-untracked.test.mjs tests/core/mcp-batch.test.mjs
           - name: batch-state
             mode: files
             pattern: 'none'

@@ -71,7 +71,15 @@ test('A390: help, the entry skill, the lead Commands table, the README and the t
   for (const f of ['skills/proofline/SKILL.md', 'skills/proofline-lead/SKILL.md', 'README.md', 'docs/concepts/task-sources.md']) assert.ok(read(`${repo}/${f}`).includes('tasks.status_map'), f);
   // AC-6: one line per tracker saying what it was tried against
   const ts = read(`${repo}/docs/concepts/task-sources.md`);
-  for (const t of ['GitHub', 'GitLab', 'Jira', 'Linear']) assert.equal(ts.split('\n').filter((l) => new RegExp(`^- ${t}: (tried against a real service|fakes only)\\b`).test(l)).length, 1, t);
+  for (const t of ['GitHub', 'GitLab', 'Jira', 'Linear', 'MCP']) assert.equal(ts.split('\n').filter((l) => new RegExp(`^- ${t}: (tried against a real service|fakes only)\\b`).test(l)).length, 1, t);
+});
+
+test('A394: help, the entry skill, the lead Commands table, the README and the task-sources page name the mcp source and agent.sh mcp-result; MCP, Jira and Linear are fakes only', () => {
+  assert.match(help, /tasks\.adapter mcp \(a tracker behind an MCP server\)/);
+  assert.match(help, /agent\.sh mcp-result; a command that waits for one exits 75/);
+  for (const f of ['skills/proofline/SKILL.md', 'skills/proofline-lead/SKILL.md', 'README.md', 'docs/concepts/task-sources.md']) assert.ok(read(`${repo}/${f}`).includes('mcp-result'), f);
+  const ts = read(`${repo}/docs/concepts/task-sources.md`);
+  for (const t of ['MCP', 'Jira', 'Linear', 'GitLab']) assert.ok(ts.split('\n').some((l) => new RegExp(`^- ${t}: fakes only\\b`).test(l)), t);
 });
 
 test('help shows docs, explain, wiki and init --role; its text is the one module the CLI prints', () => {

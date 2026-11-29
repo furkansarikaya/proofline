@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs';
 import { runTaskAdapter, userScript } from './adapters/index.mjs';
 import { STATUS_STATES, adapterArgs, recordedKey, recordedSource, statusMapOf } from './adapters/lib.mjs';
 import { ledgerAppend } from './lock.mjs';
+import { isMcp, mcpSync, mcpTaskOp } from './mcpsource.mjs';
 import { runDir } from './runs.mjs';
 import { tmScaled } from './timeouts.mjs';
 
@@ -115,6 +116,7 @@ function sendOp(ctx, adapter, id, what, args, dir, task, opt) {
  */
 export function trackerSync(ctx, id, event, opt = {}) {
   try {
+    if (isMcp(ctx)) { mcpSync(ctx, id, event, opt); return; } // A394: a request line the lead acts on, never a call
     const adapter = trackerAdapter(ctx);
     if (adapter === '') return;
     const args = trackerOperation(adapter, Object.keys(statusMapOf(ctx.config())).length > 0, event, id);
@@ -144,8 +146,14 @@ export function taskOpCommand(ctx, args, opt = {}) {
   const usageFail = () => { ctx.err(`${TASK_OP_USAGE}\n`); return 2; };
   if (!TASK_OPS.includes(op)) return usageFail();
   if (ctx.role !== 'lead' && !(op === 'create' && ctx.role === 'task_author')) { ctx.err(`task-op ${op} is denied for ${ctx.role} (the lead${op === 'create' ? ' or the task author' : ''} only)\n`); return 1; }
+  if (isMcp(ctx)) {
+    // A394: the same operations as request lines of the mcp source (arguments as below)
+    const n = { create: [3, 4], edit: [4, 4], comments: [2, 2], cancel: [2, 2], reopen: [2, 3] }[op] ?? [0, 0];
+    if (args.length < n[0] || args.length > n[1] || (op !== 'create' && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(args[1] ?? ''))) return usageFail();
+    return mcpTaskOp(ctx, args);
+  }
   const adapter = trackerAdapter(ctx);
-  if (adapter === '') { ctx.err(`task-op needs tasks.adapter github, gitlab, jira or linear (built in); this project's adapter is ${ctx.config().get('tasks.adapter', 'markdown')}: nothing was sent\n`); return 1; }
+  if (adapter === '') { ctx.err(`task-op needs tasks.adapter github, gitlab, jira, linear or mcp (built in); this project's adapter is ${ctx.config().get('tasks.adapter', 'markdown')}: nothing was sent\n`); return 1; }
   if (op === 'create') {
     if (args.length !== 3 && args.length !== 4) return usageFail();
     const r = (opt.run ?? runTaskAdapter)(ctx, adapter, adapterArgs(['create', ...args.slice(1)]), { timeoutMs: callSeconds(ctx) * 1000 });

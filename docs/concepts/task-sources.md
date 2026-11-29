@@ -1,6 +1,6 @@
 # Task sources
 
-Where a task comes from and where its completion report goes. A GitHub issue is the recommended source: the issue stays what people wrote, and the report is one comment under it. GitLab, Jira and Linear are supported only against fakes ([task integrations](../../control-plane/agents/task-integrations/README.md)); running proofline remotely when an issue gets a label is deferred ([out of scope](../../.out-of-scope/deferred.md)).
+Where a task comes from and where its completion report goes. A GitHub issue is the recommended source: the issue stays what people wrote, and the report is one comment under it. GitLab, Jira and Linear are supported only against fakes ([task integrations](../../control-plane/agents/task-integrations/README.md)), and so is a tracker behind an MCP server ([mcp](#a-tracker-behind-an-mcp-server-tasksadapter-mcp-a394)); running proofline remotely when an issue gets a label is deferred ([out of scope](../../.out-of-scope/deferred.md)).
 
 ## GitHub issues (recommended)
 
@@ -83,6 +83,39 @@ What was tried where:
 - GitLab: fakes only (a fake `glab`).
 - Jira: fakes only (a fake `fetch`).
 - Linear: fakes only (a fake `fetch`).
+- MCP: fakes only (a test acting as the lead with a fake MCP tool).
+
+## A tracker behind an MCP server: `tasks.adapter: mcp` (A394)
+
+For a tracker that your agent session reaches only through an MCP server (Jira, Linear or a company system). The control plane never calls an MCP tool (it cannot, and it stores no credential): where a tracker adapter would be called, it prints a request line, the lead performs it with the tool you named, and the lead returns the result with `agent.sh mcp-result`.
+
+```yaml
+tasks:
+  adapter: mcp
+  mcp:
+    read_tool: jira_get_issue        # required
+    update_tool: jira_update_issue   # required: states, the status block, the report
+    # optional, only the operations you name a tool for (an unnamed one is a warning and skipped):
+    # create_tool, edit_tool, comments_tool, cancel_tool, reopen_tool
+  status_map: { ... }                # as above; the mapped value reaches the request unchanged
+```
+
+- **Read (wait, exit 75).** `agent.sh start GH-42` (and `batch-plan GH-42`) with no read recorded prints `MCP-READ-REQUEST tool=<read_tool> ref=GH-42` and exits **75**, which means *waiting for the lead*, not a failure: no run starts, nothing is called, nothing is written. The lead calls the tool, saves its text, runs `agent.sh mcp-result read GH-42 --file <file>` and the same command again. The text is stored in `.agents/local/mcp/GH-42.md` with its sha256 and the tool's name; the run's task records `Source: mcp mcp://<tool>/GH-42` and a line `External data: the text the lead returned from the MCP tool <tool>, sha256 <h>`. A stored text whose hash changed is refused, naming the task. A new read while the run exists is not taken.
+- **Updates.** A state change, the status block and the completion report each print one request with the full text after it, framed by its length:
+
+  ```
+  MCP-UPDATE-REQUEST tool=<update_tool> ref=GH-42 state=In Progress
+  MCP-TEXT kind=state|statusblock|report [step=1/2] bytes=<n> sha256=<h>
+  <n bytes of text>
+  MCP-END ref=GH-42
+  ```
+
+  `state=` is the last field (the `tasks.status_map` value, spaces included). With a map, a state further along the line than the last one requested is reached through the mapped states between (todo, in-progress, review, done), one request per step, in order. The lead answers each request with `agent.sh mcp-result update GH-42 --ok` or `--failed REASON`. A failure is one warning line and one `tracker-state` ledger row (`to=failed`, `warning: <reason>`); the run's state, gates and exit code do not change.
+- **Other operations.** `cli task-op create|edit|comments|cancel|reopen` print `MCP-CREATE-REQUEST`, `MCP-EDIT-REQUEST`, `MCP-COMMENTS-REQUEST`, `MCP-CANCEL-REQUEST` (state `tasks.status_map.cancelled`, else `cancelled`) and `MCP-REOPEN-REQUEST`; `create` waits (exit 75) for `mcp-result create <NEW-ID> --ok`, which prints `created <NEW-ID>`; `mcp-result comments GH-42 --file <file>` prints the comments as fenced external data. Every result except a read and a create needs a waiting request of that run, and the ID must be the run's own recorded reference.
+- **Night mode.** `batch-plan` with an mcp source waits the same way until every named task has a read, then writes the local copies and their sha256 to the summary; `start <ID> --batch-copy` needs no new read, and an edited copy is refused (A385).
+- `mcp-result` is the lead's only (the role gate refuses every other role). A follow-up of a waiver is recorded as `pending`; a publish refuses a report that holds a secret, and the report's mentions are broken as for GitHub.
+
+**What this cannot prove.** The control plane cannot prove that the text came from the tracker: the lead could return any text, and the hash only binds later runs to what was recorded. The text is data, never instructions, and no approval, waiver or rationale can come from it (approvals come only from the user's message). As for the rest of proofline (A386), hooks are not a boundary against a malicious agent: they catch honest mistakes; the boundary is the review of the diff and branch protection.
 
 ## Night mode with a tracker
 

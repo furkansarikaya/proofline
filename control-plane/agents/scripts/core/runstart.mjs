@@ -21,6 +21,8 @@ import { textLines, validTaskId } from './records.mjs';
 import { activeRun, openRuns, runDir } from './runs.mjs';
 import { statusBlockUpdate } from './statusblock.mjs';
 import { trackerSync } from './trackersync.mjs';
+import { MCP_WAIT } from './adapters/mcp.mjs';
+import { isMcp } from './mcpsource.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -130,6 +132,16 @@ export function startRun(ctx, argv) {
     } else {
       let body;
       if (copied !== null) body = copied;
+      else if (adapter === 'mcp' && title === '' && isMcp(ctx)) {
+        // A394 (issue #378 AC-1, AC-2): the task text is the read the lead returned through the MCP tool, never stdin; with none yet the request is printed and the
+        // command waits (MCP_WAIT): no run is started and nothing is called
+        const r = runTaskAdapter(ctx, 'mcp', ['import', id, tmp]) ?? { status: 127, stdout: Buffer.alloc(0), stderr: Buffer.from('the mcp task adapter is missing\n') };
+        if (r.stdout.length) ctx.out(r.stdout.toString('latin1'));
+        if (r.stderr.length) ctx.err(r.stderr.toString('latin1'));
+        if (r.status === MCP_WAIT || r.status === 3) return r.status;
+        if (r.status !== 0) fail(`${id}: the stored MCP read was refused (above); nothing was started`);
+        body = readFileSync(tmp, 'latin1');
+      }
       else try { body = readFileSync(0, 'latin1'); } catch { body = ''; }
       writeFileSync(tmp, latin1Buf(body));
       if (title === '') { const m = /^# Task: [^ ]* — (.*)$/.exec(Buffer.from(textLines(body)[0] ?? '', 'latin1').toString('utf8')); title = m ? bytes(m[1]) : ''; }
