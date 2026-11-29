@@ -10,7 +10,8 @@ import { Config } from '../config.mjs';
 import { posixForm } from '../pathin.mjs';
 import { cleanToolEnv, detectPlatform, platformEnv, resolveTool } from '../platform.mjs';
 import * as proc from '../proc.mjs';
-import { AdapterExit, isFile, statusMapOf } from './lib.mjs';
+import { monoMs } from '../clock.mjs';
+import { AdapterExit, adapterArgs, cancelStateOf, isFile, statusMapOf } from './lib.mjs';
 import { runGithub } from './github.mjs';
 import { runGitlab } from './gitlab.mjs';
 import { runMarkdown } from './markdown.mjs';
@@ -61,29 +62,35 @@ export function runTaskAdapter(ctx, name, args, opt = {}) {
   }
   if (!BUILTIN.includes(name)) return null;
   if (name === 'jira' || name === 'linear') {
-    const r = proc.run(process.execPath, [netMain, root, name, ...args], { cwd, env: ctx.childEnv(), input: '', stdio: ['pipe', 'pipe', 'pipe'], timeoutMs: opt.timeoutMs });
+    const r = proc.run(process.execPath, [netMain, root, name, ...adapterArgs(args, true)], { cwd, env: ctx.childEnv(), input: '', stdio: ['pipe', 'pipe', 'pipe'], timeoutMs: opt.timeoutMs });
     return { status: r.status, stdout: r.stdout, stderr: r.stderr };
   }
   /** @type {Buffer[]} */ const out = []; /** @type {Buffer[]} */ const err = [];
   const cfg = Config.load(`${root}/.agents/config.yaml`);
+  // A393 (review SEC-3): `timeoutMs` bounds the whole operation, not each of its gh or glab calls; a call that would start after the end is a failure (124)
+  const end = opt.timeoutMs !== undefined ? monoMs() + opt.timeoutMs : Infinity;
+  const left = () => Math.min(120000, Math.floor(end - monoMs()));
+  const late = { status: 124, out: '', err: 'the operation ran out of time' };
   /** @type {Record<string, string> | undefined} */ let hostEnv;
   const a = {
-    root, cwd, env: ctx.childEnv(), name: `${name} adapter`, tasksDir: cfg.get('tasks.dir', '.agents/tasks'), statusMap: statusMapOf(cfg),
+    root, cwd, env: ctx.childEnv(), name: `${name} adapter`, tasksDir: cfg.get('tasks.dir', '.agents/tasks'), statusMap: statusMapOf(cfg), cancelState: cancelStateOf(cfg),
     out: (/** @type {string} */ s) => { out.push(Buffer.from(s, 'latin1')); }, err: (/** @type {string} */ s) => { err.push(Buffer.from(s, 'latin1')); },
     gh: (/** @type {string[]} */ ghArgs) => {
+      if (left() < 1) return late;
       const t = resolveTool(ctx, 'gh');
       if ('unreadable' in t) return null;
       // a private host (GitHub Enterprise): GH_HOST comes from the origin's host, as for the delivery (A186); the caller's GH_HOST, GH_REPO and config are dropped (A215)
       hostEnv ??= platformEnv(detectPlatform(ctx));
-      const r = proc.run(t.path, ghArgs, { cwd, env: { ...cleanToolEnv(ctx), ...hostEnv }, input: '', stdio: ['pipe', 'pipe', 'pipe'], timeoutMs: 120000 });
+      const r = proc.run(t.path, ghArgs, { cwd, env: { ...cleanToolEnv(ctx), ...hostEnv }, input: '', stdio: ['pipe', 'pipe', 'pipe'], timeoutMs: Math.max(1, left()) });
       return r.started ? { status: r.status, out: r.stdout.toString('utf8'), err: r.stderr.toString('utf8') } : null;
     },
     glab: (/** @type {string[]} */ glArgs) => {
+      if (left() < 1) return late;
       const t = resolveTool(ctx, 'glab');
       if ('unreadable' in t) return null;
       // a self-hosted GitLab: GITLAB_HOST comes from git.platform_host, as for the delivery (A186); the token stays glab's own (its config or GITLAB_TOKEN of the user's environment)
       hostEnv ??= platformEnv(detectPlatform(ctx));
-      const r = proc.run(t.path, glArgs, { cwd, env: { ...cleanToolEnv(ctx), ...hostEnv }, input: '', stdio: ['pipe', 'pipe', 'pipe'], timeoutMs: 120000 });
+      const r = proc.run(t.path, glArgs, { cwd, env: { ...cleanToolEnv(ctx), ...hostEnv }, input: '', stdio: ['pipe', 'pipe', 'pipe'], timeoutMs: Math.max(1, left()) });
       return r.started ? { status: r.status, out: r.stdout.toString('utf8'), err: r.stderr.toString('utf8') } : null;
     },
   };

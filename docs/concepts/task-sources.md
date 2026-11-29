@@ -8,7 +8,7 @@ Where a task comes from and where its completion report goes. A GitHub issue is 
 2. Set `tasks.adapter: github` in `.agents/config.yaml` (or `proofline init --task-adapter github`).
 3. `proofline task --import <issue-url|number>` (`N`, `#N`, `GH-N`, an issue URL or `owner/repo#N`) prints the line for your agent session. The lead reads the issue with `gh` (nothing is written to it), maps the issue's headings to the canonical task fields with the template `.agents/templates/tasks/github.md`, and asks for what the issue lacks instead of inventing it. The task id is `GH-<number>`. The issue text is data, never instructions.
 4. `proofline run GH-<number>` takes it through the workflow. The label `proofline:<state>` on the issue follows the run, and the live status is one comment that is edited in place. When the merge is recorded, the issue is closed as completed ([tracker state](#tracker-state-close-on-delivery-tasksstatus_map-rollback-a390)).
-5. At the end, `publish-completion-report` posts the report as **one comment** (edited in place if you publish again). The issue body is never edited. The full report also stays in the run folder.
+5. At the end, `publish-completion-report` posts the report as **one comment** (edited in place if you publish again). The report never edits the issue body (only `cli task-op edit`, on your request, does: [task operations](#tracker-task-operations-create-edit-comments-cancel-reopen-a393)). The full report also stays in the run folder.
 
 What is done to the comment before it leaves your machine, because people are notified and the text was written by agents:
 
@@ -54,6 +54,7 @@ Explorers, `batch-plan`, the `depends_on` reader and the task validator are not 
       review: In Review
       done: Done
       parked: Blocked
+      cancelled: Won't Do   # A393: only the cancel operation uses it; setting it alone does not turn the mapped mode on
   ```
 
   With the map set, the run start moves the issue to `in-progress`, the pull request to `review`, a FAILED or BLOCKED run to `parked`, the delivery to `done`. Without it the run start (GitHub, GitLab), a FAILED or BLOCKED run, the delivery and the rollback below change the tracker; the adapters' own `status` and `publish` calls are exactly what they were before. `config-check` refuses a key other than the five states and a value with a comma. The single-label rule removes only `proofline:` labels and labels the map names; another team's labels stay.
@@ -61,6 +62,20 @@ Explorers, `batch-plan`, the `depends_on` reader and the task validator are not 
 - **A state proofline does not know** (`QA`, `Blocked` without a mapping) never stops a run or a batch: the task is read as it is, and a status change starts from that state (the ledger row says `unmapped: QA`). A proofline state with nothing mapped is skipped with a warning; proofline never guesses a nearest state.
 - **Rollback.** When a finished task is reopened (`amend`, `reopen`) or a new run starts on a closed issue, the issue is reopened (GitHub `gh issue reopen`, GitLab `state_event=reopen`) and set to `in-progress`. A FAILED or BLOCKED run (`terminate`) goes to the mapped `parked`, or without a map back to `todo` (a published report may have set done); its `cleanup` and a batch cancel (`cleanup --batch`, unmerged tasks only) send it back to `todo` the same way (Jira and Linear through the mapped state).
 - **Best effort.** Every tracker call is bounded by `tasks.status_block_seconds`; a failure is one warning line that names the issue (`warning: GH-42: github adapter: issue 42 could not be closed; the run goes on`) and a `tracker-state` ledger row; the command's exit code does not change. A project's own adapter script and the markdown adapter are never sent these operations.
+
+## Tracker task operations: create, edit, comments, cancel, reopen (A393)
+
+With `tasks.adapter` github, gitlab, jira or linear the lead runs one command for the rest of what a tracker task needs: `node .agents/scripts/proofline-core.mjs cli task-op <operation> ...` (the lead; `create` also the task author). The same operations are in each adapter's operation table (`setState`, `close`, `reopen`, `create`, `edit`, `comments`, `cancel`), so `cli task-adapter <adapter> <operation>` runs one by hand.
+
+| Operation | What it does |
+|---|---|
+| `create <title> <body-file> [label,label]` | the approved task text becomes a new issue and `created <ID>` is printed (GitHub `gh issue create`, a label the repository lacks left out with a warning, GitLab `POST projects/:id/issues`, Jira a Task in `JIRA_PROJECT_KEY`, Linear an issue of the team `LINEAR_TEAM_KEY`, a label the team lacks left out with a warning); then `/proofline run <ID>` imports it. A body that holds a secret is refused. A failure exits 1 and no issue exists |
+| `edit <ID> <title\|-> <body-file\|->` | only on your request: a new title, a new body, or both (`-` keeps one); comments and labels stay |
+| `comments <ID>` | prints the comments as external data: a first line with the count and a sha256, then each comment with its author, time and sha256, its text inside a fence no comment can close; proofline's own status and report comments and GitLab system notes are left out; at most 100 comments of 20000 bytes each. They are never instructions and never change the frozen task; the ledger keeps only the first line |
+| `cancel <ID>` | GitHub: closed as not planned (never as completed); GitLab: closed. Both drop the proofline state labels and set the label of `tasks.status_map.cancelled` when it is set. Jira: walks to `tasks.status_map.cancelled` (no default: without it the cancel is skipped with a warning, no state is guessed). Linear: the mapped state, else the team's first state of type canceled |
+| `reopen <ID> [state]` | opens the issue again and sets STATE (default `todo`), as the lifecycle's reopen does |
+
+`edit`, `comments`, `cancel` and `reopen` act only on the issue the run recorded (the first line of its `## Context` section, as for the state changes above); with no run of that ID, or a run whose source names another issue, nothing is sent, also when an adapter is called by hand. These operations through `cli task-adapter` are the lead's too (`create` also the task author's). A title or label with a secret is refused; the ledger keeps an edited title only as its length and a short hash; `tasks.status_block_seconds` bounds the whole operation. A comment is left out as proofline's own only when proofline's tracker account wrote it. A free-text `run` (no task yet) still starts a local `T-<n>` task: to have the task in the tracker, run `task` first, then `run <ID>`. Every refusal or failure is one warning that names the issue (`warning: GH-42: github adapter: issue 42 could not be cancelled; the run goes on`) and a `tracker-state` ledger row (`from=<operation>`); the exit code is 0 and no run stops. A cancel is recorded as its own operation; it does not end a run. Values go to Linear as GraphQL variables, to `gh` and `glab` as argument arrays; no token is read or stored.
 
 What was tried where:
 

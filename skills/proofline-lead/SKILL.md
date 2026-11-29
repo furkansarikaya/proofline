@@ -4,7 +4,7 @@ description: The proofline lead's lifecycle method for the main session (AGENT_R
 license: MIT
 disable-model-invocation: true
 metadata:
-  version: "0.0.213"
+  version: "0.0.214"
 ---
 
 # proofline-lead
@@ -206,7 +206,7 @@ Specialist results that stop the flow:
 | `run <TASK>` | Intake for `<TASK>` (task file, issue key, or text), then Flow to the first stop point. |
 | `resume` | Boot with freshness and `verify-handoff`; continue Flow from `A next` ([FAILOVER.md](references/FAILOVER.md)); a run whose pull request is open prints the CI step (merge and `cleanup`, or the open CI-fix round, A169). |
 | `queue` | List tasks in `tasks.dir` (`todo/`, then `backlog/`); run them one after another, each in its own run; the next starts only after the previous one is cleaned up ([FAILOVER.md](references/FAILOVER.md#3-queue-and-concurrency)). |
-| `task [--grill]` | Interactive: run task-author (intent-grill first with `--grill`) in the main session with the user; headless: dispatch `task_author`; writes the task file through the adapter; no run starts. The issue state is the control plane's (A390, `tasks.status_map`): never close, reopen or relabel it yourself. |
+| `task [--grill]` | Interactive: run task-author (intent-grill first with `--grill`) in the main session with the user; headless: dispatch `task_author`; writes the task file through the adapter (a tracker: `cli task-op create`, A393); no run starts. The issue state is the control plane's (A390, `tasks.status_map`): never close, reopen or relabel it yourself. |
 | `design system\|data\|api\|ui [--check]` | Outside a run: architect (system-design / api-design), data_architect (data-design), designer (ui-design) in standalone mode to reverse-engineer the configured `design_docs`; the document is written to its `design_docs` path only after the user approves it, otherwise the draft stays under `.agents/local/`; `--check` runs design-sync. `design_docs.design` may be one path or a mapping of surfaces (one document per surface plus an optional shared base; `A design-surface <PATH>` names the documents of a file; the roles read the surface document and the shared base). |
 | `design ui <mode> <target>` | A focused UI change, so a run, not a standalone design. Modes: `bolder`, `quieter`, `polish`, `animate`, `typeset`, `colorize`, `layout`, `delight`, `harden` (error states, localisation, long content), `adapt` (screen sizes). The task text is `UI <mode>: <target>`; intake and classify as for `run` (TRIVIAL or STANDARD; a wider scope is the user's call). Dispatch the designer with the line `fix_mode: <mode>, target: <target>` and `skills/ui-design/references/MODES.md`; the PLAN `## UI` section names the target paths. The implementer changes only the target, adds no colour, font or system element the task did not ask for, and ends with `scope-check.mjs` of ui-design (an `ok: false` is fixed before delivery). |
 | `docs create\|update\|audit` | Outside a run: architect with docs-writer in standalone mode. `create <topic>` writes a document, `update [<range>]` updates the documents a diff makes stale, `audit` checks all documents against the code and fixes them. |

@@ -21,7 +21,9 @@ import { builtinScan } from '../secretscan.mjs';
 import { ecosystemRowsAll, ecosystemRowsOwn } from '../ecodata.mjs';
 import { KINDS as SCAN_KINDS, applyAllowlist, listFiles, parseAllowlist, pruneNames, reportJson, reportText as scanText, scanFiles, scanRules } from '../waitscan.mjs';
 import { slug as slugOf } from '../slug.mjs';
-import { runTaskAdapter } from '../adapters/index.mjs';
+import { runTaskAdapter, userScript } from '../adapters/index.mjs';
+import { adapterArgs } from '../adapters/lib.mjs';
+import { taskOpCommand } from '../trackersync.mjs';
 import { mergeCommand } from '../merge.mjs';
 import { bytes } from '../config.mjs';
 import { policyCommand } from '../execpolicy.mjs';
@@ -194,13 +196,20 @@ function slugCli(ctx, args) {
  * @param {Context} ctx @param {string[]} args
  */
 function taskAdapterCli(ctx, args) {
-  if (args.length < 2) throw new ProoflineError('usage: proofline-core cli task-adapter <adapter> <import|publish|verify|followup|status|statusblock|create> <args...>', 2, 'USAGE');
-  const r = runTaskAdapter(ctx, args[0], args.slice(1));
+  // A393 (review SEC-1): an operation that writes to a tracker or reads its comments is the lead's (create also the task author's), as for `cli task-op`; import,
+  // verify and the lifecycle's own status, statusblock, publish and followup keep their callers
+  const op = args[1] ?? '';
+  if (['create', 'edit', 'comments', 'cancel', 'close', 'reopen'].includes(op) && ctx.role !== 'lead' && !(op === 'create' && ctx.role === 'task_author')) throw new ProoflineError(`cli task-adapter ${op} is denied for ${ctx.role} (the lead${op === 'create' ? ' or the task author' : ''} only, A393)`, 1);
+  if (args.length < 2) throw new ProoflineError('usage: proofline-core cli task-adapter <adapter> <import|publish|verify|followup|status|statusblock|close|reopen|create|edit|comments|cancel> <args...>', 2, 'USAGE');
+  const r = runTaskAdapter(ctx, args[0], ['github', 'gitlab', 'jira', 'linear'].includes(args[0]) && userScript(ctx.root, args[0]) === '' ? adapterArgs(args.slice(1)) : args.slice(1)); // A393: a tracker's create and edit take typed text
   if (r === null) throw new ProoflineError(`unknown task-integration adapter: ${args[0]}`, 1);
   ctx.out(r.stdout.toString('latin1'));
   ctx.err(r.stderr.toString('latin1'));
   return r.status;
 }
+
+/** `cli task-op <create|edit|comments|cancel|reopen> ...` (A393): a tracker task's own operations, guarded by the run's recorded source (core/trackersync.mjs). @param {Context} ctx @param {string[]} args */
+function taskOpCli(ctx, args) { return taskOpCommand(ctx, args); }
 
 /** `cli merge <PR> [--merge|--squash|--rebase] [--delete-branch] [-R OWNER/REPO]` (bin/proofline calls it): the only allowed way to merge a pull request, A136. @param {Context} ctx @param {string[]} args */
 function mergeCli(ctx, args) { return mergeCommand(ctx, args); }
@@ -320,7 +329,7 @@ function contextSizeCli(ctx, args) {
 }
 
 /** The closed set. @type {Readonly<Record<string, (ctx: Context, args: string[]) => number>>} */
-export const CLI_COMMANDS = Object.freeze({ 'leftover-worktrees': leftoverCommand, 'worktree-deps': worktreeDepsCli, insights, queue: queueCommand, 'next-line': nextLine, 'pre-commit': preCommitCommand, 'pre-push': prePushCommand, 'scan-secrets': secretScanCli, 'platform-info': platformCli, slug: slugCli, 'task-adapter': taskAdapterCli, merge: mergeCli, 'exec-policy': execPolicyCli, 'runtime-detect': runtimeDetectCli, discover: discoverCli, 'run-timeout': runTimeoutCli, 'doctor-commands': doctorCommandsCli, 'doctor-scale': doctorScaleCli, 'context-size': contextSizeCli, config: configCommand, 'test-scan': testScanCli });
+export const CLI_COMMANDS = Object.freeze({ 'leftover-worktrees': leftoverCommand, 'worktree-deps': worktreeDepsCli, insights, queue: queueCommand, 'next-line': nextLine, 'pre-commit': preCommitCommand, 'pre-push': prePushCommand, 'scan-secrets': secretScanCli, 'platform-info': platformCli, slug: slugCli, 'task-adapter': taskAdapterCli, 'task-op': taskOpCli, merge: mergeCli, 'exec-policy': execPolicyCli, 'runtime-detect': runtimeDetectCli, discover: discoverCli, 'run-timeout': runTimeoutCli, 'doctor-commands': doctorCommandsCli, 'doctor-scale': doctorScaleCli, 'context-size': contextSizeCli, config: configCommand, 'test-scan': testScanCli });
 
 /**
  * The `cli` names only bin/proofline may start (A232): writers (a config key, a candidates file) and the runner of an arbitrary program.

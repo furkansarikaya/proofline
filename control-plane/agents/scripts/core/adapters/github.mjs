@@ -3,10 +3,11 @@
 // argument array, JSON read in process); no token is read, stored or logged here: authentication is gh's own. The task ID of a run is GH-<issue number>.
 //   import <N|#N|GH-N|issue-url|owner/repo#N> <out> | publish <GH-N> <report> | verify <GH-N> <receipt|report> | followup <GH-N> <waiver-file>
 //   status <GH-N> <backlog|todo|in-progress|review|done|parked> | statusblock <GH-N> <block-file> | close <GH-N> | reopen <GH-N> <state>
+//   create <title> <body-file> [labels] | edit <GH-N> <title|-> <body-file|-> | comments <GH-N> | cancel <GH-N>   (A393)
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { STATUS_STATES, die, importEngine, isFile, printSteps, readText, recordedIssue, sha, statusCheck, statusComment, usage } from './lib.mjs';
+import { STATUS_STATES, commentsText, die, importEngine, isFile, labelList, printSteps, readText, recordedIssue, requireRun, sha, statusCheck, statusComment, taskText, typedText, usage } from './lib.mjs';
 import { latin1Buf } from '../wirebytes.mjs';
 import { asciiLower } from '../shellglob.mjs';
 import { commentMarkerStart, reportComment } from './comment.mjs';
@@ -20,16 +21,19 @@ import { textHoldsSecret } from '../secretscan.mjs';
 const parse = (t) => { try { return JSON.parse(String(t)); } catch { return undefined; } };
 
 /**
- * The tracker operations of GitHub (A390): one small table, so a later operation (create, edit, read comments) is one more entry. `setState` keeps exactly one state
+ * The tracker operations of GitHub (A390, A393): one small table that every adapter has with the same entries (setState, close, reopen, create, edit, comments, cancel),
+ * so a further source implements the same list. `setState` keeps exactly one state
  * label: the mapped label of tasks.status_map, else `proofline:<state>`; only `proofline:` labels and the labels the map names are ever removed. `close` and `reopen`
  * read the issue first and change it only when it is not already so. Every change is pushed to `steps`.
- * @param {(args: string[]) => ToolResult} ghr @param {Record<string, string>} map
+ * @param {(args: string[]) => ToolResult} ghr @param {Record<string, string>} map @param {string} [cancelLabel] tasks.status_map.cancelled (A393): one of ours too
  */
-export function githubOps(ghr, map) {
+export function githubOps(ghr, map, cancelLabel = '') {
   /** @type {string[]} */ const steps = [];
   const labelOf = (/** @type {string} */ st) => map[st] ?? `proofline:${st}`;
-  const mapped = Object.values(map);
+  const mapped = [...Object.values(map), ...(cancelLabel !== '' ? [cancelLabel] : [])];
   const ours = (/** @type {string} */ l) => l.startsWith('proofline:') || mapped.includes(l);
+  const u8 = (/** @type {unknown} */ b) => Buffer.from(String(b ?? ''), 'utf8').toString('latin1');
+  const js = (/** @type {string} */ t) => Buffer.from(t, 'latin1').toString('utf8'); // a byte string as the text gh takes in an argument
   /** 'OPEN', 'CLOSED' or null. @param {string} num */
   const state = (num) => { const v = ghr(['issue', 'view', num, '--json', 'state']); const s = v.status === 0 ? String(parse(v.out)?.state ?? '') : ''; return s === 'OPEN' || s === 'CLOSED' ? s : null; };
   return {
@@ -67,6 +71,56 @@ export function githubOps(ghr, map) {
       if (ok) steps.push('closed -> open');
       return ok;
     },
+    /**
+     * A393: a new issue; its number, or null. A label the repository does not have is left out and named in `dropped` (review REV-2: gh refuses the whole create for it).
+     * @param {string} title @param {string} bodyFile @param {string[]} labels @param {string[]} [dropped]
+     */
+    create(title, bodyFile, labels, dropped = []) {
+      let use = labels;
+      if (labels.length > 0) {
+        const l = ghr(['label', 'list', '--json', 'name', '--limit', '1000']);
+        const have = l.status === 0 ? parse(l.out) : undefined;
+        const names = Array.isArray(have) ? have.map((/** @type {any} */ x) => asciiLower(u8(x?.name))) : [];
+        use = labels.filter((x) => names.includes(asciiLower(x)));
+        dropped.push(...labels.filter((x) => !use.includes(x)));
+      }
+      const r = ghr(['issue', 'create', '--title', js(title), '--body-file', bodyFile, ...use.flatMap((l) => ['--label', js(l)])]);
+      const m = r.status === 0 ? /\/issues\/([0-9]+)[ \t\r]*$/m.exec(r.out) : null;
+      if (m) steps.push(`created ${m[1]}`);
+      return m ? m[1] : null;
+    },
+    /** A393: a new title and/or body (a file); the comments and labels stay. @param {string} num @param {{ title?: string, bodyFile?: string }} what */
+    edit(num, what) {
+      const ok = ghr(['issue', 'edit', num, ...(what.title !== undefined ? ['--title', js(what.title)] : []), ...(what.bodyFile !== undefined ? ['--body-file', what.bodyFile] : [])]).status === 0;
+      if (ok) steps.push(`edited ${[what.title !== undefined ? 'title' : '', what.bodyFile !== undefined ? 'body' : ''].filter((x) => x !== '').join(' and ')}`);
+      return ok;
+    },
+    /** A393: every comment, oldest first, as byte strings (`own`: written by LOGIN, the account gh is logged in as); null when they cannot be read. @param {string} num @param {string | null} login */
+    comments(num, login) {
+      const v = ghr(['issue', 'view', num, '--json', 'comments']);
+      const j = v.status === 0 ? parse(v.out) : undefined;
+      if (!j || !Array.isArray(j.comments)) return null;
+      return j.comments.map((/** @type {any} */ c) => ({ author: u8(c?.author?.login), created: u8(c?.createdAt), body: u8(c?.body), own: login !== null && String(c?.author?.login ?? '') === login }));
+    },
+    /** A393: closed as not planned; the state labels of proofline go (the cancelled label of the map is set when there is one). @param {string} num */
+    cancel(num) {
+      const s = state(num);
+      if (s === null) return false;
+      if (s === 'OPEN') {
+        if (ghr(['issue', 'close', num, '--reason', 'not planned']).status !== 0) return false;
+        steps.push('open -> closed (not planned)');
+      }
+      const v = ghr(['issue', 'view', num, '--json', 'labels']);
+      const j = v.status === 0 ? parse(v.out) : undefined;
+      if (!j) return false;
+      const have = (Array.isArray(j.labels) ? j.labels : []).map((/** @type {{ name: string }} */ l) => l.name);
+      const rm = have.filter((/** @type {string} */ l) => ours(l) && l !== cancelLabel).join(',');
+      const add = cancelLabel !== '' && !have.includes(cancelLabel);
+      if (rm === '' && !add) return true;
+      const ok = ghr(['issue', 'edit', num, ...(add ? ['--add-label', cancelLabel] : []), ...(rm !== '' ? ['--remove-label', rm] : [])]).status === 0;
+      if (ok) steps.push(`label ${rm !== '' ? rm : '-'} -> ${add ? cancelLabel : '-'}`);
+      return ok;
+    },
   };
 }
 
@@ -74,7 +128,7 @@ export function githubOps(ghr, map) {
 export function runGithub(a, argv) {
   const op = argv[0] ?? '';
   const n = argv.length;
-  if (!['import', 'publish', 'verify', 'followup', 'status', 'statusblock', 'close', 'reopen'].includes(op)) usage(a, 'github.sh <import|publish|verify|followup|status|statusblock|close|reopen> ...');
+  if (!['import', 'publish', 'verify', 'followup', 'status', 'statusblock', 'close', 'reopen', 'create', 'edit', 'comments', 'cancel'].includes(op)) usage(a, 'github.sh <import|publish|verify|followup|status|statusblock|close|reopen|create|edit|comments|cancel> ...');
   const map = a.statusMap ?? {};
   let ghRepo = '';
   /** @param {string[]} args @returns {ToolResult} */
@@ -113,7 +167,7 @@ export function runGithub(a, argv) {
     if (own === '') die(a, `cannot tell this project's repository, and ${id} came from ${src.repo}; nothing was posted`);
     if (asciiLower(own) !== asciiLower(src.repo)) die(a, `${id} came from an issue of ${src.repo}, this project's repository is ${own}; nothing was posted`);
   };
-  const ops = githubOps(ghr, map);
+  const ops = githubOps(ghr, map, a.cancelState ?? '');
   const setState = ops.setState;
   /** A369: who gh is logged in as; a comment is ours only when this login wrote it. null when it cannot be told. */
   let viewerLogin = /** @type {string | null | undefined} */ (undefined);
@@ -250,6 +304,7 @@ export function runGithub(a, argv) {
       const id = argv[1];
       const num = idNumber(id);
       if (!STATUS_STATES.includes(argv[2])) die(a, `unknown status: ${argv[2]} (${STATUS_STATES.join('|')})`);
+      requireRun(a, 'github', id); // A393 review SEC-1: only the issue a run recorded
       ready();
       sourceRepoCheck(id);
       const opened = ops.reopen(num);
@@ -258,6 +313,64 @@ export function runGithub(a, argv) {
       if (!opened) die(a, `issue ${num} could not be reopened`);
       if (!labelled) die(a, `issue ${num} was reopened, but its labels could not be updated`);
       a.out(`${argv[2]}\n`);
+      return;
+    }
+    case 'create': {
+      // A393: the task author's new task as a new issue of this project's repository; prints its task id
+      if (n !== 3 && n !== 4) usage(a, 'github.sh create <title> <body-file> [label,label...]');
+      if (argv[1].trim() === '' || /[\x00-\x1f\x7f]/.test(argv[1])) die(a, 'the title is empty or holds a control character');
+      taskText(a, argv[2]);
+      typedText(a, [argv[1], ...labelList(argv[3])]);
+      ready();
+      /** @type {string[]} */ const dropped = [];
+      const num = ops.create(argv[1], argv[2], labelList(argv[3]), dropped);
+      for (const l of dropped) a.err(`${a.name}: the repository has no label named ${l}; it was left out\n`);
+      if (num === null) die(a, 'could not create the issue');
+      a.out(`GH-${num}\n`);
+      return;
+    }
+    case 'edit': {
+      // A393: only on request (the issue is what people wrote): a new title, a new body, or both; `-` keeps one
+      if (n !== 4) usage(a, 'github.sh edit <GH-N> <title|-> <body-file|->');
+      const id = argv[1];
+      const num = idNumber(id);
+      const what = /** @type {{ title?: string, bodyFile?: string }} */ ({});
+      if (argv[2] !== '-') { if (argv[2].trim() === '' || /[\x00-\x1f\x7f]/.test(argv[2])) die(a, 'the title is empty or holds a control character'); typedText(a, [argv[2]]); what.title = argv[2]; }
+      if (argv[3] !== '-') { taskText(a, argv[3]); what.bodyFile = argv[3]; }
+      if (what.title === undefined && what.bodyFile === undefined) usage(a, 'github.sh edit <GH-N> <title|-> <body-file|->  (at least one of the two)');
+      requireRun(a, 'github', id);
+      ready();
+      sourceRepoCheck(id);
+      const ok = ops.edit(num, what);
+      printSteps(a, ops);
+      if (!ok) die(a, `issue ${num} could not be edited`);
+      a.out('edited\n');
+      return;
+    }
+    case 'comments': {
+      if (n !== 2) usage(a, 'github.sh comments <GH-N>');
+      const id = argv[1];
+      const num = idNumber(id);
+      requireRun(a, 'github', id);
+      ready();
+      sourceRepoCheck(id);
+      const list = ops.comments(num, viewer());
+      if (list === null) die(a, `the comments of issue ${num} could not be read`);
+      a.out(commentsText(id, list));
+      return;
+    }
+    case 'cancel': {
+      // A393: the task is cancelled: closed as not planned (never as completed)
+      if (n !== 2) usage(a, 'github.sh cancel <GH-N>');
+      const id = argv[1];
+      const num = idNumber(id);
+      requireRun(a, 'github', id);
+      ready();
+      sourceRepoCheck(id);
+      const ok = ops.cancel(num);
+      printSteps(a, ops);
+      if (!ok) die(a, `issue ${num} could not be cancelled`);
+      a.out('cancelled\n');
       return;
     }
     default: { // status
