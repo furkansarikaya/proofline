@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.208 — 2026-11-29
+
+- Fix (A387, CI repair of the manual full run 46219841965 of main 8f615c41): three tests of `tests/core/batch-sources.test.mjs` (the tracker task sources of A385) used a shell-script `gh` or `glab` in a temp folder, which the Windows core refuses by design (A252), so the `windows-core core 3/4` leg failed; they are skipped on Windows with that reason, as the batch-state and batch-golden tests already are. The tracker sources themselves are unchanged.
+
 ## 0.0.207 — 2026-11-29
 
 - Change (A386, #370 items 1-2; amends A372): a Codex worker has the reach of a Claude worker. The `proofline-worker` profile always grants outbound network and a loopback test server, and of the git folder what a commit, a ref and a new worktree write (never its config, hooks or `commondir`), so a Codex reviewer creates its evidence worktree and a Codex implementer runs a local server. A project that had `codex.sandbox.network: off` (the old default) now gets network for its Codex workers: `codex.sandbox.network` and `codex.sandbox.local_server` are retired, an older file may keep them (`config-check` accepts them, `proofline doctor` warns that they change nothing); `codex.sandbox.failover` stays. `$HOME` stays unwritable for Codex (limit A386.1).
