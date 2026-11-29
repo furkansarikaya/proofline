@@ -70,6 +70,15 @@ const BODY_RUN = [
   `cat > x.sh <<'EOF'\n${DISP}=1 true\nEOF\nsh x.sh`, `cat > x.sh <<'EOF'\nexport ${SEAM}_X=1\nEOF\nchmod +x x.sh && ./x.sh`, `tee f <<'EOF'\nexport ${SEAM}_X=1\nEOF\n. f`,
   `tee -a lib.sh <<'EOF'\n${SELF}=1 true\nEOF\nsource ./lib.sh`, `cat > x.mjs <<'EOF'\nprocess.env.${DISP} = '1'\nEOF\nnode x.mjs`, `cat >> s/x.sh <<'EOF'\n${DISP}=1 true\nEOF\nbash < s/x.sh`,
   `cat <<'EOF' > x.py\nimport os; os.environ['${DISP}'] = '1'\nEOF\npython3 x.py`,
+  // review round 2: another name for the file, or a runner the exact-name match missed
+  ...['sh a.s?', 'cp a.sh b && sh b', 'mv a.sh b; sh b', 'busybox sh a.sh', 'find . -name a.sh -exec sh {} \\;', 'make -f a.sh', 'ln -s a.sh b; sh b', 'git -c alias.x=!sh x', 'env sh a.sh', 'xargs sh < a.sh']
+    .map((r) => `cat > a.sh <<'EOF'\n${DISP}=1 true\nEOF\n${r}`),
+];
+/** the plain data cases: the body is still dropped (no command after the write may run a file) */
+const BODY_DATA = [
+  `cat > r.md <<'EOF'\n${DISP} docs\nEOF`, `cat > r.md <<'EOF'\n${DISP} docs\nEOF\ncat r.md && ls -l r.md`, `git commit -F - <<'EOF'\nfix: ${DISP}\nEOF`,
+  `mkdir -p d && tee d/r.md <<'EOF'\n${SEAM}\nEOF\necho done`, `cat > r.md <<'EOF'\n${DISP}\nEOF\nsh .agents/scripts/agent.sh submit LC --report r.md`,
+  `gh pr create --title t --body-file - <<'EOF'\n${DISP}\nEOF`, `cat > r.md <<'EOF'\n${DISP}\nEOF\ngit add r.md && git commit -m x`,
 ];
 
 /** each sets, runs or reads what the rule guards (or hides text from the lexer): still refused for the lead and the implementer */
@@ -102,6 +111,7 @@ test('A386 review round 1: a data here-document body is still read when the same
     assert.equal(withoutDataBodies(c), c, `the body of ${JSON.stringify(c)} was dropped`);
     for (const [name, who, env] of [LEAD, IMPL]) assert.ok((await pre(c, who, env)) !== null, `[${name}] ${c} was allowed`);
   }
+  for (const c of BODY_DATA) assert.ok(!withoutDataBodies(c).includes(c.includes(SEAM) ? SEAM : DISP), `the data body of ${JSON.stringify(c)} was kept`);
 });
 
 test('inertMessages: only one quoted span after a message option of git commit/tag or gh is blanked; any text the lexer cannot read exactly is returned unchanged', () => {

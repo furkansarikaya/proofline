@@ -72,54 +72,52 @@ export function withoutDataBodies(cmd) {
   const lines = cmd.split('\n');
   /** @type {string[]} */ const out = [];
   let dropped = false;
-  /** @type {string[]} */ const targets = [];
+  /** @type {string[]} */ const judged = [];   // the command lines without the delimiter lines of the dropped bodies
+  /** @type {Set<number>} */ const delims = new Set();
   for (let i = 0; i < lines.length; i++) {
     const l = /** @type {string} */ (lines[i]);
     out.push(l);
+    if (!delims.has(i)) judged.push(l);
     const h = hereOf(l);
     if (h === null) continue;
     let j = i + 1;
     while (j < lines.length && /** @type {string} */ (lines[j]).trim() !== h.delim) j++;
     if (!isDataHeredoc(l, lines.slice(i + 1, j).join('\n'))) continue;
-    targets.push(...heredocTargets(h));
-    i = j - 1; dropped = true;
+    i = j - 1; dropped = true; delims.add(j);
   }
   if (!dropped) return cmd;
   const rest = out.join('\n').replace(/\\\n/g, ' ').replace(/\n/g, ' ');
   if (SINK.test(rest) || SINK_EXT.test(rest) || /(^|[^A-Za-z0-9_.-])(eval|xargs|parallel)(\s|$)/.test(rest) || /(^|[;&|(]\s*)["']?\$\{?\w/.test(rest)) return cmd;
-  if (targets.length > 0 && runsFile(out.join('\n').replace(/\\\n/g, ' '), targets)) return cmd;   // A386 review round 1: the file the body went to is run later in the same command
+  if (!onlyDataCommands(judged.join('\n').replace(/\\\n/g, ' '))) return cmd;   // A386 review rounds 1 and 2: anything else in the command may run the file the body went to
   return out.join('\n');
 }
 
-/** A386: the files a data here-document writes (`cat > F`, `cat >> F`, `<<EOF > F`, `tee [-a] F G`). @param {{ before: string, after: string }} h @returns {string[]} */
-function heredocTargets(h) {
-  const consumer = /** @type {string} */ (h.before.split(/&&|;/).pop()).trim();
-  /** @type {string[]} */ const t = [];
-  for (const s of [consumer, h.after]) for (const m of s.matchAll(new RegExp(`\\d*>>?\\s*(${FILE})`, 'g'))) t.push(/** @type {string} */ (m[1]));
-  const tee = new RegExp(`^(?:\\w+=\\S+\\s+)*tee(?:\\s+-a)?((?:\\s+${FILE})+)$`).exec(consumer);
-  if (tee) t.push(.../** @type {string} */ (tee[1]).trim().split(/\s+/));
-  return t.map((x) => x.replace(/^["']|["']$/g, '')).filter((x) => x !== '' && x !== '-' && !x.startsWith('/dev/'));
-}
-
-/** A386: words that run the file named as one of their operands */
-const RUNS_OPERAND = new RegExp(`^(?:${INTERP}|\\.|source|exec|env|sudo|command|nohup|time|nice|timeout|xargs|bunx|npx|tsx|ts-node|pwsh|osascript|tclsh)$`);
+/** A386: command words that print, compare, move or list files, or hand text to git or gh, and run no file of their own choosing */
+const DATA_WORDS = new Set(['cat', 'tee', 'echo', 'printf', 'ls', 'grep', 'egrep', 'fgrep', 'rg', 'head', 'tail', 'wc', 'diff', 'cmp', 'sort', 'uniq', 'cut', 'tr', 'test', '[', 'true', 'false', ':',
+  'mkdir', 'cd', 'pwd', 'cp', 'mv', 'rm', 'touch', 'chmod', 'stat', 'file', 'basename', 'dirname', 'realpath', 'git', 'gh', 'glab']);
 /**
- * A386 (review round 1): does TEXT run one of FILES: as a command word (`./x.sh`, `x.sh` after `chmod +x`), or as an operand of a shell, `.`/`source` or an interpreter
- * (`sh x.sh`, `. F`, `node x.mjs`, `bash < x.sh`)? Words are compared without quotes and a leading `./`; a path that ends in `/<file>` (or the other way round) is the same file.
- * @param {string} text @param {string[]} files
+ * A386 (review rounds 1 and 2): is every simple command of TEXT one that runs no file: a word of DATA_WORDS (git without `-c`, `--config-env` or `--exec-path`), or `sh|bash
+ * <path>/.agents/scripts/agent.sh` (the data consumer of a report)? Anything else (a shell, `.`, `source`, an interpreter, `make`, `busybox`, `find`, `xargs`, `env`, a path
+ * as command word ...) might run the file a here-document wrote, under any name, so the body stays in the text that the rules read. The conservative side: an allowlist.
+ * @param {string} text
  */
-function runsFile(text, files) {
-  const norm = (/** @type {string} */ w) => w.replace(/["']/g, '').replace(/^\.\//, '');
-  const fs = files.map(norm);
-  const same = (/** @type {string} */ w) => { const n = norm(w); return n !== '' && fs.some((f) => n === f || n.endsWith(`/${f}`) || f.endsWith(`/${n}`)); };
-  let start = true; let cw = '';
+function onlyDataCommands(text) {
+  let start = true; let cw = ''; let first = true;
   for (const tok of text.split(/(\n|&&|\|\||[;&|(){}])|\s+/).filter((x) => x !== undefined && x !== '')) {
     if (/^(\n|&&|\|\||[;&|(){}])$/.test(tok) || /^(then|do|else|elif|if|while|until|!)$/.test(tok)) { start = true; cw = ''; continue; }
     if (start && /^\w+=/.test(tok)) continue;
-    if (start) { start = false; cw = norm(tok).replace(/^.*\//, ''); if (same(tok)) return true; continue; }
-    if (RUNS_OPERAND.test(cw) && same(tok.replace(/^</, ''))) return true;
+    const w = tok.replace(/["']/g, '');
+    if (start) {
+      start = false; first = true; cw = w;
+      if (w === 'sh' || w === 'bash') continue;   // only with agent.sh as its operand, checked on the next word
+      if (!DATA_WORDS.has(w)) return false;
+      continue;
+    }
+    if ((cw === 'sh' || cw === 'bash') && first) { first = false; if (!/^(?:(?:\.|\$PWD|\/[\w.~-]+(?:\/[\w.~-]+)*)\/)?\.agents\/scripts\/agent\.sh$/.test(w)) return false; continue; }
+    first = false;
+    if (cw === 'git' && /^(-c|--config-env|--exec-path)/.test(w)) return false;
   }
-  return false;
+  return !(start === false && (cw === 'sh' || cw === 'bash') && first);
 }
 
 /** Class: git hosting CLIs judged by read verbs (gh, glab and their older wrappers hub and lab). */
