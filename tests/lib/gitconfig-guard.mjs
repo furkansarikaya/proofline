@@ -2,14 +2,16 @@
 // A git configuration write of local scope happens only in a repository the test created (A389, issue #376). A test that runs `git config user.name foo` in a folder
 // that has no repository of its own writes into the repository git finds above it: with a temporary folder inside the checkout (tests/core/.fake-tools/...) or a
 // wrong working directory that is the proofline checkout itself (or the user's project). The guard decides "created by the test" by an explicit marker, never by
-// guessing from the path: the helper that ran `git init` writes `proofline-test-created` into the new repository's common git folder (a copy of such a repository
-// and its worktrees share it). A write in any other repository throws (or, from the command line, exits 2) naming the repository, and nothing is written, so its
-// `.git/config` stays byte-identical. A trap for honest mistakes in the tests, not a boundary against a test that writes the file itself (A386).
+// guessing from the path: the helper that ran `git init` writes `proofline-test-created` into the common git folder of the repository that init created (its directory
+// operand, else the working folder; a copy of such a repository and its worktrees share it). A write in any other repository throws (or, from the command line, exits 2)
+// naming the repository, and nothing is written, so its `.git/config` stays byte-identical. Read and write are judged as the hook's role rule judges them
+// (adapters/claude/hooks/guards/gitconfig.mjs). A trap for honest mistakes in the tests, not a boundary against a test that writes the file itself (A386).
 //   node tests/lib/gitconfig-guard.mjs <dir> <git config arguments...>   the guarded `git config` in DIR (exit 2 on a refusal, else git's status)
 import { spawnSync } from 'node:child_process';
 import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { gitConfigWrite, gitSplit } from '../../adapters/claude/hooks/guards/gitconfig.mjs';
 
 export const MARKER = 'proofline-test-created';
 
@@ -28,28 +30,38 @@ export function markCreated(dir, env = process.env) {
   writeFileSync(path.join(r.common, MARKER), 'created by a proofline test helper (tests/lib/gitconfig-guard.mjs)\n');
 }
 
-/** Is this `git` argument list a configuration write (any scope but an explicit --global, --system or --file one)? @param {string[]} args */
-export function configWrite(args) {
-  let i = 0;
-  while (i < args.length && (args[i] === '-c' || args[i] === '-C')) i += 2;
-  if (args[i] !== 'config') return false;
-  const rest = args.slice(i + 1);
-  if (rest.some((x) => x === '--global' || x === '--system' || x === '-f' || x.startsWith('--file') || x.startsWith('--blob'))) return false;
-  if (rest.some((x) => x === '-l' || /^--(get|get-all|get-regexp|get-urlmatch|get-color|get-colorbool|list|show-origin|show-scope|default|type)/.test(x))) {
-    if (!rest.some((x) => /^--(unset|unset-all|replace-all|add|rename-section|remove-section|edit)$/.test(x))) return false;
-  }
-  const pos = rest.filter((x) => !x.startsWith('-'));
-  if (pos[0] === 'get' || pos[0] === 'list') return false;
-  if (rest.some((x) => /^(--unset|--unset-all|--replace-all|--add|--rename-section|--remove-section|--edit|-e)$/.test(x))) return true;
-  if (['set', 'unset', 'edit', 'rename-section', 'remove-section'].includes(pos[0] ?? '')) return true;
-  return pos.length >= 2;   // `git config KEY VALUE`; `git config KEY` only reads
-}
+/**
+ * Is this `git` argument list a configuration write of the repository (any scope but an explicit --global, --system, --file or --blob)? Every leading global option is
+ * skipped by position, and read and write are told by position. @param {string[]} args
+ */
+export function configWrite(args) { return gitConfigWrite(args); }
 
-/** The folder the git arguments run in (a leading `-C DIR` moves it). @param {string} dir @param {string[]} args */
+/** The folder the git arguments run in (each leading `-C DIR` moves it). @param {string} dir @param {string[]} args */
 function cwdOf(dir, args) {
   let d = dir;
-  for (let i = 0; i < args.length && (args[i] === '-c' || args[i] === '-C'); i += 2) if (args[i] === '-C') d = path.resolve(d, args[i + 1] ?? '.');
+  for (const [k, v] of gitSplit(args).globals) if (k === '-C') d = path.resolve(d, v);
   return d;
+}
+
+/** Options of `git init` that take the next word as their value. */
+const INIT_VALUE = new Set(['--template', '--separate-git-dir', '-b', '--initial-branch', '--object-format', '--ref-format']);
+/**
+ * The folder whose repository a `git init` of ARGS (run in DIR) creates: its directory operand, else the working folder; null when ARGS is not a non-bare init.
+ * @param {string} dir @param {string[]} args @returns {string | null}
+ */
+export function initTarget(dir, args) {
+  const s = gitSplit(args);
+  if (s.sub !== 'init') return null;
+  /** @type {string[]} */ const pos = [];
+  for (let i = 0; i < s.rest.length; i++) {
+    const w = /** @type {string} */ (s.rest[i]);
+    if (w === '--bare') return null;
+    if (w === '--') { pos.push(...s.rest.slice(i + 1)); break; }
+    if (w.startsWith('-')) { if (INIT_VALUE.has(w)) i++; continue; }
+    pos.push(w);
+  }
+  const base = cwdOf(dir, args);
+  return pos[0] === undefined ? base : path.resolve(base, pos[0]);
 }
 
 /**
@@ -58,8 +70,7 @@ function cwdOf(dir, args) {
  */
 export function guardConfigWrite(dir, args, env = process.env) {
   if (!configWrite(args)) return;
-  const at = cwdOf(dir, args);
-  const r = repoOf(at, env);
+  const r = repoOf(cwdOf(dir, args), env);
   if (r === null) return;   // no repository: git refuses the write itself
   if (!existsSync(path.join(r.common, MARKER))) {
     throw new Error(`gitconfig-guard: refusing a local git config write in ${r.top}: that repository was not created by this test (no ${MARKER} marker in ${r.common}); create the repository with the test helper (git init through tests/lib/harness.mjs) or pass -c to the command instead`);

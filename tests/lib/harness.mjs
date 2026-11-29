@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { storePrompt } from '../../control-plane/agents/scripts/core/capture.mjs';
 import { copyTree, pruneThrottled, removeTree, touchUse } from './prune.mjs';
-import { guardConfigWrite, markCreated } from './gitconfig-guard.mjs';
+import { guardConfigWrite, initTarget, markCreated } from './gitconfig-guard.mjs';
 import { removeAtExit } from './tempdir.mjs';
 
 export const repo = path.resolve(import.meta.dirname, '..', '..');
@@ -49,7 +49,8 @@ export function git(dir, args) {
   const env = cleanEnv({});
   guardConfigWrite(dir, args, env);
   const r = spawnSync('git', args, { cwd: dir, env, encoding: 'utf8' });
-  if (args[0] === 'init' && r.status === 0 && !args.includes('--bare')) markCreated(dir, env);
+  const made = r.status === 0 ? initTarget(dir, args) : null;   // only the repository this init created (its directory operand, else DIR), never a parent
+  if (made !== null) markCreated(made, env);
   return r.stdout.replace(/\n+$/, '');
 }
 /** Commit everything. @param {string} dir @param {string} msg */

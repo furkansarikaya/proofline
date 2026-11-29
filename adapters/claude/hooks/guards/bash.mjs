@@ -15,6 +15,7 @@ import { Deny, deny, foldCommands, foldCtx, foldWorld, grepq, scanFor, SP } from
 import { alwaysProtected, erasable, nrPathOk, relpath, roOperand, roTail, targetOk } from './paths.mjs';
 import { dbGuardCmd } from './db.mjs';
 import { killGuard } from './kill.mjs';
+import { gitConfigGuard } from './gitconfig.mjs';
 import { dataBodyRanges, readonlyGit, SUBST_CW, withoutDataBodies } from './readonly-git.mjs';
 import { scanCommand } from '../command-scan.mjs';
 import { mergeGuard } from './merge.mjs';
@@ -376,6 +377,8 @@ async function checkOne(ctx, cmd, folded = false) {
   if (strictRole && cmd.includes("$'")) { const alt = scanFor(ctx, rewriteAnsiC(cmd)); scan = { ...scan, records: [...scan.records, ...alt.records] }; }
   // A293: the review roles never push and never create a branch or a tag, a run open or not, proofline installed or not
   readonlyGit(ctx, cmd, scan);
+  // A389: a role never writes the local git configuration of the project's repository (identity, hooks, remotes are the user's); a repository it made elsewhere stays its own
+  gitConfigGuard(ctx, scan);
   if (!ctx.installed) { await mergeGuard(ctx, cmd, scan); await killGuard(ctx, cmd, scan); return; }
   const act = ctx.act;
   const role = ctx.role;

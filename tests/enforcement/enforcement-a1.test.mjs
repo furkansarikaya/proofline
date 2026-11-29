@@ -183,7 +183,8 @@ test('verdicts: lead-authored verdicts, role-bound submits, worktree and scratch
     'printf "git stash\\n"', 'cat notes | grep -n "git stash"']);
   // a branch named stash or a stash.* config value is no stash command; a review role may neither create a branch nor set a config value (A293), so the implementer runs them
   allowed('A111 R2 no false positive: git branch stash', B('git branch stash', 'proofline-implementer', 'a7'));
-  allowed('A111 R2 no false positive: git config stash.showPatch true', B('git config stash.showPatch true', 'proofline-implementer', 'a7'));
+  // A389: a role's local config write into the project's repository is refused by its own rule, so the stash look-alike is the global form (still a stash.* key, still no stash)
+  allowed('A111 R2 no false positive: git config --global stash.showPatch true', B('git config --global stash.showPatch true', 'proofline-implementer', 'a7'));
   // A132: `git -C $VAR <subcommand>` is not a stash; the three commands a COMPLEX run had denied (git worktree add ... then git -C $W status/apply)
   allAllowed('A132 no false positive: ', ['W=$TMPDIR/t1 && mkdir -p $W && git worktree add --detach $W/wt HEAD 2>&1 | tail -1 && git -C $W/wt status --short && (cd $W/wt && node --test 2>&1 | grep -E "^ok")',
     'R=.agents/runs/T-1; WT=$TMPDIR/rv/wt; git worktree add --detach $WT HEAD >/dev/null 2>&1; git -C $WT status --short; echo $WT',
