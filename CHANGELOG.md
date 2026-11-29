@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.212 — 2026-11-29
+
+- Feature (A391, #379 AC-6, AC-9, AC-11): a test-data fixture (under `fixtures/`, `testdata/`, `__snapshots__/`, `__fixtures__/`, not program source) is outside the read-set of REVIEW_PLAN and REVIEW_RULES, so a fix round of tests and fixtures only keeps their pass (REVIEW_TESTS, SECRETS and SECURITY run again; a product change re-runs all); the proof-review size limit (800 lines, 30 files) counts no tests, fixtures or `.agents/` files, which stay in the review; a plan with `visual_proof: none` whose diff touches no stylesheet, style block, class, style or layout line needs no QA visual focus (in doubt it stays required).
+
 ## 0.0.211 — 2026-11-29
 
 - Feature (A390, #377): a recorded merge closes the GitHub issue as completed (`gh issue close N --reason completed`) or the GitLab issue (`state_event=close`) with exactly one state label; `amend` and `reopen` reopen it (in-progress) and `cleanup --batch` sets each unmerged task of the batch back to todo, also on Jira and Linear. New per-project key `tasks.status_map` maps todo, in-progress, review, done and parked to the tracker's labels, workflow states or transitions; with it the run start, the pull request and a FAILED or BLOCKED run move the issue too, Jira walks the offered transitions when there is no direct one (at most 8 steps, each recorded), and a tracker state the map does not know never stops a run. Only the issue the run's recorded source names is touched; every failure is one warning and never changes an exit code. `config-check` refuses a key that is not one of the five states. A new run on a closed issue reopens it; a FAILED or BLOCKED run and its cleanup send the issue back to todo (parked with a map). Security: the GitHub and GitLab source check reads only the anchored first line of the task's Context section, so a forged `Source:` line in the issue text no longer lets a run from another repository post on, relabel or close this repository's issue; `status` and `statusblock` run the check too. Tried against fakes only.

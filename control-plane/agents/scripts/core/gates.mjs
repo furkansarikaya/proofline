@@ -17,6 +17,7 @@ import { knownControlArtifact, runDir } from './runs.mjs';
 import { findingBatchAccepted, findingKnownIssue, findingStandingWaived } from './knownissues.mjs';
 import { findingStandingMeasured } from './standingmeasure.mjs';
 import { pathMatches } from './scope.mjs';
+import { EXECUTABLE_CODE_DEFAULT, FIXTURE_GLOBS } from './pathkind.mjs';
 import { parseReviewBudget, reviewLoopClock, reviewMinutesUsed } from './testreviewbudget.mjs';
 import { now } from './clock.mjs';
 import { designSurfacePaths, strictTestPath, uiPathHit, ecosystemSets, pipelineClassValid, pipelineClass, pipelineDeclared, pipelineNeeds, riskGateFocuses, riskNames, riskPaths, tierEffective } from './signals.mjs';
@@ -130,10 +131,27 @@ const NARROW_READERS = ['REVIEW_PLAN', 'REVIEW_RULES', 'REVIEW_DATA', 'SECURITY'
  */
 function outsideReadSet(ctx, dir, gate, p) {
   if (!NARROW_READERS.includes(gate)) return false;
-  if (!testCodePath(ctx, p)) return false;
+  const test = testCodePath(ctx, p);
+  if (!test && !(FIXTURE_READERS.includes(gate) && fixtureDataPath(ctx, p))) return false;
   const k = planPathClaim(ctx, dir, p);
   if (k !== '' && k !== 'test') return false;
   return !(gate === 'SECURITY' && new RegExp(SECURITY_TEST_WORDS, 'i').test(p));
+}
+
+/** A391 (issue 379 AC-6): the gates that do not read test-data fixtures either. REVIEW_DATA and SECURITY keep reading them (a fixture can hold a schema sample or a credential). */
+const FIXTURE_READERS = ['REVIEW_PLAN', 'REVIEW_RULES'];
+
+/**
+ * A391: a test-data fixture: a path under a fixture folder (`FIXTURE_GLOBS`: `fixtures/`, `testdata/`, `__snapshots__/`, `__fixtures__/`, the A364 rule of `PathKinds.testOrFixture`) that `review.executable_code`
+ * does not name (a script or setup module there is code) and that is no risky, dependency or `review.risky_paths` path. Without ecosystem data nothing is test data (Core invariant 6).
+ * @param {Context} ctx @param {string} p
+ */
+function fixtureDataPath(ctx, p) {
+  if (!pathMatches(p, FIXTURE_GLOBS)) return false;
+  if (pathMatches(p, ctx.config().get('review.executable_code', EXECUTABLE_CODE_DEFAULT))) return false;
+  const eco = ecosystemSets(ctx);
+  if (!eco.loaded) return false;
+  return !pathMatches(p, `${eco.risky} ${eco.dependency} ${ctx.config().get('review.risky_paths', '')}`);
 }
 
 /**

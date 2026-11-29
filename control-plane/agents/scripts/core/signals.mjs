@@ -586,9 +586,77 @@ export function riskSignals(ctx, dir) { return ctx.once(`risk:signals:${dir}`, (
  */
 export function riskFocusesOf(ctx, dir) {
   return ctx.once(`risk:focuses:${dir}`, () => {
-    const names = [...new Set(riskSignals(ctx, dir).filter((s) => !(s.source === 'scope' && ctx.config().get(`risk.${s.name}.check`, '') === 'contract')).map((s) => s.name))].sort();
-    return [...new Set(names.map((n) => ctx.config().get(`risk.${n}.check`, '')).filter((x) => x !== ''))].sort();
+    const check = (/** @type {string} */ n) => ctx.config().get(`risk.${n}.check`, '');
+    let sigs = riskSignals(ctx, dir).filter((s) => !(s.source === 'scope' && check(s.name) === 'contract'));
+    if (sigs.some((s) => check(s.name) === 'visual') && planVisualProofNone(fileText(ctx, `${dir}/PLAN.md`)) && !diffTouchesStyle(ctx, dir, sigs.filter((s) => check(s.name) === 'visual'))) sigs = sigs.filter((s) => check(s.name) !== 'visual');
+    const names = [...new Set(sigs.map((s) => s.name))].sort();
+    return [...new Set(names.map(check).filter((x) => x !== ''))].sort();
   });
+}
+
+// ---- A391 (issue 379 AC-11): a `visual_proof: none` plan whose diff touches no style or layout rule needs no visual focus ------------
+
+/** The `visual_proof:` line of the plan-contract validator (A81), the one form it accepts. */
+const VISUAL_PROOF_LINE = /^\s*(?:[-*]\s+)?`?visual_proof:\s*([^`]*?)\s*`?\s*$/;
+/** A stylesheet: any change of it touches a style rule. */
+const STYLESHEET = /\.(css|scss|sass|less|styl|stylus|pcss|postcss)$/;
+/** A changed line that may state a style or layout rule: a style block or attribute, a class attribute (any framework spelling), a CSS-in-JS call, or a layout word. Broad on purpose: a match keeps the gate. */
+const STYLE_LINE = /class|style|css|layout|grid|flex|\bsx\b|\btw\b/i;
+
+/** True when the plan's `## UI` section holds exactly one `visual_proof:` line and its value is `none`. @param {string | null} plan */
+export function planVisualProofNone(plan) {
+  if (plan === null) return false;
+  /** @type {string[]} */ const vals = [];
+  let inUi = false;
+  for (const line of textLines(plan)) {
+    if (line.startsWith('## ')) { inUi = new RegExp(`^## UI${WS}*$`).test(line); continue; }
+    const m = inUi ? VISUAL_PROOF_LINE.exec(line) : null;
+    if (m) vals.push(m[1] ?? '');
+  }
+  return vals.length === 1 && asciiLower(vals[0] ?? '') === 'none';
+}
+
+/**
+ * True when the task-owned diff touches a style or layout rule, decided per changed path, and true in any doubt (Core invariant 6). A path touches when it is a stylesheet, a UI configuration file
+ * (`global.ui_config`) or a dependency manifest or lock; when a visual signal came from its content (`risk.<n>.content`); when its base or current text has a `<style` block (the hunk is not placed inside
+ * or outside it); when it cannot be read, or its diff cannot be computed or shows no text hunk (binary, mode only); or when an added or removed line matches STYLE_LINE. The signals of the plan (`## UI`)
+ * and of the scope alone touch nothing: the diff decides. @param {Context} ctx @param {string} dir @param {RiskSignal[]} visual the visual-check signals
+ */
+function diffTouchesStyle(ctx, dir, visual) {
+  const eco = ecosystemSets(ctx);
+  if (!eco.loaded) return true;
+  if (visual.some((s) => s.source === 'diff' && !pathMatches(s.path, riskPaths(ctx, dir, s.name)) && uiPathHit(ctx, s.path) === null)) return true;   // a content signal
+  const { paths, diff } = changedInfo(ctx, dir);
+  const base = baseOrHead(ctx, dir);
+  const doc = /\.(md|rst|adoc|txt)$/;
+  for (const p of paths) {
+    if (p.startsWith('.agents/') || strictTestPath(ctx, p)) continue;
+    const l = asciiLower(p);
+    if (STYLESHEET.test(l) || pathMatches(l, asciiLower(eco.uiConfig)) || pathMatches(l, asciiLower(eco.dependency))) return true;
+    if (!visual.some((s) => s.source === 'diff' && s.path === p)) { if (doc.test(l)) continue; if (uiPathHit(ctx, p) === null && !pathMatches(p, visualGlobs(ctx, dir))) continue; }
+    const cur = fileText(ctx, `${ctx.root}/${p}`);
+    const old = diff.has(p) ? catBatch(ctx, [`${base}:${p}`]).get(`${base}:${p}`) ?? '' : '';
+    if (/<style[\s>]/i.test(`${old}\n${cur ?? ''}`)) return true;
+    /** @type {string[]} */ let lines;
+    if (diff.has(p)) {
+      const r = git(ctx, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '-U0', base, '--', p]);
+      if (r.status !== 0) return true;
+      let hunk = false; lines = [];
+      for (const x of r.out.split('\n')) { if (x.startsWith('@@')) { hunk = true; continue; } if (hunk && (x.startsWith('+') || x.startsWith('-'))) lines.push(x.slice(1)); }
+    } else {
+      if (cur === null) return true;
+      lines = textLines(cur);
+    }
+    if (lines.length === 0 || lines.some((x) => STYLE_LINE.test(x))) return true;
+  }
+  return false;
+}
+
+/** The path globs of every visual-check signal. @param {Context} ctx @param {string} dir */
+function visualGlobs(ctx, dir) {
+  let g = '';
+  for (const n of riskNames(ctx)) if (ctx.config().get(`risk.${n}.check`, '') === 'visual') g += ` ${riskPaths(ctx, dir, n)}`;
+  return g.trim();
 }
 
 /** `risk_gate_focuses ID GATE`: the risk focuses the gate carries for this run. @param {Context} ctx @param {string} dir @param {string} gate */

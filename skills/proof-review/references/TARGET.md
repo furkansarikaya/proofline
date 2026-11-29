@@ -142,7 +142,15 @@ Commands: the line-count row of the target diff ([1](#target-diff-the-one-canoni
 
 Binary files show `-` in `--numstat`: count them as files, zero lines. Changed lines = added + deleted over non-excluded paths.
 
-If changed lines exceed **800** or changed files exceed **30**, stop and show the breakdown (lines and files per top-level directory, plus the excluded counts). Offer exactly two choices:
+**Not counted for the size decision, still reviewed** (A391): tests, test data and run files stay in the review and in `scope.changed_files`/`scope.changed_lines`, but the two thresholds below count only the other paths. Not counted is a path that is
+
+- a **test file**: it matches `**/test/**`, `**/tests/**`, `**/__tests__/**`, `*_test.*`, `*.test.*`, `*.spec.*`, `test_*.*`, `*Test.*` or `*Tests.*`, has a code extension (`.js .jsx .mjs .cjs .ts .tsx .py .go .rs .java .kt .rb .php .cs .swift .sh .scala .ex .exs`), and its file name is no manifest, lock, environment, configuration or contract file (`*lock*`, `.env*`, `*config*`, `*.json`, `*.yaml`, `*.yml`, `*.toml`, `*.xml`, `*.sql`, `*.proto`, `Dockerfile*`, `Makefile`, `.*rc`, ...) unless the name itself follows a test pattern (`lock.test.js`);
+- a **fixture or test-data file**: under a `fixtures/`, `testdata/`, `__snapshots__/` or `__fixtures__/` folder and not program source (a script, setup module or any source file of a programming language there, `.js`, `.py`, `.sh`, `.sql`, `.c`, `.vue`, `.gradle` and the like, counts);
+- a **run file**: under `.agents/` (the run's task, plan and records).
+
+This is the rule proofline's control plane uses for its scope limit (A364). A product file in a folder called `tests` that has no code extension, a dependency manifest anywhere and a script in a fixture folder are counted. State both numbers in the breakdown and in `BLOCKED_REASON` (`<n files, m lines> counted; <k files, j lines> of tests, fixtures and run files not counted`).
+
+If the counted changed lines exceed **800** or the counted changed files exceed **30**, stop and show the breakdown (lines and files per top-level directory, plus the excluded counts). Offer exactly two choices:
 
 1. **Narrow** the scope: by directory, or by commit (`git log --oneline <base>..<head>`, then review one commit or a sub-range).
 2. **Continue** in risk order ([5](#5-risk-order)), accepting that the tail will not be reviewed.
