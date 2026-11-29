@@ -34,8 +34,8 @@ import { closeSync, copyFileSync, existsSync, mkdirSync, lstatSync, mkdtempSync,
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ProfileRefused, worktreeGrants } from './codexprofile.mjs';
-import { preflightWarning, profileNetworkArgs, sandboxBlockLines, sandboxNeeds, sandboxPermission } from './codexsandbox.mjs';
+import { ProfileRefused, gitEntries, gitFolderGrants, worktreeGrants } from './codexprofile.mjs';
+import { profileNetworkArgs, sandboxBlockLines, sandboxPermission } from './codexsandbox.mjs';
 import { bytes } from './config.mjs';
 import { Context } from './context.mjs';
 import { dispatcherIo } from './decide.mjs';
@@ -119,7 +119,7 @@ class Dispatcher {
     this.minTimeout = options.minTimeoutSeconds ?? 30;
     this.id = ''; this.role = ''; this.focus = ''; this.promptFile = ''; this.oModel = ''; this.oEffort = ''; this.oRuntime = '';
     this.run = ''; this.work = '';
-    this.attempts = 0; this.preflightDone = false; this.sandboxHandedOver = false; this.running = ''; this.noout = false;
+    this.attempts = 0; this.sandboxHandedOver = false; this.running = ''; this.noout = false;
     this.mIn = ''; this.mOut = ''; this.mTot = ''; this.mTurns = ''; this.mRt = '';
     this.rt = ''; this.model = ''; this.effort = ''; this.tmpl = ''; this.pm = ''; this.token = ''; this.out = ''; this.log = '';
     this.status = 0; this.seqN = 0; this.retryNote = ''; this.aRuntime = ''; this.aRtReason = '';
@@ -341,7 +341,7 @@ class Dispatcher {
       if (submissions >= 2) {
         let hint = '';
         if (this.rt === 'codex' && dt.worktreeSandboxRefusal(this.logText())) {
-          hint = '; the Codex sandbox refused a git worktree or git metadata write (A203: a Codex worker writes only its own worktree folder and the common objects folder, so it cannot create an evidence worktree): run this role with --runtime claude';
+          hint = '; the Codex sandbox refused a git worktree or git metadata write (A386: a Codex worker writes what git needs for a commit and a new worktree, never its config, hooks or commondir, so an evidence worktree under $TMPDIR works; a refusal here is a path outside the workspace, $TMPDIR and the git folder): run this role with --runtime claude';
         }
         throw this.blocked(`no valid submission from ${this.role} after one retry${err === '' ? '' : ` (last rejection: ${err})`}${hint}; nothing recorded`);
       }
@@ -393,18 +393,6 @@ class Dispatcher {
     }
   }
 
-  /** A372: before a Codex implementer starts, say once when the plan has commands the sandbox refuses by default and the permission is off. A hint from the plan's words, never a stop. */
-  sandboxPreflight() {
-    if (this.role !== 'implementer' || this.preflightDone) return;
-    this.preflightDone = true;
-    const plan = `${this.run}/PLAN.md`;
-    if (!isFile(plan)) return;
-    const w = preflightWarning(sandboxPermission(this.ctx().config()), sandboxNeeds(readLatin1(plan)));
-    if (w === '') return;
-    this.stderr(`dispatch: ${w}\n`);
-    this.note(`dispatch ${w.replace(/\n/g, ' ')}`);
-  }
-
   /** A372: is this Codex implementer's block one that the user allowed to be handed to the Claude implementer (codex.sandbox.failover: claude)? @param {string} log */
   sandboxFailoverGranted(log) {
     return this.rt === 'codex' && this.role === 'implementer' && sandboxPermission(this.ctx().config()).failover && (dt.worktreeSandboxRefusal(log) || sandboxBlockLines(dt.tailLines(log, 60)));
@@ -429,8 +417,18 @@ class Dispatcher {
       if (e instanceof ProfileRefused) throw (this.role ? this.blocked(e.message) : this.die(e.message));   // a worktree whose git folders are not where its path says (A263): no profile, the dispatch stops
       throw e;
     }
+    // A386 (parity with a Claude worker): what git writes for a commit, a ref and an evidence worktree is writable, as git is for a Claude worker; the config, hooks, commondir,
+    // config.worktree, info and modules are not (the hook refuses them for a Claude worker too: they would turn the git hooks off). The main tree: the workspace's own `.git`; a run worktree: the main tree's
+    const plainDir = (/** @type {string} */ p) => { try { return lstatSync(p).isDirectory(); } catch { return false; } };
+    const list = (/** @type {string} */ d) => { try { return readdirSync(d); } catch { return []; } };
+    try {
+      if (abs === '') { if (plainDir(`${root}/.git`)) rules += gitEntries('.git', list(`${root}/.git/worktrees`)); } else abs += gitFolderGrants(abs, plainDir, list);
+    } catch (e) {
+      if (e instanceof ProfileRefused) throw (this.role ? this.blocked(e.message) : this.die(e.message));
+      throw e;
+    }
     if ((rules + abs).includes('\\')) throw this.die('a path with a backslash cannot be placed in the Codex permission profile');
-    return ['-c', 'default_permissions="proofline-worker"', '-c', 'permissions.proofline-worker.extends=":workspace"', '-c', `permissions.proofline-worker.filesystem={":workspace_roots"={${rules}}${abs}}`, ...profileNetworkArgs(sandboxPermission(this.ctx().config()))];
+    return ['-c', 'default_permissions="proofline-worker"', '-c', 'permissions.proofline-worker.extends=":workspace"', '-c', `permissions.proofline-worker.filesystem={":workspace_roots"={${rules}}${abs}}`, ...profileNetworkArgs()];
   }
 
   /** The text of the role's instructions file and its path: the one place that knows where they live. @param {string} role @returns {string} '' when none */
@@ -532,7 +530,6 @@ class Dispatcher {
       // write inside the product tree stays decided by owns.conf (PreToolUse hook) and the fingerprint check below.
       for (const d of [`${this.run}/worker-evidence`, `${this.run}/reports`, `${this.run}/approvals`, `${this.run}/waivers`, `${this.root}/.agents/local/locks`, `${this.root}/.agents/local/submissions`]) mkdirSync(d, { recursive: true });
       argv.push(...this.codexProfileArgs(id, this.root), '-');
-      this.sandboxPreflight();
     } else if (rt === 'claude') {
       const an = `proofline-${role.replace(/_/g, '-')}`;
       const af = `${this.root}/.claude/agents/${an}.md`;

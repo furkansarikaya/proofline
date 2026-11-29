@@ -15,7 +15,8 @@ import { Deny, deny, foldCommands, foldCtx, foldWorld, grepq, scanFor, SP } from
 import { alwaysProtected, erasable, nrPathOk, relpath, roOperand, roTail, targetOk } from './paths.mjs';
 import { dbGuardCmd } from './db.mjs';
 import { killGuard } from './kill.mjs';
-import { readonlyGit, withoutDataBodies } from './readonly-git.mjs';
+import { readonlyGit, SUBST_CW, withoutDataBodies } from './readonly-git.mjs';
+import { scanCommand } from '../command-scan.mjs';
 import { mergeGuard } from './merge.mjs';
 import { stashGuard } from './stash.mjs';
 import { leadTmpCheck, scratchDir, scratchGuard, strayTmpPath, tmpIsScratchRoot } from './scratch.mjs';
@@ -202,6 +203,28 @@ function globNames(w) {
     return { pl, cfg, bare, word: g };
   });
 }
+/** A386: command words that run a program text of their own (an interpreter, a shell, eval, source, xargs) or give a command a terminal: their arguments are not plain data */
+const CFG_RUNNERS = new RegExp(`^(${['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'fish', 'csh', 'tcsh', 'node', 'nodejs', 'bun', 'deno', 'npx', 'python[0-9.]*', 'perl', 'ruby', 'php', 'lua', 'awk', 'gawk', 'mawk', 'osascript', 'pwsh', 'powershell', 'tclsh', 'eval', 'source', '\\.', 'exec', 'xargs', 'parallel', 'env', ...PTY_WRAPPERS].join('|')})$`, 'i');
+/**
+ * A386 (issue 370): the command only MENTIONS proofline and config, it cannot run `proofline config`: a commit message, a pull request title, an echo of one sentence, a report
+ * body of a data here-document. Judged on the scanner's simple commands (quotes removed, `sh -c`, `$(...)` and backticks scanned as commands, here-document bodies of a data
+ * sink not run). True only when the scanner saw every command literally (no X record), no command word runs a program text or gives a terminal (CFG_RUNNERS), no word or
+ * argument could expand to either name (a glob or brace word), and no command has a word or argument that is `proofline` (any path, `.mjs`) while some word or argument of the
+ * text is `config`. Anything else goes to the text verdict below, unchanged (fail closed). A tripwire for honest mistakes; the boundary is the CLI's terminal check (A376.1).
+ * @param {string} cmd
+ */
+function configMentionOnly(cmd) {
+  const scan = scanCommand(cmd);
+  if (scan.records.some((r) => r.kind === 'X' || r.kind === 'B')) return false;
+  if (SUBST_CW.test(cmd)) return false;
+  const tokens = scan.commands.flatMap((c) => [c.word, ...c.args]);
+  if (scan.commands.some((c) => CFG_RUNNERS.test(c.word.replace(/^.*\//, '')))) return false;
+  // a glob or brace word, as the scanner returned it or as written (the scanner reads a leading `{` as a group): the strict verdict judges it
+  if ([...tokens, ...cmd.split(/[\s;&|()<>`]+/)].some((t) => /[*?[\]{}]/.test(t) && globNames(t).some((g) => g.pl || g.cfg))) return false;
+  const pl = tokens.some((t) => /^proofline(\.mjs)?$/i.test(t.replace(/^.*\//, '')));
+  const cf = tokens.some((t) => /^config$/i.test(t));
+  return !(pl && cf);
+}
 const PL_PATH = '(?:[A-Za-z0-9_./-]*/)?proofline(?:\\.mjs)?';
 const CONFIG_READ = new RegExp(`^${PL_PATH} config(?: [A-Za-z0-9_.-]+)?$`);
 const CONFIG_AGENT_SET = new RegExp(`^${PL_PATH} config (?:${AGENT_CONFIG_KEYS.map((k) => k.replace(/\./g, '\\.')).join('|')}) [0-9]{1,15}$`);
@@ -217,6 +240,7 @@ const CONFIG_AGENT_SET = new RegExp(`^${PL_PATH} config (?:${AGENT_CONFIG_KEYS.m
  * @param {string} cmd @param {boolean} specialist @returns {'' | 'read-only' | 'user-key' | 'wrapper'}
  */
 export function configCommandVerdict(cmd, specialist) {
+  if (configMentionOnly(cmd)) return '';
   const flat = cmd.replace(/\\\r?\n/g, '');
   const norm = flat.replace(/['"\\]/g, '');
   // the evidence that a word names proofline or config: a literal word (id -1) or a glob/brace word (its own id per expansion; `bare` when only wildcards matched)
@@ -241,8 +265,74 @@ const SPEC_GIT_RE = new RegExp(`(^|[;&|(]|${SP})git${SP}+(reset|clean|restore|sw
 const SPEC_GIT_EXEMPT = new RegExp(`git${SP}+-C${SP}+|git${SP}+worktree|--work-tree`);
 const DISPATCH_GLOB = new RegExp(`\\.agents/[^/ \\t\\n\\v\\f\\r]*[*?[]|\\.agents/local/[^/ \\t\\n\\v\\f\\r]*[*?[]|find${SP}[^;&|]*\\.agents(/local)?/?(${SP}|$)`);
 
-/** On a volume that folds case the command is judged as typed and, in addition, in the LOWER-CASE WORLD (A278 round 4): the whole text folded (NFC and full case folding, no parsing, so the folded text has the structure of the original for every parser) against the context folded the same way. A case variant therefore gets the verdict of its lower-case twin by construction: a program name, a protected path, an environment name, a here-document body, a substitution, a misread `<<`. Text that the fold does not change needs no second pass. The second pass can only refuse more. @param {import('../lib/context.mjs').HookContext} ctx @param {string} cmd */
-async function check(ctx, cmd) {
+/** A386: the message options of `git commit`, `git tag` and `gh pr|issue|release create|edit|comment|review`, whose value git or gh stores and never runs */
+const GIT_MSG = /^(-m|--message|-[A-Za-z]*m)$/;
+const GH_MSG = /^(-t|--title|-b|--body|-n|--notes)$/;
+/**
+ * A386 (issue 370): COMMAND with the text of every message argument blanked (`-m 'text'` becomes `-m ''`), so a rule that reads the command text does not refuse a commit
+ * message, a tag message or a pull request title or body that merely names what it guards (`docs: PROOFLINE_DISPATCH`, `fix: git stash`, `rm -rf /tmp/x`). Exact or nothing:
+ * the text is returned unchanged unless it is plain POSIX quoting the lexer below reads exactly: no backslash, no `$(`, backtick, `$'` or `$"`, no here-document, no comment,
+ * no function, alias, eval or source anywhere. Only a value that is ONE quoted span is blanked, single-quoted or double-quoted without `$`, of a simple command whose words
+ * start `git [-C x|-c x]... commit|tag` or `gh pr|issue|release create|edit|comment|review`. What runs is the same command: the guards see every word of it but the message.
+ * @param {string} command @returns {string}
+ */
+export function inertMessages(command) {
+  if (!/(^|[\s;&|(])(git|gh)\s/.test(command)) return command;
+  if (/[\\`]|\$[('"]|<<|\beval\b|\balias\b|\bfunction\b|\bsource\b|\(\s*\)|(^|[;&|(\n]\s*)\.\s/.test(command)) return command;
+  /** @type {Array<{ start: number, end: number, raw: string, value: string, sep: boolean }>} */ const words = [];
+  let i = 0;
+  const n = command.length;
+  while (i < n) {
+    const c = command[i];
+    if (c === ' ' || c === '\t') { i++; continue; }
+    if (';&|()<>\n'.includes(/** @type {string} */ (c))) { words.push({ start: i, end: i + 1, raw: c, value: c, sep: true }); i++; continue; }
+    if (c === '#') return command;   // a comment: its quotes would mislead the lexer
+    const start = i; let value = '';
+    while (i < n && !' \t;&|()<>\n'.includes(/** @type {string} */ (command[i]))) {
+      const q = command[i];
+      if (q === "'" || q === '"') {
+        const close = command.indexOf(q, i + 1);
+        if (close < 0) return command;   // an unterminated quote: not read
+        value += command.slice(i + 1, close); i = close + 1;
+      } else { value += q; i++; }
+    }
+    words.push({ start, end: i, raw: command.slice(start, i), value, sep: false });
+  }
+  /** @type {Array<[number, number, string]>} */ const blanks = [];
+  /** @param {{ raw: string, start: number }} w @param {number} off the offset of the value in the word (after `--message=`) */
+  const blank = (w, off) => {
+    const v = w.raw.slice(off); const q = v[0];
+    if ((q !== "'" && q !== '"') || v.length < 2 || v.indexOf(q, 1) !== v.length - 1) return;   // ONE quoted span, nothing glued to it
+    if (q === '"' && v.includes('$')) return;
+    blanks.push([w.start + off, w.start + w.raw.length, `${q}message${q}`]);   // a word, not an empty argument (the review roles refuse an empty one)
+  };
+  for (let s = 0; s < words.length;) {
+    let e = s; while (e < words.length && !words[e]?.sep) e++;
+    const cw = words.slice(s, e); const v = cw.map((w) => w.value);
+    let k = 1;
+    if (v[0] === 'git') { while ((v[k] === '-C' || v[k] === '-c') && k + 1 < v.length) k += 2; }
+    const isGit = v[0] === 'git' && (v[k] === 'commit' || v[k] === 'tag');
+    const isGh = v[0] === 'gh' && ['pr', 'issue', 'release'].includes(v[1] ?? '') && ['create', 'edit', 'comment', 'review'].includes(v[2] ?? '');
+    if (isGit || isGh) {
+      for (let j = isGit ? k + 1 : 3; j < cw.length; j++) {
+        const w = /** @type {typeof words[number]} */ (cw[j]);
+        const opt = isGit ? GIT_MSG : GH_MSG;
+        if (opt.test(w.value) && j + 1 < cw.length) { blank(/** @type {typeof words[number]} */ (cw[j + 1]), 0); j++; continue; }
+        const eq = /^(--message|--title|--body|--notes)=/.exec(w.raw);
+        if (eq && (isGit ? eq[1] === '--message' : eq[1] !== '--message')) blank(w, eq[0].length);
+      }
+    }
+    s = e + 1;
+  }
+  let out = command;
+  for (const [a, b, t] of blanks.reverse()) out = `${out.slice(0, a)}${t}${out.slice(b)}`;
+  return out;
+}
+
+/** On a volume that folds case the command is judged as typed and, in addition, in the LOWER-CASE WORLD (A278 round 4): the whole text folded (NFC and full case folding, no parsing, so the folded text has the structure of the original for every parser) against the context folded the same way. A case variant therefore gets the verdict of its lower-case twin by construction: a program name, a protected path, an environment name, a here-document body, a substitution, a misread `<<`. Text that the fold does not change needs no second pass. The second pass can only refuse more. @param {import('../lib/context.mjs').HookContext} ctx @param {string} typed */
+async function check(ctx, typed) {
+  // A386 (issue 370): a commit, tag or pull request message is data for git or gh, never a command: its text is blanked before any rule reads the command (inertMessages)
+  const cmd = inertMessages(typed);
   await checkOne(ctx, cmd);
   const lower = foldWorld(cmd);
   if (lower !== cmd && foldCommands(ctx, cmd)) await checkOne(foldCtx(ctx), lower, true);
@@ -260,28 +350,31 @@ async function checkOne(ctx, cmd, folded = false) {
   const act = ctx.act;
   const role = ctx.role;
   // A171: the dispatch marker is set by dispatch.sh alone; a model never sets it to record a decision ahead of a dispatch. Checked on the text as written
-  // and with quotes, backslashes and variable references removed.
+  // and with quotes, backslashes and variable references removed. A386: the text-only tripwires down to the Node ones read the command without the bodies of data
+  // here-documents (a report or a commit message given to cat, tee, agent.sh or `git commit -F -`, which no shell runs; withoutDataBodies keeps any body a shell may run)
   const norm = normalForm(cmd);
-  const both = cmd + norm;
+  const tx = withoutDataBodies(cmd);
+  const txNorm = tx === cmd ? norm : normalForm(tx);
+  const both = tx + txNorm;
   if (both.includes('PROOFLINE_DISPATCH') || both.includes('DISPATCH=') || both.includes('nonce-') || both.includes('.agents/local/dispatch')) {
     deny('PROOFLINE_DISPATCH is set by dispatch.sh alone (A171). To only read a decision run: sh .agents/scripts/agent.sh decide <ID> <role> --dry');
   }
-  const dnHit = norm.includes('PROOFLINE') && norm.includes('DISPATCH');
-  if (dnHit || (cmd.includes('.agents') && grepq(DISPATCH_GLOB, cmd))) {
+  const dnHit = txNorm.includes('PROOFLINE') && txNorm.includes('DISPATCH');
+  if (dnHit || (tx.includes('.agents') && grepq(DISPATCH_GLOB, tx))) {
     deny("PROOFLINE_DISPATCH and the dispatch nonce are dispatch.sh's alone (A171); a glob or find over .agents or .agents/local is refused. Name the folder or file literally: ls .agents/skills, ls .agents/local, cat .agents/skills/<name>/SKILL.md");
   }
   // A102: the capability probes' self-test switches are never set by a model
-  if (cmd.includes('PROOFLINE_PROBE_ROOT') || cmd.includes('PROOFLINE_SELFTEST')) {
+  if (tx.includes('PROOFLINE_PROBE_ROOT') || tx.includes('PROOFLINE_SELFTEST')) {
     deny('PROOFLINE_PROBE_ROOT and PROOFLINE_SELFTEST are self-test switches of the capability probes (A102); a model command never sets or names them');
   }
   // the internal seams are never named by a model command, with or without an open run (a tripwire, not the boundary)
-  for (const t of [cmd, norm]) {
+  for (const t of [tx, txNorm]) {
     if (grepq(PROOFLINE_ASSIGN, t)) deny('a model command never names PROOFLINE_BRIDGED, PROOFLINE_TEST* or the retired PROOFLINE_ENGINE*: they are the core\'s internal hand-over and the test seams, which only the core or a test harness sets');
   }
   // ADR 0001 sections 5.3 and 7 (tripwires, not the boundary): this model Bash command text in an installed project with an open run
   if (act !== '') {
-    for (const t of [cmd, norm]) {
-      if (twCoreNode(t)) deny('a model command never starts Node on the control plane (the core under .agents/scripts, proofline-core.mjs): run it only through sh .agents/scripts/agent.sh <command>, which applies the role gate, the locks and the ledger. The whole command text is read, so a heredoc or --report body that names node and .agents/scripts together is refused too: write that text to a file under the scratch folder with the Write tool and pass the path (agent.sh submit ... --report <file>)');
+    for (const t of [tx, txNorm]) {
+      if (twCoreNode(t)) deny('a model command never starts Node on the control plane (the core under .agents/scripts, proofline-core.mjs): run it only through sh .agents/scripts/agent.sh <command>, which applies the role gate, the locks and the ledger. The whole command text is read, so a here-document body that a program may run and names node and .agents/scripts together is refused too: write that text to a file under the scratch folder with the Write tool and pass the path (agent.sh submit ... --report <file>)');
       if (grepq(NODE_OPTIONS_PRELOAD, t)) deny('a model command never sets NODE_OPTIONS with --require, --import, -r or --loader: it would run a file before any node script, outside what the hook can read');
       if (twNodeOperand(t)) deny('a model command runs node only on a script path written out literally (no variable, substitution, glob, tilde, brace or quote splicing, and no script fed by xargs, find -exec or stdin): the hook cannot read the file such a command starts, and the control plane is reached only through sh .agents/scripts/agent.sh <command>');
     }

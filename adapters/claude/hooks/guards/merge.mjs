@@ -10,6 +10,7 @@ import { dirname, resolve } from 'node:path';
 import { cmdSubst, isWin, winSoft } from '../lib/text.mjs';
 import { fold, insensitiveAt } from '../lib/fscase.mjs';
 import { cParts, deny, envChdirOpt, ereToJs, git, grepq, hcfgLoad, mcFail, stashPath, stateOf } from './kit.mjs';
+import { withoutDataBodies } from './readonly-git.mjs';
 
 const MG_MSG = 'merging a pull request goes only through `proofline merge <PR-NUMBER> [--merge|--squash|--rebase] [--delete-branch] [-R OWNER/REPO]`, which checks that every check is green on the current head and then merges (A136); --admin and --auto are never allowed';
 const BT = '`';
@@ -361,7 +362,8 @@ export async function mergeGuard(ctx, cmd, scan) {
   };
 
   const flat = cmd.replace(/\n/g, ' ');
-  if (cmd.includes('PROOFLINE_SELFTEST')) deny(`PROOFLINE_SELFTEST is a self-test switch (it lifts the wrapper's PATH-shadowing rule); a model command never names it: ${MG_MSG}`);
+  // A386 (issue 370): a data here-document body that names it (a report, a commit message) sets nothing
+  if (withoutDataBodies(cmd).includes('PROOFLINE_SELFTEST')) deny(`PROOFLINE_SELFTEST is a self-test switch (it lifts the wrapper's PATH-shadowing rule); a model command never names it: ${MG_MSG}`);
   // (a) a variable, substitution or backtick where the gh subcommand goes
   if (RE_SUBCMD.test(flat)) deny(`a variable or substitution where the gh subcommand goes cannot be checked (gh pr $m, gh $SUB ...); write the subcommand literally: ${MG_MSG}`);
   // (d) merge text piped, heredoc'd or passed to a shell / interpreter / eval / git alias

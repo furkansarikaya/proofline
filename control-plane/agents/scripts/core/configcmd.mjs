@@ -25,7 +25,7 @@ export const AGENT_KEYS = Object.freeze(['output_cap_bytes', 'tasks.status_block
 
 /** Why a key is the user's alone, by its first matching prefix; the rest of the file is the user's too (`default`). The doctor --config basics and A376 list the same. */
 export const USER_ONLY_WHY = Object.freeze([
-  ['codex.', 'the Codex sandbox permissions (network, local server, failover) are your decision (A372)'],
+  ['codex.', 'the Codex sandbox failover is your decision (A372, A386)'],
   ['commands.', 'the build, test, lint, install and secret-scan commands run on your machine; you write them (or approve the doctor --commands proposal)'],
   ['git.', 'pushes, protected branches, identities and commit rules are your decision'],
   ['approval.', 'the approval words are yours (Core invariant 3)'],

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.0.207 — 2026-11-29
+
+- Change (A386, #370 items 1-2; amends A372): a Codex worker has the reach of a Claude worker. The `proofline-worker` profile always grants outbound network and a loopback test server, and of the git folder what a commit, a ref and a new worktree write (never its config, hooks or `commondir`), so a Codex reviewer creates its evidence worktree and a Codex implementer runs a local server. A project that had `codex.sandbox.network: off` (the old default) now gets network for its Codex workers: `codex.sandbox.network` and `codex.sandbox.local_server` are retired, an older file may keep them (`config-check` accepts them, `proofline doctor` warns that they change nothing); `codex.sandbox.failover` stays. `$HOME` stays unwritable for Codex (limit A386.1).
+- Fix (A386, #370 item 2): the hook no longer refuses a commit, tag or pull request message, or the body of a data here-document, that only names what a rule guards (the dispatch marker, a test seam, `git stash`, `rm -rf /tmp/x`, `proofline config`); everything that sets, runs or reads the guarded thing is still refused, a body read as code whenever another command of the text could run a file (limit A386.2). The Codex PreToolUse wiring now fails closed when git gives no project root inside a git or proofline folder (a damaged `.git/HEAD`), instead of allowing every later call (limit A386.4).
+
 ## 0.0.206 — 2026-11-29
 
 - Change (A385, #370 item 3; supersedes the refusal of A161): night mode works with GitHub, GitLab, Jira and Linear task sources. `batch-plan <issue...>` pulls each named issue once through `tasks.adapter`'s `import` into `.agents/local/batch/tasks/<ID>.md`; the sha256 of each copy is in `tasks.tsv` and in the summary the user approves; a started run of an approved batch must use `start <ID> --batch-copy`, which refuses a changed copy, and a start without it is refused while the batch is approved. New built-in `gitlab` adapter (`glab api` only, task id `GL-<iid>`, all notes paged). Continuing a batch accepts the reference as typed (`12`, `#12`, `GH-12`, a URL).

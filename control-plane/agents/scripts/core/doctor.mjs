@@ -24,7 +24,7 @@ import { strayRunFolders } from './runs.mjs';
 import { eolText, nullDevice, realpathPosix, samePath } from './pathin.mjs';
 import { detectPlatform, droppedNetVars, warnText } from './platform.mjs';
 import * as proc from './proc.mjs';
-import { anyOn, permissionLine, sandboxPermission } from './codexsandbox.mjs';
+import { permissionLine, sandboxPermission } from './codexsandbox.mjs';
 import { binOf, commandV } from './runtimedetect.mjs';
 import { applyScale, proposeScale } from './scale.mjs';
 
@@ -737,14 +737,12 @@ class Doctor {
     this.doctorCodexSandbox(used);
   }
 
-  /** A372: the Codex worker permission (network, local server, failover), shown whenever Codex is used or a key is on; an `on` is a WARN so it is never missed. @param {string} used */
+  /** A372, A386: the Codex worker permission (the failover; network and a loopback server are always on, as for a Claude worker), shown whenever Codex is used or a key is set. @param {string} used */
   doctorCodexSandbox(used) {
     const p = sandboxPermission(this.cfg);
-    if (!used.includes(' codex ') && !anyOn(p) && p.invalid.length === 0) return;
-    const line = permissionLine(p);
-    if (p.network || p.localServer) this.warn(`codex sandbox: ${line}. You turned this on in .agents/config.yaml: a Codex worker can ${p.network ? 'send repository content out and fetch code' : 'listen on loopback'}; the filesystem permissions are unchanged`);
-    else this.pass(`codex sandbox: ${line}${p.failover ? '' : ' (the default: the Codex profile has no network and no loopback listener)'}`);
-    if (p.localServer && !p.network) this.warn('codex sandbox: codex.sandbox.local_server needs codex.sandbox.network: on (on Codex 0.172 the listener needs network.enabled, which also opens outbound network; local_server alone grants nothing, and no loopback-only grant exists)');
+    if (!used.includes(' codex ') && !p.failover && p.invalid.length === 0 && p.retired.length === 0) return;
+    this.pass(`codex sandbox: ${permissionLine(p)}`);
+    if (p.retired.length > 0) this.warn(`codex sandbox: ${p.retired.join(' and ')} no longer change anything (A386: a Codex worker always has network and a loopback test server, as a Claude worker does); delete ${p.retired.length > 1 ? 'these lines' : 'this line'} from .agents/config.yaml`);
     for (const m of p.invalid) this.warn(`codex sandbox: ${m}`);
   }
 

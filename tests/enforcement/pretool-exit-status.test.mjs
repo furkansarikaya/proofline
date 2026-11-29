@@ -29,7 +29,7 @@ const PLUGIN = pretoolOf('adapters/claude/hooks/hooks.json');
 
 // The exact strings (a change is a decision: the same strings are pinned in tests/ci/hook-templates.txt).
 const START = 'if command -v node >/dev/null 2>&1 && test -f "ROOT/.agents/hooks/proofline-hook.mjs"; then node "ROOT/.agents/hooks/proofline-hook.mjs" pretool RT; rc=$?; test $rc -eq 0 && exit 0; test $rc -eq 2 || echo "proofline: the hook ended with status $rc; failing closed" >&2; exit 2; fi; test ! -f "ROOT/.agents/config.yaml" || { echo "proofline: the hook did not start (node 22.13 or newer must be on PATH, and .agents/hooks/proofline-hook.mjs must exist); failing closed" >&2; exit 2; }';
-const CODEX_EXACT = `R=$(git rev-parse --show-toplevel 2>/dev/null); ${START.replaceAll('ROOT', '$R').replace('RT', 'codex')}`;
+const CODEX_EXACT = `R=$(git rev-parse --show-toplevel 2>/dev/null); if test -z "$R"; then d=$PWD; while test -n "$d"; do if test -e "$d/.git" || test -f "$d/.agents/config.yaml"; then echo "proofline: git gives no project root in $d (a damaged .git?); failing closed" >&2; exit 2; fi; test "$d" = / && break; d=$(dirname "$d"); done; fi; ${START.replaceAll('ROOT', '$R').replace('RT', 'codex')}`;
 const PROJECT_EXACT = START.replaceAll('ROOT', '$CLAUDE_PROJECT_DIR').replace('RT', 'claude');
 const PLUGIN_EXACT = 'node "${CLAUDE_PLUGIN_ROOT}/adapters/claude/hooks/proofline-hook.mjs" pretool claude || { echo "proofline: the hook did not start (node 22.13 or newer must be on PATH); failing closed" >&2; exit 2; }';
 // The Codex string before A302: the failing case, kept to show what the matrix below catches.
@@ -116,6 +116,24 @@ for (const [form, command] of /** @type {const} */ ([['codex', CODEX], ['project
     assert.equal(sh(command, NOHOOK_WITHOUT, ok).code, 0, 'hook file missing, no config');
   });
 }
+
+test('A386 review round 2: a damaged .git (a worker wrote .git/HEAD, git answers no root) fails closed for Codex; a folder with no .git and no config above is left alone', () => {
+  const before = `R=$(git rev-parse --show-toplevel 2>/dev/null); ${START.replaceAll('ROOT', '$R').replace('RT', 'codex')}`;   // the string of A302, for the record
+  const ok = fakeNode(0);
+  for (const config of [true, false]) {
+    const dir = repo({ config });
+    writeFileSync(join(dir, '.git/HEAD'), 'garbage\n');
+    mkdirSync(join(dir, 'src/deep'), { recursive: true });
+    for (const cwd of [dir, join(dir, 'src/deep')]) {
+      const r = sh(CODEX, cwd, ok);
+      assert.equal(r.code, 2, `config ${config}, ${cwd}: ${r.stderr}`);
+      assert.match(r.stderr, /git gives no project root .*failing closed/);
+      assert.equal(sh(before, cwd, ok).code, 0, 'the A302 string allowed it (the hole): the hook never ran');
+    }
+  }
+  const plain = tempDir('pretool-plain.');
+  assert.equal(sh(CODEX, plain, ok).code, 0, 'not a git repository and no proofline config above: an unrelated folder is not locked out');
+});
 
 test('plugin form: node absent or not executable is exit 2 whatever config.yaml says', () => {
   for (const bin of [null, fakeNode('noexec')]) for (const dir of [WITH, WITHOUT]) assert.equal(sh(PLUGIN, dir, bin).code, 2);

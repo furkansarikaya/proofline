@@ -30,7 +30,7 @@ const FUNC_DEF = /(\bfunction\s+[A-Za-z_][\w.-]*|[A-Za-z_][\w.-]*\s*\(\s*\))[^{;
 const PROG_GIT = /(^|[^A-Za-z0-9_])g["'+\s,\\]{0,6}i["'+\s,\\]{0,6}t([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_])gh([^A-Za-z0-9_]|$)/;
 const PROG_VERB = /push|send-pack|fast-import|update-ref|\bbranch\b|\bcheckout\b|\bswitch\b|\btag\b|worktree|subtree|pu[^A-Za-z]{0,8}sh|create|develop|\bsync\b/;
 /** A substitution at the command position with arguments behind it: `\`echo git\` push`. The scanner reads the substitution as a command of its own and the next word as another, so the word that runs is lost. */
-const SUBST_CW = /(^|[;&|(){}\n])\s*(`[^`]{0,500}`|\$\((?:[^()]|\([^()]{0,100}\)){0,500}\))\s+[^\s;&|)]/;
+export const SUBST_CW = /(^|[;&|(){}\n])\s*(`[^`]{0,500}`|\$\((?:[^()]|\([^()]{0,100}\)){0,500}\))\s+[^\s;&|)]/;
 /** Class: interpreters and shells that read a program from stdin or from an option. */
 const INTERP = '(?:sh|bash|zsh|dash|ksh|ash|node|nodejs|bun|deno|python[0-9.]*|perl|ruby|php|lua|awk|gawk|mawk)';
 /** Class: `interp <<EOF` (the program is the here-document text). */
@@ -72,20 +72,52 @@ export function withoutDataBodies(cmd) {
   const lines = cmd.split('\n');
   /** @type {string[]} */ const out = [];
   let dropped = false;
+  /** @type {string[]} */ const judged = [];   // the command lines without the delimiter lines of the dropped bodies
+  /** @type {Set<number>} */ const delims = new Set();
   for (let i = 0; i < lines.length; i++) {
     const l = /** @type {string} */ (lines[i]);
     out.push(l);
+    if (!delims.has(i)) judged.push(l);
     const h = hereOf(l);
     if (h === null) continue;
     let j = i + 1;
     while (j < lines.length && /** @type {string} */ (lines[j]).trim() !== h.delim) j++;
     if (!isDataHeredoc(l, lines.slice(i + 1, j).join('\n'))) continue;
-    i = j - 1; dropped = true;
+    i = j - 1; dropped = true; delims.add(j);
   }
   if (!dropped) return cmd;
   const rest = out.join('\n').replace(/\\\n/g, ' ').replace(/\n/g, ' ');
   if (SINK.test(rest) || SINK_EXT.test(rest) || /(^|[^A-Za-z0-9_.-])(eval|xargs|parallel)(\s|$)/.test(rest) || /(^|[;&|(]\s*)["']?\$\{?\w/.test(rest)) return cmd;
+  if (!onlyDataCommands(judged.join('\n').replace(/\\\n/g, ' '))) return cmd;   // A386 review rounds 1 and 2: anything else in the command may run the file the body went to
   return out.join('\n');
+}
+
+/** A386: command words that print, compare, move or list files, or hand text to git or gh, and run no file of their own choosing */
+const DATA_WORDS = new Set(['cat', 'tee', 'echo', 'printf', 'ls', 'grep', 'egrep', 'fgrep', 'rg', 'head', 'tail', 'wc', 'diff', 'cmp', 'sort', 'uniq', 'cut', 'tr', 'test', '[', 'true', 'false', ':',
+  'mkdir', 'cd', 'pwd', 'cp', 'mv', 'rm', 'touch', 'chmod', 'stat', 'file', 'basename', 'dirname', 'realpath', 'git', 'gh', 'glab']);
+/**
+ * A386 (review rounds 1 and 2): is every simple command of TEXT one that runs no file: a word of DATA_WORDS (git without `-c`, `--config-env` or `--exec-path`), or `sh|bash
+ * <path>/.agents/scripts/agent.sh` (the data consumer of a report)? Anything else (a shell, `.`, `source`, an interpreter, `make`, `busybox`, `find`, `xargs`, `env`, a path
+ * as command word ...) might run the file a here-document wrote, under any name, so the body stays in the text that the rules read. The conservative side: an allowlist.
+ * @param {string} text
+ */
+function onlyDataCommands(text) {
+  let start = true; let cw = ''; let first = true;
+  for (const tok of text.split(/(\n|&&|\|\||[;&|(){}])|\s+/).filter((x) => x !== undefined && x !== '')) {
+    if (/^(\n|&&|\|\||[;&|(){}])$/.test(tok) || /^(then|do|else|elif|if|while|until|!)$/.test(tok)) { start = true; cw = ''; continue; }
+    if (start && /^\w+=/.test(tok)) continue;
+    const w = tok.replace(/["']/g, '');
+    if (start) {
+      start = false; first = true; cw = w;
+      if (w === 'sh' || w === 'bash') continue;   // only with agent.sh as its operand, checked on the next word
+      if (!DATA_WORDS.has(w)) return false;
+      continue;
+    }
+    if ((cw === 'sh' || cw === 'bash') && first) { first = false; if (!/^(?:(?:\.|\$PWD|\/[\w.~-]+(?:\/[\w.~-]+)*)\/)?\.agents\/scripts\/agent\.sh$/.test(w)) return false; continue; }
+    first = false;
+    if (cw === 'git' && /^(-c|--config-env|--exec-path)/.test(w)) return false;
+  }
+  return !(start === false && (cw === 'sh' || cw === 'bash') && first);
 }
 
 /** Class: git hosting CLIs judged by read verbs (gh, glab and their older wrappers hub and lab). */

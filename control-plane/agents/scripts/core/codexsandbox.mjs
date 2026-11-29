@@ -1,87 +1,43 @@
 // @ts-check
-// The Codex worker's network and local-server permission (A372, issue 338 U2). A Codex worker runs under the profile `proofline-worker` (codexprofile.mjs,
-// dispatcher.mjs `codexProfileArgs`): no outbound network and no loopback listener by default. A project may widen exactly those two things, deliberately, with three keys of
-// `.agents/config.yaml`:
-//   codex.sandbox.network: off | on        outbound network for the Codex workers of this project (the profile has one switch: no domain list is modelled here)
-//   codex.sandbox.local_server: off | on   names a loopback listener (a test that starts a local server); it NEEDS `network: on` (Codex 0.172: local_server alone grants nothing)
+// The Codex worker's network and the hand-over of a sandbox-stopped Codex implementer (A372, narrowed by A386). A Codex worker runs under the profile `proofline-worker`
+// (codexprofile.mjs, dispatcher.mjs `codexProfileArgs`). A386 (issue 370, parity): a Codex worker gets no more restrictions than a Claude worker. The proofline hooks run in
+// both runtimes and they are the tripwire for honest mistakes (approvals come only from the user's message, SECRETS and SECURITY are not exemptable, the author never reviews,
+// evidence comes from deterministic commands); the sandbox does not add a boundary of its own that a Claude worker does not have. A Claude worker reaches the network and starts
+// a loopback test server, so the profile always grants outbound network and a loopback listener; the two A372 keys `codex.sandbox.network` and `codex.sandbox.local_server`
+// are retired (an old project file may still hold them: config-check accepts them and doctor says they do nothing). One key stays:
 //   codex.sandbox.failover: off | claude   a Codex implementer stopped by the sandbox is handed to the Claude implementer (reason `sandbox_block`, D7/A203)
-// Every default is off, and ANYTHING but the exact word `on` (or `claude`) reads as off: the safe side (invariant 6). Nothing in this module writes the config. The file is the
-// user's: the runtime hook denies the Write and Edit tools and the common Bash spellings on `.agents/config.yaml` and the profile grants a Codex worker `.agents` read only (a tripwire,
-// not a boundary: the user's review of config changes is) (invariant 3); `init` and `upgrade` add a missing key with its default `off` and never change a value. A permission set to `on` changes NOTHING else of the profile: no
-// filesystem grant is added, no secrets path, no deny dropped (the filesystem argument is byte-equal on and off; a test pins it).
+// Its default is off, and ANYTHING but the exact word `claude` reads as off. Nothing in this module writes the config (the file is the user's, invariant 3).
 import { roleGroup } from './execpolicy.mjs';
 
-/** @typedef {{ network: boolean, localServer: boolean, failover: boolean, invalid: string[] }} SandboxPermission */
+/** @typedef {{ failover: boolean, invalid: string[], retired: string[] }} SandboxPermission */
 
-export const SANDBOX_KEYS = /** @type {const} */ (['codex.sandbox.network', 'codex.sandbox.local_server', 'codex.sandbox.failover']);
+export const SANDBOX_KEYS = /** @type {const} */ (['codex.sandbox.failover']);
+/** A386: the keys of A372 that no longer change anything (a Codex worker always has network and a loopback listener) */
+export const RETIRED_SANDBOX_KEYS = /** @type {const} */ (['codex.sandbox.network', 'codex.sandbox.local_server']);
 const ROLES = ['task_author', 'explorer', 'architect', 'data_architect', 'designer', 'qa', 'implementer', 'reviewer', 'security_reviewer', 'verifier'];
 
 /** @param {{ get(key: string, def?: string): string }} cfg @returns {SandboxPermission} */
 export function sandboxPermission(cfg) {
   /** @type {string[]} */ const invalid = [];
-  const one = (/** @type {string} */ key, /** @type {string} */ yes) => {
-    const v = cfg.get(key, '').trim();
-    if (v !== '' && v !== 'off' && v !== yes) invalid.push(`${key}: ${v} (want ${yes === 'on' ? 'on|off' : 'claude|off'}; read as off)`);
-    return v === yes;
-  };
-  return { network: one(SANDBOX_KEYS[0], 'on'), localServer: one(SANDBOX_KEYS[1], 'on'), failover: one(SANDBOX_KEYS[2], 'claude'), invalid };
+  const v = cfg.get(SANDBOX_KEYS[0], '').trim();
+  if (v !== '' && v !== 'off' && v !== 'claude') invalid.push(`${SANDBOX_KEYS[0]}: ${v} (want claude|off; read as off)`);
+  const retired = RETIRED_SANDBOX_KEYS.filter((k) => cfg.get(k, '').trim() !== '');
+  return { failover: v === 'claude', invalid, retired };
 }
 
-/** The one line doctor, the batch summary and the status block show. @param {SandboxPermission} p */
+/** The one line doctor and the batch summary show. @param {SandboxPermission} p */
 export function permissionLine(p) {
-  return `codex network: ${p.network ? 'ON' : 'off'}, local server: ${p.localServer ? 'ON' : 'off'}, failover to the Claude implementer on a sandbox block: ${p.failover ? 'ON' : 'off'}`;
+  return `codex network and local server: on (as for a Claude worker), failover to the Claude implementer on a sandbox block: ${p.failover ? 'ON' : 'off'}`;
 }
 
-/** Is any of the three widened? @param {SandboxPermission} p */
-export const anyOn = (p) => p.network || p.localServer || p.failover;
-
-/**
- * The extra `-c` arguments of the Codex profile: none unless a permission is on. They name only the `network` table of the profile, never the `filesystem` one.
- * @param {SandboxPermission} p @returns {string[]}
- */
-export function profileNetworkArgs(p) {
-  /** @type {string[]} */ const a = [];
-  if (p.network) a.push('-c', 'permissions.proofline-worker.network.enabled=true');
-  if (p.localServer) a.push('-c', 'permissions.proofline-worker.network.allow_local_binding=true');
-  return a;
+/** The `-c` arguments of the network table of the Codex profile: always on (A386), as a Claude worker has network and may listen on loopback. @returns {string[]} */
+export function profileNetworkArgs() {
+  return ['-c', 'permissions.proofline-worker.network.enabled=true', '-c', 'permissions.proofline-worker.network.allow_local_binding=true'];
 }
 
 /** The roles of this project that run on Codex. @param {{ get(key: string, def?: string): string }} cfg @returns {string[]} */
 export function codexRoles(cfg) {
   return ROLES.filter((r) => (cfg.get(`runtime.roles.${r}`, '') || cfg.get(`runtime.${roleGroup(r)}`, '') || 'claude') === 'codex');
-}
-
-const NET = [/\b(curl|wget)\b/, /\b(npm|pnpm|yarn|bun)\s+(install|ci|add|i)\b/, /\bpip3?\s+install\b/, /\bgo\s+(get|mod\s+download)\b/, /\bcargo\s+(fetch|install|add)\b/, /\b(bundle|composer)\s+(install|require)\b/, /\bgit\s+(clone|fetch|pull|ls-remote)\b/, /\bdocker\s+pull\b/];
-const LOCAL = [/\b(localhost|127\.0\.0\.1|0\.0\.0\.0)\b/, /\[::1\]/, /\bloopback\b/i, /\.listen\s*\(/, /\bcreateServer\s*\(/, /\bnpm\s+(run\s+)?(start|dev|serve)\b/, /\bhttp\.server\b/];
-
-/**
- * What the plan's commands and tests need that the default profile refuses (a hint from the words of the plan, never a proof; it only makes the warning earlier).
- * @param {string} text @returns {{ network: string[], localServer: string[] }}
- */
-export function sandboxNeeds(text) {
-  /** @type {string[]} */ const network = []; /** @type {string[]} */ const localServer = [];
-  for (const raw of text.split('\n')) {
-    const l = raw.trim();
-    if (l === '' || l.startsWith('#')) continue;
-    if (NET.some((re) => re.test(l))) network.push(l.slice(0, 100));
-    if (LOCAL.some((re) => re.test(l))) localServer.push(l.slice(0, 100));
-  }
-  return { network: network.slice(0, 3), localServer: localServer.slice(0, 3) };
-}
-
-/**
- * The warning line before an implementer starts on Codex, or '' when nothing is needed or what is needed is allowed.
- * @param {SandboxPermission} p @param {{ network: string[], localServer: string[] }} needs
- */
-export function preflightWarning(p, needs) {
-  // verified with Codex 0.172 (`codex sandbox` and `codex exec`, A372): a loopback listener is allowed by `network.enabled` only; `allow_local_binding` alone grants none
-  const localNeedsNetwork = needs.localServer.length > 0 && !p.network;
-  if (!(needs.network.length > 0 && !p.network) && !localNeedsNetwork) return '';
-  const e = needs.network.length > 0 && !p.network ? needs.network[0] : needs.localServer[0];
-  const why = localNeedsNetwork ? ' (codex.sandbox.local_server needs codex.sandbox.network: on, which also opens outbound network; local_server alone grants nothing on Codex 0.172)' : '';
-  const next = p.failover ? 'if the sandbox stops it, the step is handed to the Claude implementer (codex.sandbox.failover: claude)'
-    : 'if the sandbox stops it, it is BLOCKED with the guidance: run this role with --runtime claude, or decide yourself to set codex.sandbox.failover: claude (hand it to the Claude implementer) or codex.sandbox.network: on in .agents/config.yaml (it lets a Codex worker reach the network and listen on loopback)';
-  return `preflight: the plan of this task has commands the Codex sandbox refuses by default (${e}); codex.sandbox.network is off${why}; ${next}`;
 }
 
 /**

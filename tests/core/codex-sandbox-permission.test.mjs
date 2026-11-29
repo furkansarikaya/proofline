@@ -1,7 +1,8 @@
 // @ts-check
-// The Codex worker's network and local-server permission (A372, issue 338 U2): default off; the profile it writes (only the network table, never the filesystem one); the line
-// doctor, the batch summary and the status block show; the preflight warning before a Codex implementer starts; the handover of a sandbox-stopped Codex implementer to Claude
-// only when the user granted it; the config check; and that no agent can write the config that holds the switch. A fake Codex runtime, a throwaway project, no real wait.
+// The Codex worker permission (A372, issue 338 U2; A386, issue 370: parity with a Claude worker): the profile always grants network, a loopback listener and the git folder
+// (config and hooks read-only); the retired keys network and local_server change nothing and are named by doctor; the line doctor and the batch summary show; the handover of a
+// sandbox-stopped Codex implementer to Claude only when the user granted it; the config check; and that no agent can write the config that holds the switch. A fake Codex
+// runtime, a throwaway project, no real wait.
 import assert from 'node:assert/strict';
 import { appendFileSync, chmodSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -9,7 +10,7 @@ import { describe, test } from 'node:test';
 import { repo } from './helpers.mjs';
 import { cfgMergeNew } from '../../control-plane/agents/scripts/core/cfgcli.mjs';
 import { checkConfigLines } from '../../control-plane/agents/scripts/core/commands/config-check.mjs';
-import { anyOn, codexRoles, permissionLine, preflightWarning, profileNetworkArgs, sandboxBlockLines, sandboxNeeds, sandboxPermission } from '../../control-plane/agents/scripts/core/codexsandbox.mjs';
+import { codexRoles, permissionLine, profileNetworkArgs, sandboxBlockLines, sandboxPermission } from '../../control-plane/agents/scripts/core/codexsandbox.mjs';
 import { cfgSet } from '../../control-plane/agents/scripts/core/configset.mjs';
 import { skipOnWin32 } from '../lib/winpath.mjs';
 import { AB, bnew, binstall, fakes, mktask, summaryOf } from './batch-lib.mjs';
@@ -24,27 +25,22 @@ const loc = (/** @type {import('./dispatch-lib.mjs').Fixture} */ fx, /** @type {
 const argvOf = (/** @type {import('./dispatch-lib.mjs').Fixture} */ fx) => readFileSync(loc(fx, 'codex.argv'), 'utf8');
 
 describe('the permission value', () => {
-  test('every default is off, and only the exact word turns a key on (anything else is off and named)', () => {
+  test('the failover is off by default and only the exact word claude turns it on; the retired keys are named, never read', () => {
     const d = sandboxPermission(cfg({}));
-    assert.deepEqual([d.network, d.localServer, d.failover, d.invalid], [false, false, false, []]);
-    const on = sandboxPermission(cfg({ 'codex.sandbox.network': 'on', 'codex.sandbox.local_server': 'on', 'codex.sandbox.failover': 'claude' }));
-    assert.deepEqual([on.network, on.localServer, on.failover], [true, true, true]);
-    for (const v of ['ON', 'true', 'yes', '1', 'on ;', 'claude']) {
-      const p = sandboxPermission(cfg({ 'codex.sandbox.network': v === 'on ;' ? 'on ;' : v }));
-      assert.equal(p.network, false, `network: ${v} must read as off`);
-    }
-    const bad = sandboxPermission(cfg({ 'codex.sandbox.network': 'yes', 'codex.sandbox.failover': 'on' }));
-    assert.equal(bad.invalid.length, 2);
-    assert.match(permissionLine(d), /^codex network: off, local server: off, failover to the Claude implementer on a sandbox block: off$/);
-    assert.match(permissionLine(on), /codex network: ON, local server: ON/);
-    assert.equal(anyOn(d), false); assert.equal(anyOn(on), true);
+    assert.deepEqual([d.failover, d.invalid, d.retired], [false, [], []]);
+    const on = sandboxPermission(cfg({ 'codex.sandbox.failover': 'claude' }));
+    assert.equal(on.failover, true);
+    for (const v of ['CLAUDE', 'on', 'yes', 'claude ;']) assert.equal(sandboxPermission(cfg({ 'codex.sandbox.failover': v })).failover, false, `failover: ${v} must read as off`);
+    assert.equal(sandboxPermission(cfg({ 'codex.sandbox.failover': 'on' })).invalid.length, 1);
+    const old = sandboxPermission(cfg({ 'codex.sandbox.network': 'off', 'codex.sandbox.local_server': 'on' }));
+    assert.deepEqual(old.retired, ['codex.sandbox.network', 'codex.sandbox.local_server']);
+    assert.equal(old.failover, false);
+    assert.match(permissionLine(d), /^codex network and local server: on \(as for a Claude worker\), failover to the Claude implementer on a sandbox block: off$/);
+    assert.match(permissionLine(on), /sandbox block: ON$/);
   });
-  test('the profile gets only network keys, none when everything is off', () => {
-    assert.deepEqual(profileNetworkArgs(sandboxPermission(cfg({}))), []);
-    assert.deepEqual(profileNetworkArgs(sandboxPermission(cfg({ 'codex.sandbox.failover': 'claude' }))), [], 'a failover grant widens nothing in the profile');
-    const a = profileNetworkArgs(sandboxPermission(cfg({ 'codex.sandbox.network': 'on', 'codex.sandbox.local_server': 'on' })));
+  test('A386: the network table is always on (outbound network and a loopback listener, as a Claude worker has), and it names no filesystem key', () => {
+    const a = profileNetworkArgs();
     assert.deepEqual(a, ['-c', 'permissions.proofline-worker.network.enabled=true', '-c', 'permissions.proofline-worker.network.allow_local_binding=true']);
-    assert.ok(a.every((x) => x === '-c' || x.startsWith('permissions.proofline-worker.network.')), 'no filesystem key');
   });
   test('the roles on Codex follow runtime.roles, then the group', () => {
     assert.deepEqual(codexRoles(cfg({})), []);
@@ -52,25 +48,12 @@ describe('the permission value', () => {
     assert.deepEqual(codexRoles(cfg({ 'runtime.roles.implementer': 'codex' })), ['implementer']);
     assert.deepEqual(codexRoles(cfg({ 'runtime.worker': 'codex', 'runtime.roles.implementer': 'claude' })).includes('implementer'), false);
   });
-  test('the plan words: network and local-server hints, a warning only when the permission is off', () => {
-    const plan = '## Verification\n\n- `curl -s http://localhost:8080/health`\n- npm install left-pad\n- node --test tests/a.test.mjs\n- server.listen(0)\n# curl in a heading is skipped\n';
-    const n = sandboxNeeds(plan);
-    assert.equal(n.network.length, 2); assert.equal(n.localServer.length, 2);
-    assert.deepEqual(sandboxNeeds('- node --test tests/a.test.mjs\n- prose about nothing\n'), { network: [], localServer: [] });
-    const off = sandboxPermission(cfg({}));
-    const w = preflightWarning(off, n);
-    assert.match(w, /^preflight: .*codex\.sandbox\.network is off \(codex\.sandbox\.local_server needs codex\.sandbox\.network: on/); assert.match(w, /BLOCKED with the guidance/); assert.match(w, /--runtime claude/);
-    assert.match(preflightWarning(sandboxPermission(cfg({ 'codex.sandbox.failover': 'claude' })), n), /handed to the Claude implementer/);
-    assert.equal(preflightWarning(sandboxPermission(cfg({ 'codex.sandbox.network': 'on', 'codex.sandbox.local_server': 'on' })), n), '');
-    assert.match(preflightWarning(sandboxPermission(cfg({ 'codex.sandbox.local_server': 'on' })), { network: [], localServer: ['x'] }), /local_server alone grants nothing/, 'verified with a real Codex 0.172: allow_local_binding alone grants no listener');
-    assert.doesNotMatch(preflightWarning(sandboxPermission(cfg({ 'codex.sandbox.network': 'on' })), n), /codex\.sandbox\.network/, 'a granted key is not named again');
-  });
   test('a sandbox refusal in a log: a refused listener or lookup, not an ordinary failure', () => {
     assert.equal(sandboxBlockLines(['Error: listen EPERM: operation not permitted 127.0.0.1:0']), true);
     assert.equal(sandboxBlockLines(['curl: (6) Could not resolve host: registry.example']), true);
     assert.equal(sandboxBlockLines(['error: tests failed in src/x']), false);
   });
-  test('config-check: the three keys take their words, another codex key is unknown', () => {
+  test('config-check: the failover takes its words, the retired keys of an older file are still accepted, another codex key is unknown', () => {
     const ok = checkConfigLines(['codex=', 'codex.sandbox=', 'codex.sandbox.network=on', 'codex.sandbox.local_server=off', 'codex.sandbox.failover=claude']);
     assert.deepEqual(ok.messages.filter((m) => !m.startsWith('missing key')), []);
     const bad = checkConfigLines(['codex.sandbox.network=yes', 'codex.sandbox.failover=on', 'codex.sandbox.domains=x']);
@@ -82,9 +65,10 @@ describe('the permission value', () => {
 
 describe('upgrade', () => {
   const def = readFileSync(path.join(repo, 'control-plane/agents/config.yaml'), 'latin1');
-  test('upgrade adds a missing section with every key off and never changes a value the user wrote', () => {
+  test('upgrade adds a missing section with the failover off, never adds the retired keys and never changes a value the user wrote', () => {
     const added = cfgMergeNew('canonical_branch: main\nfailover: auto\n', def);
-    assert.match(added, /^codex:\n {2}sandbox:\n {4}network: off\n {4}local_server: off\n {4}failover: off$/m);
+    assert.match(added, /^codex:\n {2}sandbox:\n {4}failover: off$/m);
+    assert.doesNotMatch(added, /network:|local_server:/);
     const kept = cfgMergeNew('canonical_branch: main\ncodex:\n  sandbox:\n    network: on\n    failover: claude\n', def);
     assert.match(kept, /^ {4}network: on$/m); assert.match(kept, /^ {4}failover: claude$/m); assert.doesNotMatch(kept, /network: off/);
   });
@@ -92,20 +76,21 @@ describe('upgrade', () => {
 
 describe('the profile and the dispatch', () => {
   const fx = fixture();
-  fakeTest('default: the profile has no network key; on: only the network table is added and the filesystem grant is byte-equal', async () => {
+  fakeTest('A386: the profile grants network, a loopback listener and the git folder allowlist (never the folder itself, its config, hooks or commondir), whatever the retired keys say', async () => {
     fx.reset();
     assert.equal((await fx.dispatch(['LC', 'reviewer', '--runtime', 'codex'])).code, 0);
-    const off = argvOf(fx);
-    assert.doesNotMatch(off, /\.network\./);
-    fx.setConfig({ sandbox: { network: 'on', local_server: 'on' } });
-    fx.reset();
-    assert.equal((await fx.dispatch(['LC', 'reviewer', '--runtime', 'codex'])).code, 0);
-    const on = argvOf(fx);
-    assert.match(on, /^permissions\.proofline-worker\.network\.enabled=true$/m);
-    assert.match(on, /^permissions\.proofline-worker\.network\.allow_local_binding=true$/m);
+    const def = argvOf(fx);
+    assert.match(def, /^permissions\.proofline-worker\.network\.enabled=true$/m);
+    assert.match(def, /^permissions\.proofline-worker\.network\.allow_local_binding=true$/m);
     const fs = (/** @type {string} */ t) => t.split('\n').filter((l) => l.startsWith('permissions.proofline-worker.filesystem='));
-    assert.equal(fs(on).length, 1); assert.deepEqual(fs(on), fs(off), 'the filesystem permission is the same on and off');
-    assert.deepEqual(on.split('\n').filter((l) => !/\.network\./.test(l) && l !== '-c').length, off.split('\n').filter((l) => l !== '-c').length);
+    assert.equal(fs(def).length, 1);
+    for (const w of ['objects', 'refs', 'logs', 'worktrees', 'index', 'HEAD']) assert.ok(fs(def)[0].includes(`,".git/${w}"="write"`), `an evidence worktree and a commit need .git/${w}`);
+    assert.doesNotMatch(fs(def)[0], /"\.git"="write"|"\.git\/(config|hooks|commondir|info|modules)"="write"/, 'review round 1: not the git folder itself (.git/commondir), its config or its hooks');
+    assert.match(fs(def)[0], /"\.agents"="read"/, 'the rest of .agents stays read-only');
+    fx.setConfig({ sandbox: { network: 'off', local_server: 'off' } });
+    fx.reset();
+    assert.equal((await fx.dispatch(['LC', 'reviewer', '--runtime', 'codex'])).code, 0);
+    assert.equal(argvOf(fx), def, 'a retired key changes nothing');
     fx.setConfig();
   });
   fakeTest('a Codex implementer whose sandbox blocks its API: BLOCKED with the guidance by default; handed to Claude when the user granted it (reason sandbox_block)', async () => {
@@ -151,73 +136,53 @@ describe('the profile and the dispatch', () => {
     assert.equal(r.code, 1); assert.equal(existsSync(loc(fx, 'claude.argv')), false);
     fx.setConfig();
   });
-  fakeTest('preflight: a plan with a local server or a network command warns before the Codex implementer starts, once, and not when allowed', async () => {
-    const plan = path.join(fx.dir, '.agents/runs/LC/PLAN.md');
-    const before = readFileSync(plan, 'utf8');
-    appendFileSync(plan, '\n- curl -s http://localhost:8080/health\n');
-    try {
-      fx.reset();
-      const w = await fx.dispatch(['LC', 'implementer'], { FAKE_CODEX: 'ok' });
-      assert.equal(w.code, 0, w.err);
-      assert.match(w.err, /^dispatch: preflight: .*Codex sandbox refuses by default/m);
-      assert.equal(w.err.split('\n').filter((l) => l.includes('preflight:')).length, 1);
-      assert.match(fx.ledger(), /dispatch preflight: /);
-      fx.setConfig({ sandbox: { network: 'on', local_server: 'on' } });
-      fx.reset();
-      const q = await fx.dispatch(['LC', 'implementer'], { FAKE_CODEX: 'ok' });
-      assert.doesNotMatch(q.err, /preflight:/);
-    } finally { writeFileSync(plan, before); fx.setConfig(); }
-  });
 });
 
 describe('what the user sees', () => {
-  test('the batch summary: no section without Codex, a line per Codex role with it, the preflight per task, a loud warning when on', () => {
+  test('the batch summary: no section without Codex, a line per Codex role with it (the reach of a Claude worker), the failover state', () => {
     const F = fakes(); const dir = bnew();
     mktask(dir, 'T-1', 'COMPLEX'); binstall(dir, { remote: false });
     assert.equal(AB(F, dir, ['batch-plan', 'T-1']).status, 0);
     assert.doesNotMatch(summaryOf(dir), /Codex sandbox permission/, 'a batch without Codex keeps the summary it always had');
     const conf = path.join(dir, '.agents/config.yaml');
     writeFileSync(conf, readFileSync(conf, 'utf8').replace(/^ {2}worker: claude$/m, '  worker: codex'));
-    appendFileSync(path.join(dir, '.agents/tasks/T-1.md'), '\n## Verification\n\n- curl -s http://localhost:3000/ping\n');
     assert.equal(AB(F, dir, ['batch-plan', '--replace', 'T-1']).status, 0);
     const s = summaryOf(dir);
-    assert.match(s, /## Codex sandbox permission \(A372\)/);
-    assert.match(s, /- codex network: off, local server: off, failover to the Claude implementer on a sandbox block: off/);
-    assert.match(s, /- role implementer runs on Codex: no outbound network, no loopback listener/);
-    assert.match(s, /- WARNING: T-1: preflight: /);
-    assert.doesNotMatch(s, /a permission is ON/);
-    assert.ok(cfgSet(conf, 'codex.sandbox.network', 'on'));
+    assert.match(s, /## Codex sandbox permission \(A372, A386\)/);
+    assert.match(s, /- codex network and local server: on \(as for a Claude worker\), failover to the Claude implementer on a sandbox block: off/);
+    assert.match(s, /- role implementer runs on Codex: the same reach as a Claude worker/);
+    assert.doesNotMatch(s, /preflight|WARNING: a permission is ON/);
+    assert.ok(cfgSet(conf, 'codex.sandbox.failover', 'claude'));
     assert.equal(AB(F, dir, ['batch-plan', '--replace', 'T-1']).status, 0);
-    const on = summaryOf(dir);
-    assert.match(on, /codex network: ON/); assert.match(on, /WARNING: a permission is ON/);
-    assert.match(on, /role implementer runs on Codex: outbound network ON/);
+    assert.match(summaryOf(dir), /sandbox block: ON/);
   });
 });
 
 describe('doctor and the status block', () => {
   const sb = sandbox({ exeTools: true });
   const edit = (/** @type {string} */ file, /** @type {(t: string) => string} */ fn) => writeFileSync(file, fn(readFileSync(file, 'utf8')));
-  test('doctor: silent when Codex is not used; the default state as PASS with Codex; ON as a WARN; a bad value named', async () => {
+  test('doctor: silent when Codex is not used; the state as PASS with Codex; a retired key and a bad value named as a WARN', async () => {
     const env = { PROOFLINE_DOCTOR_PROBES: '0', PROOFLINE_CODEX_BIN: '/nonexistent/codex' };
-    const a = sb.copy('cs-a'); const b = sb.copy('cs-b'); const c = sb.copy('cs-c'); const d = sb.copy('cs-d');
+    const a = sb.copy('cs-a'); const b = sb.copy('cs-b'); const d = sb.copy('cs-d');
     edit(`${a}/.agents/config.yaml`, (t) => t.replace(/^ {2}worker: codex/m, '  worker: claude'));   // the sandbox project uses Codex for its workers; this one does not
-    edit(`${c}/.agents/config.yaml`, (t) => t.replace(/^ {4}network: off$/m, '    network: on').replace(/^ {4}failover: off$/m, '    failover: claude'));
-    // one project for the two oddities: a bad value (read as off) and local_server on without network
-    edit(`${d}/.agents/config.yaml`, (t) => t.replace(/^ {4}network: off$/m, '    network: yes').replace(/^ {4}local_server: off$/m, '    local_server: on'));
-    const [ra, rb, rc, rd] = await Promise.all([a, b, c, d].map((x) => sb.plAsync(x, ['doctor'], env)));
+    // an older project file: the two retired keys of A372, and a bad failover value (read as off)
+    edit(`${d}/.agents/config.yaml`, (t) => t.replace(/^ {4}failover: off$/m, '    network: off\n    local_server: on\n    failover: yes'));
+    const [ra, rb, rd] = await Promise.all([a, b, d].map((x) => sb.plAsync(x, ['doctor'], env)));
     assert.doesNotMatch(ra.out, /codex sandbox:/);
-    assert.match(rb.out, /^PASS codex sandbox: codex network: off, local server: off, failover to the Claude implementer on a sandbox block: off \(the default/m);
-    assert.match(rc.out, /^WARN codex sandbox: codex network: ON, local server: off, failover to the Claude implementer on a sandbox block: ON\. You turned this on in \.agents\/config\.yaml: .*send repository content out/m);
-    assert.match(rd.out, /^WARN codex sandbox: codex\.sandbox\.network: yes \(want on\|off; read as off\)/m);
-    assert.match(rd.out, /^WARN codex sandbox: codex\.sandbox\.local_server needs codex\.sandbox\.network: on/m);
+    assert.match(rb.out, /^PASS codex sandbox: codex network and local server: on \(as for a Claude worker\), failover to the Claude implementer on a sandbox block: off$/m);
+    assert.doesNotMatch(rb.out, /^WARN codex sandbox/m);
+    assert.match(rd.out, /^WARN codex sandbox: codex\.sandbox\.network and codex\.sandbox\.local_server no longer change anything \(A386/m);
+    assert.match(rd.out, /^WARN codex sandbox: codex\.sandbox\.failover: yes \(want claude\|off; read as off\)/m);
   });
-  test('the status block shows a widened permission and keeps its bytes when nothing is widened', () => {
+  test('the status block has no codex_sandbox line, a retired key in the file or not', () => {
     const d = project('scaffold standalone');
     const f = `${d}/.agents/task-integrations/markdown.sh`;
     writeFileSync(f, '#!/bin/sh\n[ "$1" = statusblock ] || exit 2\ncp "$3" "$(dirname "$0")/../local/block-$2.txt"\n'); chmodSync(f, 0o755);
     const block = () => { assert.equal(A(d, ['status-block', 'LC', 'update']).status, 0); return readFileSync(`${d}/.agents/local/block-LC.txt`, 'utf8'); };
-    assert.doesNotMatch(block(), /codex_sandbox/);
-    edit(`${d}/.agents/config.yaml`, (t) => t.replace(/^ {4}network: off$/m, '    network: on'));
-    assert.match(block(), /^- codex_sandbox: network ON, local server off$/m);
+    const before = block();
+    assert.doesNotMatch(before, /codex_sandbox/);
+    edit(`${d}/.agents/config.yaml`, (t) => t.replace(/^ {4}failover: off$/m, '    network: on\n    failover: off'));
+    const noClock = (/** @type {string} */ t) => t.replace(/^- updated: .*\n/m, '');   // the block carries the time of the update, which may tick between the two
+    assert.equal(noClock(block()), noClock(before));
   });
 });

@@ -108,7 +108,7 @@ exec node "$d/proofline-core.mjs" cli exec-policy --config "$d/../config.yaml" -
  * @property {string | number} [backoff] dispatch.network_backoff_seconds
  * @property {string | number} [retries] dispatch.network_retries
  * @property {string} [codexModels] the codex model ladder
- * @property {{ network?: string, local_server?: string, failover?: string }} [sandbox] the codex.sandbox keys (A372)
+ * @property {{ network?: string, local_server?: string, failover?: string }} [sandbox] the codex.sandbox keys (A372; network and local_server are retired, A386)
  * @property {Record<string, string>} [extra] other keys at two spaces of indent
  */
 
@@ -123,7 +123,8 @@ export function writeConfig(dir, o = {}) {
   if (o.scale !== undefined) text = text.replace(/^ {2}scale: .*$/m, `  scale: ${o.scale}`);
   if (o.backoff !== undefined) text = text.replace(/^ {2}network_backoff_seconds: .*$/m, `  network_backoff_seconds: ${o.backoff}`);
   if (o.retries !== undefined) text = text.replace(/^ {2}network_retries: .*$/m, `  network_retries: ${o.retries}`);
-  for (const [k, v] of Object.entries(o.sandbox ?? {})) text = text.replace(new RegExp(`^( {4}${k}): .*$`, 'm'), `$1: ${v}`);
+  // a key the shipped file no longer has (network, local_server: retired by A386, as in an older project file) is added under `sandbox:`
+  for (const [k, v] of Object.entries(o.sandbox ?? {})) text = new RegExp(`^ {4}${k}: `, 'm').test(text) ? text.replace(new RegExp(`^( {4}${k}): .*$`, 'm'), `$1: ${v}`) : text.replace(/^codex:\n {2}sandbox:\n/m, `$&    ${k}: ${v}\n`);
   for (const [k, v] of Object.entries(o.extra ?? {})) text = text.replace(new RegExp(`^( {2}${k}): .*$`, 'm'), `$1: ${v}`);
   writeFileSync(path.join(dir, '.agents/config.yaml'), text);
 }

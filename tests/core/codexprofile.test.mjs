@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { ProfileRefused, entryRecordPath, worktreeGrants } from '../../control-plane/agents/scripts/core/codexprofile.mjs';
+import { ProfileRefused, entryRecordPath, gitEntries, gitFolderGrants, worktreeGrants } from '../../control-plane/agents/scripts/core/codexprofile.mjs';
 import { tempDir } from '../lib/tempdir.mjs';
 
 /**
@@ -331,4 +331,32 @@ test('win32 variants of the three attacks: T1\'s .git naming T2\'s folder, a lin
   assert.throws(() => wgrants({ texts: { ...W.o.texts, [`${WIN_WT}/.git`]: `gitdir: ${T.gd}\n` } }), /does not name its recorded/);
   assert.throws(() => wgrants({ files: [W.rec], links: [`${WIN_WT}/.git`], texts: { ...W.o.texts, [`${WIN_WT}/.git`]: `gitdir: ${T.gd}\n` } }), /is a link/);
   assert.throws(() => wgrants({ files: [`${WIN_WT}/.git`] }), /no record/);
+});
+
+test('A386: the git folder is an allowlist (objects, refs, logs, index, HEAD, worktrees, ...); never itself, its config, hooks, commondir, info or modules; an existing admin folder keeps commondir, config and hooks read-only', () => {
+  const e = gitEntries('.git', ['LC', 'verify-LC.qa']);
+  /** @type {Record<string, string>} */ const t = {};
+  for (const m of e.matchAll(/,"([^"]+)"="(read|write)"/g)) t[m[1]] = m[2];
+  for (const w of ['objects', 'refs', 'logs', 'worktrees', 'index', 'index.lock', 'HEAD', 'COMMIT_EDITMSG', 'packed-refs']) assert.equal(t[`.git/${w}`], 'write', w);
+  for (const n of ['', '/config', '/hooks', '/commondir', '/info', '/modules', '/config.worktree']) assert.notEqual(t[`.git${n}`], 'write', `.git${n} must not be writable`);
+  assert.equal(t['.git'], undefined, 'the git folder itself is not granted (review round 1: .git/commondir)');
+  for (const n of ['LC', 'verify-LC.qa']) for (const f of ['commondir', 'config.worktree', 'config', 'hooks']) assert.equal(t[`.git/worktrees/${n}/${f}`], 'read', `${n}/${f}`);
+  assert.equal(e.split(',').length - 1, Object.keys(t).length, 'no key twice');
+  assert.throws(() => gitEntries('.git', ['a"b']), ProfileRefused, 'a name the profile cannot hold refuses it');
+  assert.throws(() => gitEntries('.git', ['..']), ProfileRefused);
+});
+
+test('A386: after the grants of a run worktree, the main tree\'s git folder allowlist, the objects folder not named twice; none without a worktree grant or when <main>/.git is a link', () => {
+  const honest = worktreeGrants(WT, fakeIo(HONEST).io, 'linux');
+  const list = (/** @type {string} */ d) => (d === `${MAIN}/.git/worktrees` ? ['LC'] : []);
+  const got = gitFolderGrants(honest, (p) => p === `${MAIN}/.git`, list);
+  assert.equal(got, gitEntries(`${MAIN}/.git`, ['LC']).replace(`,"${MAIN}/.git/objects"="write"`, ''));
+  assert.ok(got.includes(`"${MAIN}/.git/worktrees/LC/commondir"="read"`), 'the run worktree\'s own commondir is read-only (its git folder is granted by worktreeGrants)');
+  const keys = [...(honest + got).matchAll(/,"([^"]+)"=/g)].map((m) => m[1]);
+  assert.equal(new Set(keys).size, keys.length, 'the profile table repeats no key');
+  assert.equal(gitFolderGrants(honest, () => false, list), '', '<main>/.git is a link: the restrictive side');
+  assert.equal(gitFolderGrants('', () => true, list), '', 'no proofline run worktree: nothing');
+  const w = worktreeGrants(WIN_WT, winCase().io, 'win32');
+  const wg = gitFolderGrants(w, () => true, () => []);
+  assert.ok(wg.startsWith(`,"${WIN_MAIN}/.git/refs"="write"`) && !wg.includes('\\'), 'win32: forward slashes, the main tree of the grants');
 });

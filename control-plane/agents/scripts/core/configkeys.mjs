@@ -3,7 +3,7 @@
 // the closest known key; it never fails the check) and the classes of `proofline config` (core/configcmd.mjs). The list is built in because an installed project has no copy
 // of the shipped config; tests/core/config-command.test.mjs keeps it equal to the keys of the shipped control-plane/agents/config.yaml.
 
-/** Every key of the shipped config outside the open maps below, plus the keys config-check still accepts from older files (contract.*, batch.task_timeout, batch.runtimes). */
+/** Every key of the shipped config outside the open maps below, plus the keys config-check still accepts from older files (contract.*, batch.task_timeout, batch.runtimes, codex.sandbox.network and codex.sandbox.local_server, retired by A386). */
 export const KNOWN_KEYS = Object.freeze(`proofline_version profile runtime runtime.lead runtime.worker runtime.reviewers runtime.roles output_cap_bytes failover codex codex.sandbox
 codex.sandbox.network codex.sandbox.local_server codex.sandbox.failover commands commands.install commands.build commands.test commands.lint commands.secret_scan git
 git.branch_prefix git.commit_format git.protected_branches git.push_requires_approval git.commit_trailer git.platform git.platform_host git.forbidden_identities review

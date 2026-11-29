@@ -2,7 +2,7 @@
 # Indented YAML of scalars; lists are space-separated (approval.phrases is comma-separated because a phrase may contain spaces); the one exception is
 # commands.build|test|lint, which may be a block list of commands (A173). `proofline doctor --config` lists the basics with their values (read-only),
 # `agent.sh config-get <dotted.key>` reads a value, `agent.sh config-check` validates the file. Semantics: .agents/WORKFLOW.md and .agents/GATES.md.
-proofline_version: 0.0.206
+proofline_version: 0.0.207
 
 # ===== BASICS: the few settings a user is expected to change =====
 # Your own project settings. The comment above each key says what it does in plain words; `proofline doctor --config` shows the value now and the default.
@@ -23,16 +23,12 @@ runtime:
 output_cap_bytes: 6000
 # What happens when a specialist's runtime fails or is out of quota (D7): auto | ask | off.
 failover: auto
-# Codex worker sandbox (A372): what a Codex worker may do beyond the default profile, which has no outbound network and no loopback listener. Your decision, written by you in this
-# file (the hook denies the Write and Edit tools and the common Bash spellings, a Codex worker has .agents read-only; that is a tripwire, not a boundary: your review of config changes is); init and upgrade never change a value. Anything but `on` / `claude` reads as off.
-#   network: on lets the Codex workers of this project reach the network (a worker could send repository content out or fetch code; the profile has one switch, no domain list).
-#   local_server: names a loopback listener (a test that starts a local server); it NEEDS `network: on` (Codex 0.172: the listener needs network.enabled, local_server alone grants nothing, and no loopback-only grant exists).
+# Codex worker sandbox (A372, A386): a Codex worker has the reach of a Claude worker (the project workspace, the git folder for commits and worktrees but never its config, hooks or commondir, $TMPDIR for
+# evidence worktrees, outbound network and a loopback test server); the proofline hooks guard both runtimes the same way. Your decision, written by you in this file; init and
+# upgrade never change a value. Anything but `claude` reads as off. (`network` and `local_server` of A372 are retired: they no longer change anything.)
 #   failover: claude hands a Codex implementer that the sandbox stopped to the Claude implementer (reason sandbox_block); off parks it BLOCKED with the guidance.
-# `proofline doctor`, the batch summary and the status block show the state; a plan with network or local-server commands is warned about before the implementer starts.
 codex:
   sandbox:
-    network: off
-    local_server: off
     failover: off
 # How the project is built, tested and linted: the verify gate and the build record run these. Empty keys are found for you by `proofline doctor --commands`.
 commands:
