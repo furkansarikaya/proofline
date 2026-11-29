@@ -187,7 +187,8 @@ test('AC-1 wiring: every recorded merge (deliver-merged and the cleanup step) cl
   assert.match(deliver, /statusBlockUpdate\(ctx, id, 'pr-opened'\);\n\s*trackerSync\(ctx, id, 'review'\);/);
   assert.match(src('runstart.mjs'), /trackerSync\(ctx, id, 'start'\)/);
   assert.match(src('runend.mjs'), /trackerSync\(ctx, id, 'parked'\)/);
-  assert.match(src('runend.mjs'), /if \(term && !mergeProved\) trackerSync\(ctx, id, 'abandon', \{ dir \}\);\n\s*archiveRun/);
+  // the abandon of a FAILED or BLOCKED run's cleanup, before its records go, is a behaviour test since A395: tests/core/tracker-run-path.test.mjs ("github park and
+  // cancel": the real cleanup reopens a closed issue to todo, which it can only do while the run's TASK.md still exists; the merge-proved delivery sends no abandon)
   // the cleanup of a terminated run still finds its terminate transition after the tracker row
   assert.match(src('runend.mjs'), /r\.event !== 'tracker-state'/);
   assert.equal((src('reopen.mjs').match(/trackerSync\(ctx, id, 'reopen'\)/g) ?? []).length, 2);

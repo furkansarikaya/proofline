@@ -357,7 +357,7 @@ test('github: import, start, stages, status block, report published and verified
   assert.deepEqual(f.st.labels.filter((l) => l.startsWith('proofline:')), ['proofline:done'], 'the report sets the done label');
   assert.equal(f.st.state, 'OPEN', 'the issue was closed before the merge');
   const done = deliver(dir, 'GH-42', tools, (st, head, br) => { f.pr.state = st; f.pr.head = head; f.pr.branch = br; });
-  assert.deepEqual(writes(f.st.calls), ['api -X PATCH comment 1', 'api -X PATCH comment 1', 'api -X PATCH comment 1', 'issue close 42 --reason completed'], 'the delivery: the status block (pr opened, its number, merged), then the close');
+  assert.deepEqual(writes(f.st.calls), ['api -X PATCH comment 1', 'api -X PATCH comment 1', 'api -X PATCH comment 1', 'issue close 42 --reason completed'], 'the delivery: the status block (pr opened, its number, merged), then the close; the cleanup of the merge-proved run sends no abandon (no reopen, no todo)');
   assert.match(done.out, /delivery of GH-42 complete/);
   assert.doesNotMatch(done.err, /warning/, done.text);
   assert.equal(f.st.state, 'CLOSED');
@@ -519,9 +519,14 @@ test('github park and cancel: a BLOCKED run goes back to todo, its cleanup leave
   f.st.calls = [];
   M(dir, ['terminate', 'GH-42', 'BLOCKED'], { tools, input: TERM });
   assert.deepEqual(writes(f.st.calls), ['api -X PATCH comment 1', 'issue edit 42 --add-label proofline:todo --remove-label proofline:in-progress'], 'terminate: the status block, then todo');
+  // someone closes the issue as done by hand meanwhile: the cleanup of the parked run (abandon, A390 REV-1) sends it back to todo. The tracker step reads the run's
+  // recorded source from its TASK.md, so a call that reaches the issue proves it ran BEFORE the run's records were archived and removed
+  f.st.state = 'CLOSED'; f.st.labels = ['enhancement', 'proofline:done'];
   f.st.calls = [];
-  M(dir, ['cleanup', 'GH-42'], { tools });
-  assert.deepEqual(writes(f.st.calls), [], 'the cleanup changed an issue that is already in todo');
+  const c = M(dir, ['cleanup', 'GH-42'], { tools });
+  assert.deepEqual(writes(f.st.calls), ['issue reopen 42', 'issue edit 42 --add-label proofline:todo --remove-label proofline:done'], 'the cleanup of a parked run: reopened, back to todo');
+  assert.match(c.out, /evidence archived: [^]*run cleaned up: GH-42/, 'the run was not archived and removed after the tracker step');
+  assert.ok(!existsSync(path.join(dir, '.agents/runs/GH-42')));
   assert.equal(f.st.state, 'OPEN');
   assert.deepEqual(f.st.labels.filter((l) => l.startsWith('proofline:')), ['proofline:todo']);
   assert.deepEqual(trackedTaskPaths(dir), [], 'a task copy is tracked');
