@@ -45,8 +45,10 @@ export function fieldFromText(text, key) {
   return '';
 }
 
-/** What a command reads from its stdin (`cat > scratch`). */
-export function readStdin() {
+/** What a command reads from its stdin (`cat > scratch`); with CTX, the text an in-process caller handed over (`io.stdinText`, A395) first. @param {Context} [ctx] */
+export function readStdin(ctx) {
+  const given = ctx?.io.stdinText;
+  if (given !== undefined) return Buffer.from(given, 'utf8').toString('latin1');
   try { return readFileSync(0, 'latin1'); } catch { return ''; }
 }
 

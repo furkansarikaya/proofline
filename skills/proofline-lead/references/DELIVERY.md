@@ -87,7 +87,8 @@ with ONE question to the user. It applies to a CODE_DONE run only. A FAILED or B
      `az repos pr create ...` with the body of `.agents/local/deliver/<ID>/PR_BODY.md`; note the number. On Bitbucket, an
      unrecognized host or without the tool it prints the pull request address and `STOP: the user merges`: say plainly that
      proofline does not merge there and the USER opens and merges it; there is no `merge` or `cleanup` step, and after the user
-     merged `A cleanup <ID>` closes the run.
+     merged `A deliver-merged <ID>` proves the merge from git, closes the tracker issue of a tracker task and cleans up (A395: a plain
+     `A cleanup <ID>` proves no merge and leaves the issue open).
    - `merge <PR>`: the printed watch command (`gh pr checks <PR> --watch --fail-fast`, `glab ci status --live`, or
      `az repos pr policy list`; none when the project has no CI), then `proofline merge <PR>`. **Always watch in the background**
      (A203): whenever the lead opens a pull request it starts that watch command with `run_in_background` right after the `pr` step,

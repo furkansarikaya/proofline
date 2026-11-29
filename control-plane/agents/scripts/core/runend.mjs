@@ -12,7 +12,7 @@ import { inside, posixForm, realpathPosix, samePath } from './pathin.mjs';
 import { ecosystemRows } from './ecodata.mjs';
 import { fail } from './errors.mjs';
 import { fixRoundsUsed, maxFixRounds, taskOwnedPaths } from './gates.mjs';
-import { git, isAncestor, headSha } from './git.mjs';
+import { git, isAncestor, headSha, isLocalTaskCopy } from './git.mjs';
 import { verifySeal } from './ledger.mjs';
 import { enforceTaskBranch, setRunValue } from './lifecycle.mjs';
 import { fieldFromText, justificationOk, led, must, quietly, readStdin } from './lifeutil.mjs';
@@ -102,7 +102,7 @@ export function terminateRun(ctx, id, outcome) {
   if (sectionValue(ctx, dir, 'execution', 'state') === 'CODE_DONE') fail('a CODE_DONE run is complete, not terminated');
   enforceTaskBranch(ctx, id);
   verifySeal(ctx, id, dir);
-  const text = readStdin();
+  const text = readStdin(ctx);
   const reason = fieldFromText(text, 'reason');
   const evidence = fieldFromText(text, 'evidence');
   if (!justificationOk(reason)) fail('terminate requires a specific reason (>=20 chars)');
@@ -266,6 +266,9 @@ function cleanupWorktree(ctx, id, terminal, mergeProved = false) {
   if (sm.length > 0) { ctx.out(`note: the worktree ${p} is kept: it holds a checked out submodule (${sm[0]}), which is not inspected here\n`); return; }
   let extra = textLines(st.stdout.toString('latin1')).map((l) => l.slice(3)).filter((l) => !l.startsWith('.agents/runs/') && !l.startsWith('.agents/local/') && !list.includes(l));
   if (extra.length > 0) extra = extra.filter((q) => !sbBlockOnly(ctx, p, q, id));
+  // A395: the local task copy of a tracker-sourced run (A389: ignored through the line start wrote into info/exclude, never tracked) is that run's transcript of the
+  // issue, not work of the user's: it goes with the worktree (it kept every merged tracker run's worktree before)
+  if (extra.length > 0) extra = extra.filter((q) => !isLocalTaskCopy(ctx, q));
   for (const f of worktreeDepFolders(ctx)) extra = extra.filter((x) => !x.startsWith(`${f}/`) && x !== f);
   if (extra.length > 0) { ctx.out(`note: the worktree ${p} is kept: it holds files git does not track (not removed): ${extra.slice(0, 3).map((x) => `${x} `).join('')}\n`); return; }
   leaveFolder(p, main);

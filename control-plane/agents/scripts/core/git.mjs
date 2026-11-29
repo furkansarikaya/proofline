@@ -65,6 +65,27 @@ export function trackedPaths(ctx) {
   return sortUnique(nonEmpty(git(ctx, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', base]).out));
 }
 
+/** The repository's `info/exclude` (absolute), or '' outside a repository. @param {Context} ctx */
+function excludeFile(ctx) {
+  const r = git(ctx, ['rev-parse', '--path-format=absolute', '--git-path', 'info/exclude']);
+  return r.status === 0 ? r.out.replace(/\n+$/, '') : '';
+}
+/** The anchored, escaped `info/exclude` line of one path (A389). @param {string} rel */
+const excludeLine = (rel) => `/${rel.replace(/[\\*?[]/g, (c) => `\\${c}`).replace(/ $/, '\\ ')}`;
+
+/**
+ * A395: is REL a task copy that an earlier tracker-sourced run left (A389)? Only when `info/exclude` holds the line `excludeLocalFile` wrote for exactly this path and
+ * git tracks no file there: a file the project tracks, or one proofline did not exclude itself, is never one. @param {Context} ctx @param {string} rel
+ */
+export function isLocalTaskCopy(ctx, rel) {
+  const f = excludeFile(ctx);
+  if (f === '') return false;
+  let have = '';
+  try { have = readFileSync(f, 'latin1'); } catch { return false; }
+  if (!have.split('\n').includes(excludeLine(rel))) return false;
+  return git(ctx, ['ls-files', '--error-unmatch', '--', rel]).status !== 0;
+}
+
 /**
  * Keep one untracked file out of every commit (A389): an anchored, escaped line for PATH (relative to the root, a byte string) in the repository's `info/exclude`
  * (the common git folder, so the main tree and every worktree see it), written once. Returns '' when git now ignores the file, else the reason it does not
@@ -72,10 +93,9 @@ export function trackedPaths(ctx) {
  * @param {Context} ctx @param {string} rel @returns {string}
  */
 export function excludeLocalFile(ctx, rel) {
-  const r = git(ctx, ['rev-parse', '--path-format=absolute', '--git-path', 'info/exclude']);
-  const f = r.out.replace(/\n+$/, '');
-  if (r.status !== 0 || f === '') return 'not a git repository';
-  const line = `/${rel.replace(/[\\*?[]/g, (c) => `\\${c}`).replace(/ $/, '\\ ')}`;
+  const f = excludeFile(ctx);
+  if (f === '') return 'not a git repository';
+  const line = excludeLine(rel);
   try {
     const have = existsSync(f) ? readFileSync(f, 'latin1') : '';
     if (!have.split('\n').includes(line)) {

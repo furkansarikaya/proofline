@@ -215,23 +215,25 @@ export function prView(ctx, pr) {
   const info = detectPlatform(ctx);
   const cli = info.cli;
   if (cli !== 'gh' && cli !== 'glab' && cli !== 'az') return 'unreadable';
-  const t = resolveTool(ctx, cli);
+  const door = cli === 'az' ? undefined : ctx.io?.tools?.[cli]; // A395: the tool of an in-process call (tests)
+  const t = door ? { path: cli } : resolveTool(ctx, cli);
   if ('unreadable' in t) return t.unreadable;
+  const runT = door ? (/** @type {unknown} */ _c, /** @type {unknown} */ _i, /** @type {string} */ _p, /** @type {string[]} */ a) => door(a) : runTool;
   const up = (/** @type {unknown} */ s) => asciiUpper(String(s ?? '?'));
   if (cli === 'gh') {
-    const r = runTool(ctx, info, t.path, ['pr', 'view', pr, '--json', 'state,isDraft,headRefOid,headRefName,baseRefName,headRepositoryOwner']);
+    const r = runT(ctx, info, t.path, ['pr', 'view', pr, '--json', 'state,isDraft,headRefOid,headRefName,baseRefName,headRepositoryOwner']);
     const j = r.status === 0 ? parseJson(r.out) : undefined;
     if (!j || typeof j !== 'object') return 'unreadable';
     return `${j.state} ${String(j.isDraft)} ${j.headRefOid} ${j.headRefName} ${j.baseRefName} ${j.headRepositoryOwner?.login ?? '-'}`;
   }
   if (cli === 'glab') {
-    const r = runTool(ctx, info, t.path, ['mr', 'view', pr, '-F', 'json']);
+    const r = runT(ctx, info, t.path, ['mr', 'view', pr, '-F', 'json']);
     const j = r.status === 0 ? parseJson(r.out) : undefined;
     if (!j || typeof j !== 'object') return 'unreadable';
     const state = j.state === 'opened' ? 'OPEN' : j.state === 'merged' ? 'MERGED' : up(j.state);
     return `${state} ${String(j.draft ?? j.work_in_progress ?? false)} ${j.sha ?? ''} ${j.source_branch ?? ''} ${j.target_branch ?? ''} ${j.source_project_id === j.target_project_id ? info.owner : '-'}`;
   }
-  const r = runTool(ctx, info, t.path, ['repos', 'pr', 'show', '--id', pr, ...(info.orgUrl !== '' ? ['--org', info.orgUrl] : []), '-o', 'json']);
+  const r = runT(ctx, info, t.path, ['repos', 'pr', 'show', '--id', pr, ...(info.orgUrl !== '' ? ['--org', info.orgUrl] : []), '-o', 'json']);
   const j = r.status === 0 ? parseJson(r.out) : undefined;
   if (!j || typeof j !== 'object') return 'unreadable';
   const state = j.status === 'active' ? 'OPEN' : j.status === 'completed' ? 'MERGED' : up(j.status);
