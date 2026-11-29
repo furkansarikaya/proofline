@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { runTaskAdapter, userScript } from './adapters/index.mjs';
 import { recordedSource, statusMapOf } from './adapters/lib.mjs';
 import { ledgerAppend } from './lock.mjs';
+import { asciiUpper } from './shellglob.mjs';
 import { runDir } from './runs.mjs';
 import { tmScaled } from './timeouts.mjs';
 
@@ -31,7 +32,7 @@ export function recordedRef(adapter, text) {
   if (adapter === 'github' && (r = /^https:\/\/[^/]+\/[^/]+\/[^/]+\/issues\/([0-9]+)$/.exec(url))) return `GH-${r[1]}`;
   if (adapter === 'gitlab' && (r = /^https:\/\/[^/]+\/.+\/-\/issues\/([0-9]+)$/.exec(url))) return `GL-${r[1]}`;
   if (adapter === 'jira' && (r = /^https:\/\/[^/]+\/browse\/([A-Z][A-Z0-9_]*-[0-9]+)$/.exec(url))) return r[1];
-  if (adapter === 'linear' && (r = /^https:\/\/[^/]+\/[^/]+\/issue\/([A-Za-z][A-Za-z0-9]*-[0-9]+)(\/[^/]*)?$/.exec(url))) return r[1].toUpperCase();
+  if (adapter === 'linear' && (r = /^https:\/\/[^/]+\/[^/]+\/issue\/([A-Za-z][A-Za-z0-9]*-[0-9]+)(\/[^/]*)?$/.exec(url))) return asciiUpper(r[1]);
   return null;
 }
 

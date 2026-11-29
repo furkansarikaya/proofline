@@ -8,6 +8,7 @@ import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { MAP_STATES, MAX_STEPS, STATUS_STATES, checkId, die, importEngine, isFile, printSteps, readText, sha, statusCheck, statusComment, usage } from './lib.mjs';
 import { latin1Buf } from '../wirebytes.mjs';
+import { asciiLower } from '../shellglob.mjs';
 
 /** @typedef {import('./lib.mjs').Adapter} Adapter */
 
@@ -40,7 +41,7 @@ function adf(text) {
 }
 /** The pull of a list. @param {unknown} x */
 const arr = (x) => (Array.isArray(x) ? x : []);
-const lc = (/** @type {unknown} */ s) => String(s ?? '').toLowerCase();
+const lc = (/** @type {unknown} */ s) => asciiLower(String(s ?? ''));
 
 /** @typedef {{ ok: boolean, steps: string[], notes: string[], why?: string, skipped?: string }} Moved the result of one state change (A390) */
 

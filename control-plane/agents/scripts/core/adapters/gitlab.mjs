@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { STATUS_STATES, die, importEngine, isFile, printSteps, readText, recordedIssue, sha, statusCheck, statusComment, usage } from './lib.mjs';
 import { latin1Buf } from '../wirebytes.mjs';
+import { asciiLower } from '../shellglob.mjs';
 import { commentMarkerStart, reportComment } from './comment.mjs';
 import { textHoldsSecret } from '../secretscan.mjs';
 
@@ -56,7 +57,7 @@ export function runGitlab(a, argv) {
     if (src.repo === '' || `GL-${src.num}` !== id) die(a, `${id} is not the issue its run recorded as its source (${src.repo !== '' ? `${src.repo}#${src.num}` : 'an unreadable source line'}); nothing was posted or changed`);
     const own = String(get('projects/:id')?.path_with_namespace ?? '');
     if (own === '') die(a, `cannot tell this project's GitLab project, and ${id} came from ${src.repo}; nothing was posted`);
-    if (own.toLowerCase() !== src.repo.toLowerCase()) die(a, `${id} came from an issue of ${src.repo}, this project is ${own}; nothing was posted`);
+    if (asciiLower(own) !== asciiLower(src.repo)) die(a, `${id} came from an issue of ${src.repo}, this project is ${own}; nothing was posted`);
   };
   /**
    * The tracker operations of GitLab (A390), the table #378 extends: exactly one state label (the mapped one, else `proofline:<state>`; only `proofline:` labels and

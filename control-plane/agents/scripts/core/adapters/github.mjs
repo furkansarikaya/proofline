@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { STATUS_STATES, die, importEngine, isFile, printSteps, readText, recordedIssue, sha, statusCheck, statusComment, usage } from './lib.mjs';
 import { latin1Buf } from '../wirebytes.mjs';
+import { asciiLower } from '../shellglob.mjs';
 import { commentMarkerStart, reportComment } from './comment.mjs';
 import { textHoldsSecret } from '../secretscan.mjs';
 
@@ -110,7 +111,7 @@ export function runGithub(a, argv) {
     const r = a.gh(['repo', 'view', '--json', 'nameWithOwner']);
     const own = r !== null && r.status === 0 ? String(parse(r.out)?.nameWithOwner ?? '') : '';
     if (own === '') die(a, `cannot tell this project's repository, and ${id} came from ${src.repo}; nothing was posted`);
-    if (own.toLowerCase() !== src.repo.toLowerCase()) die(a, `${id} came from an issue of ${src.repo}, this project's repository is ${own}; nothing was posted`);
+    if (asciiLower(own) !== asciiLower(src.repo)) die(a, `${id} came from an issue of ${src.repo}, this project's repository is ${own}; nothing was posted`);
   };
   const ops = githubOps(ghr, map);
   const setState = ops.setState;
