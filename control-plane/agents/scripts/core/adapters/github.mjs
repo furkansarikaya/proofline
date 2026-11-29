@@ -159,8 +159,9 @@ export function missingStateLabels(ghr) {
   const l = ghr(['label', 'list', '--json', 'name', '--limit', '1000']);
   const have = l.status === 0 ? parse(l.out) : undefined;
   if (!Array.isArray(have)) return null;
-  const names = have.map((/** @type {any} */ x) => String(x?.name ?? ''));
-  return STATUS_STATES.map((st) => `proofline:${st}`).filter((x) => !names.includes(x));
+  // GitHub compares label names without case: `Proofline:Todo` is the label proofline:todo (a create of it would fail)
+  const names = have.map((/** @type {any} */ x) => asciiLower(String(x?.name ?? '')));
+  return STATUS_STATES.map((st) => `proofline:${st}`).filter((x) => !names.includes(asciiLower(x)));
 }
 
 /** One run of the adapter. @param {GhAdapter} a @param {string[]} argv */

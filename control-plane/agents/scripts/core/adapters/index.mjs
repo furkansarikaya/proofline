@@ -60,6 +60,8 @@ export function githubLabelsMissing(ctx, timeoutMs) {
     const env = { ...cleanToolEnv(ctx), ...platformEnv(detectPlatform(ctx)) };
     gh = (/** @type {string[]} */ a) => { const r = proc.run(t.path, a, { cwd: ctx.cwd, env, input: '', stdio: ['pipe', 'pipe', 'pipe'], timeoutMs }); return r.started ? { status: r.status, out: r.stdout.toString('utf8'), err: r.stderr.toString('utf8') } : null; };
   }
+  // a gh that is not logged in (offline check, no network) cannot tell: nothing is listed and the doctor says nothing
+  if ((gh(['auth', 'status']) ?? { status: 1 }).status !== 0) return null;
   return missingStateLabels((a) => gh(a) ?? { status: 127, out: '', err: '' });
 }
 

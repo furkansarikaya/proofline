@@ -6,14 +6,15 @@
 // tests/enforcement/merge-guard-test.sh and platform-test.sh until the front end moves.
 import { tempDir } from '../lib/tempdir.mjs';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync as wf } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync as wf } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { run, toolRoot, nodeFake, ghMergeSource, glabMergeSource, joinPath } from './run6-lib.mjs';
+import { run, gOk, toolRoot, nodeFake, ghMergeSource, glabMergeSource, joinPath } from './run6-lib.mjs';
 import { fakeExe } from '../lib/winfake.mjs';
 import { commandV } from '../../control-plane/agents/scripts/core/runtimedetect.mjs';
 import { scripts } from './legacy-lib.mjs';
+import { newRepo } from '../lib/harness.mjs';
 
 const core = `${scripts}/proofline-core.mjs`;
 /**
@@ -33,11 +34,16 @@ const minimal = process.platform === 'win32' ? [...new Set(['git', 'sh'].map((t)
 })();
 const sha = '1'.repeat(40);
 
-/** A project (a git repository with a GitHub origin) and a fake gh that answers from the files of its state folder. */
-function setup() {
-  const proj = tempDir('mg-proj-');
-  run(proj, 'git', ['init', '-q', '-b', 'main']);
-  run(proj, 'git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base']);
+/**
+ * A project (a git repository with a GitHub origin) and a fake gh that answers from the files of its state folder. @param {string} [given] an installed project (with a commit and
+ * no remote) to use instead of an empty repository
+ */
+function setup(given) {
+  const proj = given ?? tempDir('mg-proj-');
+  if (given === undefined) {
+    run(proj, 'git', ['init', '-q', '-b', 'main']);
+    run(proj, 'git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base']);
+  }
   run(proj, 'git', ['remote', 'add', 'origin', 'https://github.com/acme/app.git']);
   // A357: after the merge, proofline fetches origin to bring the local base up to date. The origin here is a name only: its fetch goes to a closed local proxy port and fails at
   // once, offline. Without it the fetch reached github.com; on Windows it ran into its 60 s timeout (most likely Git's credential helper) and left the project folder busy (EBUSY, A382)
@@ -248,4 +254,30 @@ test('A396: gh 2.105 says "no checks reported on the \'...\' branch" for a pull 
   }
   assert.equal(t.merged(), '', 'gh pr merge ran');
   t.done();
+});
+
+test('A396: with gh 2.105\'s "no checks reported" and an empty rollup, the local verification decides: build and test pass in a clean copy -> merged with the note; they fail -> refused, nothing merged', () => {
+  for (const [cmd, pass] of /** @type {const} */ ([["sh -c 'exit 0'", true], ["sh -c 'exit 3'", false]])) {
+    const proj = realpathSync.native(newRepo());
+    const f = path.join(proj, '.agents/config.yaml');
+    wf(f, readFileSync(f, 'utf8').replace(/^ {2}test:\n/m, `  test: ${cmd}\n`));
+    gOk(proj, 'add', '-A');
+    gOk(proj, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'the project and its test command');
+    const head = gOk(proj, 'rev-parse', 'HEAD');
+    const t = setup(proj);
+    wf(`${t.st}/proxyerr`, "no checks reported on the 'feat/x' branch\n");
+    t.view('OPEN', false, head, []);
+    const r = t.merge(['7']);
+    assert.doesNotMatch(r.text, /gh pr checks --required failed/, r.text);
+    if (pass) {
+      assert.equal(r.code, 0, r.text);
+      assert.match(r.text, /no CI for pull request 7: verified locally at /, r.text);
+      assert.match(t.merged(), /pr merge 7 --merge --match-head-commit /);
+    } else {
+      assert.notEqual(r.code, 0, r.text);
+      assert.match(r.text, /has no checks and the verification commands FAILED in a clean copy/, r.text);
+      assert.equal(t.merged(), '', 'gh pr merge ran');
+    }
+    t.done();
+  }
 });

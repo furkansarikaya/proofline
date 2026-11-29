@@ -635,6 +635,13 @@ test('A396: a fresh GitHub repository without the proofline labels: the first la
   assert.equal(s.status, 0, s.text);
   assert.doesNotMatch(s.err, /warning/, s.text);
   assert.equal(doctor()?.ok, true, 'the doctor still misses a label');
+  // GitHub compares label names without case: a label spelled another way is there (no create, no warning)
+  const saved = [...f.st.repoLabels];
+  f.st.repoLabels = f.st.repoLabels.map((l) => l.replace('proofline:', 'Proofline:'));
+  assert.equal(doctor()?.ok, true, 'a label in another case counted as missing');
+  // gh that cannot tell (not logged in, offline, a failed list): the doctor says nothing, not a warning
+  for (const sub of ['auth status', 'label list']) { f.st.fail = [sub]; assert.equal(doctor(), null, sub); }
+  f.st.fail = []; f.st.repoLabels = saved;
   const made = f.st.calls.filter((c) => c.startsWith('label create'));
   assert.deepEqual(made.map((c) => c.split(' ')[2]), ['proofline:backlog', 'proofline:todo', 'proofline:in-progress', 'proofline:review', 'proofline:done', 'proofline:parked'], 'the six state labels, each once');
   assert.ok(made.every((c) => !c.includes('--force')), 'a label the user recoloured would be overwritten');
