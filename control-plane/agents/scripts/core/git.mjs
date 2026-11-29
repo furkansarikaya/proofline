@@ -79,18 +79,31 @@ const excludeLine = (rel) => `/${rel.replace(/[\\*?[]/g, (c) => `\\${c}`).replac
  * Only one part of the task-copy test (taskcopy.mjs adds the name, the place, the file kind and the recorded source). ROOT: the working tree REL is in (a run worktree).
  * @param {Context} ctx @param {string} rel @param {string} [root]
  */
-export function excludedByProofline(ctx, rel, root = ctx.root) {
+export function excludedByProofline(ctx, rel, root = ctx.root) { return ignoreRule(ctx, rel, root) === 'proofline'; }
+
+/**
+ * A395 (re-review item 7): is REL untracked and ignored by ANY rule that decides (a negation that decides is no)? For the copy start recorded, which a project's own
+ * `.gitignore` (`*.md`, `.agents/tasks/`) may already ignore before start's line. @param {Context} ctx @param {string} rel @param {string} [root]
+ */
+export function ignoredUntracked(ctx, rel, root = ctx.root) { const w = ignoreRule(ctx, rel, root); return w === 'proofline' || w === 'other'; }
+
+/**
+ * Which rule makes git ignore REL: 'proofline' (start's own anchored line of info/exclude), 'other' (any other ignoring rule), '' (not ignored, a negation decides, or git
+ * tracks a file there). @param {Context} ctx @param {string} rel @param {string} root @returns {'proofline' | 'other' | ''}
+ */
+function ignoreRule(ctx, rel, root) {
   const pre = root === ctx.root ? [] : ['-C', root];
   const r = git(ctx, [...pre, 'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude']);
   const f = r.status === 0 ? r.out.replace(/\n+$/, '') : '';
-  if (f === '') return false;
+  if (f === '') return '';
   const v = git(ctx, [...pre, 'check-ignore', '-v', '-z', '--stdin'], { input: Buffer.from(`${rel}\0`, 'latin1') }); // a negation (`!`) that decides is printed too, with its `!`
-  if (v.status !== 0) return false;
+  if (v.status !== 0) return '';
   const [src = '', , pattern = '', p = ''] = v.out.split('\0');
-  if (pattern !== excludeLine(rel) || p !== rel) return false;
+  if (p !== rel || pattern === '' || pattern.startsWith('!')) return '';
+  if (git(ctx, [...pre, 'ls-files', '--error-unmatch', '--', rel]).status === 0) return '';
   let same = false;
   try { same = realpathSync(path.resolve(root, src)) === realpathSync(f); } catch { same = false; }
-  return same && git(ctx, [...pre, 'ls-files', '--error-unmatch', '--', rel]).status !== 0;
+  return same && pattern === excludeLine(rel) ? 'proofline' : 'other';
 }
 
 /**

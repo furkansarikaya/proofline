@@ -505,7 +505,7 @@ test('the copy of the run is retired with its worktree: an unchanged copy goes, 
   // a copy without a record of its bytes (one an earlier version started: it may have been edited since) is moved, never deleted; an edit to the copy itself fails the cleanup's own freshness check first
   const b = wtCleanup((_wt, main) => rmSync(path.join(main, '.agents/local/task-copies/GH-42.tsv')));
   assert.match(b.r.out, /^worktree removed: GH-42$/m, b.r.text);
-  assert.match(b.r.out, /was changed since that run started: it was moved to \.agents\/local\/task-copies\/GH-42-1\.md, nothing was deleted/);
+  assert.match(b.r.out, /is not the one its run recorded \(changed, or started before its bytes were recorded\): it was moved to \.agents\/local\/task-copies\/GH-42-1\.md, nothing was deleted/);
   assert.match(readFileSync(path.join(b.main, '.agents/local/task-copies/GH-42-1.md'), 'utf8'), /^Source: github https:\/\/github\.com\/o\/r\/issues\/42$/m);
 });
 
@@ -530,7 +530,7 @@ test('github park and cancel: a BLOCKED run goes back to todo, its cleanup leave
   appendFileSync(path.join(dir, COPY), 'my own note\n');
   const again = importStart(dir, 'github', 'GH-42', tools);
   assert.equal(again.status, 0, again.text);
-  assert.match(again.err, /GH-42-lookup-default\.md, the local copy of GH-42 from an earlier run, was changed since that run started: it was moved to \.agents\/local\/task-copies\/GH-42-1\.md/);
+  assert.match(again.err, /GH-42-lookup-default\.md, the local copy of GH-42 from an earlier run, is not the one its run recorded \(changed, or started before its bytes were recorded\): it was moved to \.agents\/local\/task-copies\/GH-42-1\.md/);
   assert.match(readFileSync(path.join(dir, '.agents/local/task-copies/GH-42-1.md'), 'utf8'), /my own note/);
   assert.deepEqual(trackedTaskPaths(dir), [], 'a task copy is tracked');
 });
@@ -604,4 +604,40 @@ test('an issue started from a rewritten text without the import\'s Source line i
   assert.match(s.err, /^note: GH-42 was started without the recorded github source .* cli task-adapter github import GH-42 <file>$/m);
   // the status block still goes to the issue the task id names (as before A390); its state is never changed
   assert.deepEqual(writes(f.st.calls).filter((c) => !c.startsWith('issue comment')), [], 'the issue state was changed for a run that does not record it');
+});
+
+test('a copy the project\'s own .gitignore already ignores (`*.md`) is still the run\'s: the next start retires it; a user\'s <ID>-notes.md under the same rule, with no record, is kept', () => {
+  const dir = project('github', 'https://github.com/o/r.git');
+  appendFileSync(path.join(dir, '.gitignore'), '*.md\n');
+  G(dir, ['add', '-A']); G(dir, ['commit', '-qm', 'ignore notes']);
+  const f = gh42();
+  const tools = { gh: f.gh };
+  assert.equal(importStart(dir, 'github', 'GH-42', tools).status, 0);
+  M(dir, ['classify', 'GH-42', 'STANDARD'], { tools });
+  M(dir, ['branch', 'GH-42'], { tools });
+  M(dir, ['terminate', 'GH-42', 'BLOCKED'], { tools, input: TERM });
+  M(dir, ['cleanup', 'GH-42'], { tools });
+  G(dir, ['switch', '-q', 'main']);
+  const notes = path.join(dir, '.agents/tasks/in-progress/GH-42-notes.md');
+  writeFileSync(notes, readFileSync(path.join(dir, COPY))); // the same Source line, ignored by the same rule, but never recorded by start
+  const r = importStart(dir, 'github', 'GH-42', tools);
+  assert.match(r.err, /^note: \.agents\/tasks\/in-progress\/GH-42-lookup-default\.md, the local copy of GH-42 from an earlier run, was removed \(unchanged since its run started\)$/m, r.text);
+  assert.ok(existsSync(notes), "the user's notes file was taken for the copy");
+  assert.match(r.text, /task file already exists for GH-42/, 'the notes file is a task file of that name: the create refuses as before');
+  rmSync(notes);
+  assert.equal(importStart(dir, 'github', 'GH-42', tools).status, 0);
+});
+
+test('retireCopy never overwrites an earlier moved copy: with every slot taken it is one warning and the copy stays', () => {
+  const root = realpathSync.native(tmp('rc'));
+  const store = path.join(root, '.agents/local/task-copies');
+  mkdirSync(store, { recursive: true });
+  mkdirSync(path.join(root, '.agents/tasks/in-progress'), { recursive: true });
+  writeFileSync(path.join(root, '.agents/tasks/in-progress/GH-42-x.md'), 'mine\n');
+  for (let n = 1; n < 1000; n++) writeFileSync(path.join(store, `GH-42-${n}.md`), `earlier ${n}\n`);
+  const ctx = /** @type {any} */ ({ root, sharedMain: () => root });
+  const said = retireCopy(ctx, 'GH-42', '.agents/tasks/in-progress/GH-42-x.md');
+  assert.match(said, /^warning: .*GH-42-1\.md to GH-42-999\.md already/);
+  assert.equal(readFileSync(path.join(store, 'GH-42-1.md'), 'utf8'), 'earlier 1\n');
+  assert.ok(existsSync(path.join(root, '.agents/tasks/in-progress/GH-42-x.md')));
 });

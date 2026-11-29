@@ -3,9 +3,9 @@
 // and it stays on disk after the run). Two places retire such a copy: a later `start` of the same issue (the markdown create would refuse the task otherwise) and the
 // cleanup of the run's worktree after its proven merge (the copy is no work of the user's). Both use the ONE test of this module, and neither deletes text a person may
 // have edited: a copy whose bytes are not the ones `start` recorded is moved to .agents/local/task-copies/ with a note, never removed.
-import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { recordedSource } from './adapters/lib.mjs';
-import { excludedByProofline } from './git.mjs';
+import { excludedByProofline, ignoredUntracked } from './git.mjs';
 import { sha256File } from './hash.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -40,7 +40,16 @@ export function isTaskCopy(ctx, rel, id, source, root = ctx.root) {
     text = readFileSync(`${root}/${rel}`, 'latin1');
   } catch { return false; }
   const s = recordedSource(text);
-  return s !== null && `${s.tracker} ${s.url}` === source && excludedByProofline(ctx, rel, root);
+  if (s === null || `${s.tracker} ${s.url}` !== source) return false;
+  if (excludedByProofline(ctx, rel, root)) return true;
+  // re-review item 7: a project rule (`*.md`, `.agents/tasks/` in its .gitignore) may ignore the copy before start's own line; then git names that rule. The copy is still
+  // proofline's when it is the very file start recorded (this path in task-copies/<ID>.tsv) and git ignores it by any rule; a file with no record (a user's <ID>-notes.md) is not
+  return recordedPath(ctx, id) === rel && ignoredUntracked(ctx, rel, root);
+}
+
+/** The path start recorded for ID's copy, or ''. @param {Context} ctx @param {string} id */
+function recordedPath(ctx, id) {
+  try { return readFileSync(`${store(ctx)}/${id}.tsv`, 'latin1').split('\t')[0] ?? ''; } catch { return ''; }
 }
 
 /** Record the bytes of the copy start just wrote (best effort: without a record a later retire moves the copy instead of removing it). @param {Context} ctx @param {string} id @param {string} rel */
@@ -72,11 +81,14 @@ export function retireCopy(ctx, id, rel, fsx = {}) {
       return `note: ${rel}, the local copy of ${id} from an earlier run, was removed (unchanged since its run started)\n`;
     }
     mkdirSync(store(ctx), { recursive: true });
+    // a free slot, taken exclusively (COPYFILE_EXCL: an earlier moved copy is never overwritten); the original goes only after its copy is written
     let n = 1;
-    while (n < 1000 && (() => { try { lstatSync(`${store(ctx)}/${id}-${n}.md`); return true; } catch { return false; } })()) n++;
-    const to = `${store(ctx)}/${id}-${n}.md`;
-    renameSync(file, to);
-    return `note: ${rel}, the local copy of ${id} from an earlier run, was changed since that run started: it was moved to .agents/local/task-copies/${id}-${n}.md, nothing was deleted\n`;
+    for (; n < 1000; n++) {
+      try { copyFileSync(file, `${store(ctx)}/${id}-${n}.md`, constants.COPYFILE_EXCL); break; } catch (e) { if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'EEXIST') throw e; }
+    }
+    if (n >= 1000) throw new Error(`.agents/local/task-copies holds ${id}-1.md to ${id}-999.md already; remove the ones you do not need`);
+    rmSync(file);
+    return `note: ${rel}, the local copy of ${id} from an earlier run, is not the one its run recorded (changed, or started before its bytes were recorded): it was moved to .agents/local/task-copies/${id}-${n}.md, nothing was deleted\n`;
   } catch (e) {
     return `warning: ${rel} (the local copy of ${id}) was left where it is: ${e instanceof Error ? e.message.replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 200) : 'it could not be moved'}\n`;
   }
