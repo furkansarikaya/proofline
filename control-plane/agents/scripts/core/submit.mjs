@@ -286,7 +286,7 @@ export function submitResult(ctx, id, args) {
     // A402: the not-mutated list of a tests review is one blocking row of the control plane's (before the result is derived from the rows)
     if (role === 'reviewer' && focus === 'tests' && res !== 'BLOCKED' && res !== 'NEEDS_INPUT') {
       // review round 2: the words `not mutated` are the control plane's row only; a reviewer row with them could share its waiver group (`waive --group`)
-      const taken = rows.find((r) => r.startsWith('blocking|') && /not[ \t_-]*mutated/i.test(r.split('|').slice(1).join('|')));
+      const taken = rows.find((r) => r.startsWith('blocking|') && /not[ \t_-]*mutated/i.test(r.split('|')[2] ?? ''));
       if (taken !== undefined) submitFail(`a blocking row may not say "not mutated" (the control plane writes that one row from scope.diff.not_mutated): ${taken.slice(0, 120)}`);
       const nm = notMutatedRow(ctx, id, rows);
       if (nm.err !== '') submitFail(`findings.json of the tests review is not valid: ${nm.err}`);

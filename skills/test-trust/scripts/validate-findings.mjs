@@ -275,7 +275,7 @@ export function checkClaims(doc, planText) {
     if (!proven && doc.gate?.result !== "FAIL") errors.push(`${c.ac}: the claim is not proven (${c.outcome}, ${c.failure}) but gate.result is ${doc.gate?.result}: a test that does not observe its criterion is hollow`);
     // a not-mutated list makes the gate FAIL on its own: an unproven claim still needs its own blocking finding, so the user's acceptance of the list never covers it
     // C (review round 2): its own finding: a confirmed hollow finding in gate.failing whose test is the claim's test (or covers it)
-    const own = (doc.findings ?? []).some((f) => (doc.gate?.failing ?? []).includes(f.id) && f.kind === "hollow" && f.verdict === "confirmed" && (f.test?.name === c.test || (f.observed?.covering_tests ?? []).includes(c.test)));
+    const own = (doc.findings ?? []).some((f) => (doc.gate?.failing ?? []).includes(f.id) && f.kind === "hollow" && f.verdict === "confirmed" && [String(c.test).replace(/^[^\s:]+: /, "")].some((t) => f.test?.name === t || (f.observed?.covering_tests ?? []).includes(t)));
     if (!proven && notMutated.length > 0 && !own) errors.push(`${c.ac}: the claim is not proven (${c.outcome}, ${c.failure}) and no finding fails the gate for its test (${c.test}): an unproven claim is its own confirmed hollow finding in gate.failing, never part of the not-mutated list`);
     if (c.scope === "full-suite") {
       if (String(c.reason ?? "").trim().length < 10) errors.push(`${c.ac}: a whole-suite claim (scope full-suite) needs "reason": why the file PLAN ## Tests maps to ${c.ac} could not be resolved (at least 10 characters)`);

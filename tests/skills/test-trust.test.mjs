@@ -403,6 +403,12 @@ test("A402 AC-2: the minutes cap after 9 of 28 claims: the 19 others listed not 
   const be = checkClaims(byError, plan).join("\n");
   assert.match(be, /AC-1: a kill by error is not a kill of the claim/);
   assert.match(be, /AC-1: the claim is not proven \(killed, error\) and no finding fails the gate/);
+  // gate.failing must hold a confirmed hollow finding of the claim's OWN test: one for a different test, or a finding of another kind, does not carry it
+  const NOT_OWN = /AC-1: the claim is not proven \(survived, none\) and no finding fails the gate for its test/;
+  const withF = (findings, failing) => ({ ...JSON.parse(JSON.stringify(surv)), findings, gate: { result: "FAIL", failing } });
+  assert.match(checkClaims(withF([hollow()], ["F001"]), plan).join("\n"), NOT_OWN, "a confirmed hollow finding of another test (TestRefund)");
+  assert.match(checkClaims(withF([flaky()], [flaky().id]), plan).join("\n"), NOT_OWN, "a confirmed flaky finding (not hollow)");
+  assert.doesNotMatch(checkClaims(withF([{ ...hollow(), test: { file: "tests/f0.test.mjs", name: "t" } }], ["F001"]), plan).join("\n"), NOT_OWN, "its own hollow finding carries it");
 });
 
 test("A402 AC-5: DIFF.md runs the claim mutants first, then unit mutants, repeats, timing runs of unrecorded tests only, and the diff reading last", () => {
