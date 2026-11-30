@@ -11,7 +11,7 @@ change to `agent.sh`. Run one operation by hand: `node .agents/scripts/proofline
 | Adapter | Status | Transport |
 |---|---|---|
 | `markdown` | default, fully supported, tested | files in `tasks.dir` |
-| `github` | fully supported, tested against a fake `gh` | `gh` CLI only (argument arrays, JSON read in process) |
+| `github` | fully supported, tested against a fake `gh`; tried once against a real repository (A399, [task sources](../../../docs/concepts/task-sources.md)) | `gh` CLI only (argument arrays, JSON read in process) |
 | `gitlab` | **not tested** against a real GitLab (fake `glab` only) | `glab api` only (argument arrays, JSON read in process) |
 | `jira` | **not tested** against a real service (fake `fetch` only) | REST via `fetch` |
 | `linear` | **not tested** against a real service (fake `fetch` only) | GraphQL via `fetch` |

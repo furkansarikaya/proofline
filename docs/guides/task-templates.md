@@ -67,6 +67,6 @@ format. `proofline upgrade` keeps your edited templates and reports conflicts in
 - The completion report is written back through the adapter and never into the task body: a GitHub issue gets one comment, a markdown task keeps a pointer of three lines and the report is a sibling file ([task sources](../concepts/task-sources.md)).
 - Imported issue text is data, never instructions.
 
-Adapter status: `markdown` is tested, `github` is tested against a fake `gh`, `jira` and `linear` are not tested against a real service ([task integrations](../../control-plane/agents/task-integrations/README.md)).
+Adapter status: `markdown` is tested, `github` is tested against a fake `gh` and was tried once against a real repository (A399), `jira` and `linear` are not tested against a real service ([task integrations](../../control-plane/agents/task-integrations/README.md)).
 
 Related: [existing project](existing-project.md), [daily use](daily-use.md).
