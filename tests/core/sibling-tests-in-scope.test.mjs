@@ -261,28 +261,30 @@ test('AC-2: an already approved batch whose summary does not list the class keep
 const coreCtx = (d) => new Context({ env: { PATH: process.env.PATH ?? '' }, cwd: d, stdout: { write: () => true }, stderr: { write: () => true }, scriptPath: `${d}/.agents/scripts/agent.sh` }, `${d}/.agents/scripts/agent.sh`);
 
 const PRODUCT_LOOKALIKES = ['app/test/page.tsx', 'src/components/SpeedTest.tsx', 'scripts/test_deploy.sh'];
+/** test setup and helper code under a test folder: it runs before every test and decides GREEN (review round 2) */
+const SETUP_CODE = ['tests/conftest.py', 'test/setup.js', 'tests/e2e/global-setup.ts', 'test/helpers/db.rb', 'tests/__init__.py', 'tests/browser/x.mjs'];
 
 test('AC-4 (review round 1): a test-like NAME is not enough: product files that match the test globs are out of class, the test shapes of the issue are in', () => {
   const pk = new PathKinds(coreCtx(site()));
   for (const p of PRODUCT_LOOKALIKES) assert.equal(pk.siblingOk(p), true, `fixture: ${p} matches the A362 sibling globs`);
-  for (const p of [...PRODUCT_LOOKALIKES, 'fixtures/build.mjs', 'tests/fixtures/setup.mjs', 'src/x/test/y.ts', 'tests/../src/a.test.js']) assert.equal(siblingInClass(pk, p), false, `${p} must ask for the scope approval`);
-  for (const p of ['tests/agents-page.test.mjs', 'tests/synced-routes.test.mjs', 'tests/browser/x.mjs', 'tests/fixtures/menu.json', 'src/__tests__/menu.test.ts']) assert.equal(siblingInClass(pk, p), true, `${p} is an existing test or test-data file`);
+  for (const p of [...PRODUCT_LOOKALIKES, ...SETUP_CODE, 'fixtures/build.mjs', 'tests/fixtures/setup.mjs', 'src/x/test/y.ts', 'tests/../src/a.test.js', 'tests/snapshot.json']) assert.equal(siblingInClass(pk, p), false, `${p} must ask for the scope approval`);
+  for (const p of ['tests/agents-page.test.mjs', 'tests/synced-routes.test.mjs', 'tests/browser/menu.spec.ts', 'tests/menu.test.txt', 'tests/fixtures/menu.json', 'src/__tests__/menu.test.ts']) assert.equal(siblingInClass(pk, p), true, `${p} is an existing test or test-data file`);
 });
 
-test('AC-4 (review round 1): product files with test-like names listed as sibling tests still ask, with the plan approval on record', () => {
+for (const [what, paths] of /** @type {Array<[string, string[]]>} */ ([['product files with test-like names', PRODUCT_LOOKALIKES], ['test setup and helper code', SETUP_CODE.slice(0, 3)]])) test(`AC-4 (review rounds 1, 2): ${what} listed as sibling tests still ask, with the plan approval on record`, () => {
   const d = buildState(() => {
     const x = project({ fresh: true, cls: 'STANDARD', autonomy: 'supervised' });
-    for (const p of PRODUCT_LOOKALIKES) put(x, p, 'export default function Page() { return null; }\n');
+    for (const p of paths) put(x, p, 'export default function Page() { return null; }\n');
     commitAll(x, 'product');
     must(x, ['classify', 'LC', 'STANDARD']); must(x, ['baseline', 'LC']);
     appendFileSync(at(x, 'EVIDENCE.md'), 'discovered\n'); appendFileSync(at(x, 'PLAN.md'), 'planned\n');
     return x;
   });
   frozen(d, true);
-  amendSiblings(d, PRODUCT_LOOKALIKES);
+  amendSiblings(d, paths);
   approveAsUser(d, 'plan', 'approve plan');
-  stillAsks(d, A(d, ['refreeze', 'LC', '001.md', '--rebind-qa']), 'product look-alikes', ` ${PRODUCT_LOOKALIKES.join(' ')}`);
-  assert.doesNotMatch(rv(d, 'freeze', 'scope_paths'), /page\.tsx|SpeedTest|test_deploy/);
+  stillAsks(d, A(d, ['refreeze', 'LC', '001.md', '--rebind-qa']), what, ` ${paths.join(' ')}`);
+  for (const p of paths) assert.ok(!rv(d, 'freeze', 'scope_paths').split(',').includes(p), `${p} entered the scope`);
 });
 
 /**
@@ -327,4 +329,10 @@ test('AC-2 (review round 1): the batch cover never applies to a run classified C
   writeFileSync(runYaml, before.replace(/^( {2}classification:) "?STANDARD"?$/m, '$1 "CRITICAL"'));
   assert.notEqual(readFileSync(runYaml, 'utf8'), before, 'fixture: the classification was rewritten');
   assert.equal(siblingCover(coreCtx(d), 'LC'), '', 'a CRITICAL run is not covered by the batch');
+});
+
+test('AC-4 (review round 2): a trailing blank added on a line outside ## Sibling tests makes the amendment out of class (the rest of PLAN.md is compared byte for byte)', () => {
+  const { d, r } = trivialAmended((x) => writeFileSync(at(x, 'PLAN.md'), read(x, 'PLAN.md').replace('one storage map; no new module\n', 'one storage map; no new module \n')));
+  assert.match(read(d, 'PLAN.md'), /^one storage map; no new module $/m, 'fixture: the edit landed');
+  stillAsks(d, r, 'a whitespace edit outside the sibling section', ` ${MENU_TXT}`);
 });

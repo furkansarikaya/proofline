@@ -5,7 +5,7 @@
 //     tracked test and fixture files for them and lists each hit as `path:line` with its kind (`pinned-output`, or `not-built` when the line claims an absence). `agent.sh pipeline` prints the
 //     list, the freeze warns about a hit file that `## Sibling tests` does not list. A heuristic: it finds candidates, it decides nothing.
 // (2) the in-class refreeze: an amendment whose ONLY effect is to add existing test files to `## Sibling tests` (each exists at the run's base commit and passes `siblingInClass`: placed
-//     under a top-level test folder, a test or test-data file, never an executable fixture; TASK.md, EVIDENCE.md, the classification, the policy, the risk config and every PLAN.md line outside `## Sibling tests` are unchanged; no
+//     under a top-level test folder, a *.test.* / *.spec.* file or fixture data, never setup or helper code; TASK.md, EVIDENCE.md, the classification, the policy, the risk config and every PLAN.md line outside `## Sibling tests` are unchanged; no
 //     scope path leaves) is covered by the text the user approved before the run: the approved batch summary that lists this class (a batch planned after this change), or the user's plan
 //     approval of this run whose request listed it. No agent writes an approval (Core invariant 3): the refreeze checks that consent and writes a sealed `sibling-scope` row naming the files.
 // (3) the evidence carry-over: RED/GREEN records written under a plan hash that a chain of `sibling-scope` rows leads from to the frozen plan still count; the added files need their own.
@@ -22,23 +22,26 @@ import { pipelineClass } from './signals.mjs';
 /** @typedef {import('./context.mjs').Context} Context */
 
 /** The line the batch summary carries under "What the approval covers" (a summary without it, planned before A403, covers no such amendment: its approval is bound to its bytes). */
-export const BATCH_SIBLING_COVER = '- sibling tests: an amendment that only adds existing test files to PLAN.md ## Sibling tests (each exists at the run\'s base commit, lies under a top-level tests/, test/, spec/, specs/ or __tests__/ folder and is a test file or plain test data, never a script; nothing else in the task, the plan, the evidence or the classification changes): the refreeze asks no scope approval, and the run records RED and GREEN for each added file';
+export const BATCH_SIBLING_COVER = '- sibling tests: an amendment that only adds existing test files to PLAN.md ## Sibling tests (each exists at the run\'s base commit, lies under a top-level tests/, test/, spec/, specs/ or __tests__/ folder and is a test file named *.test.* or *.spec.* or a data file of a fixtures folder, never test setup or helper code; nothing else in the task, the plan, the evidence or the classification changes): the refreeze asks no scope approval, and the run records RED and GREEN for each added file';
 /** The same consent in the plan approval request of a single-task run (the request's ledger row carries `covers=sibling-tests`). */
-export const PLAN_SIBLING_COVER = '   this approval also covers: a later amendment that only adds existing test files to PLAN.md ## Sibling tests (each exists at the run\'s base commit, lies under a top-level tests/, test/, spec/, specs/ or __tests__/ folder and is a test file or plain test data, never a script; nothing else changes); the refreeze then asks no scope approval, the run records RED and GREEN for each added file, and every other scope change still asks you';
-export const PLAN_SIBLING_COVER_TR = '   bu onay şunu da kapsar: PLAN.md ## Sibling tests bölümüne yalnızca mevcut test dosyaları ekleyen sonraki bir değişiklik (her biri koşunun başlangıç commit\'inde var, en üst düzeydeki tests/, test/, spec/, specs/ veya __tests__/ klasörünün altında ve bir test dosyası ya da düz test verisi, asla bir betik değil; başka hiçbir şey değişmez); yeniden dondurma kapsam onayı istemez, koşu eklenen her dosya için RED ve GREEN kaydeder ve kapsamdaki diğer her değişiklik yine size sorulur';
+export const PLAN_SIBLING_COVER = '   this approval also covers: a later amendment that only adds existing test files to PLAN.md ## Sibling tests (each exists at the run\'s base commit, lies under a top-level tests/, test/, spec/, specs/ or __tests__/ folder and is a test file named *.test.* or *.spec.* or a data file of a fixtures folder, never test setup or helper code; nothing else changes); the refreeze then asks no scope approval, the run records RED and GREEN for each added file, and every other scope change still asks you';
+export const PLAN_SIBLING_COVER_TR = '   bu onay şunu da kapsar: PLAN.md ## Sibling tests bölümüne yalnızca mevcut test dosyaları ekleyen sonraki bir değişiklik (her biri koşunun başlangıç commit\'inde var, en üst düzeydeki tests/, test/, spec/, specs/ veya __tests__/ klasörünün altında ve adı *.test.* ya da *.spec.* olan bir test dosyası veya bir fixtures klasörünün veri dosyası, asla test kurulum ya da yardımcı kodu değil; başka hiçbir şey değişmez); yeniden dondurma kapsam onayı istemez, koşu eklenen her dosya için RED ve GREEN kaydeder ve kapsamdaki diğer her değişiklik yine size sorulur';
 export const COVERS_MARK = 'covers=sibling-tests';
 
 const SIB_HEAD = new RegExp(`^## Sibling tests${WS}*$`);
 
-/** The digest of PLAN.md without its `## Sibling tests` section(s): trailing blanks cut, blank lines dropped (as the QA bind reads lines). @param {string} plan */
+/**
+ * The digest of PLAN.md without its `## Sibling tests` section(s). Every other line is compared byte for byte (a trailing blank on `---` changes how the scope is read, so no whitespace is
+ * normalised, review round 2); only lines that are exactly empty are left out, so the blank line an amendment puts before an appended section does not count. @param {string} plan
+ */
 export function planRestDigest(plan) {
   /** @type {string[]} */ const keep = [];
   let skip = false;
   for (const l of textLines(plan)) {
     if (l.startsWith('## ')) skip = SIB_HEAD.test(l);
-    if (!skip) keep.push(l.replace(/[ \t\r]+$/, ''));
+    if (!skip && l !== '') keep.push(l);
   }
-  return sha256(keep.filter((l) => l !== '').map((l) => `${l}\n`).join(''));
+  return sha256(keep.map((l) => `${l}\n`).join(''));
 }
 
 /** At every freeze and refreeze of a gated run: the `plan-rest` row, the frozen plan hash and the digest of everything outside `## Sibling tests`, for a later in-class refreeze. @param {Context} ctx @param {string} id @param {(event: string, detail: string) => void} write */
@@ -136,19 +139,25 @@ export function siblingClass(ctx, id, prev, next, rebound) {
 /** The top-level folders whose files are tests by placement (A403): a name convention alone (a Test or test_ name, a test folder at any depth) also matches product files. */
 const TEST_ROOTS = ['tests', 'test', 'spec', 'specs', '__tests__'];
 
+/** A test file by its own name (A403, review round 2): `*.test.*` or `*.spec.*`. Setup and helper code beside the tests (conftest.py, setup.js, global-setup.ts, helpers, __init__.py) is not one. */
+const TEST_NAME = /\.(test|spec)\.[^/.][^/]*$/;
+
 /**
- * A path the in-class amendment may add (A403), strictly narrower than `siblingOk`: under a top-level test folder (`tests/`, `test/`, `spec/`, `specs/`, `__tests__/`), or a `*.test.*` /
- * `*.spec.*` file inside a `__tests__/` folder; a test file or a test-data file (`testOrFixture`); and never a fixture file that review.executable_code names (a setup script, a builder).
- * Anything else (app/test/page.tsx, src/components/SpeedTest.tsx, scripts/test_deploy.sh) is not decided here: it asks for the scope approval (Core invariant 6).
+ * A path the in-class amendment may add (A403), strictly narrower than `siblingOk`: under a top-level test folder (`tests/`, `test/`, `spec/`, `specs/`, `__tests__/`), or inside a `__tests__/`
+ * folder; and either a test file by its own name (`*.test.*`, `*.spec.*`) or a data file of a fixture folder (`testOrFixture` data, never a file review.executable_code names). Product files with
+ * test-like names (app/test/page.tsx, src/components/SpeedTest.tsx, scripts/test_deploy.sh) and test setup or helper code (tests/conftest.py, test/setup.js, tests/e2e/global-setup.ts) are not
+ * decided here: they ask for the scope approval (Core invariant 6).
  * @param {PathKinds} pk @param {string} p
  */
 export function siblingInClass(pk, p) {
   const parts = p.split('/');
   if (parts.some((x) => x === '' || x === '.' || x === '..')) return false;
   const base = parts[parts.length - 1];
-  const placed = (parts.length > 1 && TEST_ROOTS.includes(parts[0])) || (parts.slice(0, -1).includes('__tests__') && /\.(test|spec)\.[^/]+$/.test(base));
-  if (!placed || !pk.siblingOk(p) || !pk.testOrFixture(p)) return false;
-  return !(pathMatches(p, FIXTURE_GLOBS) && pathMatches(p, pk.cfg.get('review.executable_code', EXECUTABLE_CODE_DEFAULT)));
+  const placed = (parts.length > 1 && TEST_ROOTS.includes(parts[0])) || parts.slice(0, -1).includes('__tests__');
+  if (!placed || !pk.siblingOk(p)) return false;
+  const exec = pathMatches(p, pk.cfg.get('review.executable_code', EXECUTABLE_CODE_DEFAULT));
+  if (TEST_NAME.test(base) && !pathMatches(p, FIXTURE_GLOBS)) return pk.testCodePath(p);
+  return pathMatches(p, FIXTURE_GLOBS) && !exec && pk.testOrFixture(p);
 }
 
 /** The words of the cover for a ledger row, an amendment note or a refusal. @param {string} cover */
