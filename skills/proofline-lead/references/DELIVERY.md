@@ -110,11 +110,13 @@ lead does not ask the user and does not stop. It runs the CI-fix round; the proc
 is merged, or until the limit below.
 
 **Never re-run a red job hoping it passes (A406).** First classify the cause from the failed log: the code, a flaky test,
-or the infrastructure. Code: the CI-fix round below. A flaky test (it fails and passes on the same content): stop, no merge
-and no re-run; analyse the test and fix it at its cause through the CI-fix round (a test outside the frozen scope is a scope
+or the infrastructure. Code: the CI-fix round below. A flaky test (it fails and passes on the same content): no merge and no
+re-run until the test is analysed and fixed at its cause through the CI-fix round (a test outside the frozen scope is a scope
 question as always). Only a proven infrastructure cause (the log shows it, for example a runner calibration outside its limit
 or a runner that never started) allows one single re-run of that job: first `A ledger-note <ID> "ci-rerun <job>: <the proof>"`,
-then the re-run, and the reason goes into the final report. A second red is not infrastructure: classify again and fix.
+then the re-run, and the reason also goes into the completion report you give the user at the end (step 5 of section 5;
+COMPLETION_REPORT.md is already published when the CI round runs). No second re-run: classify again; a code or test cause
+is fixed in the round, a repeated infrastructure red is a question to the user.
 
 1. **Open.** `A deliver-step <ID> ci-fix <PR>`. The script refuses unless the pull request is this delivery's open,
    non-draft pull request at HEAD, the `pr` and `merge` steps ran, and a check of that head really failed. It reads the
