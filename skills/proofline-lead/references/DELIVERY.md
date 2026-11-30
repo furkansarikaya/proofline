@@ -109,6 +109,13 @@ After the `merge` step, when `gh pr checks <PR> --watch --fail-fast` or `proofli
 lead does not ask the user and does not stop. It runs the CI-fix round; the process goes on until the pull request
 is merged, or until the limit below.
 
+**Never re-run a red job hoping it passes (A406).** First classify the cause from the failed log: the code, a flaky test,
+or the infrastructure. Code: the CI-fix round below. A flaky test (it fails and passes on the same content): stop, no merge
+and no re-run; analyse the test and fix it at its cause through the CI-fix round (a test outside the frozen scope is a scope
+question as always). Only a proven infrastructure cause (the log shows it, for example a runner calibration outside its limit
+or a runner that never started) allows one single re-run of that job: first `A ledger-note <ID> "ci-rerun <job>: <the proof>"`,
+then the re-run, and the reason goes into the final report. A second red is not infrastructure: classify again and fix.
+
 1. **Open.** `A deliver-step <ID> ci-fix <PR>`. The script refuses unless the pull request is this delivery's open,
    non-draft pull request at HEAD, the `pr` and `merge` steps ran, and a check of that head really failed. It reads the
    error from the failed run (`gh run view --log-failed`, or `gh pr checks` for a status check), writes it to
