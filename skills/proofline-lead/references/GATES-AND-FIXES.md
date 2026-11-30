@@ -81,7 +81,9 @@ re-run it on a weaker model (D7).
    (else `test_trust.review_rounds`) and `minutes` (else `test_trust.review_minutes`), the minutes counted by the
    control plane as the mutant work of the tests reviewer's own dispatches (A402: each dispatch from its `decide` row to
    its last recorded mutant result; your other dispatches and waits do not count, so record each one: `dispatch.sh`, or
-   `decide <ID> reviewer --focus tests --agent-path` right before the Agent call). The plan approval request prints a
+   `decide <ID> reviewer --focus tests --agent-path` right before the Agent call; A407: that `decide` row also makes
+   `submit` require `files` and `command`, or `scope: full-suite` with a reason, on every claim mutant, so say so in the
+   tests reviewer's assignment). The plan approval request prints a
    `test review estimate:` line (criteria, files, minutes, cap): relay it with the plan. When `handoff <ID> IMPLEMENTING` or `--re-review` says
    `test review cap reached`, REVIEW_TESTS still fails and nothing passes: relay the recorded question
    (`agent.sh questions <ID>`) once, verbatim. A larger cap is an amendment of the plan's `## Test review budget`

@@ -53,7 +53,7 @@ Computed from the findings, never from judgement:
 - any `confirmed` finding of kind `real_wait`, `clock_not_injected`, `over_budget` or `not_measured` (speed and determinism, issue 265: [FAST.md](references/FAST.md)) -> `FAIL`;
 - otherwise `PASS`. `slow` findings, `needs_validation`, `cleared` and "red at baseline" never change the result.
 
-`findings.json` carries `gate: {result, failing}`; `node <skill-dir>/scripts/validate-findings.mjs` recomputes it and rejects a mismatch. `node <skill-dir>/scripts/gate.mjs gate <findings.json>` prints the result.
+`findings.json` carries `gate: {result, failing}`; `node <skill-dir>/scripts/validate-findings.mjs` recomputes it and rejects a mismatch. Inside a run every claim mutant carries `files` and `command` (or `scope: "full-suite"` with a `reason`): validate with `--plan <PLAN.md> --narrow-claims`, as `submit` does (A407). `node <skill-dir>/scripts/gate.mjs gate <findings.json>` prints the result.
 
 <!-- proofline:shared-rules:begin v1 -->
 ## Shared rules (proofline)

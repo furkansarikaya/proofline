@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix (A407, part of issue 394): a tests review the control plane dispatched (`dispatch.sh` or `decide --agent-path`, whose ledger row now says `claims=narrow`) must give every claim mutant `files` and `command`, or `scope: full-suite` with a reason; `submit` runs the test-trust validator with the new `--narrow-claims` option and refuses a fieldless claim. The fieldless form stays readable only for runs without that row (past records, the Core invariant fixtures). DIFF.md, HOLLOW.md, test-trust SKILL.md, the reviewer role, the findings schema and the lead's GATES-AND-FIXES.md say so.
+
 ## 0.0.227 — 2026-11-30
 
 - Docs (A406, maintainer request): a red CI job is never re-run hoping it passes. The lead's delivery reference (CI-fix round), the workflow page, the daily-use guide (English and Turkish) and CONTRIBUTING's Test policy say: classify the cause first (code, a flaky test, the infrastructure) and fix it; a flaky test stops the merge until it is analysed and fixed; only a proven infrastructure cause (for example a runner calibration outside its limit) allows one single re-run, its reason written to the record (`agent.sh ledger-note`; a pull request comment in this repository) and to the completion report given to the user at the end (COMPLETION_REPORT.md is already published when the CI round runs); no second re-run. Rule text only: no new command, check or setting.

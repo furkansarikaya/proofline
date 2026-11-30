@@ -29,6 +29,7 @@ import { requireRun, runProfile } from './runs.mjs';
 import { pathChangedLines, pipelineClass, pipelineClassValid, pipelineValue, taskChangedPaths, tierEffective } from './signals.mjs';
 import { verifySeal } from './ledger.mjs';
 import { latin1Buf } from './wirebytes.mjs';
+import { NARROW_CLAIMS } from './testreviewbudget.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 /** @typedef {import('./context.mjs').Io} Io */
@@ -330,7 +331,9 @@ export function decide(ctx, args) {
   renameSync(`${out}.tmp`, out);
   ctx.forget('file:');
   if (gatesEnforced(ctx, dir)) {
-    ledgerAppend(dir, ctx.role, 'decide', '-', '-', `${out.slice(out.lastIndexOf('/') + 1)} runtime=${val('runtime', bl)} model=${val('model', bl)} effort=${val('effort', bl)} signals=${sig.join(' ')}`);
+    // A407: a tests reviewer dispatch of this version is a new-form review: submit then holds every claim mutant to the narrow form (files and command, or full-suite with a reason)
+    const form = role === 'reviewer' && focus === 'tests' ? ` ${NARROW_CLAIMS}` : '';
+    ledgerAppend(dir, ctx.role, 'decide', '-', '-', `${out.slice(out.lastIndexOf('/') + 1)} runtime=${val('runtime', bl)} model=${val('model', bl)} effort=${val('effort', bl)}${form} signals=${sig.join(' ')}`);
   }
   ctx.out(`${sum}\n${body}\ndecision_file=${out.slice(ctx.root.length + 1)}\n`);
   return 0;
