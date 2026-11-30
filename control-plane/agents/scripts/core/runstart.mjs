@@ -16,7 +16,7 @@ import { testCmdPin } from './testmeasure.mjs';
 import { ecoPin } from './testreview.mjs';
 import { led, readStdin } from './lifeutil.mjs';
 import { isFile } from './paths.mjs';
-import { notRunRelative } from './pathin.mjs';
+import { byCodePoint, notRunRelative } from './pathin.mjs';
 import { runTaskAdapter } from './adapters/index.mjs';
 import { sectionValue, textLines, validTaskId } from './records.mjs';
 import { activeRun, openRuns, runDir } from './runs.mjs';
@@ -75,7 +75,7 @@ function dropStaleCopies(ctx, tasks, id, keep) {
     if (e.isFile() && copyName(e.name, id)) found.push(`${tasks}/${e.name}`);
     if (e.isDirectory()) for (const f of list(`${td}/${e.name}`)) if (f.isFile() && copyName(f.name, id)) found.push(`${tasks}/${e.name}/${f.name}`);
   }
-  for (const rel of found) if (isTaskCopy(ctx, rel, id, keep)) ctx.err(retireCopy(ctx, id, rel));
+  for (const rel of found.sort(byCodePoint)) if (isTaskCopy(ctx, rel, id, keep)) ctx.err(retireCopy(ctx, id, rel));
 }
 
 /** A395: the task id form of an issue of each built-in tracker (a local T-<n> task is never one). @type {Record<string, RegExp>} */

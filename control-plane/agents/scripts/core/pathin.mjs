@@ -288,3 +288,10 @@ export function relUnder(base, p, platform = process.platform) {
 export function nullDevice(platform = process.platform) {
   return platform === 'win32' ? 'NUL' : '/dev/null';
 }
+
+/**
+ * A400: the order of a file list a message prints from a directory walk: plain code-point order of the posix-form relative paths (UTF-8 byte order, no locale), so the
+ * line is the same on every platform (readdir order is not: NTFS gave `scratch/notes.txt VERIFY.md` where APFS and ext4 gave the reverse).
+ * @param {string} a @param {string} b @returns {number}
+ */
+export function byCodePoint(a, b) { return Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8')); }
