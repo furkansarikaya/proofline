@@ -15,9 +15,9 @@ import { languageFailText, languageScanFiles } from './language.mjs';
 import { oneLine, readStdin } from './lifeutil.mjs';
 import { pipelineClass, riskFocusRole } from './signals.mjs';
 import { recordText } from './record.mjs';
-import { fileText, gateField, textLines } from './records.mjs';
+import { fileText, gateField, ledgerRows, textLines } from './records.mjs';
 import { NOT_MUTATED_EVIDENCE, NOT_MUTATED_TEXT, gatesDir, taskPatchFingerprint, testReviewClock, testReviewMinutesCap } from './gates.mjs';
-import { reviewMinutesUsed } from './testreviewbudget.mjs';
+import { narrowClaimsDispatched, reviewMinutesUsed } from './testreviewbudget.mjs';
 import { listNames } from './ledger.mjs';
 import {
   artifactAllowed, artifactPaths, canonRel, evidenceCiteCheck, findingPrefix, gateOf, otherFocusMaxId, isGateRole, normalizeArtifact, plainFile, reproduceRecheck,
@@ -139,8 +139,14 @@ function verifyTestsFindings(ctx, id) {
   if (!isFileFollow(f)) return 'the tests review needs reviews/test-trust/tests/findings.json (test-trust diff mode, scope.diff.claims for every criterion of PLAN ## Tests); the report alone is not enough';
   const a = [s, f];
   if (isFileFollow(`${dir}/PLAN.md`)) a.push('--plan', `${dir}/PLAN.md`);
+  // A407: a review dispatched by this version (its `decide` row in the sealed ledger says claims=narrow) gives every claim files and command, or scope full-suite with a reason;
+  // the older fieldless form stays readable only for a run with no such row (an earlier version's dispatch, the Core invariant fixtures)
+  const narrow = narrowClaimsDispatched(ledgerRows(ctx, dir, 'decide'));
+  if (narrow) a.push('--narrow-claims');
   const r = proc.run(process.execPath, a, { cwd: ctx.root, env: ctx.childEnv(), input: '', stdio: ['pipe', 'pipe', 'pipe'] });
   const out = r.stdout.toString('latin1') + r.stderr.toString('latin1');
+  // A407: a skill copy older than the flag answers with its usage line (exit 2): say so, and how to refresh it
+  if (r.status === 2 && narrow && out.includes('Usage:')) return `${out.replace(/\n/g, ' ')}the installed test-trust copy is older than the control plane: update it ('proofline upgrade')`;
   if (r.status !== 0) return out.replace(/\n/g, ' ');
   for (const l of out.split('\n')) if (l.startsWith('WARNING:')) ctx.err(`${l}\n`);
   // #265 package C (A276): in a measured run every scan candidate, BUDGET finding and NOT MEASURED fact needs a finding of its own (confirmed, or cleared by the validator's rules)

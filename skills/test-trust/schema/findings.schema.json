@@ -217,7 +217,7 @@
                       "type": "string",
                       "minLength": 1
                     },
-                    "description": "The test files PLAN ## Tests maps to this criterion; the claim mutant ran only these (A402). Absent with scope full-suite."
+                    "description": "The test files PLAN ## Tests maps to this criterion; the claim mutant ran only these (A402). Absent with scope full-suite. Every claim of a new review gives files and command, or scope full-suite with a reason (A407)."
                   },
                   "command": {
                     "type": "string",

@@ -39,6 +39,19 @@ export function parseReviewBudget(plan) {
 /** The decision file of a dispatch of the tests reviewer, as the `decide` row names it first in its detail (`<NNN>-reviewer-tests.decision runtime=...`). */
 const TESTS_DISPATCH = /^[0-9]{3}-reviewer-tests\.decision( |$)/;
 
+/**
+ * A407: the word the control plane writes into the `decide` row of a tests reviewer dispatch made by this version (`<NNN>-reviewer-tests.decision ... claims=narrow signals=...`).
+ * A review dispatched with it must give EVERY claim mutant the narrow form (files and command, or scope full-suite with a reason); a run whose sealed ledger has no such row (a run
+ * dispatched by an earlier version, a run on the Agent path without `decide`, the Core invariant fixtures, which submit with no dispatch) is read in the older form as before.
+ */
+export const NARROW_CLAIMS = 'claims=narrow';
+const NARROW_DISPATCH = /^[0-9]{3}-reviewer-tests\.decision (?:[^ ]+ )*claims=narrow( |$)/;
+
+/** True when a `decide` row of the run's ledger records a tests reviewer dispatch with the narrow claim form (A407). @param {ClockRow[]} rows the `decide` rows */
+export function narrowClaimsDispatched(rows) {
+  return rows.some((r) => r.event === 'decide' && NARROW_DISPATCH.test(r.detail));
+}
+
 /** The ledger row of a tests reviewer result (`record:reviewer:<RESULT>` with `gate=REVIEW_TESTS`, written by the control plane when the result is recorded): it ends that dispatch. */
 const TESTS_RESULT = / gate=REVIEW_TESTS( |$)/;
 

@@ -363,6 +363,24 @@ test("A402 AC-1: a claim names the files PLAN ## Tests maps to its criterion and
   assert.equal(bare("tests/docs-nav.test.mjs: lists every skill"), "", "a test of the mapped file kills it");
 });
 
+test("A407: with --narrow-claims (a review the control plane dispatched) every claim needs files and command or a reasoned whole-suite scope; without it the older form is read as before", () => {
+  const plan = "## Tests\n\n- AC-3: `tests/docs-nav.test.mjs` \"lists every skill\"\n";
+  const old = withClaims([claim("AC-3", { killed_by: ["lists every skill"] })]);
+  assert.equal(checkClaims(old, plan).join("\n"), "", "a past record in the older form is still read");
+  assert.match(checkClaims(old, plan, true).join("\n"), /AC-3: a claim names the files PLAN ## Tests maps to it and the command that ran them/);
+  assert.match(checkClaims(withClaims([claim("AC-3", { scope: "full-suite", command: "npm test" })]), plan, true).join("\n"), /AC-3: a whole-suite claim \(scope full-suite\) needs "reason"/);
+  assert.equal(checkClaims(withClaims([narrow("AC-3", "tests/docs-nav.test.mjs")]), plan, true).join("\n"), "");
+  // the CLI: the same document is VALID without the flag and INVALID with it
+  const dir = tempDir("tt-407-");
+  writeFileSync(join(dir, "PLAN.md"), plan);
+  const file = join(dir, "findings.json");
+  writeFileSync(file, JSON.stringify(old));
+  assert.equal(spawnSync("node", [SCRIPT, file, "--plan", join(dir, "PLAN.md")], { encoding: "utf8" }).status, 0);
+  const r = spawnSync("node", [SCRIPT, file, "--plan", join(dir, "PLAN.md"), "--narrow-claims"], { encoding: "utf8" });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /AC-3: a claim names the files PLAN ## Tests maps to it/);
+});
+
 const cap28 = () => {
   const plan = `## Tests\n\n${Array.from({ length: 28 }, (_, i) => `- AC-${i + 1}: \`tests/f${i % 7}.test.mjs\` "t${i + 1}"`).join("\n")}\n\n## Verification commands\n\n- npm test\n`;
   const d = diffDoc({ result: "FAIL", failing: [] });

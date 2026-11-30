@@ -137,6 +137,55 @@ for (const g of ['SECURITY', 'SECRETS']) {
   });
 }
 
+// ---- A407: a review dispatched by this version gives every claim the narrow form ---------------------------------------------------------------
+
+/** A finished tests review with both claims killed and no not-mutated list (gate PASS). @param {string} d @param {unknown[]} claims */
+function fullReview(d, claims) {
+  review(d);
+  const f = path.join(d, RUN, 'reviews/test-trust/tests/findings.json');
+  const doc = JSON.parse(readFileSync(f, 'utf8'));
+  doc.gate = { result: 'PASS', failing: [] }; doc.scope.diff.claims = claims; doc.scope.diff.mutants_run = claims.length; delete doc.scope.diff.not_mutated;
+  writeFileSync(f, `${JSON.stringify(doc, null, 1)}\n`);
+}
+/** The older form: no files, command or scope; each kill names the test the plan quotes. @param {string} ac @param {string} name */
+const fieldless = (ac, name) => ({ ac, test: name, mutant: 'lookup returns undefined for a stored key without throwing', outcome: 'killed', failure: 'assertion', killed_by: [name] });
+
+test('A407: a review the control plane dispatched (its decide row says claims=narrow) is refused when a claim has no files and command, and accepted in the narrow form', () => {
+  const d = dispatched();
+  assert.match(readFileSync(LEDGER(d), 'latin1'), /event=decide .*detail=[0-9]{3}-reviewer-tests\.decision [^\n]* claims=narrow signals=/, 'the dispatch row carries the form');
+  fullReview(d, [fieldless('AC-1', 'slow one'), fieldless('AC-2', 'fast one')]);
+  const r = submit(d);
+  refused(r, 'a fresh review with fieldless claims', 'AC-1: a claim names the files PLAN ## Tests maps to it');
+  assert.match(r.text, /AC-2: a claim names the files PLAN ## Tests maps to it/, 'every claim is held to the narrow form');
+  // one narrow claim does not carry a fieldless one
+  fullReview(d, [claim('AC-1', 'slow one'), fieldless('AC-2', 'fast one')]);
+  refused(submit(d), 'one fieldless claim next to a narrow one', 'AC-2: a claim names the files PLAN ## Tests maps to it');
+  // a whole-suite claim needs its reason in every claim of the review
+  fullReview(d, [claim('AC-1', 'slow one'), claim('AC-2', 'fast one', { files: undefined, scope: 'full-suite', command: 'node --test' })]);
+  refused(submit(d), 'a whole-suite claim with no reason', 'AC-2: a whole-suite claim (scope full-suite) needs "reason"');
+  fullReview(d, [claim('AC-1', 'slow one'), claim('AC-2', 'fast one', { files: undefined, scope: 'full-suite', command: 'node --test', reason: 'impl_test.txt cannot be selected alone by this runner' })]);
+  accepted(submit(d), 'the narrow form with a reasoned whole-suite claim');
+});
+
+test('A407: an installed test-trust copy older than --narrow-claims is refused with a message that names the old copy and proofline upgrade', () => {
+  const d = dispatched();
+  fullReview(d, [claim('AC-1', 'slow one'), claim('AC-2', 'fast one')]);
+  // the 0.0.227 validator: it knows no --narrow-claims and answers with its usage line, exit 2
+  const v = path.join(d, '.agents/skills/test-trust/scripts/validate-findings.mjs');
+  writeFileSync(v, readFileSync(v, 'utf8').replace('const narrow = argv.includes("--narrow-claims");\n  argv = argv.filter((a) => a !== "--narrow-claims");\n', ''));
+  const r = submit(d);
+  refused(r, 'a tests review checked by an old skill copy', 'the installed test-trust copy is older than the control plane');
+  assert.match(r.text, /proofline upgrade/);
+});
+
+test('A407: a run with no narrow dispatch row (a past record, the Core invariant fixtures) is still read in the older fieldless form', () => {
+  const d = reopened();
+  accepted(rerun(d), 'durations re-recorded'); accepted(A(d, ['handoff', 'LC', 'IMPLEMENTED']), 'IMPLEMENTED');
+  assert.doesNotMatch(readFileSync(LEDGER(d), 'latin1'), /claims=narrow/);
+  fullReview(d, [fieldless('AC-1', 'slow one'), fieldless('AC-2', 'fast one')]);
+  accepted(submit(d), 'the older form without a narrow dispatch');
+});
+
 // ---- AC-4: the plan-stage estimate -----------------------------------------------------------------------------------------------------------
 
 const PLAN28 = `\n## Tests\n\n${Array.from({ length: 28 }, (_, i) => `- AC-${i + 1}: \`tests/f${i % 7}.test.mjs\` "t${i + 1}" — case ${i + 1} (test_kind: unit)`).join('\n')}\n`;

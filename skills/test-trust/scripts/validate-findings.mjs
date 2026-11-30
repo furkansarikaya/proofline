@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Validates a test-trust findings.json against ../schema/findings.schema.json,
 // then checks that every evidence file it cites exists. No dependencies.
-// Usage: node <skill-dir>/scripts/validate-findings.mjs <path-to-findings.json> [--plan PLAN.md]
+// Usage: node <skill-dir>/scripts/validate-findings.mjs <path-to-findings.json> [--plan PLAN.md] [--narrow-claims]
+// --narrow-claims (A407; proofline's submit passes it for a tests review it dispatched): with --plan, EVERY claim gives files and command, or scope full-suite with a reason.
 // With --plan (diff mode), every acceptance criterion of the plan's "## Tests" section needs a claim
 // that its named test, run alone, killed a silent-removal mutant by an assertion (A59).
 // Exit codes: 0 valid, 1 invalid, 2 usage or read error.
@@ -251,7 +252,7 @@ export function planTestNames(planText) {
 // AC of "## Tests" needs a claim, or (A402) a `not_mutated` entry with the reason `time cap`.
 // A402: a claim runs only the files the plan maps to its criterion (`files`, named by `command`), and it is killed only by a test in those files (a `killed_by`
 // entry that starts with one of them); a criterion whose file cannot be resolved runs the whole test command with `scope: "full-suite"` and a `reason`.
-export function checkClaims(doc, planText) {
+export function checkClaims(doc, planText, narrow = false) {
   const errors = [];
   if (doc.mode !== "diff") return errors;
   const claims = doc.scope?.diff?.claims ?? [];
@@ -260,8 +261,9 @@ export function checkClaims(doc, planText) {
   const names = planText === undefined ? new Map() : planTestNames(planText);
   // A402: with the plan, a review that lists criteria as not mutated or gives any claim files, a command or a scope is held to the narrow form for EVERY claim: files and command
   // (killed only by a test in those files), or scope full-suite with a reason. A review in the older form (no such field anywhere, no not-mutated list) is still read as before: the Core
-  // invariant suite submits one, and a review that needs the time cap cannot use it.
-  const strict = planText !== undefined && (notMutated.length > 0 || claims.some((c) => c.files !== undefined || c.command !== undefined || c.scope !== undefined));
+  // invariant suite submits one, and a review that needs the time cap cannot use it. A407: a new review (`--narrow-claims`, passed by the control plane for a review it dispatched) is
+  // always held to the narrow form; the older form is read only for a past record and the invariant fixtures.
+  const strict = planText !== undefined && (narrow || notMutated.length > 0 || claims.some((c) => c.files !== undefined || c.command !== undefined || c.scope !== undefined));
   for (const c of claims) {
     const files = c.files ?? [];
     const inFile = (/** @type {string[]} */ fs) => (c.killed_by ?? []).some((k) => fs.some((f) => String(k) === f || String(k).startsWith(`${f}:`) || String(k).startsWith(`${f} `)));
@@ -308,6 +310,8 @@ export function checkClaims(doc, planText) {
 }
 
 function main(argv) {
+  const narrow = argv.includes("--narrow-claims");
+  argv = argv.filter((a) => a !== "--narrow-claims");
   const pi = argv.indexOf("--plan");
   let planText;
   if (pi >= 0) {
@@ -315,7 +319,7 @@ function main(argv) {
     argv = argv.filter((_, i) => i !== pi && i !== pi + 1);
   }
   if (argv.length !== 1) {
-    console.error("Usage: node validate-findings.mjs <path-to-findings.json> [--plan PLAN.md]");
+    console.error("Usage: node validate-findings.mjs <path-to-findings.json> [--plan PLAN.md] [--narrow-claims]");
     return 2;
   }
   const file = resolve(argv[0]);
@@ -328,7 +332,7 @@ function main(argv) {
     return 2;
   }
   const errors = validate(schema, doc);
-  if (errors.length === 0) errors.push(...checkConsistency(doc), ...checkClaims(doc, planText), ...(planText === undefined ? [] : checkPlanExceptions(doc, planText)), ...missingEvidence(doc, dirname(file)));
+  if (errors.length === 0) errors.push(...checkConsistency(doc), ...checkClaims(doc, planText, narrow), ...(planText === undefined ? [] : checkPlanExceptions(doc, planText)), ...missingEvidence(doc, dirname(file)));
   if (errors.length) {
     console.error(`INVALID: ${file}`);
     for (const e of errors) console.error(`  ${e}`);
