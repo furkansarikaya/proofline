@@ -94,9 +94,10 @@ const killRows = ['skill node', 'bash -c "skill node"', 'sh <<EOF\nskill node\nE
   "cat > x.mjs <<'EOF'\nconst t = 'Skill catalogue';\nrequire('child_process').execSync('skill node');\nEOF\nnode x.mjs"];
 D(...killRows); FOLDED.push(...killRows);
 
-/** @param {string} cmd @param {Record<string, string>} [env] @returns {Promise<string | null>} the reason, or null when allowed */
-async function nodeVerdict(cmd, env = {}) {
+/** @param {string} cmd @param {Record<string, string>} [env] @param {Record<string, unknown>} [extra] fields of a derived context (A404: `lower`, `unfolded`) @returns {Promise<string | null>} the reason, or null when allowed */
+async function nodeVerdict(cmd, env = {}, extra = {}) {
   const ctx = /** @type {any} */ ({ cwd: posix(proj), root: posix(proj), env: { TMPDIR: posix(base), ...env }, t0: Date.now(), act: '', ev: 'pretool' });
+  Object.assign(ctx, extra);
   try { await killGuard(ctx, cmd, scanCommand(cmd)); return null; } catch (e) { if (e instanceof Deny) return e.reason; throw e; }
 }
 
@@ -114,10 +115,8 @@ test('A404: the folded pass of a case-insensitive volume judges a literal by its
   const want = new Map(T);
   for (const cmd of FOLDED) {
     // what bash.mjs check does on such a volume: the whole command folded, judged against the folded context that carries the typed command
-    const ctx = /** @type {any} */ ({ cwd: posix(proj), root: posix(proj), env: { TMPDIR: posix(base) }, t0: Date.now(), act: '', ev: 'pretool', lower: true, unfolded: cmd });
     const low = foldWorld(cmd);
-    let r = null;
-    try { await killGuard(ctx, low, scanCommand(low)); } catch (e) { if (e instanceof Deny) r = e.reason; else throw e; }
+    let r = await nodeVerdict(low, {}, { lower: true, unfolded: cmd });
     // the hook denies when either pass denies: the exact pass of the table, then this one
     r ??= await nodeVerdict(cmd);
     if ((r !== null) !== want.get(cmd)) wrong.push(`${want.get(cmd) ? 'not denied' : 'denied'}: ${JSON.stringify(low)} -> ${r}`);
