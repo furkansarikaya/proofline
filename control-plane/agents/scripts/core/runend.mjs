@@ -8,7 +8,7 @@ import { rulesCommand } from './rules.mjs';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { now } from './clock.mjs';
-import { inside, posixForm, realpathPosix, samePath } from './pathin.mjs';
+import { byCodePoint, inside, posixForm, realpathPosix, samePath } from './pathin.mjs';
 import { ecosystemRows } from './ecodata.mjs';
 import { fail } from './errors.mjs';
 import { fixRoundsUsed, maxFixRounds, taskOwnedPaths } from './gates.mjs';
@@ -257,7 +257,7 @@ function cleanupWorktree(ctx, id, terminal, mergeProved = false, source = '', br
     merged = t !== null && textLines(t).some((l) => { const f = l.split('\t'); return f[0] === id && Number(f[2]) + 0 >= Number(from) + 0; });
   }
   if (!merged) { ctx.out(`note: the worktree ${p} is kept: no merge of ${id} is on record\n`); return; }
-  try { for (const r of readdirSync(`${p}/.agents/runs`)) if (isDir(`${p}/.agents/runs/${r}`)) { ctx.out(`note: the worktree ${p} is kept: it still holds the run ${r}\n`); return; } } catch { /* no runs folder */ }
+  try { for (const r of readdirSync(`${p}/.agents/runs`).sort(byCodePoint)) if (isDir(`${p}/.agents/runs/${r}`)) { ctx.out(`note: the worktree ${p} is kept: it still holds the run ${r}\n`); return; } } catch { /* no runs folder */ }
   let list = [];
   const copied = fileText(ctx, `${p}/.agents/local/worktree-copied`);
   if (copied !== null) list = textLines(copied);
@@ -315,6 +315,12 @@ function dropMergedBranch(ctx, main, id, tb, canonical) {
 }
 
 /**
+ * The file list of the leftover note: the first five in code-point order (A400: never the platform's readdir order), or `empty`.
+ * @param {string[]} files posix-form paths relative to the leftover folder @returns {string}
+ */
+export function leftoverFiles(files) { return files.length > 0 ? [...files].sort(byCodePoint).slice(0, 5).join(' ') : 'empty'; }
+
+/**
  * A396: the files of this run that a role wrote into the MAIN tree's `.agents/runs/<ID>/` while the run lived in its worktree (a real trial: the verifier wrote VERIFY.md
  * there by an absolute path; the hook refuses that since A396). The folder is this run's leftover only when it is provably not anything else: a plain folder named by
  * the run's id, without RUN.yaml (not a run, A344), holding only plain files and folders (no link), none of them tracked by git. It is moved, never deleted, to
@@ -351,7 +357,7 @@ function retireMainLeftover(ctx, id) {
     mkdirSync(path.dirname(to), { recursive: true });
     renameSync(d, to);
   } catch { keep('it could not be moved'); return; }
-  ctx.out(`note: .agents/runs/${id} in the main tree (${files.length > 0 ? files.slice(0, 5).join(' ') : 'empty'}), files of this run written outside its worktree, was moved to .agents/local/archive/${id}/${path.basename(to)}/\n`);
+  ctx.out(`note: .agents/runs/${id} in the main tree (${leftoverFiles(files)}), files of this run written outside its worktree, was moved to .agents/local/archive/${id}/${path.basename(to)}/\n`);
 }
 
 /**

@@ -14,6 +14,7 @@ import { A, buildState, cleanEnv, copyOf, git, installGithooks, newRepo, pipe, q
 import { fakeGh, fakeGlab } from './tracker-fakes.mjs';
 import { importEngine } from '../../control-plane/agents/scripts/core/adapters/lib.mjs';
 import { retireCopy } from '../../control-plane/agents/scripts/core/taskcopy.mjs';
+import { leftoverFiles } from '../../control-plane/agents/scripts/core/runend.mjs';
 import { labelsLine } from '../../control-plane/agents/scripts/core/doctor.mjs';
 import { Context } from '../../control-plane/agents/scripts/core/context.mjs';
 
@@ -695,6 +696,12 @@ test('A396: a file of a worktree run written into the main tree is moved out by 
   const b = M(main, ['branch', 'GH-42'], { tools });
   assert.match(b.out, new RegExp(`^task branch established: GH-42 ${branch.replace(/[./]/g, '\\$&')}$`, 'm'), b.text);
   assert.equal(G(main, ['rev-parse', 'HEAD']), G(main, ['rev-parse', 'main']), 'the task branch does not start at the base');
+});
+
+test('A400: the leftover note lists its files in code-point order, never the readdir order of the platform', () => {
+  assert.equal(leftoverFiles(['scratch/notes.txt', 'VERIFY.md']), 'VERIFY.md scratch/notes.txt', 'the NTFS order was printed as found');
+  assert.equal(leftoverFiles(['z', 'b/c', 'b.txt', 'a', 'B', 'f']), 'B a b.txt b/c f', 'first five in code-point order (no locale, no case folding)');
+  assert.equal(leftoverFiles([]), 'empty');
 });
 
 test('A396: a leftover in the main tree that is not provably the run\'s (a link in it, a tracked file) is kept and named', () => {

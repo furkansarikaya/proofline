@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.221 — 2026-11-30
+
+- Fix (A400, nightly Windows leg): the cleanup note about a run's files left in the main tree (A396) listed them in the platform's directory order (`scratch/notes.txt VERIFY.md` on Windows, the reverse elsewhere); it now lists them in code-point order on every platform, and the run a kept worktree names and the stale task copies start retires (A395) are taken in the same order.
+
 ## 0.0.220 — 2026-11-30
 
 - Docs (A399): the task-sources page says GitHub was tried against a real service (a private test repository with the real `gh`, 2026-11-29 and 30: a single-task run, a two-task night batch, a reopen, `proofline merge` without CI, the automatic creation of the state labels); GitLab, Jira, Linear and MCP stay fakes only. `tests/e2e/README.md` records the trial and the real-session smoke results with their dates and `main` commits. `docs/limits.md`, the A396 note, the adapter tables of two guides and of `task-integrations/README.md` say the A396 fixes were re-checked on the real repository with 0.0.217.
