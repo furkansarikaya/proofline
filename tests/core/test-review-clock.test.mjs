@@ -88,20 +88,23 @@ function roundTwo() {
   accepted(rerun(d), 'repair'); accepted(A(d, ['handoff', 'LC', 'IMPLEMENTED']), 'IMPLEMENTED');
   stripDuration(d, 'fast one');
   accepted(A(d, ['decide', 'LC', 'reviewer', '--focus', 'tests', '--agent-path']), 'the tests reviewer dispatch');
+  mutant(d);                                                  // A402: the dispatch's mutant work ends at its last recorded mutant result
   rec(d, 'REVIEW_TESTS', 'FAIL', FAILING);                    // 2 rounds of the default 4
   return d;
 }
+/** The tests reviewer records one mutant result (a `mutant-result` row of the ledger). @param {string} d @param {string} [mid] */
+function mutant(d, mid = 'm1') { must(d, ['build-record', 'LC', 'mutant-record', 'impl.txt', mid, 'killed', '--unit', 'impl.txt:lookup'], { role: 'reviewer' }); }
 
 test('the minutes cap: past it a failing REVIEW_TESTS stops the loop as the round cap does, asks the user once, and passes nothing', () => {
   const d = roundTwo();
   backdate(d, /event=decide .*detail=[0-9]{3}-reviewer-tests\.decision /, 121 * 60);
-  assert.match(summary(d), /^TIME: 121 of 120 minutes since the first test review dispatch of this loop .*the minutes cap is used/m);
+  assert.match(summary(d), /^TIME: 121 of 120 minutes of mutant work in the tests reviewer's own dispatches of this loop .*the minutes cap is used/m);
   const r = A(d, ['handoff', 'LC', 'IMPLEMENTING']);
   refused(r, 'a fix round after the minutes cap', 'test review cap reached');
   assert.match(r.text, /121 minutes, cap 120 minutes/);
   assert.equal(questions(d).length, 1, 'one question');
   const q = readFileSync(path.join(d, '.agents/runs/LC/questions', questions(d)[0]), 'utf8');
-  assert.match(q, /after 121 minutes since the first test review dispatch of this loop \(cap 120 minutes; 2 of 4 rounds\)/);
+  assert.match(q, /after 121 minutes of mutant work in the tests reviewer's own dispatches of this loop \(cap 120 minutes; 2 of 4 rounds\)/);
   assert.match(q, /larger cap \(amend PLAN ## Test review budget minutes/); assert.match(q, /SECURITY and SECRETS are never waived/);
   refused(A(d, ['handoff', 'LC', 'IMPLEMENTING']), 'the second attempt', 'test review cap reached');
   assert.equal(questions(d).length, 1, 'the same state asks once');
@@ -111,7 +114,7 @@ test('the minutes cap: past it a failing REVIEW_TESTS stops the loop as the roun
 
 test('under the minutes cap, and a minute short of it, the loop goes on', () => {
   const d = roundTwo();
-  assert.match(summary(d), /^TIME: 0 of 120 minutes since the first test review dispatch of this loop \(ledger row [0-9]+\)$/m);
+  assert.match(summary(d), /^TIME: 0 of 120 minutes of mutant work in the tests reviewer's own dispatches of this loop \(from ledger row [0-9]+; [^)]*\)$/m);
   backdate(d, /event=decide .*detail=[0-9]{3}-reviewer-tests\.decision /, 119 * 60);
   must(d, ['handoff', 'LC', 'IMPLEMENTING']);
   assert.equal(questions(d).length, 0);
@@ -202,10 +205,70 @@ test('the plan\'s minutes win over the config value: a 30-minute plan cap closes
   worker(d, 'GREEN', 'pass', 'impl.txt', 'impl: lookup returns the stored value');
   accepted(A(d, ['handoff', 'LC', 'IMPLEMENTED']), 'IMPLEMENTED');
   accepted(A(d, ['decide', 'LC', 'reviewer', '--focus', 'tests', '--agent-path']), 'the tests reviewer dispatch');
+  mutant(d);
   gfail(d, 'REVIEW_TESTS', 'impl_test.txt');
   assert.match(summary(d), /^TIME: 0 of 30 minutes/m, 'the plan cap, not the config value');
   backdate(d, DISPATCH_ROW, 31 * 60);
   const r = A(d, ['handoff', 'LC', 'IMPLEMENTING']);
   refused(r, 'past the plan cap of 30 minutes', 'test review cap reached');
   assert.match(r.text, /31 minutes, cap 30 minutes/);
+});
+
+// ---- A402 (issue 394): the cap counts only the tests reviewer's own mutant work ----------------------------------------------------------------
+
+const GH44 = Date.UTC(2026, 10, 20, 10, 55, 41) / 1000;      // the first tests review dispatch of the observed run, 10:55:41Z
+const M = 60;
+/** The rows of a loop: tests dispatch 1 (5 minutes of mutants), the implementer (20 minutes), security and QA (15 minutes), tests dispatch 2 (7 minutes of mutants). @param {number} after the reviewer's own minutes after its last mutant (repeats, timing runs, diff reading) */
+const loop = (after) => [
+  DISPATCH(30, GH44), row(31, 'mutant-result', 'reviewer', String(GH44 + 5 * M), 'key=x id=c1 unit=u result=killed class=base'),
+  row(32, 'record:reviewer:FAIL', 'reviewer', String(GH44 + (5 + after) * M), 'results/019-reviewer.result.md sha256=x gate=REVIEW_TESTS'),
+  row(51, 'decide', 'lead', String(GH44 + (5 + after) * M), '005-implementer.decision runtime=claude'),
+  row(60, 'decide', 'lead', String(GH44 + (25 + after) * M), '006-security_reviewer.decision runtime=claude'),
+  row(61, 'decide', 'lead', String(GH44 + (32 + after) * M), '007-qa.decision runtime=claude'),
+  DISPATCH(70, GH44 + (40 + after) * M), row(71, 'mutant-result', 'reviewer', String(GH44 + (45 + after) * M), 'key=x id=c2 unit=u result=killed class=base'),
+  row(72, 'mutant-result', 'reviewer', String(GH44 + (47 + after) * M), 'key=x id=c3 unit=u result=survived class=base'),
+  row(73, 'record:reviewer:FAIL', 'reviewer', String(GH44 + (47 + 2 * after) * M), 'results/027-reviewer.result.md sha256=x gate=REVIEW_TESTS'),
+];
+
+test('A402 the minutes count only the tests reviewer\'s own mutant work: 12 minutes, not the 47 elapsed since 10:55:41Z; repeats and diff reading after the last mutant are left out', () => {
+  const c = reviewLoopClock(loop(0), GH44 + 47 * M);
+  assert.equal(c.seconds, 12 * M, 'dispatch 1 (5) + dispatch 2 (7); the implementer round, security and QA in between are not counted');
+  assert.equal(c.start, GH44); assert.equal(c.seq, 30);
+  assert.equal(reviewLoopClock(loop(9), GH44 + 99 * M).seconds, 12 * M, '9 minutes of measurement and diff reading after each last mutant are not counted either');
+  assert.equal(reviewMinutesUsed(reviewLoopClock(loop(9), GH44 + 99 * M), 45), false, 'under a 45-minute cap the loop goes on');
+  // a dispatch with no recorded mutant counts nothing; the dispatch still open counts to NOW (its mutants may be running)
+  assert.equal(reviewLoopClock([DISPATCH(1, GH44), row(2, 'record:reviewer:BLOCKED', 'reviewer', String(GH44 + 9 * M), 'results/035-reviewer.result.md sha256=x gate=REVIEW_TESTS')], GH44 + 99 * M).seconds, 0);
+  assert.equal(reviewLoopClock([DISPATCH(1, GH44), row(2, 'mutant-result', 'reviewer', String(GH44 + M), 'key=x')], GH44 + 30 * M).seconds, 30 * M);
+  // the result row of another focus does not end a tests dispatch
+  assert.equal(reviewLoopClock([DISPATCH(1, GH44), row(2, 'record:reviewer:FAIL', 'reviewer', String(GH44 + M), 'results/1.md sha256=x gate=REVIEW_RULES')], GH44 + 30 * M).seconds, 30 * M);
+});
+
+/** Give the rows that match each pattern, in file order, the epochs listed for it, and re-chain the ledger. @param {string} d @param {Array<[RegExp, number[]]>} plan */
+function setEpochs(d, plan) {
+  const lines = readFileSync(LEDGER(d), 'latin1').replace(/\n+$/, '').split('\n');
+  const left = plan.map(([re, es]) => /** @type {[RegExp, number[]]} */ ([re, [...es]]));
+  let prev = 'genesis';
+  const out = lines.map((l) => {
+    let x = l;
+    const hit = left.find(([re, es]) => es.length > 0 && re.test(l));
+    if (hit) x = x.replace(/ epoch=([0-9]+) /, ` epoch=${hit[1].shift()} `);
+    x = x.replace(/^(seq=[0-9]+) prev=\S+ /, `$1 prev=${prev} `);
+    prev = createHash('sha256').update(Buffer.from(x, 'latin1')).digest('hex');
+    return x;
+  });
+  assert.deepEqual(left.map(([, es]) => es.length), left.map(() => 0), 'every planned row was found');
+  writeFileSync(LEDGER(d), Buffer.from(`${out.join('\n')}\n`, 'latin1'));
+}
+
+test('A402 mutant-summary prints the reviewer\'s own mutant minutes against the cap, not the time since the first dispatch', () => {
+  const d = roundTwo();
+  accepted(A(d, ['decide', 'LC', 'reviewer', '--focus', 'tests', '--redecide']), 'the second tests dispatch');
+  mutant(d, 'm2');
+  rec(d, 'REVIEW_TESTS', 'FAIL', FAILING);
+  const first = Number(/ epoch=([0-9]+) /.exec(readFileSync(LEDGER(d), 'latin1').split('\n').find((l) => DISPATCH_ROW.test(l)) ?? '')?.[1]);
+  const B = first - 300 * M;                                    // the loop began five hours ago
+  setEpochs(d, [[DISPATCH_ROW, [B, B + 40 * M]], [/event=mutant-result /, [B + 5 * M, B + 47 * M]], [/event=record:reviewer:FAIL .* gate=REVIEW_TESTS/, [B + 9 * M, B + 50 * M]]]);
+  assert.match(summary(d), /^TIME: 12 of 120 minutes of mutant work in the tests reviewer's own dispatches of this loop /m);
+  must(d, ['handoff', 'LC', 'IMPLEMENTING']);                   // 300 minutes since the first dispatch, 12 of mutant work: the loop goes on
+  assert.equal(questions(d).length, 0);
 });

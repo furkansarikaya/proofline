@@ -22,7 +22,21 @@ Flaky, hollow and slow keep the definitions and evidence criteria of [FLAKY.md](
 
 If the diff scope is empty (no test changed and none covers a changed unit) there is nothing to measure: `PASS`, `findings` empty, `CONFIDENCE: medium`, and say in the report "no test changed or covers a changed unit". Missing tests are not a test-trust finding; the plan, verify and QA gates own that question.
 
+## 2a. Order of the stages (A402)
+
+Inside a run the stages run in this order, and the ledger's `Progress` lists them in this order:
+
+1. **Claim mutants** (section 5a): the first work of the review, before anything is repeated or timed.
+2. **Unit mutants** (section 5) on the changed units.
+3. **Isolated repeats** (section 4). A mutant whose only killing tests are then confirmed flaky is judged again with the other tests (a claim killed only by such a test is not proven).
+4. **Timing runs**: only the tests with no recorded duration, once each, last.
+5. **Diff reading**: the speed and determinism findings (section 6a) and slow (section 6).
+
+The minutes cap counts only the mutant work of your own dispatches (A402): from the dispatch to your last `mutant-record` of it, by the control plane's clock (`agent.sh build-record <TASK-ID> mutant-summary` prints it as a `TIME:` line). Repeats, timing runs and diff reading after the last mutant, and everything between your dispatches, are not counted; that is why the mutants come first.
+
 ## 3. Baseline of the diff scope
+
+Inside a run, the per-test durations and outcomes come from the records the control plane already holds (the GREEN records and the build record: `agent.sh build-record <TASK-ID> scan` prints the durations): a test whose duration is recorded is **not run again to be timed** (the ledger shows `timing runs: 0` for it); a test with no recorded duration is timed once, at stage 4. The unmutated verification run of the worktree ([HOLLOW.md](HOLLOW.md#2-prepare-the-worktree)) is the run red-at-baseline is read from. Outside a run (no records), run the diff scope once, unmutated, in place, as below.
 
 Run the diff scope once, unmutated, in place. Record per-test durations (reporter output, never process wall time), outcomes and total duration. The timeout rule of `SKILL.md` hard rule 6 applies; the first run has no baseline to derive from, so use the 15-minute ceiling and stop if it is exceeded.
 
@@ -41,7 +55,7 @@ For every test in the diff scope run it **alone, `repeat` times**, sequentially,
 - **No single-test selection:** run the smallest selection the runner supports (file, class, package) `repeat` times. A test whose outcome changes between those runs is `flaky_unclassified`, `confirmed`, `missing`: "single-test selection unsupported, so nondeterministic vs. order-dependent could not be determined". Note the narrowing in the report and lower `CONFIDENCE` to `medium`.
 - **Order dependence is not checked in diff mode** (it needs the whole suite shuffled). Say so in the report notes; the full-mode audit covers it.
 - A flaky test is flaky whether the change introduced it or it was already there: a `confirmed` flaky finding in a changed **or covering** test fails the gate. Refute before reporting as in [FLAKY.md](FLAKY.md#refuting-a-candidate) (an environment change between runs is not the test's fault).
-- Tests with a `confirmed` flaky finding are removed from the covering sets before mutation ([HOLLOW.md](HOLLOW.md#3-run-the-mutants)). A changed unit left with no non-flaky covering test is `hollow`, `needs_validation`, `missing`: "covering tests are flaky", and its mutants are not run.
+- Tests with a `confirmed` flaky finding are removed from the covering sets ([HOLLOW.md](HOLLOW.md#3-run-the-mutants)). The repeats run after the mutants (section 2a), so a mutant whose only killing tests are confirmed flaky is judged again with the remaining tests; a changed unit left with no non-flaky covering test is `hollow`, `needs_validation`, `missing`: "covering tests are flaky".
 
 ## 5. Hollow: mutate changed units only
 
@@ -49,17 +63,20 @@ Only the **changed units** from section 2 are mutated, never other code, even wh
 
 1. **Budget.** `mutation_budget` is the maximum number of mutants in total. Rank the changed units with the priority list of [HOLLOW.md](HOLLOW.md#1-choose-targets-read-only-before-the-cost-estimate) (units reached by tests with no assertions first), take 3 to 5 single-point mutations per unit round-robin by priority until the budget is spent. A unit that received no mutant goes to `scope.diff.not_examined` with reason `mutation budget`, and the result's `CONFIDENCE` is at most `medium`.
 2. **Worktree.** Prepare and verify it exactly as in [HOLLOW.md](HOLLOW.md#2-prepare-the-worktree): path recorded in the ledger first, uncommitted changes copied in, dependency folders linked, build folders never, one unmutated verification run whose result must match the baseline. A first-build failure is `BLOCKED` inside a run (`BLOCKED_REASON: worktree build fails: <command>; decide: stop the hollow stage or fix the build`), never a question, never linking or installing on your own.
-3. **Run** each mutant against the covering tests only (non-flaky ones), sequentially, timeout 3× the covering tests' summed baseline durations. Killed, survived and the verdict follow [HOLLOW.md](HOLLOW.md#3-run-the-mutants) and [HOLLOW.md](HOLLOW.md#4-verdict): a surviving mutant makes every covering test that stayed green `hollow`, `confirmed`, one finding per test, each pointing at the same surviving diff. Save every surviving diff under `evidence/` before removing the worktree.
+3. **Run** each mutant against the covering tests only (non-flaky ones once the repeats have run; section 2a), sequentially, timeout 3× the covering tests' summed baseline durations. Killed, survived and the verdict follow [HOLLOW.md](HOLLOW.md#3-run-the-mutants) and [HOLLOW.md](HOLLOW.md#4-verdict): a surviving mutant makes every covering test that stayed green `hollow`, `confirmed`, one finding per test, each pointing at the same surviving diff. Save every surviving diff under `evidence/` before removing the worktree.
 4. A mutant killed only by the compiler proves nothing; choose another mutation (it still counts against the budget).
 5. Ask `gate.mjs mutant <run-dir>/reviews/test-trust/<focus>/mutants.count ...` (inside the run folder) before EVERY NEW mutant, after `agent.sh build-record <TASK-ID> mutant-known <source> <mutant id>` (a `KNOWN` answer is the control plane's own result for the same product file and no change anywhere in the task's files, and costs nothing) ([HOLLOW.md](HOLLOW.md#6-the-loop-is-bounded-and-it-ends-with-an-adequacy-line-a359) for the whole-unit rule, the plan's caps and the adequacy line) ([HOLLOW.md](HOLLOW.md#3-run-the-mutants), step 0): the budget is a cap enforced by that counter, and a `REFUSED` answer ends the mutant loop. `scope.diff.mutants_run` equals the count file. Count the mutants actually run in `scope.diff.mutants_run`. Stay within the budget: the validator refuses (INVALID, non-zero) findings whose `mutants_run` exceeds `mutation_budget`, so an overrun cannot be reported, only avoided with the counter.
 
 ### 5a. Claim mutants: does the named test observe its criterion?
 
-Inside a run, PLAN `## Tests` names a test for each acceptance criterion (`- AC-n: <file> "<test name>"`). For **each** such criterion write one *claim mutant*: it removes the criterion's stated effect **while the operation still succeeds** (same status code, no exception), for example a cascade that deletes nothing without breaking the foreign key, a filter that returns everything, a value that is not stored. Run the **named test alone** against it.
+Inside a run, PLAN `## Tests` names a test for each acceptance criterion (`- AC-n: <file> "<test name>"`). For **each** such criterion write one *claim mutant*: it removes the criterion's stated effect **while the operation still succeeds** (same status code, no exception), for example a cascade that deletes nothing without breaking the foreign key, a filter that returns everything, a value that is not stored. Run **only the test files the plan maps to that criterion** against it (the named test alone when the runner can select it), never the project's whole test command.
 
-- It must fail **on an assertion**. A failure by an error (exception, 5xx, constraint violation, timeout) proves only that the operation broke; it is not a kill of the claim, exactly like a compiler kill.
+- It must fail **on an assertion**, in one of those files. A failure by an error (exception, 5xx, constraint violation, timeout) proves only that the operation broke; it is not a kill of the claim, exactly like a compiler kill.
 - A claim that survives, or dies only by error, is a `hollow` finding on the criterion's changed unit (`confirmed`), and the gate fails: the test does not observe what the plan says it proves.
-- Record each claim in `scope.diff.claims` (`ac`, `test`, `mutant`, `outcome`, `failure`, `killed_by`). Claim mutants count against `mutation_budget`; when the budget cannot cover every criterion, say so as `needs_validation` and `CONFIDENCE: low`.
+- Record each claim in `scope.diff.claims` (`ac`, `test`, `mutant`, `outcome`, `failure`, `killed_by`), with `files` (the files the plan maps to the criterion), `command` (the exact command, naming each of those files) and each killing test written `<file>: <test name>`; the validator refuses a file the plan does not map to the criterion and a kill by a test outside those files. A test file that needs a build first (a browser test against the built site) is built once per review, not once per mutant.
+- **Unresolved mapping.** When the file the plan names for a criterion does not exist or cannot be selected, run the whole test command for that claim and record `scope: "full-suite"` with a `reason` saying why; a whole-suite claim with no reason is refused, naming the criterion.
+- **Time cap.** When `mutant-summary` says the minutes cap is used, start no more claim mutants: list each criterion left in `scope.diff.not_mutated` (`{"ac": "AC-n", "reason": "time cap"}`). The validator accepts that list; the gate is FAIL and shows `N of M criteria not mutated` until the user accepts the list once (the control plane adds one blocking row for it, and the user's waiver of that row records them `not mutated, accepted by the user`). The acceptance never covers a claim that survived or died by error (each stays its own confirmed finding), nor SECRETS or SECURITY; a result with 0 claims is refused, and `submit` refuses the list while the control plane's clock is under the cap.
+- Claim mutants count against `mutation_budget`; when the budget cannot cover every criterion, say so as `needs_validation` and `CONFIDENCE: low`.
 - Outside a run (no PLAN), claims are optional.
 
 ## 6. Slow: informational
@@ -79,7 +96,7 @@ In a run, [FAST.md](FAST.md) adds four kinds to the findings: `real_wait`, `cloc
 
 ## 7. Result
 
-1. Write `findings.json` with `mode: "diff"`, `fingerprint`, `scope.diff` (base, thresholds, changed units, tests, `mutants_run`, `not_examined`) and the findings, then compute the gate with the rule of `SKILL.md` (`node <skill-dir>/scripts/gate.mjs gate` or by hand) and write `gate: {result, failing}`. The scope `slug` is `diff`; `paths` are the changed paths.
+1. Write `findings.json` with `mode: "diff"`, `fingerprint`, `scope.diff` (base, thresholds, changed units, tests, `mutants_run`, `not_examined`, `claims`, `not_mutated`) and the findings, then compute the gate with the rule of `SKILL.md` (`node <skill-dir>/scripts/gate.mjs gate` or by hand) and write `gate: {result, failing}`. The scope `slug` is `diff`; `paths` are the changed paths.
 2. Write `REPORT.md` ([REPORTING.md](REPORTING.md#reportmd)) with the gate result first, then the blocking findings, then everything else.
 3. Validate, prune evidence, take the closing fingerprint, send the result message (`SKILL.md` "Result in a run").
 

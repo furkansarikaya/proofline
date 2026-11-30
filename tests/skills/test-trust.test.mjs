@@ -335,3 +335,67 @@ test("mutant: the cap follows the run's floor (one mutant per criterion) when a 
   const ok = Array.from({ length: 30 }, () => spawnSync("node", [GATE_PATH, "mutant", count, join(run, "none.yaml"), run], { encoding: "utf8" })).filter((r) => r.status === 0).length;
   assert.equal(ok, 25);
 });
+
+// ---- A402 (issue 394): claim mutants judged by the mapped files, the time cap's not-mutated list, the stage order ----
+const PLAN_402 = "# Plan\n\n## Tests\n\n- AC-3: `tests/docs-nav.test.mjs` \"lists every skill\"\n- AC-5: `tests/browser/docs-layout.mjs` \"keeps the sidebar\"\n- AC-7: the layout survives a reload\n\n## Verification commands\n\n- npm test\n";
+const narrow = (ac, file, over = {}) => claim(ac, { files: [file], command: `node --test ${file}`, killed_by: [`${file}: the named test`], ...over });
+test("A402 AC-1: a claim names the files PLAN ## Tests maps to its criterion and the command that ran only them; a whole-suite claim needs a reason", () => {
+  const ok = withClaims([narrow("AC-5", "tests/browser/docs-layout.mjs"), narrow("AC-3", "tests/docs-nav.test.mjs"),
+    claim("AC-7", { scope: "full-suite", command: "npm test", reason: "AC-7 names no test file in PLAN ## Tests" })]);
+  assert.deepEqual(validate(schema, ok), [], "the schema accepts files, command, scope and reason");
+  assert.deepEqual(checkClaims(ok, PLAN_402), []);
+  const errs = (c) => checkClaims(withClaims([c, narrow("AC-3", "tests/docs-nav.test.mjs"), claim("AC-7", { scope: "full-suite", reason: "AC-7 names no test file" })]), PLAN_402).join("\n");
+  assert.match(errs(narrow("AC-5", "tests/docs-nav.test.mjs")), /AC-5: tests\/docs-nav\.test\.mjs is not a file PLAN ## Tests maps to AC-5 \(tests\/browser\/docs-layout\.mjs\)/);
+  assert.match(errs(narrow("AC-5", "tests/browser/docs-layout.mjs", { command: "npm test" })), /AC-5: the command does not name tests\/browser\/docs-layout\.mjs/);
+  assert.match(errs(narrow("AC-5", "tests/browser/docs-layout.mjs", { killed_by: ["tests/docs-nav.test.mjs: lists every skill"] })), /AC-5: killed_by names no test of its files/);
+  assert.match(errs(narrow("AC-5", "tests/browser/docs-layout.mjs", { command: undefined })), /AC-5: a claim with files names the command/);
+  const noReason = checkClaims(withClaims([narrow("AC-5", "tests/browser/docs-layout.mjs"), narrow("AC-3", "tests/docs-nav.test.mjs"), claim("AC-7", { scope: "full-suite", command: "npm test" })]), PLAN_402).join("\n");
+  assert.match(noReason, /AC-7: a whole-suite claim \(scope full-suite\) needs "reason"/);
+});
+
+const cap28 = () => {
+  const plan = `## Tests\n\n${Array.from({ length: 28 }, (_, i) => `- AC-${i + 1}: \`tests/f${i % 7}.test.mjs\` "t${i + 1}"`).join("\n")}\n\n## Verification commands\n\n- npm test\n`;
+  const d = diffDoc({ result: "FAIL", failing: [] });
+  d.scope.diff.thresholds.mutation_budget = 30;
+  d.scope.diff.claims = Array.from({ length: 9 }, (_, i) => narrow(`AC-${i + 1}`, `tests/f${i % 7}.test.mjs`));
+  d.scope.diff.not_mutated = Array.from({ length: 19 }, (_, i) => ({ ac: `AC-${i + 10}`, reason: "time cap" }));
+  return { plan, d };
+};
+test("A402 AC-2: the minutes cap after 9 of 28 claims: the 19 others listed not mutated (time cap) pass validate-findings --plan, and the gate is FAIL with '19 of 28 criteria not mutated'", () => {
+  const dir = tempDir("tt-402-");
+  const { plan, d } = cap28();
+  writeFileSync(join(dir, "PLAN.md"), plan);
+  const file = join(dir, "findings.json");
+  writeFileSync(file, JSON.stringify(d));
+  assert.match(execFileSync("node", [SCRIPT, file, "--plan", join(dir, "PLAN.md")]).toString(), /^VALID/);
+  const g = spawnSync("node", [GATE, "gate", file], { encoding: "utf8" });
+  assert.equal(g.status, 1);
+  assert.equal(g.stdout.trim(), "FAIL 19 of 28 criteria not mutated (time cap)");
+  // today's refusal without the list: 19 criteria with no claim
+  const bare = JSON.parse(JSON.stringify(d)); delete bare.scope.diff.not_mutated; bare.gate = { result: "PASS", failing: [] };
+  writeFileSync(file, JSON.stringify(bare));
+  const r = spawnSync("node", [SCRIPT, file, "--plan", join(dir, "PLAN.md")], { encoding: "utf8" });
+  assert.equal(r.status, 1);
+  assert.equal((r.stderr.match(/no claim mutant for it/g) ?? []).length, 19);
+  // the list never makes the gate PASS, never stands for every criterion, and holds only criteria of the plan with no claim
+  assert.match(diffErrors({ ...d, gate: { result: "PASS", failing: [] } }), /gate\.result is PASS but the rule computes FAIL/);
+  const none = JSON.parse(JSON.stringify(d)); none.scope.diff.claims = []; none.scope.diff.not_mutated = Array.from({ length: 28 }, (_, i) => ({ ac: `AC-${i + 1}`, reason: "time cap" }));
+  assert.match(checkClaims(none, plan).join("\n"), /no claim mutant was recorded: a result with 0 claims is refused/);
+  const twice = JSON.parse(JSON.stringify(d)); twice.scope.diff.not_mutated.push({ ac: "AC-1", reason: "time cap" });
+  assert.match(checkClaims(twice, plan).join("\n"), /AC-1: has a claim and is listed in not_mutated/);
+  const other = JSON.parse(JSON.stringify(d)); other.scope.diff.not_mutated[0] = { ac: "AC-99", reason: "time cap" };
+  assert.match(checkClaims(other, plan).join("\n"), /AC-99: is not a criterion of PLAN ## Tests/);
+  assert.match(validate(schema, { ...d, scope: { ...d.scope, diff: { ...d.scope.diff, not_mutated: [{ ac: "AC-10", reason: "slow" }] } } }).join("\n"), /reason: must be time cap/);
+  // a claim that survived next to the list needs its own blocking finding: the acceptance of the list never covers it
+  const surv = JSON.parse(JSON.stringify(d)); surv.scope.diff.claims[0] = claim("AC-1", { outcome: "survived", failure: "none", killed_by: [] });
+  assert.match(checkClaims(surv, plan).join("\n"), /AC-1: the claim is not proven \(survived, none\) and no finding fails the gate/);
+});
+
+test("A402 AC-5: DIFF.md runs the claim mutants first, then unit mutants, repeats, timing runs of unrecorded tests only, and the diff reading last", () => {
+  const md = readFileSync(new URL("../../skills/test-trust/references/DIFF.md", import.meta.url), "utf8");
+  const order = /## 2a\. Order of the stages \(A402\)\n\n[^\n]*\n\n1\. \*\*Claim mutants\*\*[^\n]*\n2\. \*\*Unit mutants\*\*[^\n]*\n3\. \*\*Isolated repeats\*\*[^\n]*\n4\. \*\*Timing runs\*\*: only the tests with no recorded duration, once each, last\.\n5\. \*\*Diff reading\*\*/;
+  assert.match(md, order);
+  assert.match(md, /a test whose duration is recorded is \*\*not run again to be timed\*\* \(the ledger shows `timing runs: 0` for it\)/);
+  assert.match(md, /Run \*\*only the test files the plan maps to that criterion\*\*/);
+  assert.match(readFileSync(new URL("../../skills/test-trust/references/HOLLOW.md", import.meta.url), "utf8"), /minutes of mutant work in the tests reviewer's own dispatches of this loop/);
+});
