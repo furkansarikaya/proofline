@@ -140,7 +140,8 @@ export function siblingClass(ctx, id, prev, next, rebound) {
 const TEST_ROOTS = ['tests', 'test', 'spec', 'specs', '__tests__'];
 
 /** The extensions of plain fixture data (A403, review round 3), compared ASCII lowercase: no file with another or no extension is fixture data for the class. */
-const DATA_EXT = new Set(['json', 'txt', 'md', 'html', 'htm', 'xml', 'yaml', 'yml', 'csv', 'tsv', 'snap', 'golden', 'svg', 'png']);
+// inert data only (review round 4): no extension a common runner loads and runs by itself (a Jest `.snap` is evaluated as JavaScript)
+const DATA_EXT = new Set(['json', 'txt', 'md', 'html', 'htm', 'xml', 'yaml', 'yml', 'csv', 'tsv', 'svg', 'png']);
 
 /** A test file by its own name (A403, review round 2): `*.test.*` or `*.spec.*`. Setup and helper code beside the tests (conftest.py, setup.js, global-setup.ts, helpers, __init__.py) is not one. */
 const TEST_NAME = /\.(test|spec)\.[^./]+$/; // one extension after it: db.test.helper.js is a helper, not a test (review round 3)
@@ -159,7 +160,8 @@ export function siblingInClass(pk, p) {
   const placed = (parts.length > 1 && TEST_ROOTS.includes(parts[0])) || parts.slice(0, -1).includes('__tests__');
   if (!placed || !pk.siblingOk(p)) return false;
   const exec = pathMatches(p, pk.cfg.get('review.executable_code', EXECUTABLE_CODE_DEFAULT));
-  if (TEST_NAME.test(base) && !pathMatches(p, FIXTURE_GLOBS)) return pk.testCodePath(p);
+  // a test by name ends in a code extension the project's review.executable_code names (a real test file) or in an inert data extension (`.test.txt`); `a.test.snap` is neither
+  if (TEST_NAME.test(base) && !pathMatches(p, FIXTURE_GLOBS)) return pk.testCodePath(p) && (exec || DATA_EXT.has(asciiLower(base.slice(base.lastIndexOf('.') + 1))));
   // review round 3: fixture data by an ALLOWLIST of plain-data extensions (ASCII case folded); an extensionless file (a fake binary on PATH), an unknown or a code extension in any case asks
   const dot = base.lastIndexOf('.');
   if (dot <= 0 || !DATA_EXT.has(asciiLower(base.slice(dot + 1)))) return false;
