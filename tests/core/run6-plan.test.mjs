@@ -25,7 +25,7 @@ test('a changed file, message or an extra commit after the approval stops the ch
   const gh = fakeGh();
   const d = project(DONE);
   hooks(d);
-  accepted(A(d, ['deliver-plan', 'LC']), 'deliver-plan');
+  accepted(A(d, ['deliver-plan', 'LC'], { env: gh.env }), 'deliver-plan');
   approveDelivery(d);
   wf(`${d}/late.txt`, 'late\n');
   refused(S(d, gh.env, 'commit'), 'a changed file after the approval', 'the content changed since the approved summary');
@@ -58,10 +58,10 @@ test('a reopened run reaches CODE_DONE and is delivered with the one approval', 
   approveAsUser(d, 'reopen:LC', 'I approve the reopen of LC');
   accepted(A(d, ['reopen', 'LC'], { input: 'reason: the verifier false alarm is fixed and the budget decided\n' }), 'reopen');
   accepted(verbs(d, 'pass_all; A handoff LC CODE_DONE >/dev/null'), 'to CODE_DONE');
-  assert.match(accepted(A(d, ['deliver-plan', 'LC']), 'deliver-plan').out, /not ready to summarize/);
+  assert.match(accepted(A(d, ['deliver-plan', 'LC'], { env: gh.env }), 'deliver-plan').out, /not ready to summarize/);
   assert.ok(!existsSync(`${d}/.agents/local/deliver/LC`));
   accepted(verbs(d, "finish_done '' '## Reopen History' 'Reopened once with the user approval after a FAILED verify gate.'"), 'finish_done');
-  const plan = accepted(A(d, ['deliver-plan', 'LC']), 'deliver-plan').out;
+  const plan = accepted(A(d, ['deliver-plan', 'LC'], { env: gh.env }), 'deliver-plan').out;
   assert.match(plan, /^steps: commit push pr merge cleanup$/m);
   approveDelivery(d);
   accepted(S(d, gh.env, 'commit'), 'the one approval carries the commit step');
@@ -71,7 +71,7 @@ test('the task file moves to done/ inside the delivery commit (one copy), the ch
   const gh = fakeGh();
   const d = project(WORKFLOW);
   hooks(d);
-  const plan = accepted(A(d, ['deliver-plan', 'LC']), 'deliver-plan').out;
+  const plan = accepted(A(d, ['deliver-plan', 'LC'], { env: gh.env }), 'deliver-plan').out;
   assert.match(plan, /^task_done: tasks\/in-progress\/LC.md -> tasks\/done\/LC.md$/m);
   assert.match(plan, /moves it to done\//);
   assert.ok(!plan.includes('no CI check runs'), 'the summary warns about CI although a workflow exists');
@@ -80,7 +80,7 @@ test('the task file moves to done/ inside the delivery commit (one copy), the ch
   // skipping the printed line stops the chain at push and pr
   const skipped = project(WORKFLOW);
   hooks(skipped);
-  accepted(A(skipped, ['deliver-plan', 'LC']), 'plan');
+  accepted(A(skipped, ['deliver-plan', 'LC'], { env: gh.env }), 'plan');
   approveDelivery(skipped);
   gOk(skipped, 'add', '-A');
   assert.equal(run(skipped, 'git', ['commit', '-qF', '.agents/local/deliver/LC/COMMIT_MSG']).status, 0);
@@ -107,11 +107,12 @@ test('the task file moves to done/ inside the delivery commit (one copy), the ch
 });
 
 test('deliver-plan: the knowledge secret scan runs in the core when the project has no scanner script (the installer ships none)', () => {
+  const gh = fakeGh();   // A401: the merge step is planned only with a platform tool, never the machine's own gh
   const d = project(`SC_BRANCH=1 scaffold orchestrated; to_code_done orchestrated; mkdir -p docs/wiki .agents/skills/llm-wiki/scripts; cp "$tl_agents/../../skills/llm-wiki/scripts/validate-wiki.mjs" .agents/skills/llm-wiki/scripts/; `
     + "printf -- '---\\ntitle: lookup\\nstatus: current\\nsource: .agents/config.yaml\\n---\\n\\n# Lookup\\n\\nThe lookup returns the stored value.\\n' > docs/wiki/lookup.md; "
     + 'A knowledge-done LC >/dev/null; write_report; A publish-completion-report LC markdown >/dev/null; A handoff LC DONE >/dev/null; rm -f .agents/scripts/secret-scan.sh');
   hooks(d);
-  const plan = accepted(A(d, ['deliver-plan', 'LC']), 'deliver-plan without a scanner script').out;
+  const plan = accepted(A(d, ['deliver-plan', 'LC'], { env: gh.env }), 'deliver-plan without a scanner script').out;
   assert.match(plan, /^steps: commit push pr merge cleanup$/m);
   assert.ok(!plan.includes('scanner missing'), 'the scan asked for a script');
 });
@@ -176,7 +177,7 @@ test('one reply is recorded in step order; the real commit and push run through 
   const bare = `${d}-remote.git`;
   gOk(d, 'init', '-q', '--bare', bare);
   gOk(d, 'config', 'remote.origin.pushurl', bare);
-  accepted(A(d, ['deliver-plan', 'LC']), 'deliver-plan');
+  accepted(A(d, ['deliver-plan', 'LC'], { env: gh.env }), 'deliver-plan');
   approveDelivery(d);
   let prev = 0;
   for (const k of ['commit', 'push', 'pr', 'merge', 'cleanup']) {
@@ -202,7 +203,7 @@ test('one reply is recorded in step order; the real commit and push run through 
   const bare2 = `${p}-remote.git`;
   gOk(p, 'init', '-q', '--bare', bare2);
   gOk(p, 'config', 'remote.origin.pushurl', bare2);
-  accepted(A(p, ['deliver-plan', 'LC']), 'plan');
+  accepted(A(p, ['deliver-plan', 'LC'], { env: gh.env }), 'plan');
   say(p, 'approve delivery');
   accepted(A(p, ['approve', 'LC', 'commit']), 'approve commit only');
   accepted(S(p, gh.env, 'commit'), 'commit');
@@ -221,7 +222,7 @@ test('the merge is recorded in merged.tsv before the cleanup, so a crash in betw
   const d = project(DONE);
   hooks(d);
   mkdirSync(`${d}/.agents/local/batch`, { recursive: true });
-  accepted(A(d, ['deliver-plan', 'LC']), 'plan');
+  accepted(A(d, ['deliver-plan', 'LC'], { env: gh.env }), 'plan');
   approveDelivery(d);
   accepted(S(d, gh.env, 'commit'), 'commit');
   commitDelivery(d);

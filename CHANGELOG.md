@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.0.222 — 2026-11-30
+
+- Tests (A401, maintainer report): no test depends on a real gh or glab any more. `sc_cover_delivery` ran `deliver-plan` without the fake tools, so it passed only where gh was installed (without gh the merge is manual and the plan has no merge step); it now runs every command with the fake gh, as do the tests of `run6-plan` (five), `run6-merged` (two), `run6-cifix` (six) and `run6-deliver` (one) that had the same defect. The `--batch-copy` tests of A389 use a Node fake gh (a launcher off Windows, a real `.exe` on Windows) and are no longer skipped on Windows. A new test shows that with `tasks.adapter: mcp` the stored read, the batch copy and the task file `start` writes never enter the delivery commit (the product already kept them out). CONTRIBUTING's Test policy says a test never reaches a real gh or glab.
+- Fix (A401, Windows review): the role git-config guard sees git named by a quoted Windows path (`'C:\Program Files\Git\cmd\git.exe' config ...`, any case of `.exe`); the A396 leftover test skips its symbolic-link case on Windows.
+
 ## 0.0.221 — 2026-11-30
 
 - Fix (A400, nightly Windows leg): the cleanup note about a run's files left in the main tree (A396) listed them in the platform's directory order (`scratch/notes.txt VERIFY.md` on Windows, the reverse elsewhere); it now lists them in code-point order on every platform, and the run a kept worktree names and the stale task copies start retires (A395) are taken in the same order.

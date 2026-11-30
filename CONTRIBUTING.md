@@ -163,6 +163,7 @@ How the lead works with sub-agents. Later releases cite this section.
 - Disk (A253): a test makes its folders with `tmp()` of `tests/lib/harness.mjs` or a `proofline-*` name, and they go at exit and on SIGINT/SIGTERM; the template cache (`$TMPDIR/proofline-harness-<uid>`) prunes itself (idle for 6 hours, over 2 GB, killed builds). After killed runs: `node tests/lib/clean-temp.mjs --dry-run`, then without `--dry-run` (folders older than 2 hours, `--hours N`).
 - A new validator gets one valid example and one or two invalid examples.
 - No test calls a model and there is no end-to-end test in CI.
+- A test never reaches a real gh or glab (A401): it puts its fake on the child's PATH (a Node script behind a `#!/bin/sh` launcher, a `fakeExe` on Windows) or passes the in-process tool door, and it passes on a machine without them.
 - The number of tests is not a goal.
 
 ## Commits and pull requests

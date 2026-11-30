@@ -69,6 +69,16 @@ test('a role\'s local git config write into the project repository is refused na
   assert.deepEqual(readFileSync(join(dir, '.git/config')), before0);
 });
 
+test('A401: git named by a quoted Windows path (backslashes, a .exe suffix in any case) is git: its local config write is refused naming A389', async () => {
+  // single quotes keep every backslash for the shell and for the hook's word parser (in double quotes the parser reads a backslash as an escape)
+  for (const cmd of ["'C:\\Program Files\\Git\\cmd\\git.exe' config user.name foo", "'C:\\Program Files\\Git\\cmd\\GIT.EXE' config user.email foo@example.invalid", '"C:/Program Files/Git/cmd/Git.Exe" config user.name foo']) {
+    const r = await pre(cmd, implementer);
+    assert.ok(r !== null && r.includes('A389'), `${cmd}: ${r}`);
+  }
+  const r = await pre("'C:\\Program Files\\Git\\cmd\\git.exe' config user.name", implementer);
+  assert.ok(r === null || !r.includes('A389'), `a read through the quoted path is refused: ${r}`);
+});
+
 test('a repository the role made under $TMPDIR, a read, git -c for one command and --global are not refused by the rule', async () => {
   for (const cmd of [`git -C ${fwd(own)} config user.name t`, `cd ${fwd(own)} && git config user.email t@example.invalid`, 'git config user.name', 'git config --get user.email', 'git config --list',
     'git -c user.name=t log -1', 'git config --global user.name t', 'git --no-pager config get user.name']) {

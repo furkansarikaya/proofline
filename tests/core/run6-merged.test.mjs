@@ -362,20 +362,20 @@ function wtDoneRun(d) {
 }
 
 /** The delivery inside the worktree up to the hand-off to the user (local) or to the open pull request (gh). @param {string} d @param {string} wt @param {'local' | 'gh'} kind */
-function wtDeliver(d, wt, kind) {
+function wtDeliver(d, wt, kind, env = {}) {
   let lo = '';
   if (kind === 'local') lo = bareOrigin(d);
-  accepted(A(wt, ['deliver-plan', 'LC']), 'deliver-plan in the worktree');
+  accepted(A(wt, ['deliver-plan', 'LC'], { env }), 'deliver-plan in the worktree');
   approveDelivery(d, undefined, wt);
-  accepted(A(wt, ['deliver-step', 'LC', 'commit']), 'commit step in the worktree');
-  A(wt, ['task-source-done', 'LC']);
+  accepted(A(wt, ['deliver-step', 'LC', 'commit'], { env }), 'commit step in the worktree');
+  A(wt, ['task-source-done', 'LC'], { env });
   gOk(wt, 'add', '-A');
   const c = run(wt, 'git', ['commit', '-qF', '.agents/local/deliver/LC/COMMIT_MSG']);
   assert.equal(c.status, 0, `the commit in the worktree was blocked: ${c.text}`);
-  accepted(A(wt, ['deliver-step', 'LC', 'push']), 'push step in the worktree');
+  accepted(A(wt, ['deliver-step', 'LC', 'push'], { env }), 'push step in the worktree');
   if (kind === 'local') gOk(wt, 'push', '-q', 'origin', 'proofline/LC-lookup');
   else { gOk(wt, 'push', '-q', 'bare', 'proofline/LC-lookup'); gOk(wt, 'update-ref', 'refs/remotes/origin/proofline/LC-lookup', 'HEAD'); }
-  return { lo, pr: accepted(A(wt, ['deliver-step', 'LC', 'pr']), 'pr step in the worktree') };
+  return { lo, pr: accepted(A(wt, ['deliver-step', 'LC', 'pr'], { env }), 'pr step in the worktree') };
 }
 
 test('deliver-merged inside the run\'s worktree: merge proven from git, recorded, local main fast-forwarded, the worktree removed; the final status block lands in the main tree', { skip: WT_RM }, () => {
@@ -438,7 +438,7 @@ test('deliver-step cleanup after a merged pull request removes the worktree and 
   gOk(d, 'remote', 'set-url', 'origin', 'https://github.com/acme/app.git');
   gOk(d, 'init', '-q', '--bare', `${d}-bare.git`);
   gOk(d, 'remote', 'add', 'bare', `${d}-bare.git`);
-    wtDeliver(d, wt, 'gh');
+  wtDeliver(d, wt, 'gh', gh.env);   // A401: the plan sees the fake gh, never the machine's own (without gh the merge is manual)
   const h = g(wt, 'rev-parse', 'HEAD');
   gh.says('OPEN', h);
   accepted(A(wt, ['deliver-step', 'LC', 'merge', '7'], { env: gh.env }), 'merge step in the worktree');
@@ -456,7 +456,7 @@ test('a cleanup that fails after the merge step is recorded can be repeated: the
   gOk(d, 'remote', 'set-url', 'origin', 'https://github.com/acme/app.git');
   gOk(d, 'init', '-q', '--bare', `${d}-bare.git`);
   gOk(d, 'remote', 'add', 'bare', `${d}-bare.git`);
-  wtDeliver(d, wt, 'gh');
+  wtDeliver(d, wt, 'gh', gh.env);
   const h = g(wt, 'rev-parse', 'HEAD');
   gh.says('OPEN', h);
   accepted(A(wt, ['deliver-step', 'LC', 'merge', '7'], { env: gh.env }), 'merge step');

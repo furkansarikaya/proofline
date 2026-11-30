@@ -100,9 +100,9 @@ test('batch-cover delivery: one approval per pending delivery step, the same del
   const hd = installGithooks(dir);
   gOk(dir, ['config', 'core.hooksPath', hd]);
   assert.equal(verbs(dir, 'finish_done').status, 0);
-  const dp = A(dir, ['deliver-plan', 'LC']);
+  const dp = AB(F, dir, ['deliver-plan', 'LC']);
   assert.equal(dp.status, 0, `deliver-plan refused: ${dp.text}`);
-  refused(A(dir, ['deliver-step', 'LC', 'commit']), 'a step before any approval', 'no unconsumed commit approval');
+  refused(AB(F, dir, ['deliver-step', 'LC', 'commit']), 'a step before any approval', 'no unconsumed commit approval');
   const c = AB(F, dir, ['batch-cover', 'LC', 'delivery']);
   assert.equal(c.status, 0, `batch-cover delivery refused: ${c.text}`);
   for (const k of ['commit', 'push', 'pr', 'merge', 'cleanup']) {
@@ -111,6 +111,6 @@ test('batch-cover delivery: one approval per pending delivery step, the same del
     const b = read(`${dir}/.agents/runs/LC/approvals/${f}`);
     assert.ok(/^delivery:/m.test(b) && /^via_batch:/m.test(b), `${k} approval lacks delivery: or via_batch: ${b}`);
   }
-  assert.equal(A(dir, ['deliver-step', 'LC', 'commit']).status, 0, 'the covered commit approval was not accepted by deliver-step');
+  assert.equal(AB(F, dir, ['deliver-step', 'LC', 'commit']).status, 0, 'the covered commit approval was not accepted by deliver-step');
   void has;
 });
