@@ -64,7 +64,11 @@ re-run it on a weaker model (D7).
    `next` prints that computed list as `fix_path=<path>` lines (`fix_path=*`: any frozen scope path); paste them
    into `ALLOWED_SCOPE`, do not work them out by hand. The fix must change the tree and stay inside that scope. One exception (A325): when the only open finding is a REVIEW_TESTS `not_measured` finding `no_recorded_duration` (a plan-named test has no recorded duration) and the task patch is the reviewed one, the implementer runs `A worker-evidence <ID> GREEN rerun` instead of editing: the control plane runs the plan-listed commands and records the durations itself (a fix round, one per `handoff IMPLEMENTING`, no approval, no gate pass), `A handoff <ID> IMPLEMENTED` is then accepted on the unchanged tree and the reviewer dispatches again. Any other finding (security, secrets, correctness, `command_not_double_run`, verifier, scope) still needs a tree change. A `command_not_double_run` finding (an implementer's GREEN with a command that is neither plan-listed nor the project test command) is cured by recording GREEN again with a plan-listed or project test command and the durations of all the tests the narrow record claimed; the narrow record is then superseded (A336) and no longer demanded. A path
    the plan never scoped needs the user's scope approval (`A ask` with the D13 block), then a PLAN.md amendment and
-   `A refreeze`; `amend` is for CODE_DONE/DONE runs only.
+   `A refreeze`; `amend` is for CODE_DONE/DONE runs only. One exception (A403): an implementer BLOCKED on existing
+   test files the plan does not list gets an amendment that ONLY adds them to `## Sibling tests` (nothing else in the
+   task or plan changes; `A refreeze <ID> <AMENDMENT> --rebind-qa`); when the batch summary or the plan approval the user
+   gave covers that class, the refreeze asks nothing, keeps the earlier RED/GREEN, and the implementer records RED and GREEN
+   for each added file. Otherwise the refreeze refuses with the scope refusal and writes the scope request: relay it.
 4. `A handoff <ID> IMPLEMENTED`, `A tier <ID>`, `A pipeline <ID>`. Every gate is now `stale` or `missing`
    (any byte change); re-run exactly the gates that are not `pass`/`waived`.
 5. Round 2 sets `escalation=yes`; `decide` adds `fix_round_2` (a stronger effort step for the implementer and the

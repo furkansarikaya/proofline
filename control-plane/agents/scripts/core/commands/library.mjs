@@ -12,6 +12,7 @@ import { fixRoundsUsed, gateDeps, gateStatus, gateUnsupportedFocuses, gateFocusS
 import { verifySeal } from '../ledger.mjs';
 import { fileText } from '../records.mjs';
 import { activeRun, effective, openRuns, requireRun, runDir } from '../runs.mjs';
+import { siblingScanShow } from '../siblingscope.mjs';
 import {
   ECO_WARNING, ecosystemSets, entryTier, pipelineClass, pipelineClassValid, pipelineDeclared, pipelineNeeds, pipelineReview, pipelineValue, planFlag,
   riskFocusOnGate, riskGateFocuses, riskMissingFlags, riskSignals, riskUiExempt, runAutonomy, tierEffective, validationShow,
@@ -155,6 +156,7 @@ function pipelineShow(ctx, args) {
   for (const g of gates) for (const f of riskGateFocuses(ctx, dir, g)) ctx.out(`focus.${g}.${f}=${gateFocusStatus(ctx, dir, id, g, f, 'reuse', fp)}\n`);
   ctx.out(riskShow(ctx, dir, requiredGates(ctx, dir)));
   ctx.out(validationShow(ctx, dir));
+  ctx.out(siblingScanShow(ctx, dir)); // A403: the plan-stage sibling-test scan of `## Changed outputs` (nothing without that section)
   for (const n of riskNotRerun(ctx, dir)) {
     const sp = n.indexOf(' ');
     ctx.out(`not_rerun.${sp < 0 ? n : n.slice(0, sp)}=NOT_RERUN (not reproduced proof): ${sp < 0 ? n : n.slice(sp + 1)}\n`);

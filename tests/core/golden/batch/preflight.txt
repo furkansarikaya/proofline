@@ -24,6 +24,7 @@ The batch id is the first 12 hex digits of the sha256 of this file; the approval
 - delivery: commit, push, pull request, merge only when CI is green and every gate passed (proofline merge), cleanup
 - CI red after the pull request is open: up to 2 CI-fix rounds, each a normal fix round that passes the gates again, pushed to the same pull request branch and nothing else; the delivery approval covers exactly those pushes, then the task is parked with the error and what was tried
 - mutation budget: a raise of test_trust.mutation_budget (now 20) up to the cap batch.mutation_budget_cap = 40
+- sibling tests: an amendment that only adds existing test files to PLAN.md ## Sibling tests (each exists at the run's base commit, lies under a top-level tests/, test/, spec/, specs/ or __tests__/ folder and is a test file named *.test.* or *.spec.* or a data file of a fixtures folder, never test setup or helper code; nothing else in the task, the plan, the evidence or the classification changes): the refreeze asks no scope approval, and the run records RED and GREEN for each added file
 
 ## Expected known issues and rationales (accept for this batch)
 
@@ -82,7 +83,7 @@ These are the questions the plan of each task would raise at freeze, asked now s
 
 ## NOT covered (each stays a question the batch parks on)
 
-- a waiver of a finding, a scope expansion, a new dependency, a reopen of a FAILED or BLOCKED run
+- a waiver of a finding, any other scope expansion, a new dependency, a reopen of a FAILED or BLOCKED run
 - a destructive or single_step data change, a rule promotion, sending the friction report, a new fix-round budget
 - a mutation budget above the cap, and any CRITICAL task
 
@@ -120,7 +121,7 @@ QUESTIONS:
    options: approve | reject
    accepted answers: approve, approved, yes, ok, okay, go ahead, lgtm, commit it, push it, onay, onaylıyorum, onayliyorum, onaylandı, onaylandi, onayladım, onayladim, evet, tamam, olur (with the kind word, for example "approve batch"; besides those only the words: the, a, an, it, this, please, for, with, to, and, lütfen, lutfen, bu, planı, plani, için, icin); or the whole reply as one full sentence: "" | ""; any other word makes the reply ambiguous: it is not an approval and the question is asked again
    recommended: none (the user decides)
-   why: night mode: this one summary stands in for the plan, delivery and mutation budget approvals of the listed tasks, and for nothing else
+   why: night mode: this one summary stands in for the plan, delivery and mutation budget approvals of the listed tasks and for the sibling-test amendments it lists, and for nothing else
 --- stderr
 
 ===== lint.tsv

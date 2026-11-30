@@ -14,9 +14,10 @@ import { taskPatchFingerprint } from './gates.mjs';
 import { git, headSha } from './git.mjs';
 import { listNames } from './ledger.mjs';
 import * as proc from './proc.mjs';
-import { fieldOf, fileLines, fileText, ledgerLines, ledgerRows, sectionValue, textLines } from './records.mjs';
+import { fieldOf, fileLines, fileText, ledgerLines, ledgerRows, textLines } from './records.mjs';
 import { planVerificationCommands, reproduceAllowed } from './resultutil.mjs';
 import { runDir } from './runs.mjs';
+import { acceptedPlanHashes } from './siblingscope.mjs';
 import { asciiLower, pathMatches } from './shellglob.mjs';
 import { tmScaleMilli, verifyCommandTimeout } from './timeouts.mjs';
 
@@ -54,17 +55,18 @@ export function parseDurations(line) {
 
 /**
  * The GREEN records of a run: their command and their durations. Every GREEN record counts (a later one for the same test replaces the earlier one by name).
- * `genuine` is true when the record's header is the one the recorder writes for this run: this task, phase GREEN, result pass and the plan hash the run is frozen on (a hand-edited or foreign file is not).
+ * `genuine` is true when the record's header is the one the recorder writes for this run: this task, phase GREEN, result pass and the plan hash the run is frozen on, or one an in-class sibling refreeze led from (A403) (a hand-edited or foreign file is not).
  * @param {Context} ctx @param {string} id @returns {Array<{ file: string, command: string, durations: Array<{ name: string, ms: number }>, genuine: boolean }>}
  */
 export function greenRecords(ctx, id) {
   const evdir = `${runDir(ctx, id)}/worker-evidence`;
-  const frozen = sectionValue(ctx, runDir(ctx, id), 'freeze', 'plan_sha256');
+  // the plan hash the run is frozen on, or (A403) one written before an in-class sibling refreeze: a chain of sealed sibling-scope rows leads from its plan to the frozen one
+  const plans = acceptedPlanHashes(ctx, runDir(ctx, id));
   // numeric order of the recorder's sequence (GREEN-2 before GREEN-10): "the latest record wins" must not follow the text order
   const seq = (/** @type {string} */ n) => Number(/^GREEN-0*([0-9]+)/.exec(n)?.[1] ?? Number.MAX_SAFE_INTEGER);
   return listNames(evdir, /^GREEN-.*\.yaml$/).sort((a, b) => seq(a) - seq(b) || (a < b ? -1 : a > b ? 1 : 0)).map((n) => {
     const lines = fileLines(ctx, `${evdir}/${n}`);
-    const genuine = /^[0-9a-f]{64}$/.test(frozen) && fieldOf(lines, 'task_id') === id && fieldOf(lines, 'phase') === 'GREEN' && fieldOf(lines, 'result') === 'pass' && fieldOf(lines, 'plan_sha256') === frozen;
+    const genuine = fieldOf(lines, 'task_id') === id && fieldOf(lines, 'phase') === 'GREEN' && fieldOf(lines, 'result') === 'pass' && plans.has(fieldOf(lines, 'plan_sha256'));
     return { file: n, command: fieldOf(lines, 'command'), durations: parseDurations(fieldOf(lines, 'test_durations')), genuine };
   });
 }

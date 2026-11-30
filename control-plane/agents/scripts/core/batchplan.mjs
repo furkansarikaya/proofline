@@ -27,6 +27,7 @@ import { lintState } from './configset.mjs';
 import { lintWarning } from './commandsprop.mjs';
 import { codexRoles, permissionLine, sandboxPermission } from './codexsandbox.mjs';
 import { describeStanding, readStanding } from './standing.mjs';
+import { BATCH_SIBLING_COVER } from './siblingscope.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -654,6 +655,7 @@ function plan(ctx, argv, stage) {
   o('- delivery: commit, push, pull request, merge only when CI is green and every gate passed (proofline merge), cleanup\n');
   o('- CI red after the pull request is open: up to 2 CI-fix rounds, each a normal fix round that passes the gates again, pushed to the same pull request branch and nothing else; the delivery approval covers exactly those pushes, then the task is parked with the error and what was tried\n');
   o(`- mutation budget: a raise of test_trust.mutation_budget (now ${cfgv('test_trust.mutation_budget', '20')}) up to the cap batch.mutation_budget_cap = ${cap}\n`);
+  o(`${BATCH_SIBLING_COVER}\n`); // A403: the in-class sibling amendment; a summary planned before it has no such line and covers none
   o('\n## Expected known issues and rationales (accept for this batch)\n\n');
   if (accept.length > 0) {
     o('Findings that runs on this machine already recorded outside the tasks of this batch (they may be on main) and DESIGN.md pattern justifications nobody approved yet. One answer to the accept question below ("Q<n> b") accepts the whole list for THIS batch only; "all recommended" does not. SECRETS and SECURITY findings are never listed and never accepted this way.\n\n');
@@ -729,7 +731,7 @@ function plan(ctx, argv, stage) {
   o(`- after every merge the lead checks the CI run of the merge commit itself (not the latest run, agent.sh batch-ci): the batch stops when that run is red, still running after batch.ci_wait_minutes (${cfgv('batch.ci_wait_minutes', '30')}), or when no run for it appears within batch.ci_appear_minutes (${cfgv('batch.ci_appear_minutes', '10')})\n`);
   o('- the batch stops when the session closes, a usage limit is hit or the computer sleeps; the same approved batch continues with /proofline batch and never runs a merged task again\n');
   o('\n## NOT covered (each stays a question the batch parks on)\n\n');
-  o('- a waiver of a finding, a scope expansion, a new dependency, a reopen of a FAILED or BLOCKED run\n');
+  o('- a waiver of a finding, any other scope expansion, a new dependency, a reopen of a FAILED or BLOCKED run\n');
   o('- a destructive or single_step data change, a rule promotion, sending the friction report, a new fix-round budget\n');
   o('- a mutation budget above the cap, and any CRITICAL task\n');
   o('\n## Not in this batch\n\n');

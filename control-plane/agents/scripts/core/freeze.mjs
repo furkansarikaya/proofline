@@ -3,7 +3,7 @@
 // check (A129), the pipeline artifact contract with the split question (A171), the scope-existence rule, the mutation budget, the approvals the freeze
 // consumes and the hashes it records. Messages and the order of the checks and of the writes are those of agent.sh 0.0.47: the freeze consumes
 // approvals, so nothing is consumed before the last check has passed.
-import { existsSync, lstatSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { fail } from './errors.mjs';
 import { approvedBatchTask, findApproval, latestRequest } from './approvals.mjs';
 import { lintWarning } from './commandsprop.mjs';
@@ -38,6 +38,7 @@ import { sharedDirOf, sortedNames } from './approvals.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 import { bytes } from './config.mjs';
 import { rebindQaPlan, recordQaBind } from './qarebind.mjs';
+import { coverText, recordPlanRest, siblingClass, siblingScan } from './siblingscope.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -380,13 +381,17 @@ function exceptionsChanged(ctx, dir) {
   return exceptionsHash(fileText(ctx, `${dir}/PLAN.md`) ?? '') !== last;
 }
 
-/** `freeze_approvals ID MODE`: the approval files to consume, after every condition has held. @param {Context} ctx @param {string} id @param {string} mode */
-function freezeApprovals(ctx, id, mode) {
+/**
+ * `freeze_approvals ID MODE`: the approval files to consume, after every condition has held.
+ * @param {Context} ctx @param {string} id @param {string} mode @param {boolean} [inClass] A403: the refreeze only adds existing test files to `## Sibling tests` and the user's batch or plan
+ * approval covers it (siblingClass): neither the supervised plan approval nor the scope approval for the added paths is asked again
+ */
+function freezeApprovals(ctx, id, mode, inClass = false) {
   const dir = runDir(ctx, id);
   const plan = hashFile(`${dir}/PLAN.md`);
   requireTaskDefects(ctx, id);
   /** @type {string[]} */ const out = [];
-  if (runAutonomy(ctx, dir) === 'supervised') {
+  if (runAutonomy(ctx, dir) === 'supervised' && !inClass) {
     const a = findApproval(ctx, id, 'plan', plan);
     if (a === null) fail(`supervised freeze requires a plan approval for this PLAN.md: run 'agent.sh request-approval ${id} plan', relay it, then 'agent.sh approve ${id} plan'`);
     out.push(a);
@@ -436,13 +441,31 @@ function freezeApprovals(ctx, id, mode) {
     const old = sectionValue(ctx, dir, 'freeze', 'scope_paths').split(',');
     let added = '';
     for (const p of scopePaths(planScope(ctx, dir).rows)) if (!old.includes(p)) added += ` ${p}`;
-    if (added !== '') {
+    if (added !== '' && !inClass) {
       const a = findApproval(ctx, id, 'scope', plan);
-      if (a === null) fail(`the amendment adds scope paths (${added} ): a scope approval for this PLAN.md is required ('agent.sh request-approval ${id} scope')`);
+      if (a === null) {
+        // A403: the refusal also writes the scope approval request (once per plan content), so a batch parks on it and the lead relays it
+        const r = latestRequest(ctx, id, 'scope');
+        if (!(r !== null && gateField(ctx, r, 'bound') === approvalBound(ctx, id, 'scope'))) requestApproval(ctx, id, 'scope');
+        fail(`the amendment adds scope paths (${added} ): a scope approval for this PLAN.md is required ('agent.sh request-approval ${id} scope')`);
+      }
       if (!out.includes(a)) out.push(a);
     }
   }
   return out;
+}
+
+/** The values of the freeze section of RUN.yaml lines (`  key: "value"`). @param {string[]} lines @returns {Map<string, string>} */
+function freezeValues(lines) {
+  /** @type {Map<string, string>} */ const m = new Map();
+  let i = false;
+  for (const l of lines) {
+    if (l === 'freeze:') { i = true; continue; }
+    if (i && /^[^ \t\n\v\f\r#]/.test(l)) break;
+    const x = i ? /^ {2}([a-z0-9_]+):[ \t]*"?([^"]*)"?[ \t]*$/.exec(l) : null;
+    if (x) m.set(x[1], x[2]);
+  }
+  return m;
 }
 
 // ---- the hashes ---------------------------------------------------------------------------------------------------------------
@@ -626,8 +649,15 @@ function freezeBody(ctx, id, word, amendment, rebindQa, st) {
   const langFiles = ['TASK.md', 'PLAN.md', 'EVIDENCE.md', 'QA_PLAN.md'].filter((f) => isFile(`${dir}/${f}`)).map((f) => `${dir}/${f}`);
   const hits = languageScanFiles(ctx, langFiles);
   if (hits.length > 0) fail(languageFailText(hits.join(' ')));
+  // A403: plan-stage sibling-test scan: a tracked test that holds a value of `## Changed outputs` but is not under `## Sibling tests` is told (a heuristic: a warning, never a refusal)
+  const unlisted = siblingScan(ctx, dir).hits.filter((h) => !h.listed);
+  if (unlisted.length > 0) ctx.err(`warning: existing test(s) hold a value of PLAN.md ## Changed outputs but are not listed under ## Sibling tests:${unlisted.slice(0, 10).map((h) => ` ${h.path}:${h.line} (${h.kind}, ${h.value})`).join('')}${unlisted.length > 10 ? ` and ${unlisted.length - 10} more` : ''}; list each file that pins the old output under ## Sibling tests (A403; 'agent.sh pipeline ${id}' lists every hit)\n`);
+  // A403: an amendment that only adds existing test files to `## Sibling tests`, covered by the user's batch or plan approval
+  const sib = mode === 'refreeze' && gatesEnforced(ctx, dir) && sectionKeyPresent(ctx, dir, 'freeze', 'scope_paths')
+    ? siblingClass(ctx, id, freezeValues(textLines(fileText(ctx, `${dir}/RUN.yaml`) ?? '')), freezeValues(replaceHashes(ctx, id)), st.rb !== null)
+    : { ok: false, added: /** @type {string[]} */ ([]), cover: '' };
   let approvals = /** @type {string[]} */ ([]);
-  if (gatesEnforced(ctx, dir)) approvals = freezeApprovals(ctx, id, mode);
+  if (gatesEnforced(ctx, dir)) approvals = freezeApprovals(ctx, id, mode, sib.ok);
   // A284: the scope approval that let a changed `## Test exceptions` through is named in the ledger row that records the new section hash
   const excChanged = mode === 'refreeze' && gatesEnforced(ctx, dir) && exceptionsChanged(ctx, dir);
   const excNow = exceptionLines(fileText(ctx, `${dir}/PLAN.md`) ?? '');
@@ -647,6 +677,12 @@ function freezeBody(ctx, id, word, amendment, rebindQa, st) {
     if (mode === 'refreeze') refreezeLifecycle(ctx, id, amendment, oldPlan);
     else { const hs = sectionValue(ctx, dir, 'handoff', 'state'); led(ctx, id, 'freeze', hs, hs, sectionValue(ctx, dir, 'freeze', 'pipeline')); }
     recordQaBind(ctx, id); // A392: what the QA plan was derived from, for a later `refreeze --rebind-qa`
+    recordPlanRest(ctx, id, (ev, detail) => led(ctx, id, ev, '-', '-', detail)); // A403: what a later in-class sibling refreeze compares
+    if (sib.ok) {
+      led(ctx, id, 'sibling-scope', '-', '-', `amendment=${amendment} from=${oldPlan} to=${sectionValue(ctx, dir, 'freeze', 'plan_sha256')} added=${sib.added.join(',')} approval=${sib.cover}`);
+      appendFileSync(`${dir}/amendments/${amendment}`, latin1Buf(`\n## Sibling tests added in scope (A403, written by agent.sh refreeze)\n\n${sib.added.map((p) => `- \`${p}\`: an existing test file added to PLAN.md ## Sibling tests; covered by ${coverText(sib.cover)}, no scope approval asked\n`).join('')}`));
+      ctx.forget('file:');
+    }
     if (mode !== 'refreeze') led(ctx, id, 'test-exceptions', '-', '-', `sha=${exceptionsHash(fileText(ctx, `${dir}/PLAN.md`) ?? '')}${exceptionsApproval !== '' ? ` approval=${exceptionsApproval}` : ''}`);
     else if (exceptionsApproval !== '') led(ctx, id, 'test-exceptions', '-', '-', `sha=${exceptionsHash(fileText(ctx, `${dir}/PLAN.md`) ?? '')} approval=${exceptionsApproval}`);
     if (mode !== 'refreeze' || exceptionsApproval !== '') writeExceptionsBase(dir, fileText(ctx, `${dir}/PLAN.md`) ?? '');
@@ -655,6 +691,7 @@ function freezeBody(ctx, id, word, amendment, rebindQa, st) {
     if (unapproved.length > 0) ctx.err(`note: PLAN.md ## Test exceptions has ${unapproved.length} line(s) the user has not approved: they clear NO finding (exception not approved: stays blocking, A285). Interactive run: 'agent.sh request-approval ${id} scope', relay it, and the next freeze records the approval. Night batch: only a line listed in the approved batch summary counts\n`);
   }
   ctx.out(`freeze recorded: ${id}\n`);
+  if (sib.ok) ctx.out(`sibling tests added in scope: ${sib.added.join(' ')} (covered by ${coverText(sib.cover)}; no scope approval asked; record RED and GREEN for each, the earlier records of the other files still count, A403)\n`);
   if (mode === 'refreeze' && gatesEnforced(ctx, dir) && planDestructive(fileText(ctx, `${dir}/PLAN.md`)) === 'yes') {
     if (sectionValue(ctx, dir, 'handoff', 'state') === 'PLANNED' && oldPlan !== sectionValue(ctx, dir, 'freeze', 'plan_sha256')) {
       ctx.out(`refreeze: PLAN.md has a new hash; an earlier destructive / single_step approval was bound to the old one and no longer counts. The run is back at PLANNED: the implementer cannot work, and IMPLEMENTED/CODE_DONE are unreachable, until a destructive approval for this PLAN.md exists ('agent.sh request-approval ${id} destructive', then 'agent.sh handoff ${id} IMPLEMENTING')\n`);
