@@ -72,6 +72,10 @@ test('A390: help, the entry skill, the lead Commands table, the README and the t
   // AC-6: one line per tracker saying what it was tried against
   const ts = read(`${repo}/docs/concepts/task-sources.md`);
   for (const t of ['GitHub', 'GitLab', 'Jira', 'Linear', 'MCP']) assert.equal(ts.split('\n').filter((l) => new RegExp(`^- ${t}: (tried against a real service|fakes only)\\b`).test(l)).length, 1, t);
+  // A399: only GitHub was tried against a real service, with its date and what was tried
+  const gh = ts.split('\n').find((l) => l.startsWith('- GitHub: '));
+  assert.match(gh, /^- GitHub: tried against a real service on 2026-11-29/);
+  for (const w of ['single-task run', 'night batch', 'reopen', 'merge` without CI', 'labels']) assert.ok(gh.includes(w), w);
 });
 
 test('A394: help, the entry skill, the lead Commands table, the README and the task-sources page name the mcp source and agent.sh mcp-result; MCP, Jira and Linear are fakes only', () => {

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.220 — 2026-11-30
+
+- Docs (A399): the task-sources page says GitHub was tried against a real service (a private test repository with the real `gh`, 2026-11-29 and 30: a single-task run, a two-task night batch, a reopen, `proofline merge` without CI, the automatic creation of the state labels); GitLab, Jira, Linear and MCP stay fakes only. `tests/e2e/README.md` records the trial and the real-session smoke results with their dates and `main` commits. `docs/limits.md`, the A396 note, the adapter tables of two guides and of `task-integrations/README.md` say the A396 fixes were re-checked on the real repository with 0.0.217.
+
 ## 0.0.219 — 2026-11-30
 
 - Fix (A398, real-session smoke): a `qa` the lead stopped with TaskStop left its SubagentStart marker (SubagentStop does not run for a stopped subagent), so every later `verifier` launch of the run was refused and the run never reached CODE_DONE. The PostToolUse hook of TaskStop now clears the stopped specialist's markers; the launch guard ignores a marker whose specialist already submitted in this start, and removes (with a ledger note) a marker older than the longest dispatch timeout or a pending-launch marker older than 300 s. A refusal names the seconds until the marker stops counting and no longer asks the user to delete a file.
