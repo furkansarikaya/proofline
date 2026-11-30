@@ -244,7 +244,8 @@ export function nextUser(ctx, args) {
         if (review.some((l) => /^round:[ \t\n\v\f\r]*[2-9]/.test(l))) state = 'dnship2';
       }
     } else {
-      if (id === '') {
+      // A397: the argument of merge is a pull request, not a run: a refused merge never names the active run (it may be another task's)
+      if (id === '' && !(err && cmd === 'merge')) {
         const line = agent(ctx, ['status']).split('\n').find((l) => l.startsWith('active_task='));
         id = line ? line.slice('active_task='.length) : '';
         if (id === 'none') id = '';

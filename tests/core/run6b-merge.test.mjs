@@ -281,3 +281,22 @@ test('A396: with gh 2.105\'s "no checks reported" and an empty rollup, the local
     t.done();
   }
 });
+
+test('A397: the local verification fails in test only: the refusal names the failed command and its exit code, not the build that passed, and the real build record key', () => {
+  const proj = realpathSync.native(newRepo());
+  const f = path.join(proj, '.agents/config.yaml');
+  wf(f, readFileSync(f, 'utf8').replace(/^ {2}build:\n/m, "  build: sh -c 'exit 0'\n").replace(/^ {2}test:\n/m, "  test: sh -c 'exit 5'\n"));
+  gOk(proj, 'add', '-A');
+  gOk(proj, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'the project and its commands');
+  const head = gOk(proj, 'rev-parse', 'HEAD');
+  const t = setup(proj);
+  wf(`${t.st}/proxyerr`, "no checks reported on the 'feat/x' branch\n");
+  t.view('OPEN', false, head, []);
+  const r = t.merge(['7']);
+  assert.notEqual(r.code, 0, r.text);
+  assert.match(r.text, /FAILED in a clean copy of [0-9a-f]{40}: test: sh -c 'exit 5' \(exit 5\) \(see the build record [0-9a-f]{40}-[0-9a-f]{8}: \.agents\/local\/builds\/[0-9a-f]{40}-[0-9a-f]{8}\/\)/, r.text);
+  assert.doesNotMatch(r.text, /build: sh/, r.text);
+  assert.doesNotMatch(r.text, /<ID>|reopen/, r.text);
+  assert.equal(t.merged(), '', 'gh pr merge ran');
+  t.done();
+});
