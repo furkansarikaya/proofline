@@ -101,7 +101,7 @@ export function planTestMap(plan) {
     const m = /^[ \t]*[-*][ \t]+(AC-[0-9]+):[ \t]*(`[^`]+`|[^ \t`"]+)?[ \t]*(?:"([^"]*)")?/i.exec(line);
     if (m === null) continue;
     const w = (m[2] ?? '').replace(/^`|`$/g, '').trim();
-    out.push({ ac: m[1].toUpperCase().replace(/-0+(?=[0-9])/, '-'), file: w !== '' && !/[ \t]/.test(w) && /[/.]/.test(w) ? w : '', name: (m[3] ?? '').trim() });
+    out.push({ ac: m[1].replace(/[a-z]/g, (c) => c.toUpperCase()).replace(/-0+(?=[0-9])/, '-'), file: w !== '' && !/[ \t]/.test(w) && /[/.]/.test(w) ? w : '', name: (m[3] ?? '').trim() });
   }
   return out;
 }
@@ -120,7 +120,7 @@ export function reviewEstimateLine(plan, durations, cap) {
   const files = [...new Set(map.map((r) => r.file).filter((f) => f !== ''))];
   /** @type {Map<string, number>} */ const fileMs = new Map();
   for (const f of files) {
-    const named = [...new Set(map.filter((r) => r.file === f && r.name !== '').map((r) => r.name.toLowerCase()))];
+    const named = [...new Set(map.filter((r) => r.file === f && r.name !== '').map((r) => r.name.replace(/[A-Z]/g, (c) => c.toLowerCase())))];
     const ms = named.filter((n) => durations.has(n)).map((n) => /** @type {number} */ (durations.get(n)));
     if (ms.length > 0) fileMs.set(f, ms.reduce((a, b) => a + b, 0));
   }

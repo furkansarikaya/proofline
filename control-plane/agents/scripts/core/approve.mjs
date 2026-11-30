@@ -549,7 +549,7 @@ function recordedTestDurations(ctx, id) {
   const runs = path.dirname(runDir(ctx, id));
   let names = [];
   try { names = readdirSync(runs).filter((n) => validTaskId(n) && n !== id).sort(); } catch { names = []; }
-  for (const r of [...names, id]) for (const g of greenRecords(ctx, r)) for (const d of g.durations) out.set(d.name.trim().toLowerCase(), d.ms);
+  for (const r of [...names, id]) for (const g of greenRecords(ctx, r)) for (const d of g.durations) out.set(asciiLower(d.name.trim()), d.ms);
   return out;
 }
 
