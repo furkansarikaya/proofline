@@ -13,7 +13,7 @@ import { approvedBatchTask, batchApproval, sharedDirOf } from './approvals.mjs';
 import { git } from './git.mjs';
 import { sha256 } from './hash.mjs';
 import { EXECUTABLE_CODE_DEFAULT, FIXTURE_GLOBS, PathKinds } from './pathkind.mjs';
-import { pathMatches } from './shellglob.mjs';
+import { asciiLower, pathMatches } from './shellglob.mjs';
 import { WS, fileText, ledgerRows, readBytes, sectionValue, textLines } from './records.mjs';
 import { runDir } from './runs.mjs';
 import { hashFile } from './fingerprint.mjs';
@@ -139,12 +139,15 @@ export function siblingClass(ctx, id, prev, next, rebound) {
 /** The top-level folders whose files are tests by placement (A403): a name convention alone (a Test or test_ name, a test folder at any depth) also matches product files. */
 const TEST_ROOTS = ['tests', 'test', 'spec', 'specs', '__tests__'];
 
+/** The extensions of plain fixture data (A403, review round 3), compared ASCII lowercase: no file with another or no extension is fixture data for the class. */
+const DATA_EXT = new Set(['json', 'txt', 'md', 'html', 'htm', 'xml', 'yaml', 'yml', 'csv', 'tsv', 'snap', 'golden', 'svg', 'png']);
+
 /** A test file by its own name (A403, review round 2): `*.test.*` or `*.spec.*`. Setup and helper code beside the tests (conftest.py, setup.js, global-setup.ts, helpers, __init__.py) is not one. */
-const TEST_NAME = /\.(test|spec)\.[^/.][^/]*$/;
+const TEST_NAME = /\.(test|spec)\.[^./]+$/; // one extension after it: db.test.helper.js is a helper, not a test (review round 3)
 
 /**
  * A path the in-class amendment may add (A403), strictly narrower than `siblingOk`: under a top-level test folder (`tests/`, `test/`, `spec/`, `specs/`, `__tests__/`), or inside a `__tests__/`
- * folder; and either a test file by its own name (`*.test.*`, `*.spec.*`) or a data file of a fixture folder (`testOrFixture` data, never a file review.executable_code names). Product files with
+ * folder; and either a test file by its own name (`*.test.*`, `*.spec.*`) or a data file of a fixture folder with a plain-data extension (DATA_EXT; never extensionless, never a file review.executable_code names). Product files with
  * test-like names (app/test/page.tsx, src/components/SpeedTest.tsx, scripts/test_deploy.sh) and test setup or helper code (tests/conftest.py, test/setup.js, tests/e2e/global-setup.ts) are not
  * decided here: they ask for the scope approval (Core invariant 6).
  * @param {PathKinds} pk @param {string} p
@@ -157,6 +160,9 @@ export function siblingInClass(pk, p) {
   if (!placed || !pk.siblingOk(p)) return false;
   const exec = pathMatches(p, pk.cfg.get('review.executable_code', EXECUTABLE_CODE_DEFAULT));
   if (TEST_NAME.test(base) && !pathMatches(p, FIXTURE_GLOBS)) return pk.testCodePath(p);
+  // review round 3: fixture data by an ALLOWLIST of plain-data extensions (ASCII case folded); an extensionless file (a fake binary on PATH), an unknown or a code extension in any case asks
+  const dot = base.lastIndexOf('.');
+  if (dot <= 0 || !DATA_EXT.has(asciiLower(base.slice(dot + 1)))) return false;
   return pathMatches(p, FIXTURE_GLOBS) && !exec && pk.testOrFixture(p);
 }
 

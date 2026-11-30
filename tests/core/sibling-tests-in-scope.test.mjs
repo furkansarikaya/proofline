@@ -262,16 +262,18 @@ const coreCtx = (d) => new Context({ env: { PATH: process.env.PATH ?? '' }, cwd:
 
 const PRODUCT_LOOKALIKES = ['app/test/page.tsx', 'src/components/SpeedTest.tsx', 'scripts/test_deploy.sh'];
 /** test setup and helper code under a test folder: it runs before every test and decides GREEN (review round 2) */
-const SETUP_CODE = ['tests/conftest.py', 'test/setup.js', 'tests/e2e/global-setup.ts', 'test/helpers/db.rb', 'tests/__init__.py', 'tests/browser/x.mjs'];
+/** helper code in a fixture folder: fake binaries without an extension, code extensions in another case, an unknown extension (review round 3) */
+const FIXTURE_CODE = ['tests/fixtures/bin/gh', 'tests/fixtures/bin/fake-git', 'tests/fixtures/setup.JS', 'tests/fixtures/run.SH', 'tests/fixtures/x.coffee', 'tests/fixtures/.env'];
+const SETUP_CODE = ['tests/conftest.py', 'test/setup.js', 'tests/e2e/global-setup.ts', 'test/helpers/db.rb', 'tests/__init__.py', 'tests/browser/x.mjs', 'tests/helpers/db.test.helper.js'];
 
 test('AC-4 (review round 1): a test-like NAME is not enough: product files that match the test globs are out of class, the test shapes of the issue are in', () => {
   const pk = new PathKinds(coreCtx(site()));
   for (const p of PRODUCT_LOOKALIKES) assert.equal(pk.siblingOk(p), true, `fixture: ${p} matches the A362 sibling globs`);
-  for (const p of [...PRODUCT_LOOKALIKES, ...SETUP_CODE, 'fixtures/build.mjs', 'tests/fixtures/setup.mjs', 'src/x/test/y.ts', 'tests/../src/a.test.js', 'tests/snapshot.json']) assert.equal(siblingInClass(pk, p), false, `${p} must ask for the scope approval`);
-  for (const p of ['tests/agents-page.test.mjs', 'tests/synced-routes.test.mjs', 'tests/browser/menu.spec.ts', 'tests/menu.test.txt', 'tests/fixtures/menu.json', 'src/__tests__/menu.test.ts']) assert.equal(siblingInClass(pk, p), true, `${p} is an existing test or test-data file`);
+  for (const p of [...PRODUCT_LOOKALIKES, ...SETUP_CODE, 'fixtures/build.mjs', 'tests/fixtures/setup.mjs', 'src/x/test/y.ts', 'tests/../src/a.test.js', 'tests/snapshot.json', ...FIXTURE_CODE]) assert.equal(siblingInClass(pk, p), false, `${p} must ask for the scope approval`);
+  for (const p of ['tests/agents-page.test.mjs', 'tests/synced-routes.test.mjs', 'tests/browser/menu.spec.ts', 'tests/menu.test.txt', 'tests/fixtures/menu.json', 'src/__tests__/menu.test.ts', 'tests/fixtures/page.HTML', 'tests/fixtures/menu.yml', 'tests/__snapshots__/menu.test.mjs.snap', 'tests/fixtures/logo.png']) assert.equal(siblingInClass(pk, p), true, `${p} is an existing test or test-data file`);
 });
 
-for (const [what, paths] of /** @type {Array<[string, string[]]>} */ ([['product files with test-like names', PRODUCT_LOOKALIKES], ['test setup and helper code', SETUP_CODE.slice(0, 3)]])) test(`AC-4 (review rounds 1, 2): ${what} listed as sibling tests still ask, with the plan approval on record`, () => {
+for (const [what, paths] of /** @type {Array<[string, string[]]>} */ ([['product files with test-like names', PRODUCT_LOOKALIKES], ['test setup and helper code', SETUP_CODE.slice(0, 3)], ['helper code in a fixture folder', FIXTURE_CODE.slice(0, 3)]])) test(`AC-4 (review rounds 1, 2): ${what} listed as sibling tests still ask, with the plan approval on record`, () => {
   const d = buildState(() => {
     const x = project({ fresh: true, cls: 'STANDARD', autonomy: 'supervised' });
     for (const p of paths) put(x, p, 'export default function Page() { return null; }\n');
