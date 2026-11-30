@@ -1,6 +1,6 @@
 # Günlük kullanım
 
-<!-- translated-from: docs/guides/daily-use.md; blob: 142112d6d635821fa361ae8aa5df9289e0d58e86 -->
+<!-- translated-from: docs/guides/daily-use.md; blob: 87e9980c31d1f34a922fe59fc3e4ac9b4d6b3ed3 -->
 
 Bu belge, [daily-use.md](../daily-use.md) İngilizce sayfasının Türkçe çevirisidir; çevirinin izlediği İngilizce metnin git blob kimliği dosya başındaki `translated-from` satırındadır. İngilizce sürüm esastır, çeviri geride kalabilir (CI bunu uyarı olarak bildirir).
 
