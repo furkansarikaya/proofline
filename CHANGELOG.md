@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.228 — 2026-11-30
+
 - Fix (A407, part of issue 394): a tests review the control plane dispatched (`dispatch.sh` or `decide --agent-path`, whose ledger row now says `claims=narrow`) must give every claim mutant `files` and `command`, or `scope: full-suite` with a reason; `submit` runs the test-trust validator with the new `--narrow-claims` option and refuses a fieldless claim. The fieldless form stays readable only for runs without that row (past records, the Core invariant fixtures). The rule reaches the tests reviewer through the test-trust skill files (DIFF.md, HOLLOW.md, SKILL.md, the findings schema) and the lead's assignment text (GATES-AND-FIXES.md); a project whose installed test-trust copy predates the option is refused with "the installed test-trust copy is older than the control plane" until `proofline upgrade` refreshes it.
 
 ## 0.0.227 — 2026-11-30
