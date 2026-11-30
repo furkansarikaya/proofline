@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.227 — 2026-11-30
+
 - Docs (A406, maintainer request): a red CI job is never re-run hoping it passes. The lead's delivery reference (CI-fix round), the workflow page, the daily-use guide (English and Turkish) and CONTRIBUTING's Test policy say: classify the cause first (code, a flaky test, the infrastructure) and fix it; a flaky test stops the merge until it is analysed and fixed; only a proven infrastructure cause (for example a runner calibration outside its limit) allows one single re-run, its reason written to the record (`agent.sh ledger-note`; a pull request comment in this repository) and to the completion report given to the user at the end (COMPLETION_REPORT.md is already published when the CI round runs); no second re-run. Rule text only: no new command, check or setting.
 
 ## 0.0.226 — 2026-11-30
