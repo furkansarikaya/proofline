@@ -4,11 +4,14 @@
 // asks no scope approval, writes no approval file, and the RED/GREEN records of the other files still count. Every other amendment keeps the scope refusal of today and writes the request.
 // Every case drives the real control plane in a copied project; no clock, no wait, no real gh.
 import assert from 'node:assert/strict';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { before, test } from 'node:test';
 import { Context } from '../../control-plane/agents/scripts/core/context.mjs';
 import { greenRecords } from '../../control-plane/agents/scripts/core/testmeasure.mjs';
+import { ledgerAppend } from '../../control-plane/agents/scripts/core/lock.mjs';
+import { PathKinds } from '../../control-plane/agents/scripts/core/pathkind.mjs';
+import { siblingCover, siblingInClass } from '../../control-plane/agents/scripts/core/siblingscope.mjs';
 import { A, accepted, approveAsUser, buildState, commitAll, must, passAll, project, refused, rv, wclose, wev, wopen, writeReport } from '../lib/harness.mjs';
 import { AB, batchApprove, fakes, mktask } from './batch-lib.mjs';
 
@@ -186,16 +189,21 @@ for (const c of STANDARD_CASES) {
     const d = site({ autonomy: 'supervised' });
     frozen(d, true);
     c.change(d);
+    approveAsUser(d, 'plan', 'approve plan'); // a supervised refreeze first asks the plan approval of the amended PLAN.md, as before A403
     stillAsks(d, A(d, ['refreeze', 'LC', '001.md', '--rebind-qa']), c.what, c.added);
   });
 }
 
-/** A supervised TRIVIAL run (no QA plan, so nothing but the amendment decides) with the plan approval, amendment 001 adding the text test file, plus `extra`. @param {(d: string) => void} extra */
-function trivialAmended(extra) {
+/**
+ * A supervised TRIVIAL run (no QA plan, so nothing but the amendment decides) with the plan approval, amendment 001 adding the text test file, plus `extra`; the plan approval of the amended
+ * PLAN.md is given too unless `approveAmended` is false. @param {(d: string) => void} extra @param {boolean} [approveAmended]
+ */
+function trivialAmended(extra, approveAmended = true) {
   const d = site({ autonomy: 'supervised', cls: 'TRIVIAL' });
   frozen(d, true);
   amendSiblings(d, [MENU_TXT]);
   extra(d);
+  if (approveAmended) approveAsUser(d, 'plan', 'approve plan'); // a supervised refreeze first asks the plan approval of the amended PLAN.md, as before A403
   return { d, r: A(d, ['refreeze', 'LC', '001.md']) };
 }
 
@@ -210,7 +218,7 @@ test('AC-4: with the plan approval on record, a sibling addition in the same ame
 });
 
 test('AC-2: the same sibling addition alone in that TRIVIAL run is in class (the control of the two cases above)', () => {
-  const { d, r } = trivialAmended(() => {});
+  const { d, r } = trivialAmended(() => {}, false);
   accepted(r, 'the sibling addition alone');
   assert.match(ledger(d), /event=sibling-scope .* added=tests\/menu\.test\.txt approval=plan:approvals\/[0-9]{3}-plan\.yaml$/m);
 });
@@ -247,4 +255,76 @@ test('AC-2: an already approved batch whose summary does not list the class keep
   const { d } = batchRun((s) => s.split('\n').filter((l) => !l.startsWith('- sibling tests: ')).join('\n').replace('any other scope expansion', 'a scope expansion'));
   amendSiblings(d, [MENU]);
   stillAsks(d, A(d, ['refreeze', 'LC', '001.md', '--rebind-qa']), 'an old summary', ` ${MENU}`);
+});
+
+/** A context of the core over a project, for the pure checks. @param {string} d */
+const coreCtx = (d) => new Context({ env: { PATH: process.env.PATH ?? '' }, cwd: d, stdout: { write: () => true }, stderr: { write: () => true }, scriptPath: `${d}/.agents/scripts/agent.sh` }, `${d}/.agents/scripts/agent.sh`);
+
+const PRODUCT_LOOKALIKES = ['app/test/page.tsx', 'src/components/SpeedTest.tsx', 'scripts/test_deploy.sh'];
+
+test('AC-4 (review round 1): a test-like NAME is not enough: product files that match the test globs are out of class, the test shapes of the issue are in', () => {
+  const pk = new PathKinds(coreCtx(site()));
+  for (const p of PRODUCT_LOOKALIKES) assert.equal(pk.siblingOk(p), true, `fixture: ${p} matches the A362 sibling globs`);
+  for (const p of [...PRODUCT_LOOKALIKES, 'fixtures/build.mjs', 'tests/fixtures/setup.mjs', 'src/x/test/y.ts', 'tests/../src/a.test.js']) assert.equal(siblingInClass(pk, p), false, `${p} must ask for the scope approval`);
+  for (const p of ['tests/agents-page.test.mjs', 'tests/synced-routes.test.mjs', 'tests/browser/x.mjs', 'tests/fixtures/menu.json', 'src/__tests__/menu.test.ts']) assert.equal(siblingInClass(pk, p), true, `${p} is an existing test or test-data file`);
+});
+
+test('AC-4 (review round 1): product files with test-like names listed as sibling tests still ask, with the plan approval on record', () => {
+  const d = buildState(() => {
+    const x = project({ fresh: true, cls: 'STANDARD', autonomy: 'supervised' });
+    for (const p of PRODUCT_LOOKALIKES) put(x, p, 'export default function Page() { return null; }\n');
+    commitAll(x, 'product');
+    must(x, ['classify', 'LC', 'STANDARD']); must(x, ['baseline', 'LC']);
+    appendFileSync(at(x, 'EVIDENCE.md'), 'discovered\n'); appendFileSync(at(x, 'PLAN.md'), 'planned\n');
+    return x;
+  });
+  frozen(d, true);
+  amendSiblings(d, PRODUCT_LOOKALIKES);
+  approveAsUser(d, 'plan', 'approve plan');
+  stillAsks(d, A(d, ['refreeze', 'LC', '001.md', '--rebind-qa']), 'product look-alikes', ` ${PRODUCT_LOOKALIKES.join(' ')}`);
+  assert.doesNotMatch(rv(d, 'freeze', 'scope_paths'), /page\.tsx|SpeedTest|test_deploy/);
+});
+
+/**
+ * An autonomous run (no plan approval of its own) whose sealed ledger is given one plan request row and one plan approval row for the frozen plan, then amendment 001 adding the menu test.
+ * The rows are written with the ledger writer, as `request-approval` and `approve` write them, so only the consent fields differ between the cases. @param {string} request @param {string} approval
+ */
+function consentRows(request, approval) {
+  const d = site();
+  frozen(d, false);
+  const plan = rv(d, 'freeze', 'plan_sha256');
+  ledgerAppend(path.join(d, RUN), 'lead', 'approval-request', '-', '-', request.replace('<P>', plan));
+  ledgerAppend(path.join(d, RUN), 'lead', 'approval', '-', '-', approval.replace('<P>', plan));
+  amendSiblings(d, [MENU]);
+  return { d, r: A(d, ['refreeze', 'LC', '001.md', '--rebind-qa']) };
+}
+const TOKEN = `approvals/009-plan.yaml@${'0'.repeat(64)}`;
+
+test('AC-2 (review round 1): a plan approval whose request carries no cover mark (a request made before A403) gives no in-class refreeze', () => {
+  const { d, r } = consentRows('plan bound=<P>', `${TOKEN} plan source=prompt_capture answered_by=user bound=<P>`);
+  stillAsks(d, r, 'a request without covers=sibling-tests', ` ${MENU}`);
+});
+
+test('AC-2 (review round 1): a plan approval not answered by the user from a captured message or the terminal gives no in-class refreeze', () => {
+  for (const approval of [`${TOKEN} plan source=prompt_capture answered_by=lead bound=<P>`, `${TOKEN} plan source=batch answered_by=user bound=<P>`]) {
+    const { d, r } = consentRows('plan bound=<P> covers=sibling-tests', approval);
+    stillAsks(d, r, approval, ` ${MENU}`);
+  }
+});
+
+test('AC-2 (review round 1): the control of the consent cases: the user\'s captured approval of a marked request does give the in-class refreeze', () => {
+  const { d, r } = consentRows('plan bound=<P> covers=sibling-tests', `${TOKEN} plan source=prompt_capture answered_by=user bound=<P>`);
+  accepted(r, 'the marked request answered by the user');
+  assert.match(ledger(d), /event=sibling-scope .* approval=plan:approvals\/009-plan\.yaml$/m);
+});
+
+test('AC-2 (review round 1): the batch cover never applies to a run classified CRITICAL, even when the approved summary lists the task and the class', () => {
+  const { d } = batchRun();
+  const ctx = coreCtx(d);
+  assert.match(siblingCover(ctx, 'LC'), /^batch:[0-9a-f]{12}$/, 'fixture: the STANDARD batch task is covered');
+  const runYaml = at(d, 'RUN.yaml');
+  const before = readFileSync(runYaml, 'utf8');
+  writeFileSync(runYaml, before.replace(/^( {2}classification:) "?STANDARD"?$/m, '$1 "CRITICAL"'));
+  assert.notEqual(readFileSync(runYaml, 'utf8'), before, 'fixture: the classification was rewritten');
+  assert.equal(siblingCover(coreCtx(d), 'LC'), '', 'a CRITICAL run is not covered by the batch');
 });

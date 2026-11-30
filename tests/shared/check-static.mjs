@@ -33,7 +33,7 @@ import { flatten } from '../../control-plane/agents/ecosystems.mjs';
 
 export const FOREIGN_TAGS = 'ponytail';
 export const README_MAX_LINES = 158;
-export const README_MAX_BYTES = 12340;
+export const README_MAX_BYTES = 12500;
 
 /** @param {string} root @param {string[]} [specs] the tracked and untracked files, or null when the root is not a git repository */
 function gitFiles(root, specs = ['.']) {

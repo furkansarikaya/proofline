@@ -24,7 +24,7 @@ The batch id is the first 12 hex digits of the sha256 of this file; the approval
 - delivery: commit, push, pull request, merge only when CI is green and every gate passed (proofline merge), cleanup
 - CI red after the pull request is open: up to 2 CI-fix rounds, each a normal fix round that passes the gates again, pushed to the same pull request branch and nothing else; the delivery approval covers exactly those pushes, then the task is parked with the error and what was tried
 - mutation budget: a raise of test_trust.mutation_budget (now 20) up to the cap batch.mutation_budget_cap = 40
-- sibling tests: an amendment that only adds existing test files to PLAN.md ## Sibling tests (each exists at the run's base commit and is a test file, or a test-data file that review.executable_code does not name; nothing else in the task, the plan, the evidence or the classification changes): the refreeze asks no scope approval, and the run records RED and GREEN for each added file
+- sibling tests: an amendment that only adds existing test files to PLAN.md ## Sibling tests (each exists at the run's base commit, lies under a top-level tests/, test/, spec/, specs/ or __tests__/ folder and is a test file or plain test data, never a script; nothing else in the task, the plan, the evidence or the classification changes): the refreeze asks no scope approval, and the run records RED and GREEN for each added file
 
 ## Expected known issues and rationales (accept for this batch)
 

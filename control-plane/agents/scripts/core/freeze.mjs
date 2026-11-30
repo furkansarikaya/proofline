@@ -391,23 +391,6 @@ function freezeApprovals(ctx, id, mode, inClass = false) {
   const plan = hashFile(`${dir}/PLAN.md`);
   requireTaskDefects(ctx, id);
   /** @type {string[]} */ const out = [];
-  // A403: the scope check of a refreeze comes first (nothing is consumed before the last check), so an amendment that widens the scope gets the scope refusal and its written request,
-  // also in a supervised run, before the plan approval of the new PLAN.md is asked
-  if (mode === 'refreeze' && sectionKeyPresent(ctx, dir, 'freeze', 'scope_paths')) {
-    const old = sectionValue(ctx, dir, 'freeze', 'scope_paths').split(',');
-    let added = '';
-    for (const p of scopePaths(planScope(ctx, dir).rows)) if (!old.includes(p)) added += ` ${p}`;
-    if (added !== '' && !inClass) {
-      const a = findApproval(ctx, id, 'scope', plan);
-      if (a === null) {
-        // A403: the refusal also writes the scope approval request (once per plan content), so a batch parks on it and the lead relays it
-        const r = latestRequest(ctx, id, 'scope');
-        if (!(r !== null && gateField(ctx, r, 'bound') === approvalBound(ctx, id, 'scope'))) requestApproval(ctx, id, 'scope');
-        fail(`the amendment adds scope paths (${added} ): a scope approval for this PLAN.md is required ('agent.sh request-approval ${id} scope')`);
-      }
-      if (!out.includes(a)) out.push(a);
-    }
-  }
   if (runAutonomy(ctx, dir) === 'supervised' && !inClass) {
     const a = findApproval(ctx, id, 'plan', plan);
     if (a === null) fail(`supervised freeze requires a plan approval for this PLAN.md: run 'agent.sh request-approval ${id} plan', relay it, then 'agent.sh approve ${id} plan'`);
@@ -453,6 +436,21 @@ function freezeApprovals(ctx, id, mode, inClass = false) {
   if (exceptionLines(fileText(ctx, `${dir}/PLAN.md`) ?? '').length > 0) {
     const a = findApproval(ctx, id, 'scope', plan);
     if (a !== null && !out.includes(a)) out.push(a);
+  }
+  if (mode === 'refreeze' && sectionKeyPresent(ctx, dir, 'freeze', 'scope_paths')) {
+    const old = sectionValue(ctx, dir, 'freeze', 'scope_paths').split(',');
+    let added = '';
+    for (const p of scopePaths(planScope(ctx, dir).rows)) if (!old.includes(p)) added += ` ${p}`;
+    if (added !== '' && !inClass) {
+      const a = findApproval(ctx, id, 'scope', plan);
+      if (a === null) {
+        // A403: the refusal also writes the scope approval request (once per plan content), so a batch parks on it and the lead relays it
+        const r = latestRequest(ctx, id, 'scope');
+        if (!(r !== null && gateField(ctx, r, 'bound') === approvalBound(ctx, id, 'scope'))) requestApproval(ctx, id, 'scope');
+        fail(`the amendment adds scope paths (${added} ): a scope approval for this PLAN.md is required ('agent.sh request-approval ${id} scope')`);
+      }
+      if (!out.includes(a)) out.push(a);
+    }
   }
   return out;
 }
