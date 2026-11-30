@@ -31,7 +31,7 @@ Every number below has its source on [docs/proof.md](docs/proof.md), with what i
 
 Version 0.0.225 is an early release.
 It is not yet proven on real projects. In the newest end-to-end team runs (2026-11-16 to 18) no scenario passes in every run (TRIVIAL passed once and failed once on `900c2852`): one COMPLEX run reached DONE on `98f49400` (a single sample, FAIL 37/38 invariants, C-22 only) and STANDARD reached DONE with one unmet item (36 of 37); the other four scenarios were last run on `900c2852`, and the unmet items are recorded as accepted limits ([tests/e2e/README.md](tests/e2e/README.md)).
-Codex in real use: implementer (2026-10-23 to 25), reviewer plan, rules, tests (2026-11-29 to 30); security reviewer: BLOCKED results only (2026-11-29); other roles not yet tried ([records](tests/e2e/README.md#codex-roles-in-real-use)). A Codex worker has the reach of a Claude worker (A386: workspace, worktrees, `$TMPDIR`, network, loopback server; [concepts](docs/concepts/enforcement-layers.md)).
+Codex in real use: implementer (2026-10-23 to 25), reviewer plan, rules, tests (2026-11-29 to 30); security reviewer ran 2026-11-29 to 30, recorded only BLOCKED results; other roles not yet tried ([records](tests/e2e/README.md#codex-roles-in-real-use)). A Codex worker has the reach of a Claude worker (A386: workspace, worktrees, `$TMPDIR`, network, loopback server; [concepts](docs/concepts/enforcement-layers.md)).
 A cheap model follows the route poorly, most of all as lead; give it a base-level model ([roles](docs/concepts/roles.md#the-lead-model)).
 Guaranteed: approvals, database safety, scope, evidence and cleanup. Model-dependent: report wording, plan details and code quality ([limits](docs/concepts/enforcement-layers.md#what-is-guaranteed)). Every accepted limit, with its reason: [docs/limits.md](docs/limits.md).
 
@@ -79,7 +79,7 @@ On Codex, open it once in the project and approve the hooks with `/hooks`; witho
 
 ## What it supports
 
-- **Runtimes:** Claude Code (primary); Codex (roles in Status); any agent that reads `AGENTS.md` and runs shell commands gets the protocol tier ([adapters](adapters/README.md)).
+- **Runtimes:** Claude Code (primary); Codex (see Status); any agent that reads `AGENTS.md` and runs shell commands gets the protocol tier ([adapters](adapters/README.md)).
 - **Ecosystems:** ten definitions (npm, Python, Go, JVM, Cargo, .NET, PHP, Ruby, Swift, Dart) in one data file. Test-output recognition was checked against the real runner for node:test, bun, vitest, jest, tsc, unittest, pytest, go test, Minitest, test-unit, swift test and the .NET SDK; mocha, Maven, Gradle, JUnit, cargo, PHPUnit, RSpec and dart/flutter test are from documentation only. The other touch points were read in code and tried on hand-made layouts ([matrix](docs/concepts/ecosystems.md#ecosystem-matrix)).
 - **Task trackers:** a GitHub issue is the recommended source (`proofline task --import <issue-url|number>`; one report comment, closed on delivery, `tasks.status_map`, `cli task-op`, [details](docs/concepts/task-sources.md)); markdown (default), GitLab, Jira, Linear, MCP (`mcp-result`); these and `az` only against fakes. **Hosts:** GitHub, GitLab, Azure DevOps; else you merge.
 - **Platforms:** macOS and Linux supported. Linux runs on every pull request; macOS and Windows run nightly, and the Windows hook leg also on pull requests touching hook code ([CI results](docs/proof.md#ci-legs)). Not tried: Codex sandbox on Windows, `.cmd` shims, `taskkill /T`, WSL, Git Bash as a shell ([limits](docs/concepts/workflow.md#not-tried)).
