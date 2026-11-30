@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { scanCommand } from '../../adapters/claude/hooks/command-scan.mjs';
 import { killGuard } from '../../adapters/claude/hooks/guards/kill.mjs';
-import { Deny } from '../../adapters/claude/hooks/guards/kit.mjs';
+import { Deny, foldWorld } from '../../adapters/claude/hooks/guards/kit.mjs';
 import { jesc, posix } from '../../adapters/claude/hooks/lib/text.mjs';
 
 const repo = resolve(import.meta.dirname, '../..');
@@ -68,6 +68,31 @@ A("awk '/killall/ {print}' README.md", 'echo 123 | xargs kill', "python3 -c 'imp
 // more spellings of the same rules
 D('killall5 -9','fuser -k 3000/tcp', 'skill -9 node', 'slay node', 'exec pkill node', 'env pkill node', 'timeout 5 pkill node', 'nohup killall node &', 'find . -exec sh -c "kill {}" \\;', 'setsid pkill node', 'echo kill 0 | sh', 'busybox pkill node');
 A('fuser 3000/tcp', 'kill -l', 'pgrep node', 'ps aux | grep node', 'echo hi | xargs echo');
+// A404 (GH-45 in a project using proofline): `Skill catalogue` in a literal of interpreter code was read as the command `skill catalogue`: the case fold of a
+// case-insensitive volume (foldCommands, the folded second pass of bash.mjs) made `skill` of `Skill`. FOLDED lists the rows the folded pass is also asked about in the
+// test below; that test fails on every platform without the fix.
+/** @type {string[]} */ const FOLDED = [];
+const W = 'Skill catalogue';
+const codeRows = [`node -e "require('fs').writeFileSync('t.txt', '${W}')"`, `node -e "console.log('${W}')"`, `python3 -c "open('t','w').write('${W}')"`, `python3 -c 'print("${W}")'`,
+  `node - <<'EOF'\nconsole.log('${W}')\nEOF`, `python3 - <<'EOF'\nprint("${W}")\nEOF`,
+  `mkdir -p tests && cat > tests/x.test.mjs <<'EOF'\nimport { test } from 'node:test';\nimport assert from 'node:assert/strict';\ntest('renders the ${W}', () => {\n  assert.ok(html.includes('${W}'));\n});\nEOF\nnode --test tests/x.test.mjs`,
+  `cat > x.mjs <<'EOF'\nconst label = "${W}"; // ${W}\nEOF\nnode x.mjs`, `cat > x.py <<'EOF'\n# ${W}\nprint('${W}')\nEOF\npython3 x.py`,
+  "node -e \"console.log('Skill: kill-switch, skillful')\"", "python3 -c 'print(\"the skill tree\")'"];
+A(...codeRows); FOLDED.push(...codeRows);
+// text written to a file, a commit message, a search: never run, in either spelling
+for (const w of [W, 'skill catalogue']) {
+  A(`cat > t.md <<'EOF'\n${w}\nEOF`, `cat > t.md <<EOF\n${w}\nEOF`, `tee t.md <<'EOF'\n${w}\nEOF`, `echo '${w}' > t.md`, `printf '${w}\\n' > t.md`, `echo ${w} >> t.md`, `cat > t.sh <<'EOF'\n# ${w}\nEOF`,
+    `git commit -m '${w}'`, `grep -rn '${w}' src`);
+}
+// a kill command really run stays denied: as a shell command, in a shell's text, in a script the command runs, and in interpreter code (a literal that says `skill`
+// in lower case is judged as on main)
+const killRows = ['skill node', 'bash -c "skill node"', 'sh <<EOF\nskill node\nEOF', "cat > x.sh <<'EOF'\nskill node\nEOF\nsh x.sh", "cat > x.sh <<'EOF'\nskill -9 node\nEOF\nsh x.sh",
+  "python3 -c 'import os; os.system(\"skill node\")'", "node -e 'require(\"child_process\").execSync(\"skill node\")'", "python3 -c 'import os; os.system(\"timeout 5 skill node\")'",
+  "python3 -c 'import os; os.system(\"skill --command node\")'", "python3 -c 'import os; os.system(\"s\\kill node\")'", "node -e \"require('child_process').execSync('s\\\\kill node')\"", "node -e 'require(\"child_process\").execSync(\"skill -9 node\")'", "python3 -c 'import os; os.system(\"skill -KILL -c node\")'",
+  "node -e 'require(\"child_process\").execSync(\"kill 0\")'", "python3 -c 'import os; os.system(\"/bin/kill -9 -1\")'",
+  "node -e 'require(\"child_process\").execSync(\"kill $(pgrep node)\")'", "perl -e 'system(\"kill\", \"0\")'", "cat > x.mjs <<'EOF'\nrequire('child_process').execSync('kill -9 -1');\nEOF\nnode x.mjs",
+  "cat > x.mjs <<'EOF'\nconst t = 'Skill catalogue';\nrequire('child_process').execSync('skill node');\nEOF\nnode x.mjs"];
+D(...killRows); FOLDED.push(...killRows);
 
 /** @param {string} cmd @param {Record<string, string>} [env] @returns {Promise<string | null>} the reason, or null when allowed */
 async function nodeVerdict(cmd, env = {}) {
@@ -80,6 +105,22 @@ test('the table: every command has the verdict the shell suite expects', async (
   for (const [cmd, denied] of T) {
     const r = await nodeVerdict(cmd);
     if ((r !== null) !== denied) wrong.push(`${denied ? 'not denied' : 'denied'}: ${JSON.stringify(cmd)} -> ${r}`);
+  }
+  assert.deepEqual(wrong, []);
+});
+
+test('A404: the folded pass of a case-insensitive volume judges a literal by its typed case', async () => {
+  /** @type {string[]} */ const wrong = [];
+  const want = new Map(T);
+  for (const cmd of FOLDED) {
+    // what bash.mjs check does on such a volume: the whole command folded, judged against the folded context that carries the typed command
+    const ctx = /** @type {any} */ ({ cwd: posix(proj), root: posix(proj), env: { TMPDIR: posix(base) }, t0: Date.now(), act: '', ev: 'pretool', lower: true, unfolded: cmd });
+    const low = foldWorld(cmd);
+    let r = null;
+    try { await killGuard(ctx, low, scanCommand(low)); } catch (e) { if (e instanceof Deny) r = e.reason; else throw e; }
+    // the hook denies when either pass denies: the exact pass of the table, then this one
+    r ??= await nodeVerdict(cmd);
+    if ((r !== null) !== want.get(cmd)) wrong.push(`${want.get(cmd) ? 'not denied' : 'denied'}: ${JSON.stringify(low)} -> ${r}`);
   }
   assert.deepEqual(wrong, []);
 });

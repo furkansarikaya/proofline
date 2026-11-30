@@ -366,7 +366,7 @@ async function check(ctx, typed) {
   const cmd = inertMessages(typed);
   await checkOne(ctx, cmd);
   const lower = foldWorld(cmd);
-  if (lower !== cmd && foldCommands(ctx, cmd)) await checkOne(foldCtx(ctx), lower, true);
+  if (lower !== cmd && foldCommands(ctx, cmd)) await checkOne(foldCtx(ctx, cmd), lower, true);
 }
 
 /** `folded`: the second pass of `check` (A278 round 3). It runs the DENY-class rules only (protected words, paths, refs, commands, tripwires, kill, stash, merge, database, hook bypass). The scope ALLOW lists (run artifacts, owns and PLAN scope, scratch, worktree and tmp allowances, containment) are case-exact and the fold has lower-cased the run id and the file names they compare, so their verdict comes from the exact first pass alone. @param {import('../lib/context.mjs').HookContext} ctx @param {string} cmd @param {boolean} [folded] */

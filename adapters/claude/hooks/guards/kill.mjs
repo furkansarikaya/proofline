@@ -23,6 +23,12 @@ const NAMECH = 'A-Za-z0-9_';
 const KG_VERB = /(^|[^A-Za-z0-9_.$-])(pkill|killall5?|slay)([^A-Za-z0-9_-]|$)/;
 const KG_LIT = /"([^"\\]|\\.)*"|'([^'\\]|\\.)*'/g;
 const SEARCH_RE = /(^|[^A-Za-z0-9_.$-])(pgrep|pidof|ps|lsof|fuser|pkill)([^A-Za-z0-9_-]|$)/;
+// A404: a string literal of interpreter code is read as a command line only when it names a kill command as a WORD (`kill 0`, `/bin/kill -1`, `skill node`); the
+// substring `kill` of a word (`Skill`, `skills`, `kill-switch`) is no kill. Case variants are judged by the folded second pass of bash.mjs, as before.
+const KG_LIT_KILL = /(^|[^A-Za-z0-9_.$-])(kill|pkill|killall5?|skill|slay|fuser)([^A-Za-z0-9_-]|$)/;
+// A404: `skill` written in lower case as a word. The case fold (foldCommands, the folded second pass of bash.mjs) makes `skill` of `Skill catalogue`; a literal
+// is judged as the command `skill` only when its text as typed says `skill` in lower case.
+const KG_SKILL_TYPED = /(^|[^A-Za-z0-9_.$-])skill([^A-Za-z0-9_-]|$)/;
 
 class KgNo extends Error { /** @param {string} m */ constructor(m) { super(m); this.msg = m; } }
 class KgPass extends Error {}
@@ -143,6 +149,8 @@ class Kill {
     const b = Number(ctx.env.PROOFLINE_KG_BUDGET ?? '20');
     this.budget = /^[0-9]+$/.test(ctx.env.PROOFLINE_KG_BUDGET ?? '20') && Number.isFinite(b) ? b : 20;
     this.t0 = Math.floor(ctx.t0 / 1000);
+    /** true while a code literal that never says `skill` in lower case is read: a `skill` command word there is only the fold of `Skill` (A404) */
+    this.foldedSkill = false;
   }
 
   /** `kg_check_time`: after the budget the guard decides itself: a kill word is denied, anything else passes (this subshell). @param {string} text */
@@ -253,7 +261,14 @@ class Kill {
     for (const lit of lits) {
       const s = lit.slice(1, -1);
       if (s === '') continue;
-      if (/kill|slay|fuser/.test(s)) this.sub(s, depth + 1);
+      if (KG_LIT_KILL.test(s)) {
+        // only on the folded pass, where the literal is already lower case: what was typed is the command before the fold (none known: judged as written, fail
+        // closed). The exact pass judges every literal as written (`s\kill node` is the command skill there).
+        const was = this.foldedSkill;
+        const typed = this.ctx.lower && typeof this.ctx.unfolded === 'string' ? this.ctx.unfolded : '';
+        if (typed !== '' && !KG_SKILL_TYPED.test(typed)) this.foldedSkill = true;
+        try { this.sub(s, depth + 1); } finally { this.foldedSkill = was; }
+      }
       if (s === 'kill') kk = 'kill'; else if (kk !== '' && kk.length < 80) kk = `${kk} ${s}`;
     }
     if (kk !== '') this.sub(kk, depth + 1);
@@ -367,6 +382,7 @@ class Kill {
       }
       switch (/^python[0-9]/.test(cw) ? 'python' : cw) {
         case 'pkill': case 'killall': case 'killall5': case 'skill': case 'slay': {
+          if (cw === 'skill' && this.foldedSkill) break;
           const f = al[0] ?? '';
           if (f === '') { if (vx) kgNo(`${cw} under xargs kills by the patterns that arrive on stdin`); } else if (!['--help', '-h', '--version', '-V'].includes(f)) kgNo(`${cw} kills by name or pattern`);
           break;
