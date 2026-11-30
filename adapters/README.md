@@ -3,10 +3,10 @@
 An adapter is one small package that (1) renders the role sources in `roles/` into an agent's native
 format and (2) maps proofline's hooks onto that agent's hook mechanism. Enforcement itself never lives in an
 adapter: state, gates and the commit/push lock are in the Node control plane (`control-plane/agents/scripts/proofline-core.mjs` and `core/`, ADR 0001), reached through the thin `agent.sh` launcher, and in the git
-hooks, which work with any agent (D6). Supported: Claude Code (full) and Codex (implementer role verified in real use; see the status table). Others: send a PR (D8).
+hooks, which work with any agent (D6). Supported: Claude Code (full) and Codex (implementer and reviewer roles in real use; see the status table). Others: send a PR (D8).
 Untested adapters must be labelled "not tested".
 
-## Support status (0.0.225)
+## Support status (0.0.226)
 
 Rendering and hooks are covered by `tests/generator/generator.test.mjs`, the enforcement tests and the self-tests.
 End-to-end results are an evaluator's `E2E: PASS` on a dated run; the results, with the commit of every run, are in
@@ -15,7 +15,7 @@ End-to-end results are an evaluator's `E2E: PASS` on a dated run; the results, w
 | Adapter | Rendering, hooks, enforcement | End-to-end team runs |
 |---|---|---|
 | Claude Code (`adapters/claude`) | tested (incl. one live headless hook test) | each of the five scenarios passed at some point (2026-10-13 to 2026-10-17; STANDARD.tr several times); none verified on the current `main` |
-| Codex (`adapters/codex`) | tested (hooks, dispatch, agents rendered) | implementer role supported (real use 2026-10-23 to 25: merged work that passed the gates; [evidence](../tests/e2e/README.md#codex-and-mixed-configurations-results-below-ran-the-lead-on-gpt-6-luna-before-a135-required-the-base-model-effort-none-never-full-scenarios)); lead, reviewer, qa, architect, designer, explorer, verifier and security-reviewer roles not yet verified in real use; failover Codex to Claude works in real use; no scored scenario passed |
+| Codex (`adapters/codex`) | tested (hooks, dispatch, agents rendered) | implementer role supported (real use 2026-10-23 to 25: merged work that passed the gates; [evidence](../tests/e2e/README.md#codex-and-mixed-configurations-results-below-ran-the-lead-on-gpt-6-luna-before-a135-required-the-base-model-effort-none-never-full-scenarios)); reviewer role with focus plan, rules and tests in real use (2026-11-29 to 30: gate results PASS, FAIL and BLOCKED recorded; [evidence](../tests/e2e/README.md#codex-roles-in-real-use)); security-reviewer role ran (2026-11-29 to 30) but recorded only BLOCKED results and Claude gave the passing result, so a Codex security result is not yet proven; lead, task-author, explorer, architect, data-architect, designer, qa and verifier roles not yet tried in real use; failover Codex to Claude works in real use (2026-10-23 to 25, and on the Codex usage limit 2026-11-29 to 30); no scored scenario passed |
 | Any `AGENTS.md` agent (protocol tier), any headless CLI worker | control plane, git hooks and a fake command tested | not tested |
 
 ## 1. Role sources

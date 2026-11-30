@@ -1,6 +1,6 @@
 # Günlük kullanım
 
-<!-- translated-from: docs/guides/daily-use.md; blob: 142112d6d635821fa361ae8aa5df9289e0d58e86 -->
+<!-- translated-from: docs/guides/daily-use.md; blob: 87e9980c31d1f34a922fe59fc3e4ac9b4d6b3ed3 -->
 
 Bu belge, [daily-use.md](../daily-use.md) İngilizce sayfasının Türkçe çevirisidir; çevirinin izlediği İngilizce metnin git blob kimliği dosya başındaki `translated-from` satırındadır. İngilizce sürüm esastır, çeviri geride kalabilir (CI bunu uyarı olarak bildirir).
 
@@ -76,7 +76,7 @@ Ayrıntılar ve sınırlar: [night mode](../../concepts/night-mode.md).
 - Runtime limiti dolunca diğer runtime'ı aç ve `proofline resume` çalıştır. Bkz. [failover](../../concepts/failover.md).
 - Config değiştirdikten veya yükselttikten sonra `proofline doctor` çalıştır.
 - Completion report'taki `## Unsupported Checks` ve `## Assumptions` bölümlerini oku: UNSUPPORTED bir kontrol asla geçmiş sayılmadı, doğrulanmamış bir varsayım ya kabul ettiğin ya da hâlâ taşıdığın bir risktir. Kanıt sınıfları ve anlamları: [evidence](../../concepts/evidence.md).
-- Neyin doğrulandığını bil: script'ler test edilmiştir ve Claude-only her senaryo bağımsız bir uçtan uca değerlendirmeden bir noktada geçmiştir (2026-10-13 ile 2026-10-17 arası; STANDARD.tr birkaç kez), ancak hiçbiri güncel sürümde yeniden doğrulanmadı. Implementer olarak Codex ve Codex'ten Claude'a failover gerçek kullanımda çalıştı (2026-10-23 ile 25 arası); diğer Codex rolleri gerçek kullanımda henüz doğrulanmadı. Hook, skill, rol veya control plane değişiklikleri birleşmeden önce ayrıca gerçek oturumlu bir smoke test çalıştırır (geçici bir repoda ucuz bir modelle `run`, `deliver` ve iki task'lı bir `batch`); bu bir örnekleme kontrolüdür, senaryo değerlendirmesi değildir. Tarihli sonuçlar [tests/e2e/README.md](../../../tests/e2e/README.md#current-results) içinde.
+- Neyin doğrulandığını bil: script'ler test edilmiştir ve Claude-only her senaryo bağımsız bir uçtan uca değerlendirmeden bir noktada geçmiştir (2026-10-13 ile 2026-10-17 arası; STANDARD.tr birkaç kez), ancak hiçbiri güncel sürümde yeniden doğrulanmadı. Implementer olarak Codex ve Codex'ten Claude'a failover gerçek kullanımda çalıştı (2026-10-23 ile 25 arası); reviewer olarak Codex (plan, rules ve tests odağı) gerçek kullanımda gate sonuçları kaydetti (2026-11-29 ile 30 arası), Codex security reviewer 2026-11-29 ile 30 arası çalıştı ama yalnızca BLOCKED sonuç kaydetti, diğer Codex rolleri (lead, task author, explorer, architect, data architect, designer, qa, verifier) gerçek kullanımda henüz denenmedi ([kayıtlar](../../../tests/e2e/README.md#codex-roles-in-real-use)). Hook, skill, rol veya control plane değişiklikleri birleşmeden önce ayrıca gerçek oturumlu bir smoke test çalıştırır (geçici bir repoda ucuz bir modelle `run`, `deliver` ve iki task'lı bir `batch`); bu bir örnekleme kontrolüdür, senaryo değerlendirmesi değildir. Tarihli sonuçlar [tests/e2e/README.md](../../../tests/e2e/README.md#current-results) içinde.
 - Ara sıra `proofline insights` çalıştır: maliyetin ve tekrar eden başarısızlıkların nerede toplandığını gösterir, hiçbir şeyi değiştirmez.
 
 Daha fazla örnek: [prompt-katalogu.md](prompt-katalogu.md). Kavramlar: [workflow](../../concepts/workflow.md), [gates](../../concepts/gates.md).

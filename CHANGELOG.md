@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.226 — 2026-11-30
+
+- Docs (A405): the Codex role labels follow the records of a second real project (tasks GH-42 to GH-45, metrics and run archives). Real use: implementer 2026-10-23 to 25 (unchanged); reviewer with focus plan, rules and tests 2026-11-29 to 30 (PASS, FAIL and BLOCKED gate results recorded); Codex to Claude failover on the Codex usage limit 2026-11-29 to 30. The Codex security reviewer ran 2026-11-29 to 30 but recorded only BLOCKED results (the passing result was Claude's), so it is not proven. Lead, task author, explorer, architect, data architect, designer, qa and verifier are not yet tried on Codex in real use. Changed: README, `adapters/README.md`, `docs/proof.md`, `docs/concepts/failover.md`, the daily-use guide and its Turkish translation, and a new "Codex roles in real use" section in `tests/e2e/README.md`.
+
 ## 0.0.225 — 2026-11-30
 
 - Fix (A404, maintainer report from a project using proofline): the kill guard no longer denies text such as `Skill catalogue`. A command that wrote and ran a test file asserting that label, or a `node -e`/`python3 -c` one-liner printing or writing it, was denied on macOS as `skill kills by name or pattern`: string literals of interpreter code are read as command lines, and the case fold of a case-insensitive volume turned `Skill catalogue` into the command `skill catalogue`. The fold no longer makes the command `skill` of a literal that says `Skill`, and a literal is read only when it names a kill command as a word. Real kills stay denied as before: `skill node`, `bash -c "skill node"`, a here-document fed to a shell, a script the command runs, `os.system("skill node")`, `os.system("kill 0")`, `execSync("kill $(pgrep node)")`. Known gap: a case variant in a code literal (`execSync("Skill -9 node")`, `execSync("SKILL node")`) is not judged as `skill`.

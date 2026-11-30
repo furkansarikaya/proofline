@@ -2,7 +2,7 @@
 
 **No evidence, no claim.** A deterministic engineering team for coding agents: a task is not "done" until scripts have checked the evidence, whatever the model says.
 
-proofline is for developers who let Claude Code or Codex change real code and want more than "trust me". Your main agent session becomes the **lead**: it takes each task through one fixed lifecycle (classify, freeze a plan, dispatch one implementer, run independent gates, report) and stops before commit and push to ask you. Eleven **roles** (the lead is one) and 28 **skills** (the `/proofline` entry skill, the lead's lifecycle skill and 26 method skills; the 26 method skills can each be installed alone) do the work; scripts and git hooks, not prompts, enforce the rules (runtime hooks are tripwires, see the limits below).
+proofline is for developers who let Claude Code or Codex change real code and want more than "trust me". Your main agent session becomes the **lead**: it takes each task through one fixed lifecycle (classify, freeze a plan, dispatch one implementer, run independent gates, report) and stops before commit and push to ask you. Eleven **roles** (the lead is one) and 28 **skills** (the `/proofline` entry skill, the lead's lifecycle skill and 26 method skills, each installable alone) do the work; scripts and git hooks, not prompts, enforce the rules (runtime hooks are tripwires, see the limits below).
 
 ## Why proofline
 
@@ -11,7 +11,7 @@ With a plain session, "done" is the model's word. proofline makes it show why:
 - **No "done" without evidence.** A run cannot reach CODE_DONE until every required gate has passed for the current content, or you have explicitly waived it.
 - **The test fails first.** The implementer records RED, then GREEN evidence, and the gates reproduce it independently.
 - **Whoever wrote a change never reviews it.** Reviews, QA and security run in separate roles.
-- **Approvals come only from your own message.** The prompt hook records them; no agent can approve or waive for you. A design rationale or a waiver of a finding that was already there is kept for the project only when you add the word `standing` to the approval, and is then carried while its line, file and finding stay the same (`agent.sh standing` lists it; "revoke <rule>" removes it); a waived measured visual item is kept per page kind, only at a value no worse than the one you approved.
+- **Approvals come only from your own message.** The prompt hook records them; no agent can approve or waive for you. A design rationale or a waiver of a finding that was already there is kept for the project only when you add the word `standing` to the approval, and carried while its line, file and finding stay the same (`agent.sh standing` lists it; "revoke <rule>" removes it); a waived measured visual item is kept per page kind, only at a value no worse than the one you approved.
 - **Closed-choice questions use the runtime's own option picker** (Claude Code, Codex; run and batch questions; written options elsewhere): your click is recorded by the runtime hook as your answer; nothing else is.
 - **Secret and security gates cannot be waived.** They run on every round that changes code, dependencies or configuration. The dependency check asks the registry once, by the control plane, only after you set `security.advisory_check: on` (it sends the lock file's package names and versions).
 
@@ -29,9 +29,9 @@ Every number below has its source on [docs/proof.md](docs/proof.md), with what i
 
 ## Status
 
-Version 0.0.225 is an early release.
+Version 0.0.226 is an early release.
 It is not yet proven on real projects. In the newest end-to-end team runs (2026-11-16 to 18) no scenario passes in every run (TRIVIAL passed once and failed once on `900c2852`): one COMPLEX run reached DONE on `98f49400` (a single sample, FAIL 37/38 invariants, C-22 only) and STANDARD reached DONE with one unmet item (36 of 37); the other four scenarios were last run on `900c2852`, and the unmet items are recorded as accepted limits ([tests/e2e/README.md](tests/e2e/README.md)).
-Codex as implementer is supported (real use, 2026-10-23 to 25); other Codex roles are not yet verified in real use. A Codex worker has the reach of a Claude worker (A386: workspace, commits and evidence worktrees, `$TMPDIR`, network, a loopback test server; [concepts](docs/concepts/enforcement-layers.md)).
+Codex in real use: implementer (2026-10-23 to 25), reviewer plan, rules, tests (2026-11-29 to 30); security reviewer ran 2026-11-29 to 30, recorded only BLOCKED results; others not yet tried ([records](tests/e2e/README.md#codex-roles-in-real-use)). A Codex worker has the reach of a Claude worker (A386, [concepts](docs/concepts/enforcement-layers.md)).
 A cheap model follows the route poorly, most of all as lead; give it a base-level model ([roles](docs/concepts/roles.md#the-lead-model)).
 Guaranteed: approvals, database safety, scope, evidence and cleanup. Model-dependent: report wording, plan details and code quality ([limits](docs/concepts/enforcement-layers.md#what-is-guaranteed)). Every accepted limit, with its reason: [docs/limits.md](docs/limits.md).
 
@@ -78,7 +78,7 @@ On Codex, open it once in the project and approve the hooks with `/hooks`; witho
 
 ## What it supports
 
-- **Runtimes:** Claude Code (primary); Codex (implementer verified); any agent that reads `AGENTS.md` and runs shell commands gets the protocol tier ([adapters](adapters/README.md)).
+- **Runtimes:** Claude Code (primary); Codex (see Status); any agent that reads `AGENTS.md` and runs shell commands gets the protocol tier ([adapters](adapters/README.md)).
 - **Ecosystems:** ten definitions (npm, Python, Go, JVM, Cargo, .NET, PHP, Ruby, Swift, Dart) in one data file. Test-output recognition was checked against the real runner for node:test, bun, vitest, jest, tsc, unittest, pytest, go test, Minitest, test-unit, swift test and the .NET SDK; mocha, Maven, Gradle, JUnit, cargo, PHPUnit, RSpec and dart/flutter test are from documentation only. The other touch points were read in code and tried on hand-made layouts ([matrix](docs/concepts/ecosystems.md#ecosystem-matrix)).
 - **Task trackers:** a GitHub issue is the recommended source (`proofline task --import <issue-url|number>`; one report comment, closed on delivery, `tasks.status_map`, `cli task-op`, [details](docs/concepts/task-sources.md)); markdown (default), GitLab, Jira, Linear, MCP (`mcp-result`); these and `az` only against fakes. **Hosts:** GitHub, GitLab, Azure DevOps; else you merge.
 - **Platforms:** macOS and Linux supported. Linux runs on every pull request; macOS and Windows run nightly, and the Windows hook leg also on pull requests touching hook code ([CI results](docs/proof.md#ci-legs)). Not tried: Codex sandbox on Windows, `.cmd` shims, `taskkill /T`, WSL, Git Bash as a shell ([limits](docs/concepts/workflow.md#not-tried)).
@@ -118,6 +118,6 @@ Every command ends with `Next step: ...` ([details](docs/concepts/workflow.md#th
 
 ## Versioning and license
 
-Version **0.0.225**: full scope, not yet proven on real projects. Until 1.0.0, 0.0.x is fixes and 0.x.0 is new features or behaviour changes. See [CHANGELOG.md](CHANGELOG.md).
+Version **0.0.226**: full scope, not yet proven on real projects. Until 1.0.0, 0.0.x is fixes and 0.x.0 is new features or behaviour changes. See [CHANGELOG.md](CHANGELOG.md).
 
 MIT License, 2026 Furkan SARIKAYA. See [LICENSE](LICENSE). See [CONTRIBUTING.md](CONTRIBUTING.md) to contribute and [SECURITY.md](SECURITY.md) to report a vulnerability.
