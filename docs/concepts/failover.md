@@ -31,7 +31,7 @@ This is not a silent fallback: it is allowed by config and recorded. Stopping a 
 worker's own children included; none is left running in the tree. A change that still enters the tree outside the recorded windows is recovered with
 `agent.sh tree-inspect` and `tree-accept` ([gates](gates.md)).
 
-In real use (2026-10-23 to 25) Codex implementer dispatches failed or timed out and Claude took over in three tasks, and the work was merged. Claude to Codex failover is covered only by the dispatch test.
+In real use (2026-10-23 to 25) Codex implementer dispatches failed or timed out and Claude took over in three tasks, and the work was merged. On 2026-11-29 and 30 Codex reviewer and security reviewer dispatches hit the Codex usage limit; the ledger recorded `failover from=codex to=claude reason=limit` in four tasks, Claude ran those gates and each run reached DONE ([records](../../tests/e2e/README.md#codex-roles-in-real-use)). Claude to Codex failover is covered only by the dispatch test.
 
 ## Capability floor
 
