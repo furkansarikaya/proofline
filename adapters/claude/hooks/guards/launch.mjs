@@ -127,7 +127,7 @@ async function writeNotes(ctx, notes) {
 
 /**
  * A398: the lead's TaskStop of a specialist (task_id is its agent token) ends it without SubagentStop, so its markers are cleared here, as SubagentStop's end would: `.started`,
- * the pending launch of its role and `.run`. A specialist with an open write window (implementer, designer) is left to the A351 path (tree-inspect, tree-accept). Returns the line
+ * and `.run`. Its pending launch was cleared by its SubagentStart, so a pending marker of its role belongs to a newer launch still in flight and stays. A specialist with an open write window (implementer, designer) is left to the A351 path (tree-inspect, tree-accept). Returns the line
  * for the lead, or ''. @param {Ctx} ctx
  */
 export async function clearStopped(ctx) {
@@ -138,7 +138,6 @@ export async function clearStopped(ctx) {
   const m = /^(\S+) ([a-z_]+)\n?$/.exec(readText(`${sub}/${raw}.run`));
   if (!m || m[1] !== ctx.act || !isFile(`${sub}/${raw}.started`) || isFile(`${ctx.localDir}/windows/${raw}`)) return '';
   rmf(`${sub}/${raw}.started`); rmf(`${sub}/${raw}.run`);
-  clearPending(ctx.localDir, ctx.act, m[2]);
   await writeNotes(ctx, [`specialist-stopped of=${m[2]} agent=${raw}: TaskStop; its markers are removed (A398), its result is whatever it submitted`]);
   return `proofline: the stopped ${m[2]} (${raw}) no longer counts as running; dispatch again what agent.sh next ${ctx.act} names.`;
 }

@@ -124,3 +124,14 @@ test('A398: the lead\'s TaskStop of a running qa clears its markers at once (no 
   assert.match(ledger(d), /specialist-stopped of=qa agent=q6: TaskStop/);
   allowed('verifier after the qa was stopped', launch(d, 'proofline:proofline-verifier'));
 });
+
+test('A398 review: the TaskStop of a running qa leaves the pending marker of a newer qa launch still in flight, so the verifier is still held', () => {
+  const d = copyOf(base);
+  subStart(d, 'proofline-qa', 'q1');
+  allowed('a second qa launch while q1 runs', launch(d, 'proofline:proofline-qa'));
+  assert.equal(readFileSync(sub(d, 'pending-LC-tree'), 'utf8'), 'qa\n');
+  H(d, 'posttool', JSON.stringify({ hook_event_name: 'PostToolUse', session_id: 's1', cwd: d, tool_name: 'TaskStop', tool_input: { task_id: 'q1' }, tool_response: { message: 'Successfully stopped task: q1' } }));
+  assert.equal(existsSync(sub(d, 'q1.started')), false);
+  assert.equal(readFileSync(sub(d, 'pending-LC-tree'), 'utf8'), 'qa\n');
+  denied('verifier while the second qa is starting', launch(d, 'proofline:proofline-verifier'), 'qa of run LC was launched');
+});
