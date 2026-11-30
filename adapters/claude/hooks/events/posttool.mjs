@@ -1,6 +1,7 @@
 // @ts-check
 // PostToolUse: (1) the user's selection in the runtime's own option UI (AskUserQuestion, A367; Codex request_user_input and the batch pre-flight questions, A381) is recorded as the user's answer to the control plane's pending question;
-// (2) relay the record and window outcomes that subagent hooks wrote (SubagentStop context reaches only the subagent) to the lead.
+// (2) the lead's TaskStop of a specialist clears its running markers (A398: SubagentStop does not run for a stopped subagent);
+// (3) relay the record and window outcomes that subagent hooks wrote (SubagentStop context reaches only the subagent) to the lead.
 import { readFileSync, rmdirSync } from 'node:fs';
 import { isFile, names, rmf } from '../lib/fsx.mjs';
 import { jesc, cmdSubst } from '../lib/text.mjs';
@@ -42,6 +43,7 @@ export async function handle(ctx) {
   if (!ctx.parsed || ctx.sub || ctx.role !== 'lead') return undefined;
   let line = '';
   if (Object.hasOwn(UI_TOOLS, ctx.rt) && ctx.get('tool_name') === UI_TOOLS[ctx.rt]) line = await recordSelection(ctx);
+  else if (ctx.get('tool_name') === 'TaskStop') line = await (await import('../guards/launch.mjs')).clearStopped(ctx);
   const dir = `${ctx.localDir}/records`;
   let all = '';
   for (const n of names(dir)) {

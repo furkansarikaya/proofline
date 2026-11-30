@@ -22,7 +22,7 @@ gates; `gate.<GATE>=` their status. Never compute the tier or the gate set yours
 Dispatch every non-passing gate role in parallel (at most `budgets.max_parallel_reviewers` at once) after
 `A secret-scan`. Gates have no order, with one exception (A388): `qa` and `verifier` of one run are dispatched one after the
 other, never in the same wave, because both build the project in the task tree; the hook refuses the launch of one while the
-other runs. Reviewers and the security reviewer stay parallel. Then `A pipeline <ID>` and `A next <ID>`.
+other runs (a stopped one's marker is cleared by TaskStop or expires as the refusal says, A398; never delete it). Reviewers and the security reviewer stay parallel. Then `A pipeline <ID>` and `A next <ID>`.
 
 Advisory request (A373): when `A next` prints `agent.sh advisory-check <ID>` before a `--focus dependencies` dispatch (only when the user set `security.advisory_check: on`), run it once before that dispatch. It is the control plane's one counted request (the security reviewer has no network and reads `ADVISORY_CHECK.json`); never run it in the user's name, never edit `security.*` yourself, and tell the user in one line when it says `not_run` and why.
 

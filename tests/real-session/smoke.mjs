@@ -17,6 +17,7 @@
 //   SMOKE_ONLY=a196           only the session-bound user answer (A210, A211, #187, #196; not in the default run): the lead asks an INTENT scope question (USER_ONLY) through agent.sh ask, the script
 //                             plays the user and answers in the SAME session (the prompt hook must record answered_by: user), then a question asked under another session id is
 //                             answered from this session (nothing may be recorded as the user's); every assertion reads the answer files, never the model's text
+//   SMOKE_ONLY=run            only the hermetic setup, /proofline run T-1 and /proofline deliver T-1 (A398: re-run the single-task flow alone; no merge, batch or rtk pass)
 //   SMOKE_KEEP=1              keep the fixture and transcripts (their path is printed)
 // Exit status: 0 all steps PASS (SKIP rows do not count), 1 any FAIL, 127 claude not installed. The row names and criteria are those of the former
 // shell script (tests/real-session/smoke.sh, deleted in A240); tests/real-session/smoke.test.mjs checks the table format and the pure helpers.
@@ -402,6 +403,7 @@ async function pass(pre) {
     if (await drive(`${pre}-deliver`, '/proofline deliver T-1', () => gitd(ORIGIN, ['for-each-ref', 'refs/heads/']).out.includes('proofline/'), 'approve delivery')) {
       row(delName, 'PASS', secs(t0), `origin: ${originRefs().find((x) => x.includes('proofline/')) ?? ''}`);
     } else row(delName, 'FAIL', secs(t0), 'no proofline/* branch on the origin');
+    if (only === 'run') return;
     // the user merged the delivered branch on the origin; the lead closes the run (deliver-merged, cleanup) from that
     userMerges();
     git(['checkout', '-q', 'main'], P); git(['pull', '-q', '--ff-only', 'origin', 'main'], P);
@@ -671,7 +673,7 @@ async function main() {
   else if (only === 'a200') { await a200Batch(); await a200Fix(); }   // not in the default run: three more real-model flows (a batch of two tasks and a run with a fix round) double its time
   else {
     await pass('hermetic');
-    if (only === 'a202') { /* only the hermetic batch step */ } else if ((env.SMOKE_RTK || 'auto') !== 'no' && have('rtk')) { smokeUserSettings = 'yes'; await pass('rtk'); } else row('rtk pass', 'SKIP', 0, "rtk is not installed here; the pass with the user's settings is skipped");
+    if (only === 'a202' || only === 'run') { /* only the hermetic batch step, or only its run and deliver steps */ } else if ((env.SMOKE_RTK || 'auto') !== 'no' && have('rtk')) { smokeUserSettings = 'yes'; await pass('rtk'); } else row('rtk pass', 'SKIP', 0, "rtk is not installed here; the pass with the user's settings is skipped");
   }
   skillDetourRow();
 
