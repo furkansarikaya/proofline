@@ -24,7 +24,7 @@ test('the chain: one reply approves every step; merge only on a ready pull reque
   const gh = fakeGh();
   const d = project(DONE);
   hooks(d);
-  const plan = accepted(A(d, ['deliver-plan', 'LC']), 'deliver-plan').out;
+  const plan = accepted(A(d, ['deliver-plan', 'LC'], { env: gh.env }), 'deliver-plan').out;   // A401: the fake gh plans the merge step, never the machine's own
   assert.match(plan, /^steps: commit push pr merge cleanup$/m);
   assert.match(plan, /approve delivery/);
   refused(S(d, gh.env, 'commit'), "a step before the user's reply", 'no unconsumed commit approval');

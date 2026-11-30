@@ -31,7 +31,7 @@ function toPrOpen(gh) {
   hooks(d);
   gOk(d, 'init', '-q', '--bare', `${d}-bare.git`);
   gOk(d, 'remote', 'add', 'bare', `${d}-bare.git`);
-  accepted(A(d, ['deliver-plan', 'LC']), 'deliver-plan');
+  accepted(A(d, ['deliver-plan', 'LC'], { env: gh.env }), 'deliver-plan');
   approveDelivery(d);
   accepted(S(d, gh, 'commit'), 'commit');
   commitDelivery(d);
@@ -87,7 +87,7 @@ test('ci-fix: a red CI opens a fix round without a question, the fix goes to the
   // resume / repeat: the same attempt, not a second one; no new delivery summary during the round; nothing to commit yet
   assert.match(accepted(S(d, gh, 'ci-fix', '7'), 'repeat').out, /attempt 1 of 2 is in progress/);
   assert.equal(ledgerN(d, 'ci-fix-open'), 1, 'a repeated ci-fix opened another attempt');
-  refused(A(d, ['deliver-plan', 'LC']), 'deliver-plan during a CI-fix round', 'CI-fix round');
+  refused(A(d, ['deliver-plan', 'LC'], { env: gh.env }), 'deliver-plan during a CI-fix round', 'CI-fix round');
   refused(S(d, gh, 'ci-commit', '7'), 'ci-commit before the fix is done', 'fix round is not finished');
   accepted(verbs(d, "worker FIX pass impl.txt 'impl: CI fix 1'; A handoff LC IMPLEMENTED >/dev/null; pass_all; A handoff LC CODE_DONE >/dev/null"), 'the fix');
   refused(S(d, gh, 'ci-commit', '7'), 'ci-commit before the report and DONE', 'fix round is not finished');
@@ -206,8 +206,8 @@ test('ci-fix (batch): the batch delivery cover carries two CI-fix rounds to the 
   hooks(d);
   gOk(d, 'init', '-q', '--bare', `${d}-bare.git`);
   gOk(d, 'remote', 'add', 'bare', `${d}-bare.git`);
-  accepted(A(d, ['deliver-plan', 'LC']), 'deliver-plan');
-  accepted(A(d, ['batch-cover', 'LC', 'delivery']), 'batch-cover delivery');
+  accepted(A(d, ['deliver-plan', 'LC'], { env: gh.env }), 'deliver-plan');
+  accepted(A(d, ['batch-cover', 'LC', 'delivery'], { env: gh.env }), 'batch-cover delivery');
   const pushApproval = readdirSync(`${d}/.agents/runs/LC/approvals`).filter((n) => n.endsWith('-push.yaml') && !n.includes('request')).sort().pop() ?? '';
   assert.match(read(d, `.agents/runs/LC/approvals/${pushApproval}`), /^source: "batch"/m);
   assert.match(read(d, `.agents/runs/LC/approvals/${pushApproval}`), /^ref: "refs\/heads\/proofline\/LC-lookup"/m);

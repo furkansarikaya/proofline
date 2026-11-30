@@ -705,7 +705,8 @@ test('A400: the leftover note lists its files in code-point order, never the rea
 });
 
 test('A396: a leftover in the main tree that is not provably the run\'s (a link in it, a tracked file) is kept and named', () => {
-  for (const what of ['link', 'tracked']) {
+  // a symbolic link needs a privilege on Windows (as tracker-source-start SEC-2): there only the tracked case runs
+  for (const what of process.platform === 'win32' ? ['tracked'] : ['link', 'tracked']) {
     const { dir: main, f } = fromTpl('github-wt');
     const wt = path.join(main, '.agents/local/worktrees/GH-42');
     mkdirSync(path.join(main, '.agents/runs/GH-42'), { recursive: true });

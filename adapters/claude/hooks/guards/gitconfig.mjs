@@ -10,6 +10,9 @@ import { readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { cParts, deny } from './kit.mjs';
 
+/** ASCII-only lower case (no locale, no Unicode folding). @param {string} s */
+const asciiLower = (s) => s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+
 /** Global options of git that take the next word as their value (when not written as `--opt=value`). */
 const GLOBAL_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--super-prefix', '--exec-path', '--attr-source']);
 /** Options of `git config` that take the next word as their value (when not written as `--opt=value`). */
@@ -124,7 +127,8 @@ export function gitConfigGuard(ctx, scan) {
     if (rec.kind !== 'C') continue;
     const here = at; at = '';
     const { cw, args } = cParts(rec);
-    const base = cw.slice(cw.lastIndexOf('/') + 1).replace(/\.exe$/i, '').toLowerCase();
+    // A401: the base name after the last '/' or backslash (a quoted Windows path such as "C:\Program Files\Git\cmd\git.exe"), ASCII case folded, without a .exe suffix
+    const base = asciiLower(cw.split(/[\\/]/).pop() ?? '').replace(/\.exe$/, '');
     if (base !== 'git') continue;
     const a = args.split('\n').filter((w) => w !== '');
     if (!gitConfigWrite(a)) continue;

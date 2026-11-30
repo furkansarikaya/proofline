@@ -7,22 +7,31 @@ import assert from 'node:assert/strict';
 import { chmodSync, cpSync, existsSync } from 'node:fs';
 import { after, test } from 'node:test';
 import { tempDir } from '../lib/tempdir.mjs';
+import { fakeExe } from '../lib/winfake.mjs';
 import { A, AB, batchApprove, bnew, binstall, fakes, gOk, mkdirSync, path, put, read, readIf, repo, rmSync, writeFileSync } from './batch-lib.mjs';
 
-const noShim = process.platform === 'win32' ? 'a shell-script gh in a temp folder is refused by design on Windows (only a real executable outside temp folders runs, A252)' : false;
 const ISSUE = ['## Goal', '', 'Return the default for an empty key.', '', '## Acceptance criteria', '', '- it works', '- it still works', '- nothing else breaks', '', '## Out of scope', '', '- other', '',
   '## Constraints', '', '- keep it small', '', '## Risks', '', '- none', '', '## Suggested class', '', 'STANDARD', ''].join('\n');
 
 const toolRoot = path.join(repo, 'tests/core/.fake-tools', `copyfile-${process.pid}`);
 after(() => { rmSync(toolRoot, { recursive: true, force: true }); });
 let n = 0;
-/** A fake gh inside the checkout (A180) that answers `issue view N` from a state folder and accepts every other call. */
+/**
+ * A fake gh inside the checkout (A180) that answers `issue view N` from a state folder and accepts every other call. A Node script (A401): behind a `#!/bin/sh` launcher
+ * that execs node off Windows, behind a real `.exe` (fakeExe, A263) on Windows, so the test never needs a real gh and runs on every platform.
+ */
 function tracker() {
   const bin = path.join(toolRoot, String(++n), 'bin');
   const S = tempDir('proofline-cpy-');
   mkdirSync(bin, { recursive: true });
-  writeFileSync(`${bin}/gh`, `#!/bin/sh\nif [ "$1 $2" = "issue view" ]; then cat '${S}/'"$3"'.json' || exit 1; fi\nexit 0\n`);
-  chmodSync(`${bin}/gh`, 0o755);
+  const script = path.join(bin, 'gh.mjs');
+  writeFileSync(script, `import { readFileSync } from 'node:fs';
+const a = process.argv.slice(2);
+if (a[0] === 'issue' && a[1] === 'view') { try { process.stdout.write(readFileSync(${JSON.stringify(S)} + '/' + a[2] + '.json')); } catch { process.exit(1); } }
+process.exit(0);
+`);
+  if (process.platform === 'win32') fakeExe(toolRoot, bin, 'gh', script);
+  else { writeFileSync(`${bin}/gh`, `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`); chmodSync(`${bin}/gh`, 0o755); }
   after(() => { rmSync(S, { recursive: true, force: true }); });
   return { bin, issue: (/** @type {number} */ num, /** @type {string} */ title) => writeFileSync(`${S}/${num}.json`, JSON.stringify({ title, url: `https://github.com/o/r/issues/${num}`, body: ISSUE, labels: [] })) };
 }
@@ -58,9 +67,9 @@ function assertLocalOnly(dir, tp) {
   assert.equal(gOk(dir, ['check-ignore', '--', tp]), tp, 'the task file is ignored');
 }
 
-test('a run started with --batch-copy: the delivery commit holds no task file, and the copy stays on disk, untracked and ignored', { skip: noShim }, () => {
+test('a run started with --batch-copy: the delivery commit holds no task file, and the copy stays on disk, untracked and ignored', () => {
   const F = fakes(); const T = tracker(); const dir = project('github');
-  const env = { PATH: `${T.bin}:${F.env.PATH}` };
+  const env = { PATH: `${T.bin}${path.delimiter}${F.env.PATH}` };
   T.issue(12, 'Lookup default');
   const p = AB(F, dir, ['batch-plan', '12'], { env });
   assert.equal(p.status, 0, p.text);
@@ -70,9 +79,9 @@ test('a run started with --batch-copy: the delivery commit holds no task file, a
   assertLocalOnly(dir, taskPathOf(dir, 'GH-12'));
 });
 
-test('a single tracker task imported on stdin: the same, its task file never reaches a commit', { skip: noShim }, () => {
+test('a single tracker task imported on stdin: the same, its task file never reaches a commit', () => {
   const F = fakes(); const T = tracker(); const dir = project('github');
-  const s = A(dir, ['start', 'GH-12', '--title', 'Lookup default'], { env: { ...F.env, PATH: `${T.bin}:${F.env.PATH}` }, input: `# Task: GH-12 — Lookup default\n\n${ISSUE}` });
+  const s = A(dir, ['start', 'GH-12', '--title', 'Lookup default'], { env: { ...F.env, PATH: `${T.bin}${path.delimiter}${F.env.PATH}` }, input: `# Task: GH-12 — Lookup default\n\n${ISSUE}` });
   assert.equal(s.status, 0, s.text);
   assertLocalOnly(dir, taskPathOf(dir, 'GH-12'));
 });
