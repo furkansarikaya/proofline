@@ -81,7 +81,7 @@ With `tasks.adapter` github, gitlab, jira or linear the lead runs one command fo
 
 What was tried where:
 
-- GitHub: fakes only (a fake `gh`).
+- GitHub: tried against a real service on 2026-11-29 and 30 (A399): in a private test repository with the real `gh`, a single-task run, a two-task night batch, a reopen, `proofline merge` without CI (merged after the local verification, refused with the pull request left open when it failed) and the automatic creation of the `proofline:<state>` labels, on 0.0.216 and, after the A396 fixes, on 0.0.217; everything else is tested with a fake `gh`.
 - GitLab: fakes only (a fake `glab`).
 - Jira: fakes only (a fake `fetch`).
 - Linear: fakes only (a fake `fetch`).

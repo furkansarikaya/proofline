@@ -377,6 +377,19 @@ never in the fixtures or EXPECTED files.
 Fixed after the last rounds (covered by self-tests, not yet by an end-to-end run): shell writes after `cd` in the
 hook, the FINGERPRINT line in role texts, QA and test-trust write locations.
 
+## Real GitHub trial and real-session smoke (A399)
+
+Not scored scenarios and no evaluator: a manual trial in a private temporary GitHub repository with the real `gh` and real Claude Code sessions on a cheap model, and the real-session smoke (`tests/real-session/smoke.mjs`). Dates are UTC; "main" is the commit the step ran on. GitLab, Jira, Linear and MCP were not tried against a real service.
+
+| Date | main (version) | What ran | Result |
+|---|---|---|---|
+| 2026-11-29 | `49f2c605` (0.0.216) | GitHub trial: a single-task run, a two-task night batch, a reopen, `proofline merge` | two defects: no `proofline:<state>` label was ever created (a fresh repository has none), and `proofline merge` refused every pull request of a repository without CI; both fixed in 0.0.217 (A396) |
+| 2026-11-30 | `770d3c57` (0.0.217) | the same repository again | labels created automatically; merge without CI verified locally and merged, and refused with the pull request left open when the local verification failed. Issues closed as completed with exactly one `proofline:done` label, one status comment updated in place, the completion report comment present, pull requests merged, no `.agents/tasks` path in any commit |
+| 2026-11-30 | `4605327d` (0.0.218) | real-session smoke, batch rows | all PASS when re-run. The first attempt failed at the first step through model variability: the cheap model started the run with the main checkout's script and combined `--task-file` with `--batch-copy` |
+| 2026-11-30 | `f84746ff` (0.0.219) | real-session smoke, `SMOKE_ONLY=run` (run and deliver rows) | PASS. The run on 0.0.218 failed through a proofline defect (a stopped `qa` left a marker that refused the verifier for ever), fixed in 0.0.219 (A398); the steps were re-run once and passed |
+
+What this shows: the GitHub path of a run, a batch, a reopen and a merge without CI worked once against a real service with a cheap model. It is one trial in one repository, not a measured rate.
+
 ## Other configurations and adapters (A140)
 
 These rows moved here from the root README. Self-tests and enforcement tests cover every row; no scored end-to-end run exists for any of them.
@@ -385,7 +398,7 @@ These rows moved here from the root README. Self-tests and enforcement tests cov
 |---|---|---|---|
 | Any `AGENTS.md` agent (standalone topology) | Protocol | control plane and hooks tested | not tested |
 | Any headless CLI as worker (command template) | Worker | tested with a fake command | not tested |
-| Task adapters: markdown, GitHub Issues | none | tested (GitHub through a fake `gh`) | markdown used in every run |
+| Task adapters: markdown, GitHub Issues | none | tested (GitHub through a fake `gh`) | markdown used in every run; GitHub: one real trial, no scored run (see "Real GitHub trial and real-session smoke") |
 | Task adapters: Jira, Linear | none | argument checks only | not tested |
 | Windows | none | not tested (use WSL or Git Bash) | not tested |
 | Codex-only team | Full | hooks, dispatch and rendered agents tested | implementer role: supported in real use; other roles not yet verified in real use; no scored run |
