@@ -39,6 +39,7 @@ import { asciiLower } from './shellglob.mjs';
 import { addStanding, standingSaid } from './standing.mjs';
 import { standingWaiverKey } from './knownissues.mjs';
 import { measureBinding, measureRows, measureWhere } from './standingmeasure.mjs';
+import { COVERS_MARK, PLAN_SIBLING_COVER, PLAN_SIBLING_COVER_TR } from './siblingscope.mjs';
 
 
 const bs = (/** @type {string} */ s) => Buffer.from(s, 'utf8').toString('latin1');
@@ -402,7 +403,7 @@ function approvalWhy(ctx, kind, bound, turkish) {
       case 'rename': return bs('sıradaki görev dosyaları yalnızca sizin onayınızla <ID>-<slug>.md adına taşınır; başlamış ya da raporu yayınlanmış görevlere dokunulmaz');
       case 'scale': return bs('bu makine için önerilen timeouts.scale değeri yalnızca sizin onayınızla .agents/config.yaml dosyasına yazılır; bütün süreler birlikte uzar, hiçbir denetim kapanmaz');
       case 'commands': return bs('boş commands.build|test|lint anahtarları için önerilen komutlar yalnızca sizin onayınızla .agents/config.yaml dosyasına yazılır');
-      case 'batch': return bs('gece modu: bu tek özet, listelenen görevlerin plan, teslimat ve mutasyon bütçesi onaylarının yerine geçer; başka hiçbir şeyin yerine geçmez');
+      case 'batch': return bs('gece modu: bu tek özet, listelenen görevlerin plan, teslimat ve mutasyon bütçesi onaylarının ve özetin listelediği kardeş test eklemelerinin yerine geçer; başka hiçbir şeyin yerine geçmez');
       default:
     }
     if (kind.startsWith('reopen:')) return bs('başarısız veya engellenmiş koşu yalnızca kullanıcı onayıyla yeniden açılır; plan değişmez, geçmeyen kapılar yeniden çalışır');
@@ -425,7 +426,7 @@ function approvalWhy(ctx, kind, bound, turkish) {
     case 'rename': return 'queued task files are renamed to <ID>-<slug>.md only with your approval; a started task or one with a published report is never touched';
     case 'scale': return 'the proposed timeouts.scale for this machine is written into .agents/config.yaml only with your approval; every duration grows together, no check is switched off';
     case 'commands': return 'the proposed commands.build|test|lint are written into .agents/config.yaml only with your approval';
-    case 'batch': return 'night mode: this one summary stands in for the plan, delivery and mutation budget approvals of the listed tasks, and for nothing else';
+    case 'batch': return 'night mode: this one summary stands in for the plan, delivery and mutation budget approvals of the listed tasks and for the sibling-test amendments it lists, and for nothing else';
     default:
   }
   if (kind.startsWith('reopen:')) return 'a FAILED or BLOCKED run is reopened only with your approval: the plan stays frozen, only gates that did not pass or whose inputs changed run again, and the fix-round allowance restarts';
@@ -566,7 +567,8 @@ export function requestApproval(ctx, id0, kind0) {
   const { epoch } = now();
   writeFileSync(`${ad}/${n}-request-${kindSlug(kind)}.yaml`, latin1Buf(`kind: "${kind}"\nbound: "${bound}"\nrequested_at: ${epoch}\n`));
   forgetFiles(ctx);
-  ledgerIf(ctx, id, 'approval-request', '-', '-', `${kind} bound=${bound}`);
+  // A403: a plan request states that its approval also covers an amendment that only adds existing test files to ## Sibling tests; the sealed row carries the mark the refreeze reads
+  ledgerIf(ctx, id, 'approval-request', '-', '-', `${kind} bound=${bound}${kind === 'plan' && id !== '-' ? ` ${COVERS_MARK}` : ''}`);
   const tr = runLanguage(ctx, id) === 'tr';
   const plan = id === '-' ? null : readBytes(`${runDir(ctx, id)}/PLAN.md`);
   let steps = '';
@@ -602,6 +604,7 @@ export function requestApproval(ctx, id0, kind0) {
   if (kind === 'scope' && plan !== null) rows = scopeExceptionRows(ctx, id, plan);
   if (kind === 'scope' && plan !== null && rows === '' && exceptionLines(plan).length > 0 && exceptionsRow(ctx, runDir(ctx, id))?.approval === '') rows = unapprovedExceptionRows(plan);
   if (kind === 'plan' && id !== '-' && plan !== null) rows = planApprovalRows(ctx, id, plan);
+  if (kind === 'plan' && id !== '-') rows = `${rows === '' ? '' : `${rows}\n`}${tr ? bs(PLAN_SIBLING_COVER_TR) : PLAN_SIBLING_COVER}`;
   if (kind === 'mutation_budget') rows = `   mutation budget: ${mutationBudget(ctx, id)}, PLAN ## Tests criteria: ${planTestAcs(plan ?? '')}, needed by the plan (criteria, ## Test review budget): ${planMutantNeed(plan ?? '')}`;
   let out = '';
   if (kind === 'batch') out += `QUESTIONS:\n1. Approve the night batch shown above (batch ${bound.slice(0, 12)})?\n`;

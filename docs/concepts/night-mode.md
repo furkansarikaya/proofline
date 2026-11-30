@@ -54,7 +54,8 @@ After "approve batch" the lead works in dependency order, one task at a time:
 4. `ci`: after a merge `agent.sh batch-ci <ID>` checks the CI run of the merge commit itself, not the latest run. Red, still running
    after `batch.ci_wait_minutes`, or no run within `batch.ci_appear_minutes` stops the batch.
 
-A waiver, a scope expansion, a new dependency, a reopen, a destructive data change, a rule promotion, sending the friction
+An amendment that only adds existing test files to the plan's `## Sibling tests` is covered by a summary planned since A403 (it lists
+this class under "What the approval covers"); a summary approved before keeps its old meaning. A waiver, any other scope expansion, a new dependency, a reopen, a destructive data change, a rule promotion, sending the friction
 report and a new fix-round budget are never covered: the lead records the question (`agent.sh ask`), the task is parked, the tasks
 that depend on it are skipped and the next independent task goes on. A red CI after the pull request is open is a CI-fix round
 (at most 2 attempts, same pull request branch); when that stops with its question the task is parked.

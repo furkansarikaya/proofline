@@ -22,6 +22,7 @@ import { controlPlaneOnly, pipelineClass, pipelineDeclared, pipelineNeeds, pipel
 import { inKnowledgeScope } from '../scope.mjs';
 import { asciiLower, expandWords, pathMatches } from '../shellglob.mjs';
 import { taskType } from '../taskfile.mjs';
+import { acceptedPlanHashes } from '../siblingscope.mjs';
 
 /** @typedef {import('../context.mjs').Context} Context */
 
@@ -463,7 +464,9 @@ export function checkTypeExemptions(ctx, dir, given) {
 function validEvidenceFile(ctx, id, dir, file, role) {
   const f = (/** @type {string} */ k) => fieldOf(fileLines(ctx, file), k);
   if (f('task_id') !== id) return false;
-  for (const k of ['task_sha256', 'evidence_sha256', 'plan_sha256']) if (f(k) !== sectionValue(ctx, dir, 'freeze', k)) return false;
+  for (const k of ['task_sha256', 'evidence_sha256']) if (f(k) !== sectionValue(ctx, dir, 'freeze', k)) return false;
+  // A403: the plan the record was written under is the frozen one, or one an in-class sibling refreeze (sealed sibling-scope rows) led from to it; the added files need records of their own
+  if (!acceptedPlanHashes(ctx, dir).has(f('plan_sha256'))) return false;
   const r = f('role');
   const canon = { full_lifecycle: 'lead', implementation_worker: 'implementer', independent_reviewer: 'reviewer', independent_qa: 'qa', independent_verifier: 'verifier' }[/** @type {'lead'} */ (r)] ?? r;
   if (canon !== role) return false;

@@ -27,6 +27,7 @@ import { freshness } from './commands/verify.mjs';
 import { unrecordedIssue } from './trackersync.mjs';
 import { listNames } from './ledger.mjs';
 import { latin1Buf } from './wirebytes.mjs';
+import { siblingScopeRows } from './siblingscope.mjs';
 import { auditClaims, checkClaimsBlock, claimsBlock, CLAIMS_BEGIN, CLAIMS_END, duplicateBlocks, verifyClaimsBlock } from './verifyclaims.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -166,6 +167,16 @@ function validateStructure(ctx, id) {
   for (const h of requiredHeadings(ctx, dir)) if (!evidence.includes(`## ${h}`)) fail(`completion report missing required section: ## ${h}`);
   if (completionResponseAsked(ctx, dir) && !sectionBody(lines, 'Requested Response').some(hasText)) {
     fail("completion report: the '## Requested Response' section is empty (the task's Completion response asks for a final summary in its own format: write it there, and end your last message with the same text)");
+  }
+  // A403: every sibling test file an in-class refreeze added is named in `## Amendments` on a line that says which of the user's approvals covered it (the batch or the plan approval)
+  {
+    const am = sectionBody(lines, 'Amendments');
+    let miss = '';
+    for (const r of siblingScopeRows(ctx, dir)) {
+      const word = r.cover.startsWith('batch:') ? 'batch approval' : 'plan approval';
+      for (const p of r.added) if (!am.some((l) => l.includes(p) && asciiLower(l).includes(word))) miss += ` ${p} (${word})`;
+    }
+    if (miss !== '') fail(`completion report: '## Amendments' does not name every sibling test file an in-class refreeze added with the approval that covered it:${miss}. Write one line per file, for example '- 001.md: adds the existing test <path> to ## Sibling tests, covered by the batch approval (no scope approval asked)'; the amendment file and the sibling-scope ledger row name them (A403)`);
   }
   // A79: every assumption that is not verified is listed in `## Assumptions`
   const sec = sectionBody(lines, 'Assumptions');
