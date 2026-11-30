@@ -47,11 +47,11 @@ const TESTS_RESULT = / gate=REVIEW_TESTS( |$)/;
  * The loop is the sealed ledger after the last `REOPEN` row or the last REVIEW_TESTS pass (`gate:REVIEW_TESTS:pass`, whichever is later: a passed review ends its loop, and a later
  * failure on a changed tree opens a new one). Inside it every dispatch of the tests reviewer is a window: it opens at the `decide` row of a reviewer dispatch with focus tests (written by
  * the control plane for dispatch.sh and for the Agent path), or at a `mutant-result` row the reviewer wrote outside any window, and it closes at the reviewer's REVIEW_TESTS result row
- * (`record:reviewer:...` with `gate=REVIEW_TESTS`) or at the next tests dispatch. A closed window counts from its start to its LAST `mutant-result` row (0 when it recorded none): the
+ * (`record:reviewer:...` with `gate=REVIEW_TESTS`) or at the next tests dispatch. Every window, the one still open too, counts from its start to its LAST `mutant-result` row (0 when it recorded none): the
  * claim mutants come first in a review (test-trust DIFF.md), so the isolated repeats, the timing runs and the diff reading after the last mutant are not counted, and neither is the time
- * between dispatches (the implementer, the other reviewers, security, QA, every wait). The window still open counts to NOW (its mutant work may be running). Only the control plane's own
+ * between dispatches (the implementer, the other reviewers, security, QA, every wait); a reviewer that records no mutant adds 0 minutes and the round cap still bounds it. Only the control plane's own
  * `epoch=` of those rows is read, never a time an agent supplies. `start` is the earliest window start (null: no row, the minutes are not counted and the round cap alone bounds the loop;
- * the caller says `not recorded`), `seq` its ledger row. A negative span (a clock that went back) counts as 0. A leaf function: NOW is the caller's argument, so a test passes its own clock.
+ * the caller says `not recorded`), `seq` its ledger row. A negative span counts as 0 and a row after NOW (a clock that went back) counts to NOW. A leaf function: NOW is the caller's argument.
  * @param {ClockRow[]} rows the run's ledger rows in file order @param {number} nowEpoch the current time in seconds
  * @returns {{ start: number | null, seq: number | null, seconds: number }}
  */
@@ -61,7 +61,7 @@ export function reviewLoopClock(rows, nowEpoch) {
   /** @type {number | null} */ let start = null; /** @type {number | null} */ let seq = null;
   /** @type {number | null} */ let open = null; /** @type {number | null} */ let last = null;
   let seconds = 0;
-  const close = () => { if (open !== null && last !== null) seconds += Math.max(0, last - open); open = null; last = null; };
+  const close = () => { if (open !== null && last !== null) seconds += Math.max(0, Math.min(last, nowEpoch) - open); open = null; last = null; };
   const mark = (/** @type {number} */ e, /** @type {number} */ s) => { if (start === null || e < start) { start = e; seq = s; } };
   for (const r of rows.slice(from)) {
     const valid = /^[0-9]{1,12}$/.test(r.epoch);
@@ -75,7 +75,7 @@ export function reviewLoopClock(rows, nowEpoch) {
       last = e; mark(e, r.seq);
     } else if (r.event.startsWith('record:reviewer:') && TESTS_RESULT.test(r.detail)) close();
   }
-  if (open !== null) seconds += Math.max(0, nowEpoch - open);
+  close();
   return { start, seq, seconds };
 }
 

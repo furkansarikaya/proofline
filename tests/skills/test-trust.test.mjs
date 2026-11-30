@@ -351,6 +351,10 @@ test("A402 AC-1: a claim names the files PLAN ## Tests maps to its criterion and
   assert.match(errs(narrow("AC-5", "tests/browser/docs-layout.mjs", { command: undefined })), /AC-5: a claim with files names the command/);
   const noReason = checkClaims(withClaims([narrow("AC-5", "tests/browser/docs-layout.mjs"), narrow("AC-3", "tests/docs-nav.test.mjs"), claim("AC-7", { scope: "full-suite", command: "npm test" })]), PLAN_402).join("\n");
   assert.match(noReason, /AC-7: a whole-suite claim \(scope full-suite\) needs "reason"/);
+  // once a review uses the narrow form, every claim must: a bare claim beside it is refused naming its criterion, and so is its kill by an unnamed test
+  const mixed = checkClaims(withClaims([narrow("AC-5", "tests/browser/docs-layout.mjs"), claim("AC-3"), claim("AC-7", { scope: "full-suite", reason: "AC-7 names no test file" })]), PLAN_402).join("\n");
+  assert.match(mixed, /AC-3: a claim names the files PLAN ## Tests maps to it and the command that ran them/);
+  assert.match(mixed, /AC-3: killed_by names no test of its files/);
 });
 
 const cap28 = () => {
@@ -389,6 +393,10 @@ test("A402 AC-2: the minutes cap after 9 of 28 claims: the 19 others listed not 
   // a claim that survived next to the list needs its own blocking finding: the acceptance of the list never covers it
   const surv = JSON.parse(JSON.stringify(d)); surv.scope.diff.claims[0] = claim("AC-1", { outcome: "survived", failure: "none", killed_by: [] });
   assert.match(checkClaims(surv, plan).join("\n"), /AC-1: the claim is not proven \(survived, none\) and no finding fails the gate/);
+  const byError = JSON.parse(JSON.stringify(d)); byError.scope.diff.claims[0] = narrow("AC-1", "tests/f0.test.mjs", { failure: "error" });
+  const be = checkClaims(byError, plan).join("\n");
+  assert.match(be, /AC-1: a kill by error is not a kill of the claim/);
+  assert.match(be, /AC-1: the claim is not proven \(killed, error\) and no finding fails the gate/);
 });
 
 test("A402 AC-5: DIFF.md runs the claim mutants first, then unit mutants, repeats, timing runs of unrecorded tests only, and the diff reading last", () => {

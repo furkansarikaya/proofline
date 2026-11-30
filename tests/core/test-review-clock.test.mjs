@@ -51,10 +51,13 @@ test('the loop clock: what starts it, what never starts it, and that nothing mov
 });
 
 test('the minutes cap boundary: reached at exactly the cap, not a second before; an unrecorded start never reaches it', () => {
-  const at = (/** @type {number} */ s) => reviewMinutesUsed(reviewLoopClock([DISPATCH(1, T0)], T0 + s), 120);
+  // A402: a dispatch counts to its last recorded mutant result; here that result is S seconds after the dispatch
+  const MR = (/** @type {number} */ s) => row(2, 'mutant-result', 'reviewer', String(T0 + s), 'key=x id=m1 unit=u result=killed class=base');
+  const at = (/** @type {number} */ s) => reviewMinutesUsed(reviewLoopClock([DISPATCH(1, T0), MR(s)], T0 + s), 120);
   assert.deepEqual([at(0), at(120 * 60 - 1), at(120 * 60), at(120 * 60 + 1), at(10 ** 7)], [false, false, true, true, true]);
   assert.equal(reviewMinutesUsed(reviewLoopClock([], T0 + 10 ** 7), 1), false, 'not recorded: the round cap alone bounds the loop');
-  assert.equal(reviewMinutesUsed(reviewLoopClock([DISPATCH(1, T0)], T0 + 60), 1), true, 'a cap of one minute');
+  assert.equal(reviewMinutesUsed(reviewLoopClock([DISPATCH(1, T0), MR(60)], T0 + 60), 1), true, 'a cap of one minute');
+  assert.equal(reviewMinutesUsed(reviewLoopClock([DISPATCH(1, T0)], T0 + 10 ** 7), 1), false, 'a dispatch that records no mutant adds 0 minutes (the round cap still bounds it)');
 });
 
 test('the summary lists the units of security-relevant files first and marks them', () => {
@@ -236,11 +239,11 @@ test('A402 the minutes count only the tests reviewer\'s own mutant work: 12 minu
   assert.equal(c.start, GH44); assert.equal(c.seq, 30);
   assert.equal(reviewLoopClock(loop(9), GH44 + 99 * M).seconds, 12 * M, '9 minutes of measurement and diff reading after each last mutant are not counted either');
   assert.equal(reviewMinutesUsed(reviewLoopClock(loop(9), GH44 + 99 * M), 45), false, 'under a 45-minute cap the loop goes on');
-  // a dispatch with no recorded mutant counts nothing; the dispatch still open counts to NOW (its mutants may be running)
+  // a dispatch with no recorded mutant counts nothing; the dispatch still open counts to its last mutant result too, not to NOW (its repeats, timing runs and diff reading are left out)
   assert.equal(reviewLoopClock([DISPATCH(1, GH44), row(2, 'record:reviewer:BLOCKED', 'reviewer', String(GH44 + 9 * M), 'results/035-reviewer.result.md sha256=x gate=REVIEW_TESTS')], GH44 + 99 * M).seconds, 0);
-  assert.equal(reviewLoopClock([DISPATCH(1, GH44), row(2, 'mutant-result', 'reviewer', String(GH44 + M), 'key=x')], GH44 + 30 * M).seconds, 30 * M);
+  assert.equal(reviewLoopClock([DISPATCH(1, GH44), row(2, 'mutant-result', 'reviewer', String(GH44 + M), 'key=x')], GH44 + 30 * M).seconds, M);
   // the result row of another focus does not end a tests dispatch
-  assert.equal(reviewLoopClock([DISPATCH(1, GH44), row(2, 'record:reviewer:FAIL', 'reviewer', String(GH44 + M), 'results/1.md sha256=x gate=REVIEW_RULES')], GH44 + 30 * M).seconds, 30 * M);
+  assert.equal(reviewLoopClock([DISPATCH(1, GH44), row(2, 'record:reviewer:FAIL', 'reviewer', String(GH44 + M), 'results/1.md sha256=x gate=REVIEW_RULES'), row(3, 'mutant-result', 'reviewer', String(GH44 + 20 * M), 'key=x')], GH44 + 30 * M).seconds, 20 * M);
 });
 
 /** Give the rows that match each pattern, in file order, the epochs listed for it, and re-chain the ledger. @param {string} d @param {Array<[RegExp, number[]]>} plan */

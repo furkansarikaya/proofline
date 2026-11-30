@@ -257,6 +257,8 @@ export function findingWaived(ctx, dir, rec, finding) {
   const gate = gateField(ctx, rec, 'gate');
   if (gate === 'SECRETS' || gate === 'SECURITY') return false;
   const id = dir.slice(dir.lastIndexOf('/') + 1);
+  // A402: the user's acceptance of the not-mutated criteria never stands while SECRETS or SECURITY fails (checked here, where the waiver counts, not only when it was written)
+  if (gate === 'REVIEW_TESTS' && notMutatedFinding(ctx, rec)?.id === finding && ['SECRETS', 'SECURITY'].some((g) => requiredGates(ctx, dir).includes(g) && gateStatus(ctx, dir, id, g) === 'fail')) return false;
   if (findingKnownIssue(ctx, id, rec, finding) !== null) return true; // A202 item 27: a listed, untouched, already-existing finding
   if (findingBatchAccepted(ctx, id, rec, finding)) return true; // the user accepted this listed finding for the approved batch with one answer
   if (findingStandingWaived(ctx, id, rec, finding)) return true; // A361: the user waived this pre-existing finding (same rule, file and content) once; the project carries it

@@ -245,9 +245,13 @@ export function checkClaims(doc, planText) {
   const claims = doc.scope?.diff?.claims ?? [];
   const notMutated = doc.scope?.diff?.not_mutated ?? [];
   const mapped = planText === undefined ? new Map() : planTestFiles(planText);
+  // A402: with the plan, a review that lists criteria as not mutated or gives any claim files, a command or a scope is held to the narrow form for EVERY claim: files and command
+  // (killed only by a test in those files), or scope full-suite with a reason. A review in the older form (no such field anywhere, no not-mutated list) is still read as before: the Core
+  // invariant suite submits one, and a review that needs the time cap cannot use it.
+  const strict = planText !== undefined && (notMutated.length > 0 || claims.some((c) => c.files !== undefined || c.command !== undefined || c.scope !== undefined));
   for (const c of claims) {
     const files = c.files ?? [];
-    const inFiles = files.length === 0 || (c.killed_by ?? []).some((k) => files.some((f) => String(k) === f || String(k).startsWith(`${f}:`) || String(k).startsWith(`${f} `)));
+    const inFiles = c.scope === "full-suite" || (!strict && files.length === 0) || (c.killed_by ?? []).some((k) => files.some((f) => String(k) === f || String(k).startsWith(`${f}:`) || String(k).startsWith(`${f} `)));
     const proven = c.outcome === "killed" && c.failure === "assertion" && (c.killed_by ?? []).length > 0 && inFiles;
     if (c.outcome === "killed" && c.failure !== "assertion") errors.push(`${c.ac}: a kill by ${c.failure} is not a kill of the claim: the named test must fail on an assertion`);
     if (c.outcome === "killed" && c.failure === "assertion" && !inFiles) errors.push(`${c.ac}: killed_by names no test of its files (${files.join(", ")}): the claim is killed only by a test in the files PLAN ## Tests maps to it; write each killing test as "<file>: <test name>"`);
@@ -257,8 +261,8 @@ export function checkClaims(doc, planText) {
     if (c.scope === "full-suite") {
       if (String(c.reason ?? "").trim().length < 10) errors.push(`${c.ac}: a whole-suite claim (scope full-suite) needs "reason": why the file PLAN ## Tests maps to ${c.ac} could not be resolved (at least 10 characters)`);
       if (files.length > 0) errors.push(`${c.ac}: a whole-suite claim (scope full-suite) lists no files`);
-    } else if (files.length > 0 || c.command !== undefined || c.scope === "files") {
-      if (files.length === 0) errors.push(`${c.ac}: a claim with a command names the files it ran ("files"), or says scope full-suite with a reason`);
+    } else if (strict || files.length > 0 || c.command !== undefined || c.scope === "files") {
+      if (files.length === 0) errors.push(`${c.ac}: a claim names the files PLAN ## Tests maps to it and the command that ran them ("files", "command"), or says scope full-suite with a reason`);
       if (c.command === undefined) errors.push(`${c.ac}: a claim with files names the command that ran them ("command")`);
       for (const f of files) if (c.command !== undefined && !String(c.command).includes(f)) errors.push(`${c.ac}: the command does not name ${f}: it must select exactly the files of the claim`);
       const want = mapped.get(idKey(c.ac));

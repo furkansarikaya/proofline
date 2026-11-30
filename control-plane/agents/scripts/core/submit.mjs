@@ -101,14 +101,25 @@ function verifyDesignSync(ctx, id) {
  * A402 (issue 394): the blocking row of the criteria a tests review left without a claim mutant (`scope.diff.not_mutated` of findings.json, reason `time cap`), written by the control
  * plane so that the gate shows "N of M criteria not mutated" and the user can accept the list ONCE with a waiver of this one row (Core invariant 3: the waiver is the user's own
  * approval; a survivor or a claim killed only by an error is its own finding and is not covered). The list is refused unless the minutes cap is really reached by the control plane's
- * clock (the mutant work of the reviewer's own dispatches): a time cap the agent only claims is no reason. `{ row: '' }` when there is no list; `err` on a refusal.
- * @param {Context} ctx @param {string} id @returns {{ row: string, err: string }}
+ * clock (the mutant work of the reviewer's own dispatches): a time cap the agent only claims is no reason. And the record must carry every failing finding of findings.json as a
+ * blocking row of its own (each id of `gate.failing` named in a distinct blocking row of the reviewer): otherwise the one row a waiver of the list clears would be the record's only
+ * blocking row, and that waiver would clear a survivor too (fail closed: an unreadable `gate.failing` refuses). `{ row: '' }` when there is no list; `err` on a refusal.
+ * @param {Context} ctx @param {string} id @param {string[]} rows the reviewer's own rows (`severity|path|finding|evidence`) @returns {{ row: string, err: string }}
  */
-function notMutatedRow(ctx, id) {
+function notMutatedRow(ctx, id, rows) {
   const dir = runDir(ctx, id);
   let doc; try { doc = JSON.parse(readFileSync(`${dir}/reviews/test-trust/tests/findings.json`, 'utf8')); } catch { return { row: '', err: '' }; }
   const list = doc?.scope?.diff?.not_mutated;
   if (!Array.isArray(list) || list.length === 0) return { row: '', err: '' };
+  const failing = doc?.gate?.failing;
+  if (!Array.isArray(failing) || !failing.every((f) => typeof f === 'string' && /^F[0-9]{3,}$/.test(f))) return { row: '', err: 'scope.diff.not_mutated needs gate.failing as a list of finding ids (F001 ...)' };
+  const left = rows.filter((r) => r.startsWith('blocking|'));
+  const missing = [];
+  for (const f of failing) {
+    const i = left.findIndex((r) => new RegExp(`(^|[^A-Za-z0-9])${f}([^0-9]|$)`).test(r.slice('blocking|'.length)));
+    if (i < 0) missing.push(f); else left.splice(i, 1);
+  }
+  if (missing.length > 0) return { row: '', err: `scope.diff.not_mutated sits next to failing finding(s) ${missing.join(', ')} that the result does not carry: give each id of gate.failing its own blocking row (--findings, the id named in the row), so the user's acceptance of the not-mutated list never clears it` };
   const acs = list.map((n) => String(n?.ac ?? '')).filter((a) => /^AC-[0-9]+$/.test(a));
   const claims = Array.isArray(doc?.scope?.diff?.claims) ? doc.scope.diff.claims.length : 0;
   const clock = testReviewClock(ctx, dir, now().epoch); const cap = testReviewMinutesCap(ctx, dir);
@@ -273,7 +284,7 @@ export function submitResult(ctx, id, args) {
     }
     // A402: the not-mutated list of a tests review is one blocking row of the control plane's (before the result is derived from the rows)
     if (role === 'reviewer' && focus === 'tests' && res !== 'BLOCKED' && res !== 'NEEDS_INPUT') {
-      const nm = notMutatedRow(ctx, id);
+      const nm = notMutatedRow(ctx, id, rows);
       if (nm.err !== '') submitFail(`findings.json of the tests review is not valid: ${nm.err}`);
       if (nm.row !== '') rows.push(nm.row);
     }

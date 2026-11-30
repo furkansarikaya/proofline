@@ -9,7 +9,7 @@ import path from 'node:path';
 import { before, test } from 'node:test';
 import { reviewEstimateLine } from '../../control-plane/agents/scripts/core/testreviewbudget.mjs';
 import { A, AS, approveAsUser, gateStatus, gfail, must, project, refused } from '../lib/harness.mjs';
-import { accepted, reopened, rerun, warm } from './evidence-repair-lib.mjs';
+import { accepted, rec, reopened, rerun, warm } from './evidence-repair-lib.mjs';
 
 before(() => warm([[]]));
 
@@ -84,6 +84,21 @@ test('A402 AC-3: the cap reached after AC-1; the one not-mutated row is accepted
   assert.match(readFileSync(path.join(d, RUN, 'waivers', wf[0]), 'utf8'), /^not_mutated: "1 of 2 criteria not mutated \(time cap\): AC-2: not mutated, accepted by the user"$/m);
   assert.doesNotMatch(readFileSync(path.join(d, RUN, 'PLAN.md'), 'utf8'), /## Test review budget/, 'no larger cap was needed');
   refused(A(d, ['waive', 'LC', fid, '--reason', REASON]), 'a second waiver with the consumed approval');
+  // the acceptance counts only while SECURITY does not fail: re-checked where the waiver is counted, not only when it was written
+  gfail(d, 'SECURITY', 'impl.txt');
+  assert.equal(gateStatus(d, 'REVIEW_TESTS'), 'fail', 'a later SECURITY finding voids the acceptance');
+});
+
+const HOLLOW = { id: 'F001', kind: 'hollow', verdict: 'confirmed', source_commit: 'abc1234', test: { file: 'impl_test.txt', name: 'slow one' }, evidence: [{ path: 'evidence/c1.diff', command: 'node --test impl_test.txt' }],
+  observed: { unit: 'impl.txt:lookup', covering_tests: ['slow one'], surviving_mutants: [{ diff_path: 'evidence/c1.diff', summary: 'lookup returns undefined' }] } };
+
+test('A402 AC-3 (security review PoC): a survivor the result does not carry as its own row is refused, so the waiver of the not-mutated row can never clear it', () => {
+  const d = dispatched();
+  backdate(d, DISPATCH_ROW, 121 * 60);
+  review(d, { claims: [claim('AC-1', 'slow one', { outcome: 'survived', failure: 'none', killed_by: [] })], findings: [HOLLOW], failing: ['F001'] });
+  refused(submit(d), 'the tests review with only the control plane\'s not-mutated row', 'failing finding(s) F001 that the result does not carry');
+  refused(submit(d, ['blocking|impl_test.txt:1|some other defect of the tests|ran: node --test impl_test.txt']), 'a blocking row that does not name F001', 'failing finding(s) F001');
+  assert.equal(readdirSync(path.join(d, RUN)).includes('gates') ? readdirSync(path.join(d, RUN, 'gates')).filter((x) => /-REVIEW_TESTS\.yaml$/.test(x)).every((x) => !/NOT MUTATED/.test(readFileSync(path.join(d, RUN, 'gates', x), 'utf8'))) : true, true, 'no record with the not-mutated row was written');
 });
 
 test('A402 AC-3: a survivor next to the list keeps the gate failed after the acceptance; a result with 0 claims is refused', () => {
@@ -91,27 +106,33 @@ test('A402 AC-3: a survivor next to the list keeps the gate failed after the acc
   backdate(d, DISPATCH_ROW, 121 * 60);
   review(d, { claims: [], findings: [] });
   refused(submit(d), 'a result with 0 recorded claims', 'a result with 0 claims is refused');
-  const hollow = { id: 'F001', kind: 'hollow', verdict: 'confirmed', source_commit: 'abc1234', test: { file: 'impl_test.txt', name: 'slow one' }, evidence: [{ path: 'evidence/c1.diff', command: 'node --test impl_test.txt' }],
-    observed: { unit: 'impl.txt:lookup', covering_tests: ['slow one'], surviving_mutants: [{ diff_path: 'evidence/c1.diff', summary: 'lookup returns undefined' }] } };
-  review(d, { claims: [claim('AC-1', 'slow one', { outcome: 'survived', failure: 'none', killed_by: [] })], findings: [hollow], failing: ['F001'] });
-  accepted(submit(d, ['blocking|impl_test.txt:1|the claim mutant of AC-1 survived: slow one does not observe the criterion (hollow)|ran: node --test impl_test.txt against the mutant, it passed']), 'the review with a survivor and the list');
+  review(d, { claims: [claim('AC-1', 'slow one', { outcome: 'survived', failure: 'none', killed_by: [] })], findings: [HOLLOW], failing: ['F001'] });
+  accepted(submit(d, ['blocking|impl_test.txt:1|F001: the claim mutant of AC-1 survived: slow one does not observe the criterion (hollow)|ran: node --test impl_test.txt against the mutant, it passed']), 'the review with a survivor and the list');
   const fid = nmId(d);
   approveAsUser(d, `waive:${fid}`, `approve ${fid}`);
   accepted(A(d, ['waive', 'LC', fid, '--reason', REASON]), 'the list is accepted');
   assert.equal(gateStatus(d, 'REVIEW_TESTS'), 'fail', 'the survivor is its own finding: the acceptance of the list does not cover it');
 });
 
-test('A402 AC-3: the list is not accepted while SECURITY fails', () => {
-  const d = dispatched();
-  backdate(d, DISPATCH_ROW, 121 * 60);
-  review(d);
-  accepted(submit(d), 'the tests review');
-  gfail(d, 'SECURITY', 'impl.txt');                              // an exploitable finding on the same content
-  const fid = nmId(d);
-  approveAsUser(d, `waive:${fid}`, `approve ${fid}`);
-  refused(A(d, ['waive', 'LC', fid, '--reason', REASON]), 'accepting the list next to a SECURITY finding', 'cannot be accepted while SECURITY fails');
-  assert.equal(gateStatus(d, 'REVIEW_TESTS'), 'fail');
-});
+for (const g of ['SECURITY', 'SECRETS']) {
+  test(`A402 AC-3: the list is not accepted while ${g} fails`, () => {
+    const d = dispatched();
+    backdate(d, DISPATCH_ROW, 121 * 60);
+    review(d);
+    accepted(submit(d), 'the tests review');
+    if (g === 'SECURITY') gfail(d, g, 'impl.txt');                // an exploitable finding on the same content
+    else {
+      // the harness's scanner stub is replaced by one that reports a finding (`path:line:rule`, exit 1 = found), so SECRETS fails on the same content
+      writeFileSync(path.join(d, '.agents/scripts/secret-scan.sh'), '#!/bin/sh\necho impl.txt:1:planted-secret\nexit 1\n', { mode: 0o755 });
+      const s = A(d, ['secret-scan', 'LC']);
+      assert.equal(gateStatus(d, 'SECRETS'), 'fail', s.text);
+    }
+    const fid = nmId(d);
+    approveAsUser(d, `waive:${fid}`, `approve ${fid}`);
+    refused(A(d, ['waive', 'LC', fid, '--reason', REASON]), `accepting the list next to a ${g} finding`, `cannot be accepted while ${g} fails`);
+    assert.equal(gateStatus(d, 'REVIEW_TESTS'), 'fail');
+  });
+}
 
 // ---- AC-4: the plan-stage estimate -----------------------------------------------------------------------------------------------------------
 
