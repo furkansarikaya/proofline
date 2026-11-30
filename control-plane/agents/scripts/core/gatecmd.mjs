@@ -379,6 +379,8 @@ export function waiveCommand(ctx, args) {
   // A402: the user's acceptance of the criteria a time cap left without a claim mutant never stands next to an open SECRETS or SECURITY finding (Core invariant 2)
   const nm = gate === 'REVIEW_TESTS' ? notMutatedFinding(ctx, rec) : null;
   if (nm !== null && list.includes(nm.id)) {
+    // review round 2: the not-mutated row is waived alone, by its own approval: never in a group, never a group through it
+    if (list.length !== 1) fail(`the not-mutated row ${nm.id} is accepted alone ('agent.sh waive ${id} ${nm.id}' without --group): a group would let its approval waive another finding, or another approval waive it`);
     const open = ['SECRETS', 'SECURITY'].filter((g) => gateStatus(ctx, dir, id, g) === 'fail');
     if (open.length > 0) fail(`the not-mutated criteria (${nm.id}) cannot be accepted while ${open.join(' and ')} fails: SECRETS and SECURITY are never waived and the acceptance does not cover them; fix them first, then ask again`);
   }

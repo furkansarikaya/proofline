@@ -116,10 +116,11 @@ function notMutatedRow(ctx, id, rows) {
   const left = rows.filter((r) => r.startsWith('blocking|'));
   const missing = [];
   for (const f of failing) {
-    const i = left.findIndex((r) => new RegExp(`(^|[^A-Za-z0-9])${f}([^0-9]|$)`).test(r.slice('blocking|'.length)));
+    // matched on the finding column only: the row's finding text starts with the id (`F001: ...`), never an id in the path or the evidence
+    const i = left.findIndex((r) => new RegExp(`^${f}(:| )`).test(r.split('|')[2] ?? ''));
     if (i < 0) missing.push(f); else left.splice(i, 1);
   }
-  if (missing.length > 0) return { row: '', err: `scope.diff.not_mutated sits next to failing finding(s) ${missing.join(', ')} that the result does not carry: give each id of gate.failing its own blocking row (--findings, the id named in the row), so the user's acceptance of the not-mutated list never clears it` };
+  if (missing.length > 0) return { row: '', err: `scope.diff.not_mutated sits next to failing finding(s) ${missing.join(', ')} that the result does not carry: give each id of gate.failing its own blocking row whose finding text starts with that id ("${missing[0]}: ..."), so the user's acceptance of the not-mutated list never clears it` };
   const acs = list.map((n) => String(n?.ac ?? '')).filter((a) => /^AC-[0-9]+$/.test(a));
   const claims = Array.isArray(doc?.scope?.diff?.claims) ? doc.scope.diff.claims.length : 0;
   const clock = testReviewClock(ctx, dir, now().epoch); const cap = testReviewMinutesCap(ctx, dir);
@@ -284,6 +285,9 @@ export function submitResult(ctx, id, args) {
     }
     // A402: the not-mutated list of a tests review is one blocking row of the control plane's (before the result is derived from the rows)
     if (role === 'reviewer' && focus === 'tests' && res !== 'BLOCKED' && res !== 'NEEDS_INPUT') {
+      // review round 2: the words `not mutated` are the control plane's row only; a reviewer row with them could share its waiver group (`waive --group`)
+      const taken = rows.find((r) => r.startsWith('blocking|') && /not[ \t_-]*mutated/i.test(r.split('|').slice(1).join('|')));
+      if (taken !== undefined) submitFail(`a blocking row may not say "not mutated" (the control plane writes that one row from scope.diff.not_mutated): ${taken.slice(0, 120)}`);
       const nm = notMutatedRow(ctx, id, rows);
       if (nm.err !== '') submitFail(`findings.json of the tests review is not valid: ${nm.err}`);
       if (nm.row !== '') rows.push(nm.row);

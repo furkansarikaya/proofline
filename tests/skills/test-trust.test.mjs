@@ -272,7 +272,7 @@ const withClaims = (claims, gate = { result: "PASS", failing: [] }) => {
   return d;
 };
 const PLAN_TESTS = "# Plan\n\n## Tests\n\n- AC-8: `tests/tags.test.js` \"deleting a book removes its tag links\"\n- AC-2: `tests/tags.test.js` \"filters by tag\"\n\n## Verification commands\n\n- npm test\n";
-const claim = (ac, over = {}) => ({ ac, test: "t", mutant: "drops the cascade without an error", outcome: "killed", failure: "assertion", killed_by: ["t"], ...over });
+const claim = (ac, over = {}) => ({ ac, test: "t", mutant: "drops the cascade without an error", outcome: "killed", failure: "assertion", killed_by: ["tests/tags.test.js: t"], ...over });
 test("claims: the schema accepts them and every proven claim passes", () => {
   const d = withClaims([claim("AC-8"), claim("AC-2")]);
   assert.deepEqual(validate(schema, d), []);
@@ -355,6 +355,12 @@ test("A402 AC-1: a claim names the files PLAN ## Tests maps to its criterion and
   const mixed = checkClaims(withClaims([narrow("AC-5", "tests/browser/docs-layout.mjs"), claim("AC-3"), claim("AC-7", { scope: "full-suite", reason: "AC-7 names no test file" })]), PLAN_402).join("\n");
   assert.match(mixed, /AC-3: a claim names the files PLAN ## Tests maps to it and the command that ran them/);
   assert.match(mixed, /AC-3: killed_by names no test of its files/);
+  // the older form (no narrow field anywhere): with the plan, a kill counts only by the test the plan quotes for the criterion or a test of a file it maps to it
+  const bare = (k) => checkClaims(withClaims([claim("AC-3", { killed_by: [k] })]), "## Tests\n\n- AC-3: `tests/docs-nav.test.mjs` \"lists every skill\"\n").join("\n");
+  assert.match(bare("tests/other.test.mjs: x"), /AC-3: killed_by names no test of its files \(tests\/docs-nav\.test\.mjs\)/);
+  assert.match(bare("tests/other.test.mjs: x"), /AC-3: the claim is not proven \(killed, assertion\) but gate\.result is PASS/);
+  assert.equal(bare("lists every skill"), "", "the plan's quoted test name kills it");
+  assert.equal(bare("tests/docs-nav.test.mjs: lists every skill"), "", "a test of the mapped file kills it");
 });
 
 const cap28 = () => {

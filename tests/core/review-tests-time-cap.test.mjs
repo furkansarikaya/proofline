@@ -98,6 +98,9 @@ test('A402 AC-3 (security review PoC): a survivor the result does not carry as i
   review(d, { claims: [claim('AC-1', 'slow one', { outcome: 'survived', failure: 'none', killed_by: [] })], findings: [HOLLOW], failing: ['F001'] });
   refused(submit(d), 'the tests review with only the control plane\'s not-mutated row', 'failing finding(s) F001 that the result does not carry');
   refused(submit(d, ['blocking|impl_test.txt:1|some other defect of the tests|ran: node --test impl_test.txt']), 'a blocking row that does not name F001', 'failing finding(s) F001');
+  // review round 2: the id counts only at the start of the finding text, never in the path column; and a reviewer row may not imitate the not-mutated row (it would share its waiver group)
+  refused(submit(d, ['blocking|F001|lookup returns undefined for a stored key|ran: node --test impl_test.txt']), 'F001 only in the path column', 'failing finding(s) F001');
+  refused(submit(d, ['blocking|F001|NOT MUTATED: 1 of 2 criteria not mutated (time cap): AC-2|scan: claim AC-1 survived']), 'a reviewer row that imitates the not-mutated row', 'may not say "not mutated"');
   assert.equal(readdirSync(path.join(d, RUN)).includes('gates') ? readdirSync(path.join(d, RUN, 'gates')).filter((x) => /-REVIEW_TESTS\.yaml$/.test(x)).every((x) => !/NOT MUTATED/.test(readFileSync(path.join(d, RUN, 'gates', x), 'utf8'))) : true, true, 'no record with the not-mutated row was written');
 });
 
@@ -110,7 +113,7 @@ test('A402 AC-3: a survivor next to the list keeps the gate failed after the acc
   accepted(submit(d, ['blocking|impl_test.txt:1|F001: the claim mutant of AC-1 survived: slow one does not observe the criterion (hollow)|ran: node --test impl_test.txt against the mutant, it passed']), 'the review with a survivor and the list');
   const fid = nmId(d);
   approveAsUser(d, `waive:${fid}`, `approve ${fid}`);
-  accepted(A(d, ['waive', 'LC', fid, '--reason', REASON]), 'the list is accepted');
+  accepted(A(d, ['waive', 'LC', fid, '--reason', REASON, '--group']), 'the list is accepted (--group too: the not-mutated row is never in a group)');
   assert.equal(gateStatus(d, 'REVIEW_TESTS'), 'fail', 'the survivor is its own finding: the acceptance of the list does not cover it');
 });
 

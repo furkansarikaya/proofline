@@ -235,6 +235,18 @@ export function planTestFiles(planText) {
   return out;
 }
 
+// A402: the test names PLAN "## Tests" quotes for each criterion (the first "..." of each `- AC-n:` line), keyed by idKey.
+export function planTestNames(planText) {
+  const out = new Map();
+  const m = /^## Tests[^\n]*\n([\s\S]*?)(?=^## |\s*$(?![\s\S]))/m.exec(String(planText ?? ""));
+  for (const x of (m ? m[1] : "").matchAll(/^\s*[-*]\s+(AC-\d+):[^\n"]*"([^"\n]+)"/gim)) {
+    const k = idKey(x[1]);
+    if (!out.has(k)) out.set(k, new Set());
+    out.get(k).add(x[2].trim());
+  }
+  return out;
+}
+
 // Claim mutants (A59). A claim that is not killed-by-assertion must leave the gate FAIL; with the plan, every
 // AC of "## Tests" needs a claim, or (A402) a `not_mutated` entry with the reason `time cap`.
 // A402: a claim runs only the files the plan maps to its criterion (`files`, named by `command`), and it is killed only by a test in those files (a `killed_by`
@@ -245,19 +257,26 @@ export function checkClaims(doc, planText) {
   const claims = doc.scope?.diff?.claims ?? [];
   const notMutated = doc.scope?.diff?.not_mutated ?? [];
   const mapped = planText === undefined ? new Map() : planTestFiles(planText);
+  const names = planText === undefined ? new Map() : planTestNames(planText);
   // A402: with the plan, a review that lists criteria as not mutated or gives any claim files, a command or a scope is held to the narrow form for EVERY claim: files and command
   // (killed only by a test in those files), or scope full-suite with a reason. A review in the older form (no such field anywhere, no not-mutated list) is still read as before: the Core
   // invariant suite submits one, and a review that needs the time cap cannot use it.
   const strict = planText !== undefined && (notMutated.length > 0 || claims.some((c) => c.files !== undefined || c.command !== undefined || c.scope !== undefined));
   for (const c of claims) {
     const files = c.files ?? [];
-    const inFiles = c.scope === "full-suite" || (!strict && files.length === 0) || (c.killed_by ?? []).some((k) => files.some((f) => String(k) === f || String(k).startsWith(`${f}:`) || String(k).startsWith(`${f} `)));
+    const inFile = (/** @type {string[]} */ fs) => (c.killed_by ?? []).some((k) => fs.some((f) => String(k) === f || String(k).startsWith(`${f}:`) || String(k).startsWith(`${f} `)));
+    // without the narrow form: no plan, anything goes as before; with the plan, a kill counts only by the test the plan quotes for the criterion or a test of a file it maps to it
+    // (a criterion the plan quotes no test name and maps no file to has nothing to check the kill against: read as before)
+    const legacy = planText === undefined || (!names.get(idKey(c.ac))?.size && !mapped.get(idKey(c.ac))?.size) || (c.killed_by ?? []).some((k) => names.get(idKey(c.ac))?.has(String(k).trim())) || inFile([...(mapped.get(idKey(c.ac)) ?? [])]);
+    const inFiles = c.scope === "full-suite" || (!strict && files.length === 0 ? legacy : inFile(files));
     const proven = c.outcome === "killed" && c.failure === "assertion" && (c.killed_by ?? []).length > 0 && inFiles;
     if (c.outcome === "killed" && c.failure !== "assertion") errors.push(`${c.ac}: a kill by ${c.failure} is not a kill of the claim: the named test must fail on an assertion`);
-    if (c.outcome === "killed" && c.failure === "assertion" && !inFiles) errors.push(`${c.ac}: killed_by names no test of its files (${files.join(", ")}): the claim is killed only by a test in the files PLAN ## Tests maps to it; write each killing test as "<file>: <test name>"`);
+    if (c.outcome === "killed" && c.failure === "assertion" && !inFiles) errors.push(`${c.ac}: killed_by names no test of its files (${(files.length ? files : [...(mapped.get(idKey(c.ac)) ?? [])]).join(", ")}): the claim is killed only by a test in the files PLAN ## Tests maps to it (or the test it quotes for ${c.ac}); write each killing test as "<file>: <test name>"`);
     if (!proven && doc.gate?.result !== "FAIL") errors.push(`${c.ac}: the claim is not proven (${c.outcome}, ${c.failure}) but gate.result is ${doc.gate?.result}: a test that does not observe its criterion is hollow`);
     // a not-mutated list makes the gate FAIL on its own: an unproven claim still needs its own blocking finding, so the user's acceptance of the list never covers it
-    if (!proven && notMutated.length > 0 && (doc.gate?.failing ?? []).length === 0) errors.push(`${c.ac}: the claim is not proven (${c.outcome}, ${c.failure}) and no finding fails the gate: an unproven claim is its own confirmed hollow finding, never part of the not-mutated list`);
+    // C (review round 2): its own finding: a confirmed hollow finding in gate.failing whose test is the claim's test (or covers it)
+    const own = (doc.findings ?? []).some((f) => (doc.gate?.failing ?? []).includes(f.id) && f.kind === "hollow" && f.verdict === "confirmed" && (f.test?.name === c.test || (f.observed?.covering_tests ?? []).includes(c.test)));
+    if (!proven && notMutated.length > 0 && !own) errors.push(`${c.ac}: the claim is not proven (${c.outcome}, ${c.failure}) and no finding fails the gate for its test (${c.test}): an unproven claim is its own confirmed hollow finding in gate.failing, never part of the not-mutated list`);
     if (c.scope === "full-suite") {
       if (String(c.reason ?? "").trim().length < 10) errors.push(`${c.ac}: a whole-suite claim (scope full-suite) needs "reason": why the file PLAN ## Tests maps to ${c.ac} could not be resolved (at least 10 characters)`);
       if (files.length > 0) errors.push(`${c.ac}: a whole-suite claim (scope full-suite) lists no files`);

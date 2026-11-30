@@ -140,8 +140,10 @@ function findingRuleKey(ctx, rec, fid) {
 export function waiveGroupIds(ctx, rec, fid) {
   const k = findingRuleKey(ctx, rec, fid);
   const out = [fid];
-  if (k === '') return out;
-  for (const x of blockingFindingIds(ctx, rec)) if (x !== fid && findingRuleKey(ctx, rec, x) === k) out.push(x);
+  // A402 (review round 2): the control plane's not-mutated row is never in a group, in either direction
+  const nm = notMutatedFinding(ctx, rec)?.id ?? '';
+  if (k === '' || fid === nm) return out;
+  for (const x of blockingFindingIds(ctx, rec)) if (x !== fid && x !== nm && findingRuleKey(ctx, rec, x) === k) out.push(x);
   return out;
 }
 
