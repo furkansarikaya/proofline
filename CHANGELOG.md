@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.226 — 2026-11-30
+
 - Docs (A405): the Codex role labels follow the records of a second real project (tasks GH-42 to GH-45, metrics and run archives). Real use: implementer 2026-10-23 to 25 (unchanged); reviewer with focus plan, rules and tests 2026-11-29 to 30 (PASS, FAIL and BLOCKED gate results recorded); Codex to Claude failover on the Codex usage limit 2026-11-29 to 30. The Codex security reviewer ran 2026-11-29 to 30 but recorded only BLOCKED results (the passing result was Claude's), so it is not proven. Lead, task author, explorer, architect, data architect, designer, qa and verifier are not yet tried on Codex in real use. Changed: README, `adapters/README.md`, `docs/proof.md`, `docs/concepts/failover.md`, the daily-use guide and its Turkish translation, and a new "Codex roles in real use" section in `tests/e2e/README.md`.
 
 ## 0.0.225 — 2026-11-30
