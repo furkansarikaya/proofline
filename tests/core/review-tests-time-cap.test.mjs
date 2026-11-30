@@ -167,6 +167,17 @@ test('A407: a review the control plane dispatched (its decide row says claims=na
   accepted(submit(d), 'the narrow form with a reasoned whole-suite claim');
 });
 
+test('A407: an installed test-trust copy older than --narrow-claims is refused with a message that names the old copy and proofline upgrade', () => {
+  const d = dispatched();
+  fullReview(d, [claim('AC-1', 'slow one'), claim('AC-2', 'fast one')]);
+  // the 0.0.227 validator: it knows no --narrow-claims and answers with its usage line, exit 2
+  const v = path.join(d, '.agents/skills/test-trust/scripts/validate-findings.mjs');
+  writeFileSync(v, readFileSync(v, 'utf8').replace('const narrow = argv.includes("--narrow-claims");\n  argv = argv.filter((a) => a !== "--narrow-claims");\n', ''));
+  const r = submit(d);
+  refused(r, 'a tests review checked by an old skill copy', 'the installed test-trust copy is older than the control plane');
+  assert.match(r.text, /proofline upgrade/);
+});
+
 test('A407: a run with no narrow dispatch row (a past record, the Core invariant fixtures) is still read in the older fieldless form', () => {
   const d = reopened();
   accepted(rerun(d), 'durations re-recorded'); accepted(A(d, ['handoff', 'LC', 'IMPLEMENTED']), 'IMPLEMENTED');
