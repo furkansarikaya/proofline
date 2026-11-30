@@ -67,6 +67,7 @@ Details and limits: [night mode](../concepts/night-mode.md).
 
 - One task, one run, one branch. Tasks queue; parallel tasks need separate git worktrees.
 - Merge only with `proofline merge <PR>`. It reads the checks of the pull request on its current head and refuses when one is not green; a pull request with no check at all is merged only after build and test pass in a clean copy of its commit.
+- A red CI job is never re-run hoping it passes (A406). The lead first classifies the cause from the log (code, a flaky test, the infrastructure) and fixes it in the CI-fix round; a flaky test stops the merge until it is analysed and fixed. Only a proven infrastructure cause (for example a runner calibration outside its limit) allows one single re-run; its reason goes into the record (`agent.sh ledger-note`) and into the completion report the lead gives you at the end (COMPLETION_REPORT.md is already published when the CI round runs).
 - Say "finish this without asking" to run a COMPLEX task autonomously; stop points for questions, destructive operations, scope changes and delivery still apply.
 - When a gate FAILS, let the fix loop work (`review.max_fix_rounds`, 2 by default). A waiver needs your explicit message per finding; security and secret findings cannot be waived.
 - When a test must wait for real time or a slow measurement cannot be avoided, the plan states it in `## Test exceptions`; a line clears a finding only when you approved that exact line (A284, A285), at the plan approval or in the batch summary.
