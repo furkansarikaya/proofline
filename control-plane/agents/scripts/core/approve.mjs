@@ -17,7 +17,7 @@ import {
   APPROVAL_FILLERS, HEDGE_WORDS, rationaleLineIn, DESIGN_MD_CANDIDATES,
 } from './approvals.mjs';
 import { answersOpenQuestion } from './answerforms.mjs';
-import { blockingFindingIds, gateFocusStatus, gateLatestFile, requiredGates, taskPatchFingerprint, testReviewConfigCaps } from './gates.mjs';
+import { blockingFindingIds, gateFocusStatus, gateLatestFile, notMutatedFinding, requiredGates, taskPatchFingerprint, testReviewConfigCaps } from './gates.mjs';
 import { forecastRows, readTail } from './forecast.mjs';
 import { gateFingerprint } from './fingerprint.mjs';
 import { sha256, sha256File } from './hash.mjs';
@@ -27,8 +27,10 @@ import * as proc from './proc.mjs';
 import { Context } from './context.mjs';
 import { LockSet, takeCommandLocks } from './lock.mjs';
 import { isDir, isFile } from './paths.mjs';
-import { mutantNeed, parseReviewBudget } from './testreviewbudget.mjs';
-import { WS, fileLines, gateField, ledgerRows, readBytes, sectionValue, textLines } from './records.mjs';
+import { mutantNeed, parseReviewBudget, reviewEstimateLine } from './testreviewbudget.mjs';
+import { greenRecords } from './testmeasure.mjs';
+import path from 'node:path';
+import { WS, fileLines, gateField, ledgerRows, readBytes, sectionValue, textLines, validTaskId } from './records.mjs';
 import { requireRun, runDir } from './runs.mjs';
 import { pipelineClass, pipelineClassValid, riskGateFocuses } from './signals.mjs';
 import { weightProfile } from './weight.mjs';
@@ -138,8 +140,10 @@ function findingRuleKey(ctx, rec, fid) {
 export function waiveGroupIds(ctx, rec, fid) {
   const k = findingRuleKey(ctx, rec, fid);
   const out = [fid];
-  if (k === '') return out;
-  for (const x of blockingFindingIds(ctx, rec)) if (x !== fid && findingRuleKey(ctx, rec, x) === k) out.push(x);
+  // A402 (review round 2): the control plane's not-mutated row is never in a group, in either direction
+  const nm = notMutatedFinding(ctx, rec)?.id ?? '';
+  if (k === '' || fid === nm) return out;
+  for (const x of blockingFindingIds(ctx, rec)) if (x !== fid && x !== nm && findingRuleKey(ctx, rec, x) === k) out.push(x);
   return out;
 }
 
@@ -525,10 +529,27 @@ function planApprovalRows(ctx, id, plan) {
   const [dr, dm] = testReviewConfigCaps(ctx);
   const dmut = Number(mutationBudget(ctx, id));
   const b = parseReviewBudget(plan);
-  if (!b.present) return `${out}   test review budget: rounds ${dr}, minutes ${dm}, mutants ${weightProfile(ctx, dir).light ? 'none (light profile)' : dmut} (config defaults; the plan states none)`;
+  const light = weightProfile(ctx, dir).light;
+  // A402: the expected minutes of the claim mutants, stated before the tests review starts (no line without `## Tests` criteria or in the light profile)
+  const est = light ? '' : reviewEstimateLine(plan, recordedTestDurations(ctx, id), b.minutes ?? dm);
+  const estLine = est === '' ? '' : `\n${est}`;
+  if (!b.present) return `${out}   test review budget: rounds ${dr}, minutes ${dm}, mutants ${light ? 'none (light profile)' : dmut} (config defaults; the plan states none)${estLine}`;
   const fmt = (/** @type {string} */ name, /** @type {number} */ v, /** @type {number} */ d, /** @type {string} */ over) => (v === d ? `${name} ${v}` : v > d ? `${name} ${v} (default ${d}, needs your ${over} approval)` : `${name} ${v} (default ${d})`);
-  const need = weightProfile(ctx, dir).light ? 0 : mutantNeed(plan, planTestAcs(plan));
-  out += `   test review budget: ${fmt('rounds', b.rounds ?? dr, dr, 'scope')}, ${fmt('minutes', b.minutes ?? dm, dm, 'scope')}, ${need === 0 ? 'mutants none (light profile)' : fmt('mutants', need, dmut, 'mutation_budget')}`;
+  const need = light ? 0 : mutantNeed(plan, planTestAcs(plan));
+  out += `   test review budget: ${fmt('rounds', b.rounds ?? dr, dr, 'scope')}, ${fmt('minutes', b.minutes ?? dm, dm, 'scope')}, ${need === 0 ? 'mutants none (light profile)' : fmt('mutants', need, dmut, 'mutation_budget')}${estLine}`;
+  return out;
+}
+
+/**
+ * The recorded per-test durations the estimate reads (A402): the `test_durations` of the GREEN records of every run of the project, the run itself last so its own numbers win; lower-case
+ * test name -> milliseconds. Advisory input only (the estimate never blocks), so a record of another run counts as it stands. @param {Context} ctx @param {string} id
+ */
+function recordedTestDurations(ctx, id) {
+  /** @type {Map<string, number>} */ const out = new Map();
+  const runs = path.dirname(runDir(ctx, id));
+  let names = [];
+  try { names = readdirSync(runs).filter((n) => validTaskId(n) && n !== id).sort(); } catch { names = []; }
+  for (const r of [...names, id]) for (const g of greenRecords(ctx, r)) for (const d of g.durations) out.set(asciiLower(d.name.trim()), d.ms);
   return out;
 }
 
@@ -572,7 +593,10 @@ export function requestApproval(ctx, id0, kind0) {
         for (const k of ms) rows += `\n     ${k.rule} ${k.threshold} on ${measureWhere(k.surface)} at a value no worse than ${k.value}`;
         rows += '\n   a worse value, another threshold, another check or a page outside those paths is asked again; without the word the waiver is for this run only; revoke later with "revoke <check>"';
       }
-      if (wg.length > 1) rows += `${rows === '' ? '' : '\n'}   this one decision covers ${wg.length} findings of the same rule in ${wr.slice(wr.lastIndexOf('/') + 1)}: ${wg.slice(0, 3).join(' ')} ... (detail: that gate record and the report); the lead records it with: agent.sh waive ${id} ${kind.slice(6)} --group --reason TEXT`.replace(' ... (detail', '... (detail');
+      // A402: one waiver of the not-mutated row accepts the whole list, and nothing else
+      const nmf = notMutatedFinding(ctx, wr);
+      if (nmf !== null && wg.includes(nmf.id)) rows += `${rows === '' ? '' : '\n'}   this one approval accepts the criteria the minutes cap left without a claim mutant: ${nmf.text}; they are recorded as not mutated, accepted by the user, and the run goes on with the same cap. It does not cover a surviving mutant, a claim killed only by an error, or any SECRETS or SECURITY finding`;
+      if (wg.length > 1) rows +=`${rows === '' ? '' : '\n'}   this one decision covers ${wg.length} findings of the same rule in ${wr.slice(wr.lastIndexOf('/') + 1)}: ${wg.slice(0, 3).join(' ')} ... (detail: that gate record and the report); the lead records it with: agent.sh waive ${id} ${kind.slice(6)} --group --reason TEXT`.replace(' ... (detail', '... (detail');
     }
   }
   if (kind === 'scope' && plan !== null) rows = scopeExceptionRows(ctx, id, plan);

@@ -11,7 +11,7 @@ import { gateFingerprint, hashFile } from './fingerprint.mjs';
 import { standingWaiverKey } from './knownissues.mjs';
 import { addStanding } from './standing.mjs';
 import { measureBinding, measureRows, measureWhere } from './standingmeasure.mjs';
-import { findingWaiverKey, gateFocus, gateOwner, resolveTopology } from './gates.mjs';
+import { findingWaiverKey, gateFocus, gateOwner, gateStatus, notMutatedFinding, resolveTopology } from './gates.mjs';
 import { taskChangedPaths } from './signals.mjs';
 import { gateDefaultArtifact, gatePreconditions, validGateName, writeGate } from './gatewrite.mjs';
 import { artifactAllowed, artifactPaths } from './resultutil.mjs';
@@ -376,6 +376,14 @@ export function waiveCommand(ctx, args) {
   if (app === null) fail(`waiving ${fid} needs the user's approval naming it: 'agent.sh request-approval ${id} waive:${fid}', relay, then 'agent.sh approve ${id} waive:${fid}'`);
   const rep = fid;
   const list = group ? waiveGroupIds(ctx, rec, fid) : [fid];
+  // A402: the user's acceptance of the criteria a time cap left without a claim mutant never stands next to an open SECRETS or SECURITY finding (Core invariant 2)
+  const nm = gate === 'REVIEW_TESTS' ? notMutatedFinding(ctx, rec) : null;
+  if (nm !== null && list.includes(nm.id)) {
+    // review round 2: the not-mutated row is waived alone, by its own approval: never in a group, never a group through it
+    if (list.length !== 1) fail(`the not-mutated row ${nm.id} is accepted alone ('agent.sh waive ${id} ${nm.id}' without --group): a group would let its approval waive another finding, or another approval waive it`);
+    const open = ['SECRETS', 'SECURITY'].filter((g) => gateStatus(ctx, dir, id, g) === 'fail');
+    if (open.length > 0) fail(`the not-mutated criteria (${nm.id}) cannot be accepted while ${open.join(' and ')} fails: SECRETS and SECURITY are never waived and the acceptance does not cover them; fix them first, then ask again`);
+  }
   for (const f of list) {
     mkdirSync(`${dir}/waivers`, { recursive: true });
     const n = nextNum(`${dir}/waivers`);
@@ -393,11 +401,12 @@ export function waiveCommand(ctx, args) {
         follow = r.stdout.toString('latin1').replace(/\n+$/, '');
       } else follow = 'pending';
     }
-    const t = `finding: "${f}"\ngate: "${gate}"\ngate_record: "${path.basename(rec)}"\ngate_record_sha256: "${rsha}"\nfinding_key: "${findingWaiverKey(ctx, rec, f)}"\nfingerprint: "${nowFp}"\nreason: ${oneLine(reason)}\napproval: "${path.basename(app)}"\nanswered_by: "user"\nfollowup: "${follow}"\ntimestamp: "${now().iso}"\n`;
+    const t = `finding: "${f}"\ngate: "${gate}"\ngate_record: "${path.basename(rec)}"\ngate_record_sha256: "${rsha}"\nfinding_key: "${findingWaiverKey(ctx, rec, f)}"\nfingerprint: "${nowFp}"\nreason: ${oneLine(reason)}\napproval: "${path.basename(app)}"\nanswered_by: "user"\nfollowup: "${follow}"\n${nm !== null && f === nm.id ? `not_mutated: "${nm.text.replace(/["\\]/g, '')}: not mutated, accepted by the user"\n` : ''}timestamp: "${now().iso}"\n`;
     writeFileSync(out, latin1Buf(t));
     ctx.forget('file:');
     if (gatesEnforced(ctx, dir)) led(ctx, id, 'waive', '-', '-', `${ledgerToken(dir, `waivers/${n}-${f}.yaml`)} ${f} gate=${gate} reason=${reason}`);
     if (!group) ctx.out(`waiver recorded: ${id} ${f} (${gate})\n`);
+    if (nm !== null && f === nm.id) ctx.out(`REVIEW_TESTS: ${nm.text.replace(/ \(time cap\)/, '')}: not mutated, accepted by the user (${path.basename(app)}); the run goes on with the same cap\n`);
   }
   consumeApproval(ctx, id, app);
   carryWaivers(ctx, id, rec, list, app, fid);

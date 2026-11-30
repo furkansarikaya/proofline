@@ -226,6 +226,24 @@ export function blockingFindingIds(ctx, rec) {
   return out;
 }
 
+/** The text and evidence of the not-mutated row `submit` adds to a REVIEW_TESTS record (A402); a reviewer's own row never has this evidence (`agent.sh` is reserved for the script). */
+export const NOT_MUTATED_TEXT = 'NOT MUTATED: ';
+export const NOT_MUTATED_EVIDENCE = 'agent.sh submit read scope.diff.not_mutated of findings.json (A402)';
+
+/**
+ * The not-mutated row of a REVIEW_TESTS record (A402): `{ id, text }` (text without the `NOT MUTATED: ` prefix), or null when the record has none. Only the row the control plane wrote
+ * counts: blocking, its text starting `NOT MUTATED: ` and its evidence the script's own. @param {Context} ctx @param {string} rec
+ */
+export function notMutatedFinding(ctx, rec) {
+  if (rec === '') return null;
+  for (const l of fileLines(ctx, rec)) {
+    if (!l.startsWith('finding: ')) continue;
+    const p = l.slice('finding: '.length).split('|');
+    if (p[1] === 'blocking' && (p[3] ?? '').startsWith(NOT_MUTATED_TEXT) && p.slice(4).join('|') === NOT_MUTATED_EVIDENCE) return { id: p[0], text: (p[3] ?? '').slice(NOT_MUTATED_TEXT.length) };
+  }
+  return null;
+}
+
 /** The rows `finding: id|severity|loc|text|evidence` of a record. @param {Context} ctx @param {string} rec */
 export function findingRows(ctx, rec) {
   return fileLines(ctx, rec).filter((l) => l.startsWith('finding: ')).map((l) => l.slice('finding: '.length));
@@ -239,6 +257,8 @@ export function findingWaived(ctx, dir, rec, finding) {
   const gate = gateField(ctx, rec, 'gate');
   if (gate === 'SECRETS' || gate === 'SECURITY') return false;
   const id = dir.slice(dir.lastIndexOf('/') + 1);
+  // A402: the user's acceptance of the not-mutated criteria never stands while SECRETS or SECURITY fails (checked here, where the waiver counts, not only when it was written)
+  if (gate === 'REVIEW_TESTS' && notMutatedFinding(ctx, rec)?.id === finding && ['SECRETS', 'SECURITY'].some((g) => requiredGates(ctx, dir).includes(g) && gateStatus(ctx, dir, id, g) === 'fail')) return false;
   if (findingKnownIssue(ctx, id, rec, finding) !== null) return true; // A202 item 27: a listed, untouched, already-existing finding
   if (findingBatchAccepted(ctx, id, rec, finding)) return true; // the user accepted this listed finding for the approved batch with one answer
   if (findingStandingWaived(ctx, id, rec, finding)) return true; // A361: the user waived this pre-existing finding (same rule, file and content) once; the project carries it

@@ -69,13 +69,14 @@ export function summarize(rows, security = new Set()) {
 }
 
 /**
- * The TIME line of the summary (A379): the minutes of the loop by the control plane's clock, against the minutes cap. @param {Context} ctx @param {string} dir @param {number} nowEpoch
+ * The TIME line of the summary (A379, A402): the minutes of mutant work in the tests reviewer's own dispatches of this loop by the control plane's clock, against the minutes cap.
+ * @param {Context} ctx @param {string} dir @param {number} nowEpoch
  */
 export function timeLine(ctx, dir, nowEpoch) {
   const c = testReviewClock(ctx, dir, nowEpoch); const cap = testReviewMinutesCap(ctx, dir);
   if (c.start === null) return `TIME: not recorded (no test review dispatch or mutant result is in the ledger since the last reopen or REVIEW_TESTS pass; the minutes cap of ${cap} is not counted and the round cap still holds)`;
   const m = Math.floor(c.seconds / 60);
-  return `TIME: ${m} of ${cap} minutes since the first test review dispatch of this loop (ledger row ${c.seq})${m >= cap ? '; the minutes cap is used: start no more mutants, a failing REVIEW_TESTS stops the loop' : ''}`;
+  return `TIME: ${m} of ${cap} minutes of mutant work in the tests reviewer's own dispatches of this loop (from ledger row ${c.seq}; other roles, waits, repeats, timing runs and diff reading are not counted)${m >= cap ? '; the minutes cap is used: start no more mutants, list the criteria left without a claim mutant in scope.diff.not_mutated (reason time cap), a failing REVIEW_TESTS stops the loop' : ''}`;
 }
 
 /** The current keys of the task's security-relevant owned files (A379). @param {Context} ctx @param {string} id */
