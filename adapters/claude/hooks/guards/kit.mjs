@@ -350,9 +350,10 @@ export function foldWorld(text) {
   return out + fold(text.slice(at));
 }
 
-/** The guard context as the LOWER-CASE WORLD sees it (A278 round 4): every path-valued field folded with the text, so that a case variant of a command is judged against the same context its lower-case twin is. The state of the guards (hook-config answers, failure flag) is shared with CTX, so no agent call is repeated. Role, run id and tokens are ids, not paths: untouched (the allow lists that compare them do not run in the second pass). @param {import('../lib/context.mjs').HookContext} ctx */
-export function foldCtx(ctx) {
+/** The guard context as the LOWER-CASE WORLD sees it (A278 round 4): every path-valued field folded with the text, so that a case variant of a command is judged against the same context its lower-case twin is. The state of the guards (hook-config answers, failure flag) is shared with CTX, so no agent call is repeated. Role, run id and tokens are ids, not paths: untouched (the allow lists that compare them do not run in the second pass). `typed`: the command before the fold (A404). @param {import('../lib/context.mjs').HookContext} ctx @param {string} [typed] */
+export function foldCtx(ctx, typed = '') {
   /** @type {any} */ const d = Object.create(ctx);
+  d.unfolded = typed;
   for (const k of ['cwd', 'root', 'mainRoot', 'sharedLocal', 'sroot', 'localDir', 'agentPath']) d[k] = fold(/** @type {any} */ (ctx)[k]);
   d.env = { ...ctx.env };
   for (const k of ['HOME', 'TMPDIR', 'TMP', 'TEMP', 'PWD', 'OLDPWD', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR']) if (typeof d.env[k] === 'string') d.env[k] = fold(d.env[k]);

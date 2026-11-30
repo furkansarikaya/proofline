@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.225 — 2026-11-30
+
+- Fix (A404, maintainer report from a project using proofline): the kill guard no longer denies text such as `Skill catalogue`. A command that wrote and ran a test file asserting that label, or a `node -e`/`python3 -c` one-liner printing or writing it, was denied on macOS as `skill kills by name or pattern`: string literals of interpreter code are read as command lines, and the case fold of a case-insensitive volume turned `Skill catalogue` into the command `skill catalogue`. The fold no longer makes the command `skill` of a literal that says `Skill`, and a literal is read only when it names a kill command as a word. Real kills stay denied as before: `skill node`, `bash -c "skill node"`, a here-document fed to a shell, a script the command runs, `os.system("skill node")`, `os.system("kill 0")`, `execSync("kill $(pgrep node)")`. Known gap: a case variant in a code literal (`execSync("Skill -9 node")`, `execSync("SKILL node")`) is not judged as `skill`.
+
 ## 0.0.224 — 2026-11-30
 
 - Feature (A403, issue 395): existing tests that pin the planned output are found at plan time: PLAN.md `## Changed outputs` names the changed strings, addresses and menu labels, `agent.sh pipeline` lists every tracked test that holds one (`sibling.scan=<path>:<line> pinned-output|not-built`) and the freeze warns about one `## Sibling tests` does not list. An amendment that only adds existing test files to `## Sibling tests` (at the base commit, under a top-level `tests/`, `test/`, `spec/`, `specs/` or `__tests__/` folder, `*.test.*`/`*.spec.*` files or fixture data, never setup or helper code, nothing else changed) is covered by the batch summary or plan approval the user gave before the run: the refreeze asks nothing, writes no approval, keeps the earlier RED/GREEN and asks RED/GREEN only for the added files; a sealed `sibling-scope` row, the amendment file and the completion report's `## Amendments` name them. Every other scope change keeps its refusal (same message, same place), which now also writes the scope approval request. A batch summary approved before this version keeps its meaning.
