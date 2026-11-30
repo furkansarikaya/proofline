@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.0.219 — 2026-11-30
+
+- Fix (A398, real-session smoke): a `qa` the lead stopped with TaskStop left its SubagentStart marker (SubagentStop does not run for a stopped subagent), so every later `verifier` launch of the run was refused and the run never reached CODE_DONE. The PostToolUse hook of TaskStop now clears the stopped specialist's markers; the launch guard ignores a marker whose specialist already submitted in this start, and removes (with a ledger note) a marker older than the longest dispatch timeout or a pending-launch marker older than 300 s. A refusal names the seconds until the marker stops counting and no longer asks the user to delete a file.
+- Tests (A398): `SMOKE_ONLY=run` runs only the hermetic setup, `/proofline run` and `/proofline deliver` of the real-session smoke.
+
 ## 0.0.218 — 2026-11-30
 
 - Fix (A397): when `proofline merge` verifies a pull request without checks locally and a command fails, the refusal names only the failed commands with their exit codes and the real build record (`.agents/local/builds/<key>/`), not every command and a literal `<ID>`; the `Next step:` line after a refused merge no longer points at an unrelated active run (`/proofline status`).
