@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.225 — 2026-11-30
+
 - Fix (A404, maintainer report from a project using proofline): the kill guard no longer denies text such as `Skill catalogue`. A command that wrote and ran a test file asserting that label, or a `node -e`/`python3 -c` one-liner printing or writing it, was denied on macOS as `skill kills by name or pattern`: string literals of interpreter code are read as command lines, and the case fold of a case-insensitive volume turned `Skill catalogue` into the command `skill catalogue`. The fold no longer makes the command `skill` of a literal that says `Skill`, and a literal is read only when it names a kill command as a word. Real kills stay denied as before: `skill node`, `bash -c "skill node"`, a here-document fed to a shell, a script the command runs, `os.system("skill node")`, `os.system("kill 0")`, `execSync("kill $(pgrep node)")`. Known gap: a case variant in a code literal (`execSync("Skill -9 node")`, `execSync("SKILL node")`) is not judged as `skill`.
 
 ## 0.0.224 — 2026-11-30
