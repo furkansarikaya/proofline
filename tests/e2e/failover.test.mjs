@@ -1,6 +1,6 @@
 // @ts-check
 // Self-tests of the FAILOVER scenario of the e2e harness, no real runtime: (F-1) the state at the kill is copied to out/at-kill/ before the Codex lead starts;
-// (sandbox) the project copy of FAILOVER carries a test helper that answers in process, so `npm test` needs no loopback listener in a Codex worker's profile.
+// (sandbox) the project copy of FAILOVER carries a test helper that answers in process, so `npm test` needs no loopback listener (which the Codex worker profile refused before A415).
 import { tempDir } from '../lib/tempdir.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -15,7 +15,7 @@ const read = (/** @type {string} */ f) => readFileSync(f, 'utf8');
 /** The only run directory under dir/<sub>. @param {string} sub */
 const runDir = (sub) => { const d = path.join(root, sub); return path.join(d, /** @type {string} */ (readdirSync(d)[0])); };
 
-/** Run the project's API tests with every socket listen refused (what a Codex worker profile does). @param {string} helper the helper file to install as tests/helpers.js */
+/** Run the project's API tests with every socket listen refused (what the Codex worker profile did before A415). @param {string} helper the helper file to install as tests/helpers.js */
 function apiTestsWithoutListen(helper) {
   const dir = path.join(root, `pg-${path.basename(path.dirname(helper))}-${path.basename(helper)}`);
   rmSync(dir, { recursive: true, force: true });
@@ -104,7 +104,7 @@ test('F-1: the state at the kill is copied to out/at-kill/ before the Codex lead
   assert.ok(existsSync(path.join(kill, 'git-branches.txt')));
   assert.match(read(path.join(out, 'summary.txt')), /^lead_1_killed=yes$/m);
   assert.ok(existsSync(path.join(out, 'codex-saw-at-kill.txt')), 'the Codex lead started before out/at-kill/ was complete');
-  // the project copy of FAILOVER carries the in-process helper (the playground helper listens, which a Codex worker profile refuses)
+  // the project copy of FAILOVER carries the in-process helper (the playground helper listens, which the Codex worker profile refused before A415)
   const helper = read(path.join(project, 'tests/helpers.js'));
   assert.equal(helper, read(path.join(here, 'overlays/failover-helpers.js')));
   assert.notEqual(helper, read(path.join(repo, 'playground/tests/helpers.js')));

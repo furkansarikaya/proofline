@@ -6,7 +6,8 @@ import { createBookService } from '../src/service.js';
 import { createApp } from '../src/server.js';
 
 // FAILOVER scenario only (tests/e2e/run.mjs copies this file over tests/helpers.js of the project copy before the baseline commit).
-// A Codex worker runs in a profile without network (a loopback listener is refused: `listen EPERM 127.0.0.1`), so `startTestServer` does not listen.
+// Until A415 a Codex worker ran in a profile without network (a loopback listener was refused: `listen EPERM 127.0.0.1`), so `startTestServer` does not listen;
+// it now runs without the OS sandbox, and the helper stays so the FAILOVER scenario keeps the project copy its scored runs used.
 // It keeps its interface ({ baseUrl, close }): a test that calls `fetch(server.baseUrl + path)` reaches the same request handler in this process.
 
 export function createTestDb() {

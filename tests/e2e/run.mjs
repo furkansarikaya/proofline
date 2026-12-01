@@ -106,7 +106,7 @@ export async function main(argv) {
   };
   globalGit('git-global-before.txt');
   cpSync(path.join(repo, 'playground'), project, { recursive: true });
-  // FAILOVER: the resumed Codex implementer runs in a profile without network, where a loopback listener is refused (`npm test` of the project starts one). Its copy gets a test helper that answers in process.
+  // FAILOVER: before A415 the resumed Codex implementer ran in a profile without network, where a loopback listener was refused (`npm test` of the project starts one). Its copy gets a test helper that answers in process (kept: the scenario's project copy stays as its scored runs had it).
   if (scenario === 'FAILOVER') cpSync(path.join(here, 'overlays/failover-helpers.js'), path.join(project, 'tests/helpers.js'));
   // Write identity only into this throwaway repository's own config. Git plumbing avoids hooks.
   const git = (/** @type {string[]} */ args, /** @type {import('node:child_process').SpawnSyncOptions} */ o = {}) => capture('git', ['-C', project, ...args], o);
