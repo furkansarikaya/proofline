@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.233 — 2026-12-01
+
 - Fix (A412, part of issue 402): a night batch's first `batch-next` offers to keep the computer awake (`batch-awake`) and an ended sleep inhibitor is told once, not on every `batch-next`; the sibling-test scan ignores changed outputs shorter than 4 characters or made only of a file extension (`.md`); a read-only command (`cat`, `grep`, `git log`, `gh issue view` ...) that names proofline and a `config` word is no longer refused by the hook, while writes stay refused; a task that says "No new dependency" is not asked the pre-flight dependency question; docs/concepts/night-mode.md gives the `/goal` text for a batch.
 
 ## 0.0.232 — 2026-12-01
