@@ -21,7 +21,7 @@ import { budgetNote, inflightDispatch, inflightParts, removeMarkers, staleMarker
 import { boundNames, listNames } from './ledger.mjs';
 import { isFile } from './paths.mjs';
 import { afterFrontMatter } from './taskfile.mjs';
-import { assumptionBlocked, assumptionShapeErrors, planMigrationShape, taskDefectError, taskDefectFixes } from './plancheck.mjs';
+import { assumptionBlocked, assumptionShapeErrors, planMigrationShape, scopeTestReadersLine, taskDefectError, taskDefectFixes } from './plancheck.mjs';
 import * as proc from './proc.mjs';
 import { fileLines, fileText, gateField, gatesEnforced, ledgerRows, planDestructive, planScope, planSectionPresent, sectionKeyPresent, sectionValue, textLines, WS } from './records.mjs';
 import { activeRun, knownControlArtifact, requireRun, runDir } from './runs.mjs';
@@ -417,6 +417,8 @@ function preFreeze(ctx, id, d, cls, emit, o, r) {
   }
   const te = gatesEnforced(ctx, d) ? taskDefectError(ctx, d) : '';
   if (te !== '') { o("fix TASK.md ## Pre-existing defects (task-author): list each defect the request does not ask for as '- <path:symbol>: <what> -- decision: report'; 'decision: fix' only on the user's own words, then a scope approval"); r(`A105: ${te}`); return; }
+  // A419: existing tests outside the scope that name a file the plan changes, listed before the plan approval and the freeze (one scope question instead of a BLOCKED round and an amendment)
+  emit(scopeTestReadersLine(ctx, d, id));
   for (const k of ['plan', 'scope']) {
     if (k === 'plan' && runAutonomy(ctx, d) !== 'supervised') continue;
     if (k === 'scope' && taskDefectFixes(fileText(ctx, `${d}/TASK.md`)).length === 0) continue;

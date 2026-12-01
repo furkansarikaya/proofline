@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.240 — 2026-12-02
+
+- Fix (A419): an UNSUPPORTED visual or performance focus (a missing browser or benchmark setup) is carried over a fix round like a pass and not dispatched again until its tool appears or the round changes what it reads; a later IMPLEMENTED of a run does not double-run the tests when only prose documents changed since its clean double run; before the freeze `next` lists existing test files outside the scope that name a scope file (`lint=scope_test_readers`) so the lead asks one scope question instead of a BLOCKED round; the batch split and accept questions get a typed-only option c that keeps the answer as a standing preference for tasks of the same class (`revoke proceed-unsplit`) or keeps the listed DESIGN.md rationales while their exact lines stay.
+
 ## 0.0.239 — 2026-12-02
 
 - Fix (A418): four hook refusals of legitimate review commands are gone: a `[` in a quoted Python or JavaScript program (`rows=[]`) no longer counts as a glob that could be `proofline` or `config`; the reviewer's `agent.sh submit ... --report - <<'EOF'` with a quoted reason holding `;` or parentheses is a report again; `node --test --test-name-pattern='^name$'` is allowed; a review role's program is refused only where git or gh itself runs a push, branch or tag word (a variable named `worktree` or `a.push(` no longer counts).

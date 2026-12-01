@@ -3,8 +3,11 @@
 // assumption register (A79) and the pre-existing defects of a task (A105). Read-only; the awk programs are ported line for line.
 import { sha256 } from './hash.mjs';
 import { listNames } from './ledger.mjs';
-import { fileLines, fileText, gateField, planDestructive, textLines, WS } from './records.mjs';
-import { pipelineClass, pipelineNeeds } from './signals.mjs';
+import { fileLines, fileText, gateField, planDestructive, readBytes, scopeMappings, scopePaths, siblingTestPaths, textLines, WS } from './records.mjs';
+import { ecosystemSets, pipelineClass, pipelineNeeds } from './signals.mjs';
+import { git } from './git.mjs';
+import { PathKinds } from './pathkind.mjs';
+import { pathMatches } from './shellglob.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -229,4 +232,61 @@ export function taskDefectError(ctx, dir) {
   if (!big || m === '' || n > 0) return '';
   if (w(req, 'bugs?|defects?|regression|broken|fix|fixes|fixed|wrong|incorrect|crash(es)?|disappears?|disappeared|unreachable') || /hata|bozuk|kaybol|yanl\u00c4\u00b1\u00c5\u009f|d\u00c3\u00bczelt/.test(req)) return '';
   return `mentions a defect or a fix the request does not ask for: ${m.replace(/[.]$/, '').slice(0, 120)}`;
+}
+
+// ---- A419 item 3: existing tests that name a scope path ------------------------------------------------------------------------------
+
+const READER_MAX_FILE = 1024 * 1024;
+const READER_MAX = 20;
+
+/**
+ * Tracked test files outside the plan scope and outside `## Sibling tests` whose text names an existing product path of the scope (the repository-relative path as written, which a relative import such as
+ * `../src/x.js` contains too). A plan that changes such a file often breaks the test, and the implementer then returns BLOCKED for a scope amendment; listed before the freeze, the lead asks the user ONE
+ * scope question instead. A mechanical text match, never a refusal: a test that reaches the file another way (a short relative import, a built page) is not found, and a hit may be a test that does not
+ * break. Scope paths that are tests, fixtures, manifests or lock files, and paths not yet tracked, are not searched for (nearly every test names package.json). At most READER_MAX files.
+ * @param {Context} ctx @param {string} dir @returns {Array<{ path: string, names: string }>}
+ */
+export function scopeTestReaders(ctx, dir) {
+  const plan = fileText(ctx, `${dir}/PLAN.md`);
+  if (plan === null) return [];
+  return ctx.once(`scope-readers:${sha256(plan)}`, () => scopeTestReadersOf(ctx, plan));
+}
+
+/** A path named as a whole path: not inside a longer name (`xsrc/a.js`, `lib/src/a.js`, `src/a.js.map`), optionally behind `./` or `../` steps (a relative import) or one `/` after a non-path character (`${root}/src/a.js`). @param {string} p */
+const namedPathRe = (p) => new RegExp(`(?:^|[^A-Za-z0-9_./-]|[^A-Za-z0-9_./-]/)(?:\\.\\.?/)*${p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_/-]|\\.[A-Za-z0-9])`, 'm');
+
+/**
+ * The scan itself, once per process and plan hash (`scopeTestReaders`). Nothing is written: `next` stays read-only (the recorded `next` outputs check that no file changes). @param {Context} ctx @param {string} plan @returns {Array<{ path: string, names: string }>}
+ */
+function scopeTestReadersOf(ctx, plan) {
+  const rows = scopePaths(scopeMappings(plan).rows);
+  const pk = new PathKinds(ctx);
+  const eco = ecosystemSets(ctx);
+  const dep = eco.loaded ? eco.dependency : '';
+  const ls = git(ctx, ['ls-files', '-s', '-z']);
+  if (ls.status !== 0) return [];
+  /** @type {Map<string, string>} */ const blob = new Map();
+  for (const e of ls.out.split('\0')) { const t = e.indexOf('\t'); if (t > 0) blob.set(e.slice(t + 1), e.slice(0, t).split(' ')[1] ?? ''); }
+  const tracked = [...blob.keys()].filter((p) => p !== '' && !p.startsWith('.agents/')).sort();
+  const targets = rows.filter((p) => blob.has(p) && !pk.siblingOk(p) && !(dep !== '' && pathMatches(p, dep)) && !/(^|\/)[^/]*lock[^/]*$/i.test(p));
+  if (targets.length === 0) return [];
+  const known = new Set([...rows, ...siblingTestPaths(plan)]);
+  const tests = tracked.filter((p) => !known.has(p) && pk.testCodePath(p));
+  const res = targets.map((x) => [x, namedPathRe(x)]);
+  /** @type {Array<{ path: string, names: string }>} */ const out = [];
+  for (const p of tests) {
+    if (out.length >= READER_MAX) break;
+    const t = readBytes(`${ctx.root}/${p}`);
+    if (t === null || t.length > READER_MAX_FILE || t.includes('\0')) continue;
+    const hit = res.filter(([x, re]) => t.includes(/** @type {string} */ (x)) && /** @type {RegExp} */ (re).test(t)).map(([x]) => x);
+    if (hit.length > 0) out.push({ path: p, names: hit.join(',') });
+  }
+  return out;
+}
+
+/** The plan-stage line of the scan (empty when nothing is found). @param {Context} ctx @param {string} dir @param {string} id */
+export function scopeTestReadersLine(ctx, dir, id) {
+  const r = scopeTestReaders(ctx, dir);
+  if (r.length === 0) return '';
+  return `lint=scope_test_readers ${r.map((x) => `${x.path}(${x.names})`).join(' ')}: existing test file(s) outside the scope name a file this plan changes. Before the freeze ask the user ONE scope question: list them under PLAN.md ## Sibling tests (then they are part of the plan the user approves), or leave them out; a test the change breaks later costs a BLOCKED round and an amendment (A419)\n`;
 }

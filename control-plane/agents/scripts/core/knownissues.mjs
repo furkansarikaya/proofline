@@ -81,7 +81,7 @@ export function batchAnswerRow(ctx, id, kind) {
 function batchAcceptGiven(ctx) {
   if (batchApproval(ctx) === null) return false;
   const row = batchAnswerRow(ctx, 'batch', 'accept');
-  if (row === null || row[0] !== 'b') return false;
+  if (row === null || (row[0] !== 'b' && row[0] !== 'c')) return false;   // A419: c accepts for this batch as b does
   const dir = sharedDirOf(ctx, 'batch');
   const b = hashFile(`${dir}/SUMMARY.md`).slice(0, 12);
   let m = '';

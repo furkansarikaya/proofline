@@ -4,7 +4,7 @@
 // consumes and the hashes it records. Messages and the order of the checks and of the writes are those of agent.sh 0.0.47: the freeze consumes
 // approvals, so nothing is consumed before the last check has passed.
 import { appendFileSync, existsSync, lstatSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
-import { docPreference, docPreferenceCovers } from './standing.mjs';
+import { SPLIT_PREF_RULE, docPreference, docPreferenceCovers, splitPreferenceBound } from './standing.mjs';
 import { fail } from './errors.mjs';
 import { approvedBatchTask, findApproval, latestRequest } from './approvals.mjs';
 import { lintWarning } from './commandsprop.mjs';
@@ -213,9 +213,16 @@ function splitCheck(ctx, id, cls, n, max) {
   const tok = splitToken(ctx, dir, n);
   const st = splitState(ctx, dir, tok);
   const ba = batchAnswerRow(ctx, id, 'split');
-  if (ba !== null && ba[0] === 'b' && /^[0-9]+$/.test(ba[1]) && n <= Number(ba[1])) {
+  if (ba !== null && (ba[0] === 'b' || ba[0] === 'c') && /^[0-9]+$/.test(ba[1]) && n <= Number(ba[1])) {
     ctx.err(`note: ${n} code paths exceed the ${cls} limit of ${max}; freezing without splitting on the user's batch answer ${ba[2]} (up to ${ba[1]})\n`);
     led(ctx, id, 'split_override', '-', '-', `scope_paths=${n} max=${max} class=${cls} answer=batch:${ba[2]}`);
+    return;
+  }
+  // A419 item 5: the user's standing split preference (verified against the user's typed answer at every use), up to its bound; never a CRITICAL run
+  const sp = splitPreferenceBound(ctx, cls);
+  if (n <= sp) {
+    ctx.err(`note: ${n} code paths exceed the ${cls} limit of ${max}; freezing without splitting on your standing preference ${SPLIT_PREF_RULE} (up to ${sp}; revoke: "revoke ${SPLIT_PREF_RULE}")\n`);
+    led(ctx, id, 'split_override', '-', '-', `scope_paths=${n} max=${max} class=${cls} answer=standing:${SPLIT_PREF_RULE}:${sp}`);
     return;
   }
   if (st.startsWith('accepted')) {

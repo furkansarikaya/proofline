@@ -139,6 +139,12 @@ review; the implementer is told to use the project's own logger and standard and
   file gets a breaking/non-breaking rule, in-repo consumers come from the impact report, and a breaking
   change that PLAN.md `## Contracts` does not cover with versioning, migration or deprecation fails; it is
   UNSUPPORTED only for a contract file it cannot parse and no compatibility tool already present covers.
+- An UNSUPPORTED record of the visual or performance focus (a missing browser or benchmark setup; an INCONCLUSIVE
+  measurement is a FAIL record and is never carried) is carried over a later round like a pass, so `next` does not
+  dispatch the focus again only to learn the tool is still missing (A419). It stays reported. It runs again when the
+  probe finds the capability, when `risk.unsupported` is `block`, when a risk of the focus has a `content` pattern,
+  when a path the round changed matches the focus's paths or signals, or when the record has no manifest. Every other
+  focus (contract, migration, ...) has no probe and runs again after any change; SECRETS and SECURITY are never carried.
 - The `concurrency` focus runs the concurrency-proof skill (A86): a finding is a traced interleaving (two or
   more actors, `file:line` per step) or a concurrent reproduction in the project's own test runner; PASS
   means no proven problem, never that the code is free of races; unproven risks are listed separately, and a
