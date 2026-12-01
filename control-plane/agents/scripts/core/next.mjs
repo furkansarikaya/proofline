@@ -14,8 +14,9 @@ import { approvalWaitO } from './approve.mjs';
 import { gateFingerprint, hashFile } from './fingerprint.mjs';
 import {
   findingWaived, fixRoundsUsed, gateBlockingRows, gateDeps, gateFocus, gateFocusStatus, gateLatestFile, gateNames, gateOwner, gateSatisfied, gateStatus, gatesDirOf, maxFixRounds, reopenedFindings,
-  requiredGates, riskNotRerun, riskUnsupported, taskPatchFingerprint, unsupportedLabel, gateBoundToContract,
+  requiredGates, riskNotRerun, riskUnsupported, taskPatchFingerprint, unsupportedLabel, gateBoundToContract, validGateFile,
 } from './gates.mjs';
+import { inRanges, readSetDelta, recordCellLines, visualRerunScope } from './rerunscope.mjs';
 import { budgetNote, inflightDispatch, inflightParts, removeMarkers, staleMarkers } from './dispatch.mjs';
 import { boundNames, listNames } from './ledger.mjs';
 import { isFile } from './paths.mjs';
@@ -561,6 +562,7 @@ function gatesTodo(ctx, id, d, todo, fp, emit, o, r) {
     if (g === 'SECRETS') { o(`agent.sh secret-scan ${id}`); continue; }
     for (const fc of ['-', ...riskGateFocuses(ctx, d, g)]) {
       if (gateSatisfied(gateFocusStatus(ctx, d, id, g, fc, 'reuse', fp))) continue;
+      emit(rerunLines(ctx, id, d, g, fc, fp));
       if (fc === '-') o(g.startsWith('REVIEW_') ? `dispatch.sh ${id} reviewer --focus ${gateFocus(g)}` : `dispatch.sh ${id} ${gateOwner(g)}`);
       else {
         // A373: with security.advisory_check on, the control plane asks the advisory service once (the role is network-blocked and reads the record)
@@ -570,6 +572,32 @@ function gatesTodo(ctx, id, d, todo, fp, emit, o, r) {
     }
   }
   r(`gates not passing:${todo}`);
+}
+
+/**
+ * A413: for a gate (and focus) that runs again after an earlier record, the files of its read-set that changed since that record (the FILES_CHANGED of the assignment: the
+ * re-review looks at their changed lines) and, for the QA visual focus, the widths the stylesheet hunks reach and the viewports whose cells may be reused. Nothing for a first run.
+ * @param {Context} ctx @param {string} id @param {string} d @param {string} g @param {string} fc @param {string} fp
+ */
+function rerunLines(ctx, id, d, g, fc, fp) {
+  const last = gateLatestFile(ctx, d, g, fc);
+  if (last === '') return '';
+  const label = fc === '-' ? g : `${g}:${fc}`;
+  const delta = readSetDelta(ctx, d, last, g);
+  let t = `changed_since=${label} ${delta === null ? 'unknown (the record has no manifest: review everything)' : delta.length === 0 ? 'none' : delta.join(' ')}\n`;
+  if (g === 'QA' && fc === 'visual') {
+    const sc = visualRerunScope(ctx, last, fp);
+    const cells = validGateFile(ctx, d, id, last) ? recordCellLines(ctx, last) : [];
+    if ('all' in sc || cells.length === 0) t += `visual_rerun=all (${'all' in sc ? sc.all : 'the earlier record is not valid for the frozen contract or holds no cell digests'}): measure every cell\n`;
+    else {
+      /** @type {Map<string, number>} */ const vw = new Map();
+      for (const l of cells) { const m = /^[^|]*\|[^|]*\|(.*)@([0-9.]+)\|/.exec(l); if (m) vw.set(m[1], Number(m[2])); }
+      const keep = [...vw].filter(([, w]) => !inRanges(w, sc.ranges)).map(([n]) => n);
+      const widths = sc.ranges.length === 0 ? 'none' : sc.ranges.map(([a, b]) => `${a}-${b === Infinity ? '' : b}`).join(',');
+      t += `visual_rerun=widths ${widths} pages all reuse ${keep.length === 0 ? 'none' : keep.join(',')} (measure.mjs --reuse reviews/visual-proof/raw.json --reuse-viewports ${keep.join(',') || '-'}; record refuses any other reuse)\n`;
+    }
+  }
+  return t;
 }
 
 /** @param {Context} ctx @param {string} id @param {string} d @param {(t: string) => void} emit @param {(m: string) => void} o @param {(m: string) => void} r */

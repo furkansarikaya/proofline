@@ -4,7 +4,7 @@ description: Visual proof of a UI change with the browser tooling the project or
 license: MIT
 disable-model-invocation: true
 metadata:
-  version: "0.0.233"
+  version: "0.0.234"
 ---
 
 # visual-proof
@@ -127,7 +127,10 @@ rows before the next step.
    produces public HTML pages, the `seo` block (`"seo": { "public_html": false }` when it produces none).
 5. **Measure.** `node <skill-dir>/scripts/measure.mjs --config visual.json --out <output> --task .agents/runs/<ID>/TASK.md` (browser; `--task` is what lets `lang="en"` and `allow_text` exempt an English quote that a criterion requires: only text TASK.md holds, A352) or, with a
    project tool or runtime adapter, the probe and `--assemble` path ([TOOLING.md](references/TOOLING.md#adapters)).
-   It writes `report.json` and `screenshots/`. Never edit a measured item.
+   It writes `report.json`, `raw.json` and `screenshots/`. Never edit a measured item. A re-run after a fix round inside a proofline run
+   follows the `visual_rerun=` line of the assignment (A413): `all` measures every cell; `widths <ranges> ... reuse <viewports>` adds
+   `--reuse reviews/visual-proof/raw.json --reuse-viewports <viewports>` (those cells come from the earlier run, the report says `reused`;
+   `record` refuses a reuse outside the line). Never copy a cell by hand.
 6. **Judge** (COMPLEX/CRITICAL only): add `judged[]` items per [JUDGED.md](references/JUDGED.md); with a design group also the 14-item `critique[]` and `ux_review[]` (the judged high-severity rules of `ux-rules.json`; a chart on the surface adds `chart_type`, see [CHARTS.md](references/CHARTS.md), load when the surface shows a chart), and run `lint-source.mjs --root <repo> --approved-rationales <file> --paths <lint-paths> --out <output>` for a UI that produces source (the file and the paths come from `agent.sh design-rationales <ID> --json --out reviews/visual-proof/approved-rationales.json`, [MEASURE.md](references/MEASURE.md): the task's own files; never write the file by hand). Add the
    `regression` record when the project has snapshot infrastructure and you ran its command.
 7. **Validate.** `node <skill-dir>/scripts/validate-visual.mjs <output>/report.json --class <CLASS> --plan

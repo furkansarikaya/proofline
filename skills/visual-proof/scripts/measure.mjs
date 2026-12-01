@@ -9,6 +9,9 @@
 //   node measure.mjs --print-probe                         print the page probe (for a project tool or runtime adapter)
 //   node measure.mjs --print-design-probe                  print the design-audit probe (facts of design-audit.mjs evaluateStatic)
 //   node measure.mjs --assemble raw.json --out DIR         build DIR/report.json from cells measured by another tool
+//   ... --reuse PREV_RAW --reuse-viewports a,b             after a fix round (A413): the cells and interactions of those viewports are taken from the earlier raw.json, not measured
+//                                                          again; the report says so in `reused`, and a proofline run accepts it only for the viewports `agent.sh next` names
+// Every run also writes DIR/raw.json (the measured cells), the source of a later --reuse.
 //
 // Exit codes: 0 report written (any result, UNSUPPORTED included), 2 usage, config or I/O error.
 // The report is validated with validate-visual.mjs; judged items and the regression record are added by QA.
@@ -851,6 +854,7 @@ export function checkConfig(c) {
   const vps = Array.isArray(c.viewports) ? c.viewports : [];
   if (vps.length < (MIN_VIEWPORTS[c.class] || 2)) e.push(`class ${c.class} needs at least ${MIN_VIEWPORTS[c.class] || 2} viewports`);
   for (const v of vps) if (!v?.name || !Number.isInteger(v.width) || !Number.isInteger(v.height)) e.push("each viewport needs name, width, height");
+  for (const v of vps) if (v?.name && !/^[A-Za-z0-9_-]+$/.test(String(v.name))) e.push(`viewport name ${JSON.stringify(v.name)}: letters, digits, _ and - only (A413)`);
   if (c.touch_target_min !== undefined && !(typeof c.touch_target_min === "number" && c.touch_target_min >= 24)) e.push("touch_target_min must be a number >= 24 (WCAG 2.5.8; a stricter value is allowed, a weaker one never)");
   if (!Array.isArray(c.screens) || !c.screens.length) e.push("screens must list at least one screen");
   for (const s of c.screens || []) {
@@ -945,6 +949,7 @@ export function assemble(raw, outDir, opt = {}) {
     regression: raw.regression || { status: "not_available", reason: "not checked by measure.mjs; QA records the project's own snapshot command, if any" },
     criteria: [],
     ...(Array.isArray(c.page_kinds) ? { page_kinds: c.page_kinds } : {}),
+    ...(raw.reused ? { reused: raw.reused } : {}),
   };
   if (raw.tool.kind === "none") {
     Object.assign(report, { result: "UNSUPPORTED", unsupported_reason: raw.tool.reason || "no browser tooling" });
@@ -1064,7 +1069,28 @@ async function measureDesign(p, config, url, outDir, repo, shotName) {
   return out;
 }
 
-async function measure(config, outDir, tool, timeoutMs, noSandbox, repo = process.cwd()) {
+/**
+ * A413: the raw cells of an earlier run for the viewports NAMES replace those of this run. The earlier run must have measured the same viewports, screens, states, interactions
+ * and criteria (the same config for what is reused), else nothing is reused and the call throws. The network record keeps both runs' blocked requests and writes.
+ */
+export function reuseCells(raw, prev, names, prevSha) {
+  const pick = (c) => JSON.stringify({ viewports: (c.viewports || []).filter((v) => names.includes(v.name)), screens: c.screens, interactions: c.interactions || [], criteria: c.criteria || [], touch: c.touch_target_min || 24 });
+  if (!prev || !prev.config || !Array.isArray(prev.cells)) throw new Error("--reuse: the earlier raw.json has no config or cells");
+  for (const n of names) if (!raw.config.viewports.some((v) => v.name === n)) throw new Error(`--reuse-viewports: ${n} is not a viewport of the config`);
+  if (pick(prev.config) !== pick(raw.config)) throw new Error("--reuse: the earlier run measured other viewports, screens, states, interactions or criteria; measure every cell");
+  if (prev.tool?.kind !== raw.tool?.kind || (prev.a11y_scanner?.status || "") !== (raw.a11y_scanner?.status || "")) throw new Error("--reuse: the earlier run used another tool or accessibility scanner; measure every cell");
+  const mine = (x) => !names.includes(x.viewport);
+  raw.cells = [...raw.cells.filter(mine), ...prev.cells.filter((x) => !mine(x))];
+  raw.interactions = [...(raw.interactions || []).filter(mine), ...(prev.interactions || []).filter((x) => !mine(x))];
+  if (raw.network && prev.network) for (const k of ["blocked", "same_origin_writes", "unguarded"]) {
+    const seen = new Set((raw.network[k] || []).map((x) => JSON.stringify(x)));
+    raw.network[k] = [...(raw.network[k] || []), ...(prev.network[k] || []).filter((x) => !seen.has(JSON.stringify(x)))];
+  }
+  raw.reused = { viewports: [...names], raw_sha256: prevSha };
+  return raw;
+}
+
+async function measure(config, outDir, tool, timeoutMs, noSandbox, repo = process.cwd(), skip = []) {
   const raw = { tool: { kind: tool.kind, name: tool.name, ...(tool.path ? { path: tool.path } : {}), ...(tool.reason ? { reason: tool.reason } : {}), detected_by: tool.detected_by }, config, cells: [], interactions: [] };
   if (tool.kind !== "headless-browser") return raw;
   mkdirSync(join(outDir, "screenshots"), { recursive: true });
@@ -1089,6 +1115,7 @@ async function measure(config, outDir, tool, timeoutMs, noSandbox, repo = proces
     for (const s of config.screens) for (const st of s.states) {
       if (!deep && !wanted.has(`${s.id}|${st.name}`)) continue;
       for (const vp of config.viewports) {
+        if (skip.includes(vp.name)) continue;
         const cell = { screen: s.id, state: st.name, viewport: vp.name, items: [], not_measured: [] };
         try {
           cell.rendered = await p.open(url(st.path || s.path), vp, st.ready, st.setup);
@@ -1116,7 +1143,7 @@ async function measure(config, outDir, tool, timeoutMs, noSandbox, repo = proces
     if (config.design) raw.design = await measureDesign(p, config, url, outDir, repo, (...parts) => file("design", ...parts));
     for (const it of config.interactions || []) {
       const s = config.screens.find((x) => x.id === it.screen), st = s?.states.find((x) => x.name === it.state);
-      for (const vp of config.viewports.filter((v) => !it.viewports || it.viewports.includes(v.name))) {
+      for (const vp of config.viewports.filter((v) => (!it.viewports || it.viewports.includes(v.name)) && !skip.includes(v.name))) {
         try {
           if (!st) throw new Error(`unknown screen/state ${it.screen}/${it.state}`);
           if (!(await p.open(url(st.path || s.path), vp, st.ready, st.setup))) throw new Error(`state ${it.state} not rendered`);
@@ -1134,7 +1161,7 @@ async function measure(config, outDir, tool, timeoutMs, noSandbox, repo = proces
 function arg(argv, name) { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; }
 
 async function main(argv) {
-  const usage = "usage: measure.mjs --detect [--repo DIR] | --config visual.json --out DIR [--repo DIR] [--browser PATH] [--timeout MS] [--no-sandbox] [--task TASK.md] | --print-probe | --print-design-probe | --assemble raw.json --out DIR";
+  const usage = "usage: measure.mjs --detect [--repo DIR] | --config visual.json --out DIR [--repo DIR] [--browser PATH] [--timeout MS] [--no-sandbox] [--task TASK.md] [--reuse PREV_RAW --reuse-viewports a,b] | --print-probe | --print-design-probe | --assemble raw.json --out DIR [--reuse PREV_RAW --reuse-viewports a,b]";
   const repo = resolve(arg(argv, "--repo") || process.cwd());
   if (argv.includes("--print-probe")) { console.log(PROBE); return 0; }
   if (argv.includes("--print-design-probe")) { console.log(`${DESIGN_PROBE}()`); return 0; }
@@ -1144,6 +1171,11 @@ async function main(argv) {
   const read = (p) => JSON.parse(readFileSync(p, "utf8"));
   let raw;
   try {
+    // A413: the earlier raw cells are read before this run writes its own raw.json (the default place of both)
+    const reuseNames = (arg(argv, "--reuse-viewports") || "").split(",").map((x) => x.trim()).filter(Boolean);
+    if (Boolean(arg(argv, "--reuse")) !== reuseNames.length > 0) { console.error("measure: --reuse and --reuse-viewports go together"); return 2; }
+    let prev = null; let prevSha = "";
+    if (reuseNames.length) { const b = readFileSync(arg(argv, "--reuse")); prevSha = createHash("sha256").update(b).digest("hex"); prev = JSON.parse(b.toString("utf8")); }
     if (arg(argv, "--assemble")) raw = read(arg(argv, "--assemble"));
     else {
       const cfgPath = arg(argv, "--config");
@@ -1154,21 +1186,23 @@ async function main(argv) {
       const timeout = Math.max(30000, Number(arg(argv, "--timeout")) || 30000);
       const tool = detect({ repo, browser: arg(argv, "--browser") });
       if (tool.kind === "project-tool") { console.error(`measure: no browser binary; drive the probe with ${tool.name} (--print-probe, then --assemble raw.json)`); return 2; }
-      raw = await measure(config, out, tool, timeout, argv.includes("--no-sandbox"), repo);
+      raw = await measure(config, out, tool, timeout, argv.includes("--no-sandbox"), repo, reuseNames);
     }
+    if (reuseNames.length) reuseCells(raw, prev, reuseNames, prevSha);
     const errs = checkConfig(raw.config);
     if (errs.length) { errs.forEach((e) => console.error(`config: ${e}`)); return 2; }
     mkdirSync(out, { recursive: true });
+    writeFileSync(join(out, "raw.json"), JSON.stringify(raw) + "\n");
     const acceptScale = argv.includes("--accept-time-scale");
     let task = null; // A352: the task's TASK.md, the one source of English text a criterion requires (lang="en", allow_text); a convenience, not a verified fact: the report is written by the QA agent
     if (arg(argv, "--task")) { try { const buf = readFileSync(arg(argv, "--task")); task = buf.toString("utf8"); } catch { console.error(`measure: cannot read --task ${arg(argv, "--task")}`); return 2; } }
     const report = assemble(raw, out, { allowTimeScale: acceptScale, task });
-    let prev = null; // A200: the report of the last run in this folder (or --prev-report) is the design-audit cache
-    try { prev = read(arg(argv, "--prev-report") || join(out, "report.json")); } catch { prev = null; }
+    let prevReport = null; // A200: the report of the last run in this folder (or --prev-report) is the design-audit cache
+    try { prevReport = read(arg(argv, "--prev-report") || join(out, "report.json")); } catch { prevReport = null; }
     if (report.design && report.design.status === "run") report.design.inputs = designCacheInputs(repo);
     writeFileSync(join(out, "report.json"), JSON.stringify(report, null, 2) + "\n");
     if (report.design && report.design.status === "run") {
-      const cache = reusableJudgments(prev, report);
+      const cache = reusableJudgments(prevReport, report);
       writeFileSync(join(out, "design-cache.json"), JSON.stringify({ schema: "visual-proof.design-cache/1", ...cache }, null, 2) + "\n");
       console.log(`DESIGN_CACHE: ${cache.diff.unchanged.length} page(s) unchanged (their judged items are in design-cache.json), judge again: ${cache.pages_to_judge.join(", ") || "none"}`);
     }

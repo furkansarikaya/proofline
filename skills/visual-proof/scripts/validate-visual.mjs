@@ -231,6 +231,7 @@ export function validateReport(report, opt = {}) {
   const vpNames = new Set();
   for (const [i, v] of viewports.entries()) {
     if (!isObj(v) || !str(v.name) || !Number.isInteger(v.width) || !Number.isInteger(v.height) || v.width <= 0 || v.height <= 0) err(`viewports[${i}]: needs name, width, height (positive integers)`);
+    else if (!/^[A-Za-z0-9_-]+$/.test(v.name)) err(`viewports[${i}]: name ${JSON.stringify(v.name)} uses other characters than letters, digits, _ and - (A413)`);
     else if (vpNames.has(v.name)) err(`viewports[${i}]: duplicate name ${v.name}`);
     else vpNames.add(v.name);
   }

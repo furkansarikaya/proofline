@@ -27,6 +27,7 @@ import {
 import { knownControlArtifact, requireRun, runDir } from './runs.mjs';
 import { riskFocusRole, riskGateFocuses, riskMissingFlags } from './signals.mjs';
 import { kiUntouched } from './knownissues.mjs';
+import { visualCellLines, visualReuseRefusal } from './rerunscope.mjs';
 import { testReviewMutantLines } from './survivors.mjs';
 import { git } from './git.mjs';
 import { rationaleCarried } from './standing.mjs';
@@ -36,6 +37,9 @@ import { ProoflineError } from './errors.mjs';
 /** @typedef {import('./context.mjs').Context} Context */
 
 const WSC = '[ \\t\\n\\v\\f\\r]';
+
+/** A JSON file, or null when it is missing or unreadable. @param {string} f @returns {any} */
+function readJson(f) { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } }
 
 /** `record_reject MSG`: the refusal, exit 1. @param {string} msg @returns {never} */
 function reject(msg) { throw new ProoflineError(`record rejected: ${msg}`, 1); }
@@ -79,6 +83,12 @@ function recordVisualCheck(ctx, id, result) {
   const rep = json(`${d}/report.json`);
   const res = rep !== undefined && rep !== null ? String(rep.result || '') : '';
   if (res !== 'PASS') reject(`visual PASS contradicts reviews/visual-proof/report.json (RESULT: ${res === '' ? 'unreadable' : res}): a report that is FAIL or INCONCLUSIVE is never a gate PASS (submit FAIL with its blocking rows, or UNSUPPORTED for INCONCLUSIVE)`);
+  // A413: cells reused from the earlier visual record count only for viewports outside the widths the fix round changed, and only when they are that record's cells unchanged
+  if (rep.reused !== undefined) {
+    const dir = runDir(ctx, id);
+    const why = visualReuseRefusal(ctx, dir, id, rep, gateFingerprint(ctx));
+    if (why !== '') reject(`visual PASS reuses earlier cells (reused.viewports in report.json) that cannot be reused: ${why}. Measure those viewports again (measure.mjs without --reuse-viewports for them)`);
+  }
   const script = `${ctx.root}/.agents/skills/visual-proof/scripts/lint-source.mjs`;
   if (!existsSync(script)) reject('visual PASS cannot be checked: .agents/skills/visual-proof/scripts/lint-source.mjs is missing, so the source lint cannot be rerun (install the visual-proof skill, or submit UNSUPPORTED with the reason)');
   const tmp = mkdtempSync(path.join(tmpdir(), 'proofline-lint.'));
@@ -358,6 +368,8 @@ function recordApply(ctx, id, raw, v, stepAgent) {
     const nr = lineValue(readFileSync(`${dir}/${rawName}`, 'latin1'), 'NOT_RERUN').replace(/["\\]/g, '').replace(/[^ -~]/g, '').slice(0, 300);
     // A408: a tests review records the mutants it ran and which of its blocking rows are surviving mutants (survivors.mjs), read from findings.json by the control plane, never from result lines
     const extra = v.gate === 'REVIEW_TESTS' && v.role === 'reviewer' ? testReviewMutantLines(dir, v.findings, v.fp) : [];
+    // A413: a visual record keeps one digest per measured cell of reviews/visual-proof/report.json, the only source a later PASS may reuse cells from
+    if (v.gate === 'QA' && v.focus === 'visual' && (gres === 'pass' || gres === 'fail')) extra.push(...visualCellLines(readJson(`${dir}/reviews/visual-proof/report.json`)).map((l) => `visual_cell: ${l}`));
     writeGate(ctx, { id, gate: v.gate, result: gres, role: v.role, confidence: v.conf, focus: v.focus, artifact: v.ap, findings: v.findings, resultFile: rawName, fingerprint: v.fp, unsupportedEvidence: v.ue, notRerun: nr, extra });
   }
   if (v.res === 'NEEDS_INPUT') {
