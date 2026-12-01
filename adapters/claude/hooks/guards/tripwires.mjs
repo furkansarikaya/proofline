@@ -64,6 +64,26 @@ export function twLit(tok) {
   return !/[$`*?[~{\\"']/.test(t);
 }
 
+/**
+ * A418: TEXT with the characters inside single quotes (outside double quotes; a backslash escapes the next character outside them) replaced by `_`. An unterminated quote, or a
+ * `$'...'` string (its backslash escapes a quote), returns TEXT unchanged. @param {string} text
+ */
+function outsideSingleQuotes(text) {
+  let out = ''; let dq = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = /** @type {string} */ (text[i]);
+    if (c === '\\') { out += text.slice(i, i + 2); i++; continue; }
+    if (c === '"') dq = !dq;
+    if (c === "'" && !dq) {
+      const e = text.indexOf("'", i + 1);
+      if (e < 0 || out.endsWith('$')) return text;
+      out += `'${'_'.repeat(e - i - 1)}'`; i = e; continue;
+    }
+    out += c;
+  }
+  return out;
+}
+
 /** `tw_node_operand TEXT`. @param {string} text */
 export function twNodeOperand(text) {
   if (!text.includes('node')) return false;
@@ -77,8 +97,12 @@ export function twNodeOperand(text) {
     if (o.includes(' - ')) return true;
     if (op === '/dev/stdin' || op.startsWith('/dev/fd/') || op.startsWith('/proc/self/fd/') || /^\/proc\/[^]*\/fd\//.test(op)) return true;
     if (o.includes(' --test ') || o.includes(' --test-')) {
-      // operands are test patterns: a glob is theirs, a variable, a substitution or a path under .agents is not
-      if (seg.includes('$') || seg.includes('`') || seg.includes('.agents')) return true;
+      // operands are test patterns: a glob is theirs, a variable, a substitution or a path under .agents is not. A418 (item 3): a `$` or backtick inside single quotes is
+      // literal (`--test-name-pattern='^name$'`), so they are looked for outside single quotes only, and a `$` counts only where the shell expands it (before a name, a digit,
+      // a brace, a parenthesis, a special parameter or a quote, or at the end of the segment, which is cut at `(` and `{`; the quote-free reading of the hook leaves
+      // `tr$ tests/x.mjs`); `.agents` anywhere
+      const live = outsideSingleQuotes(seg);
+      if (/\$([A-Za-z0-9_{(@*#?!$'"-]|$)/.test(live) || live.includes('`') || seg.includes('.agents')) return true;
       continue;
     }
     if (o.includes(' --check ') || o.includes(' -c ') || o.includes(' -e ') || o.includes(' -p ') || o.includes(' -pe ') || o.includes(' --eval ') || o.includes(' --print ')

@@ -189,6 +189,8 @@ const OPERAND_DENIED = [
   'NODE_OPTIONS=-r./x.cjs node tests/a.mjs',
   'export NODE_OPTIONS=--loader=./l.mjs',
   'NODE_OPTIONS=--experimental-loader=./l.mjs node tests/a.mjs',
+  // A418: outside single quotes a `$` still expands, also inside double quotes that hold a quote character
+  'node "$S"', 'node --test --test-name-pattern="^a$X" tests/x.mjs', `node --test "a'$D'" tests/x.mjs`, "node --test --test-name-pattern='x' $D/a.mjs", 'node --test "$(cat list)"', 'node --test "${X}"', 'node --test "$1" x.mjs',
 ];
 const OPERAND_FREE = [
   'NODE_OPTIONS=--max-old-space-size=4096 node tests/a.mjs',
@@ -203,6 +205,8 @@ const OPERAND_FREE = [
   'node -v',
   'ls tests/*.test.mjs | xargs node --test',
   'node --max-old-space-size 4096 tests/literal.mjs',
+  // A418 (item 3): a `$` in a single-quoted option value is literal (proofline-site GH-44, replayed)
+  "timeout 60s node --test --test-name-pattern='^docs nav: groups, order and tree are built for en and tr$' tests/docs-nav.test.mjs",
 ];
 
 const FREE = [
@@ -219,6 +223,8 @@ const FREE = [
   'node --check .agents/scripts/proofline-core.mjs',
   'node -c .agents/scripts/proofline-core.mjs',
   'node tests/bench/agent-procs.mjs --agent .agents/scripts/agent.sh',
+  // A418 (item 2): the documented report form, a quoted reason with parentheses, Markdown that names node --test (proofline-site GH-48, replayed)
+  "sh .agents/scripts/agent.sh submit LC --reason 'Chromium cannot launch (1100), so no mutant ran' --report - <<'EOF'\n- `node --test tests/search.mjs` was not rerun\nEOF",
 ];
 
 // Over-blocks that stay on purpose: the issue lists them as tripwire spellings (any node -e/-p text that names .agents/scripts, any

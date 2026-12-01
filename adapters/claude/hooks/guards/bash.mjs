@@ -416,16 +416,74 @@ const CONFIG_AGENT_SET = new RegExp(`^${PL_PATH} config (?:${AGENT_CONFIG_KEYS.m
  * The evidence that a word of TEXT names proofline or config: a literal word (id '') or a glob/brace word (its own id per expansion; `bare` when only wildcards matched), as
  * written and with backslash-newlines, quotes and backslashes removed; `wrapper`: a terminal wrapper or `env -i` is named. @param {string} text
  */
-function configEvidence(text) {
+function configEvidence(text, globText = text) {
   const flat = text.replace(/\\\r?\n/g, '');
   const norm = flat.replace(/['"\\]/g, '');
+  const gFlat = globText.replace(/\\\r?\n/g, '');
+  const globs = [globText, gFlat, gFlat.replace(/['"\\]/g, '')];
   /** @type {Array<{ id: string, bare: boolean }>} */ const pls = []; /** @type {Array<{ id: string, bare: boolean }>} */ const cfgs = [];
-  for (const t of [text, flat, norm]) {
+  for (const [k, t] of [text, flat, norm].entries()) {
     if (PL_WORD.test(t)) pls.push({ id: '', bare: false });
     if (CONFIG_WORD.test(t)) cfgs.push({ id: '', bare: false });
-    for (const w of t.split(/[\s;&|()<>`]+/)) for (const g of globNames(w)) { const id = g.word.replace(/[\x22\x27\\]/g, ''); if (g.pl) pls.push({ id, bare: g.bare }); if (g.cfg) cfgs.push({ id, bare: g.bare }); }
+    for (const w of /** @type {string} */ (globs[k]).split(/[\s;&|()<>`]+/)) for (const g of globNames(w)) { const id = g.word.replace(/[\x22\x27\\]/g, ''); if (g.pl) pls.push({ id, bare: g.bare }); if (g.cfg) cfgs.push({ id, bare: g.bare }); }
   }
   return { pls, cfgs, wrapper: [text, flat, norm].some((t) => PTY_WORD.test(t) || ENV_CLEAR.test(t)) };
+}
+/** A418 (item 1): a word that makes a shell (or a remote or wrapped shell) read text again, where a quoted glob would be expanded after all */
+const RESHELL = /(^|[^A-Za-z0-9_.-])(sh|bash|zsh|dash|ksh|ash|fish|csh|tcsh|mksh|yash|busybox|eval|source|xargs|parallel|watch|ssh|su|script|expect|tmux|screen)([^A-Za-z0-9_-]|$)|-exec|(^|[;&|(){}\n]\s*)\.\s/;
+const GLOB_CH = /[*?[\]{}]/g;
+const AGENT_SH = /(^|[\s;&|(])(sh|bash)\s+(?:(?:\.|\$PWD|"\$PWD"|\/[\w.~-]+(?:\/[\w.~-]+)*)\/)?\.agents\/scripts\/agent\.sh(?=\s|$)/g;
+/**
+ * A418 (item 1): TEXT with the glob characters that no shell expands made inert (`_`): those inside single quotes (also `$'...'`) and in the body of a here-document with a
+ * QUOTED delimiter (`python3 - <<'PY'`), so `rows=[]` in a Python program is no word that could become proofline or config. Unquoted words, double-quoted text and the body of
+ * an unquoted here-document keep theirs. TEXT is returned unchanged (every glob counts, as before) when the shell's own words (unquoted and double-quoted text, and a
+ * single-quoted span without a blank, which may be a command word: `'sh' -c`) name a program that makes a shell read text again (RESHELL: `sh -c '...'`, `bash <<'EOF'`, eval,
+ * xargs, ssh ...), when it has a command substitution or a backtick outside single quotes, when a here-document operator is not read, or when a quote is not terminated. A
+ * tripwire for honest mistakes: a program that globs by itself (`glob.glob('prooflin?')`) is a name built at run time, not seen. @param {string} text
+ */
+function shellGlobText(text) {
+  if (!/[*?[\]{}]/.test(text)) return text;
+  const lines = text.split('\n');
+  /** @type {string[]} */ const out = [];
+  /** @type {Array<{ delim: string, strip: boolean, quoted: boolean }>} */ const bodies = [];
+  let q = '';   // '', "'", "$'" or '"'
+  let view = ''; let span = '';   // the shell's own words (RESHELL is read on them); the current single-quoted span
+  for (const l of lines) {
+    const body = bodies[0];
+    if (body !== undefined) {
+      if ((body.strip ? l.replace(/^\t+/, '') : l) === body.delim) { bodies.shift(); out.push(l); continue; }
+      out.push(body.quoted ? l.replace(GLOB_CH, '_') : l); continue;
+    }
+    let s = '';
+    for (let i = 0; i < l.length; i++) {
+      const c = /** @type {string} */ (l[i]);
+      if (q === "'" || q === "$'") {
+        if (q === "$'" && c === '\\') { s += '__'; span += l.slice(i, i + 2); i++; continue; }
+        if (c === "'") { q = ''; s += c; view += /\s/.test(span) ? ' ' : span; continue; }
+        s += c.replace(GLOB_CH, '_'); span += c; continue;
+      }
+      if (c === '\\') { s += l.slice(i, i + 2); view += l.slice(i, i + 2); i++; continue; }
+      if (c === '`' || (c === '$' && l[i + 1] === '(')) return text;
+      if (q === '"') { if (c === '"') q = ''; s += c; view += c; continue; }
+      if (c === "'") { q = s.endsWith('$') ? "$'" : "'"; s += c; span = ''; continue; }
+      if (c === '"') { q = '"'; s += c; view += c; continue; }
+      if (c === '#' && (i === 0 || /[\s;&|()<>]/.test(/** @type {string} */ (l[i - 1])))) { s += l.slice(i); break; }   // a comment: its quotes are text
+      if (c === '<' && l[i + 1] === '<') {
+        if (l[i + 2] === '<') { s += '<<<'; view += '<<<'; i += 2; continue; }
+        const m = /^<<(-?)[ \t]*(?:'([^']*)'|"([^"]*)"|\\([A-Za-z_][\w-]*)|([A-Za-z_][\w-]*))/.exec(l.slice(i));
+        if (m === null) return text;
+        bodies.push({ delim: /** @type {string} */ (m[2] ?? m[3] ?? m[4] ?? m[5]), strip: m[1] === '-', quoted: m[5] === undefined });
+        s += m[0]; view += ' << '; i += m[0].length - 1; continue;
+      }
+      s += c; view += c;
+    }
+    if (bodies.length > 0 && (q !== '' || l.endsWith('\\'))) return text;   // the here-document line goes on: where the body starts is not read
+    out.push(s); view += '\n';
+    if (q === "'" || q === "$'") span += '\n';
+  }
+  // the launcher `sh .agents/scripts/agent.sh <command>` runs the control plane, not text of this command
+  // a shell named by a path or with quotes in its name (`/bin/sh -c`, `./sh -c`, `"s"h -c`) is that shell: quotes and backslashes go, a path before the name counts as a boundary
+  return q === '' && !RESHELL.test(view.replace(AGENT_SH, ' ').replace(/["'\\]/g, '')) ? out.join('\n') : text;
 }
 /**
  * A388 (issue 379, item 1): the text the word verdict reads. A data here-document body (`cat > f <<'EOF'`, `tee f <<'EOF'`; dataBodyRanges) is a file being written: it runs only
@@ -465,7 +523,9 @@ export function configCommandVerdict(cmd, specialist) {
   if (configMentionOnly(cmd) || readOnlyNaming(cmd) || ownWordsOnly(cmd)) return '';
   // A412 review round 2: a git grep pager text runs through a shell and its words may be glued to the option (`-O'pro""ofline config ...'`): either word anywhere refuses it
   if (scanCommand(cmd).commands.some(gitGrepPager) && /proofline|config/i.test(unquoted(cmd))) return specialist ? 'read-only' : 'user-key';
-  const { pls, cfgs, wrapper } = configEvidence(bodyLinesNamingBoth(cmd));
+  const judged = bodyLinesNamingBoth(cmd);
+  // A418 (item 1): a glob word counts only where a shell expands it (shellGlobText); a literal proofline or config word counts everywhere
+  const { pls, cfgs, wrapper } = configEvidence(judged, shellGlobText(judged));
   if ((pls.length > 0 || cfgs.length > 0) && wrapper) return 'wrapper';
   if (pls.length === 0 || cfgs.length === 0) return '';
   // one pure-wildcard word (`ls *`) that is the only evidence for both names does not count: a shell word that becomes both needs files named proofline and config in the folder,

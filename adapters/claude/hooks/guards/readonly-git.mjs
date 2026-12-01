@@ -26,9 +26,18 @@ const PUSH_TEXT = /(^|[^A-Za-z0-9_.-])git(\.exe)?([^;&|\n]*[\s'"])?(push|send-pa
 const SINK = /\|[\s]*((env|sudo|command|exec)\s+)*(\/[^\s|;&]*\/)?(sh|bash|zsh|dash|ksh|ash)(\s|;|&|\)|$)|(^|[^A-Za-z0-9_.-])(sh|bash|zsh|dash|ksh)(\s+-[A-Za-z]+)*\s*<<|(^|[^A-Za-z0-9_.-])eval(\s|$)/;
 /** A function definition whose body mentions git or gh: `function g { git "$@"; }`, `g() { git "$@"; }`. */
 const FUNC_DEF = /(\bfunction\s+[A-Za-z_][\w.-]*|[A-Za-z_][\w.-]*\s*\(\s*\))[^{;]*\{[^}]*\b(git|gh)\b/;
-/** git in a program text, written with quotes, plus signs or commas between its letters; and what makes it dangerous. */
-const PROG_GIT = /(^|[^A-Za-z0-9_])g["'+\s,\\]{0,6}i["'+\s,\\]{0,6}t([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_])gh([^A-Za-z0-9_]|$)/;
-const PROG_VERB = /push|send-pack|fast-import|update-ref|\bbranch\b|\bcheckout\b|\bswitch\b|\btag\b|worktree|subtree|pu[^A-Za-z]{0,8}sh|create|develop|\bsync\b/;
+/**
+ * git in a program text, written with quotes, plus signs or commas between its letters, and what makes it dangerous. A418 (item 4): the verb must be a WORD of the same git or
+ * gh command: git (also `git.exe`) or gh as a whole word (a quote, a plus, a comma, a bracket, a blank, a line break or the end after it; `/git-x` and `GH-47` are other words),
+ * then at most 24 words (an argument list a formatter broke over lines included: `['git', '-C',\n str(wt),\n 'push']`), then the verb as a whole word (`'push'`, `pu'+'sh`) that is
+ * not assigned (`branch = 'x'`). A variable named `worktree` beside `git -C x apply`, or `a.push(` in a program that
+ * names `GH-47`, is no git command. A dashed command (`git-push`) is the verb itself.
+ */
+// a line break separates only inside a broken list: after a comma, plus or opening bracket, or before a comma, plus, closing bracket or quote (a new statement ends the window)
+const P_SEP = '(?:["\'`+,\\\\[\\] \\t]|(?<=[,+[(][ \\t]*)\\n|\\n(?=[ \\t]*[,+\\]"\'`]))';
+const P_WORD = '[^"\'`+,\\\\[\\]\\s;]+';
+const P_VERB = '(?:push|send-pack|http-push|fast-import|update-ref|branch|checkout|switch|tag|worktree|subtree|pu[^A-Za-z]{0,8}sh|create|develop|sync|fork)(?![A-Za-z0-9_-])(?![ \\t]*=[^=])';
+const PROG_RUN = new RegExp(`(^|[^A-Za-z0-9_])(?:g["'+\\s,\\\\]{0,6}i["'+\\s,\\\\]{0,6}t(?:\\.exe)?|gh)(?=${P_SEP})(?:${P_SEP}+${P_WORD}){0,24}?${P_SEP}+${P_VERB}|(^|[^A-Za-z0-9_])git-${P_VERB}`);
 /** A substitution at the command position with arguments behind it: `\`echo git\` push`. The scanner reads the substitution as a command of its own and the next word as another, so the word that runs is lost. */
 export const SUBST_CW = /(^|[;&|(){}\n])\s*(`[^`]{0,500}`|\$\((?:[^()]|\([^()]{0,100}\)){0,500}\))\s+[^\s;&|)]/;
 /** Class: interpreters and shells that read a program from stdin or from an option. */
@@ -67,26 +76,52 @@ function isDataHeredoc(line, body) {
   const consumer = /** @type {string} */ (h.before.split(/&&|;/).pop()).trim();
   return DATA_CAT.test(consumer) || DATA_TEE.test(consumer) || DATA_AGENT.test(consumer) || (consumer.length <= 1000 && DATA_GITMSG.test(consumer));   // the length bound keeps the nested quantifiers of DATA_GITMSG linear in practice
 }
+/**
+ * A418 (item 2): the reviewer's documented report form `sh .agents/scripts/agent.sh submit <ID> ... --report - <<'EOF'` (roles/reviewer.md) with a quoted `--reason` or
+ * `--artifact` that holds `;`, `(` or `<<` is still a data sink: its quoted arguments are read as one word each (`'q'`), so the consumer and the here-document operator are found
+ * after them. Only for a QUOTED delimiter (the body is taken literally) and only when the blanked line is exactly that submit command; a double-quoted argument with `$`, a
+ * backtick or a backslash, an unterminated quote or a `$'...'` string keeps the line as written (judged as before). @param {string} line
+ */
+function hereLine(line) {
+  if (!line.includes('<<') || !/['"]/.test(line) || line.includes("$'")) return line;
+  let out = '';
+  for (let i = 0; i < line.length; i++) {
+    const c = /** @type {string} */ (line[i]);
+    if (c === '\\') { out += line.slice(i, i + 2); i++; continue; }
+    if (c === "'" || c === '"') {
+      const e = line.indexOf(c, i + 1);
+      if (e < 0 || (c === '"' && /[$`\\]/.test(line.slice(i + 1, e)))) return line;
+      out += `${c}q${c}`; i = e; continue;
+    }
+    out += c;
+  }
+  const h = hereOf(out);
+  if (h === null || !h.quoted || !AGENT_REPORT.test(/** @type {string} */ (h.before.split(/&&|;/).pop()).trim())) return line;
+  return out;
+}
+const AGENT_REPORT = /^(\w+=\S+\s+)*(sh|bash)\s+(?:(?:\.|\$PWD|"\$PWD"|\/[\w.~-]+(?:\/[\w.~-]+)*)\/)?\.agents\/scripts\/agent\.sh\s+submit(\s+[^|;&<>`()]*)?\s--report\s+-(\s+[^|;&<>`()]*)?$/;
 /** The command with the bodies of data here-documents removed (a report written with `cat > file <<'EOF'`, `tee`, `agent.sh submit --report - <<'EOF'`). When the rest of the command runs text (eval, source, a pipe into a shell or interpreter, a variable as command word, xargs) nothing is removed. @param {string} cmd */
 export function withoutDataBodies(cmd) {
   const lines = cmd.split('\n');
   /** @type {string[]} */ const out = [];
+  /** @type {string[]} */ const read = [];   // the lines as the checks below read them (hereLine)
   let dropped = false;
   /** @type {string[]} */ const judged = [];   // the command lines without the delimiter lines of the dropped bodies
   /** @type {Set<number>} */ const delims = new Set();
   for (let i = 0; i < lines.length; i++) {
     const l = /** @type {string} */ (lines[i]);
-    out.push(l);
-    if (!delims.has(i)) judged.push(l);
-    const h = hereOf(l);
+    const r = hereLine(l);
+    out.push(l); read.push(r);
+    if (!delims.has(i)) judged.push(r);
+    const h = hereOf(r);
     if (h === null) continue;
     let j = i + 1;
     while (j < lines.length && /** @type {string} */ (lines[j]).trim() !== h.delim) j++;
-    if (!isDataHeredoc(l, lines.slice(i + 1, j).join('\n'))) continue;
+    if (!isDataHeredoc(r, lines.slice(i + 1, j).join('\n'))) continue;
     i = j - 1; dropped = true; delims.add(j);
   }
   if (!dropped) return cmd;
-  const rest = out.join('\n').replace(/\\\n/g, ' ').replace(/\n/g, ' ');
+  const rest = read.join('\n').replace(/\\\n/g, ' ').replace(/\n/g, ' ');
   if (SINK.test(rest) || SINK_EXT.test(rest) || /(^|[^A-Za-z0-9_.-])(eval|xargs|parallel)(\s|$)/.test(rest) || /(^|[;&|(]\s*)["']?\$\{?\w/.test(rest)) return cmd;
   if (!onlyDataCommands(judged.join('\n').replace(/\\\n/g, ' '))) return cmd;   // A386 review rounds 1 and 2: anything else in the command may run the file the body went to
   return out.join('\n');
@@ -101,11 +136,12 @@ export function dataBodyRanges(cmd) {
   const lines = cmd.split('\n');
   /** @type {Array<[number, number]>} */ const out = [];
   for (let i = 0; i < lines.length; i++) {
-    const h = hereOf(/** @type {string} */ (lines[i]));
+    const r = hereLine(/** @type {string} */ (lines[i]));
+    const h = hereOf(r);
     if (h === null) continue;
     let j = i + 1;
     while (j < lines.length && /** @type {string} */ (lines[j]).trim() !== h.delim) j++;
-    if (!isDataHeredoc(/** @type {string} */ (lines[i]), lines.slice(i + 1, j).join('\n'))) continue;
+    if (!isDataHeredoc(r, lines.slice(i + 1, j).join('\n'))) continue;
     out.push([i + 1, j]);
     i = j;
   }
@@ -164,7 +200,7 @@ export function readonlyGit(ctx, cmd, scan) {
   if (/(^|[\s;&|(])(export\s+|env\s+)?GIT_EXTERNAL_DIFF=/.test(flat)) deny(`GIT_EXTERNAL_DIFF names a program that git runs: ${TAIL}`);
   // an interpreter or shell fed its program by a here-document, a here-string or an echo: the text is judged as a program
   const fed = HERE_PROG.exec(stripped)?.[3] ?? PIPE_PROG.exec(flat)?.[1] ?? '';
-  if (fed !== '' && PROG_GIT.test(fed) && PROG_VERB.test(fed)) deny(`a program fed to an interpreter or shell on stdin that runs git push, a branch or tag creator or gh pull request create cannot be checked: ${TAIL}`);
+  if (fed !== '' && PROG_RUN.test(fed)) deny(`a program fed to an interpreter or shell on stdin that runs git push, a branch or tag creator or gh pull request create cannot be checked: ${TAIL}`);
   if (SUBST_CW.test(flat)) deny(`a substitution where the command word goes cannot be checked (it may be git): ${TAIL}`);
   // a shell function or alias that wraps git or gh hides the subcommand (`g() { git "$@"; }; g push`)
   if (FUNC_DEF.test(flat) || /(^|[;&|(\s])alias\s+[^=\s]+=\S*\b(git|gh)\b/.test(flat)) deny(`a shell function or alias that wraps git or gh cannot be checked: ${TAIL}`);
@@ -188,7 +224,7 @@ export function readonlyGit(ctx, cmd, scan) {
     // find -exec git <args>: the exec'd line is a real git command line, judged as one (`-exec git checkout -- {}` restores files, it creates no branch)
     const execGit = (/** @type {string} */ t) => base === 'find' && /^\s*git\s/.test(t) && !/[;&|`$(){}]/.test(t.replace(/\{\}/g, ''));
     for (const t of prog) if (execGit(t)) gitJudge(t.trim().split(/\s+/).slice(1));
-    if (prog.some((t) => !execGit(t) && PROG_GIT.test(t) && PROG_VERB.test(t))) deny(`${base} given a program or command line that runs git push, a branch or tag creator or gh pull request create cannot be checked: ${TAIL}`);
+    if (prog.some((t) => !execGit(t) && PROG_RUN.test(t))) deny(`${base} given a program or command line that runs git push, a branch or tag creator or gh pull request create cannot be checked: ${TAIL}`);
     // any other program in front of git or gh (`caffeinate git push`, `arch -arm64 git push`, `xcrun git push`): the tokens from git on are judged as that command
     if (!TEXT_ONLY.has(base)) {
       const toks = [cw, ...words];
@@ -236,7 +272,7 @@ function gitJudge(a, needSub = false) {
   if (!BUILTIN.has(sub)) deny(`git ${sub} is not a git command of its own, so it is an alias or an external program that may push: ${TAIL}`);
   // the options that name a program run by the transport (fetch, ls-remote, pull, clone ...)
   for (const x of rest) if (x === '--') break; else if (opt(x, 'upload-pack') || opt(x, 'receive-pack') || opt(x, 'exec', 2) || (x === '-u' && (sub === 'ls-remote' || sub === 'clone'))) deny(`git ${sub} ${x.split('=')[0]} runs a program of the caller: ${TAIL}`);
-  if (RUNNERS.has(sub) && PROG_GIT.test(rest.join(' ')) && PROG_VERB.test(rest.join(' '))) deny(`git ${sub} given a command line that runs git push or a branch or tag creator cannot be checked: ${TAIL}`);
+  if (RUNNERS.has(sub) && PROG_RUN.test(rest.join(' '))) deny(`git ${sub} given a command line that runs git push or a branch or tag creator cannot be checked: ${TAIL}`);
   const pos = rest.filter((x) => !x.startsWith('-'));
   const has = (/** @type {string[]} */ ...names) => rest.some((x) => names.includes(x));
   const cluster = (/** @type {string} */ letters) => rest.some((x) => isShort(x) && [...x.slice(1)].some((c) => letters.includes(c)));

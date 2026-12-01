@@ -9,6 +9,7 @@
 ## 0.0.237 — 2026-12-01
 
 - Fix (A417, issue 410 AC-1, AC-3, AC-6): `proofline retro` streams a run archive in a worker thread (the GH-48 archive of 143,917,070 bytes was `archive-too-large` and every ledger number `n/r`; now it reads 356.5 min, its fix rounds, approvals and waits in under a second), and the archive no longer copies `scratch/` or the screenshots under `reviews/` (one list the writer and the reader share, the ledger always kept); the visual-proof focus-order probe starts its Tab run at an open modal dialog (70 false "not reached by Tab" rows on a search dialog), a control Tab really cannot reach still fails; a visual-proof entry the user waived at QA is not asked again at VERIFY while the report is unchanged; the plan approval request lists the architect's and the designer's `DESIGN GAP:` rows as numbered lines with accept deviations, widen the task or stop, and the user's "accept deviations" covers later findings at those design lines. SECRETS and SECURITY are never carried or covered.
+- Fix (A418): four hook refusals of legitimate review commands are gone: a `[` in a quoted Python or JavaScript program (`rows=[]`) no longer counts as a glob that could be `proofline` or `config`; the reviewer's `agent.sh submit ... --report - <<'EOF'` with a quoted reason holding `;` or parentheses is a report again; `node --test --test-name-pattern='^name$'` is allowed; a review role's program is refused only where git or gh itself runs a push, branch or tag word (a variable named `worktree` or `a.push(` no longer counts).
 
 ## 0.0.236 — 2026-12-01
 
