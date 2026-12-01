@@ -67,6 +67,9 @@ function approvalMessages(out, prev) {
   if (bad !== '') msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: approval NOT recorded: ${[...bad].slice(0, 240).join('')} (the lead retries at the next 'agent.sh next'; log: .agents/local/approve.log). No command is needed from you.`;
   const mu = prefixed(out, 'multi: ', 11, 200);
   if (mu.length) msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: several approvals in one message: ${mu.join(';')}`;
+  // A410: a segment refused because several runs wait, with the run names to type; each run's step names it alike, so it is said once
+  const ru = [...new Set(prefixed(out, 'runs: ', 20, 300))].slice(0, 5);
+  if (ru.length) msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: ${ru.join('; ')}`;
   return msgs;
 }
 
@@ -145,14 +148,15 @@ export async function handle(ctx) {
       wl.push([wlD, run]);
     }
   }
-  // round 6: one reply must not approve the unrelated requests of several runs. With more than one run waiting (the main tree's counts) only a run
-  // whose id the reply names is approved; one waiting run alone needs no name
+  // round 6: one reply must not approve the unrelated requests of several runs. A410 (issue 402): the core judges each segment of the reply (one that names a run
+  // is for that run; one that names none approves only a request that no other run waits for, and a plain kind such as "approve scope" never), so the step of a run
+  // starts when the reply names it or holds a segment that names no waiting run; a reply whose every segment names other runs never starts it
   if (wl.length) {
     const n = wl.length + (requestOpen ? 1 : 0);
     if (n > 1) {
-      const all = wl;
-      wl = all.filter(([, run]) => namesRun(pt, run));
-      if (!wl.length) msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: several runs wait for an approval (${all.map(([, run]) => `${run} `).join('')}); an approval records for the run named in your reply: say which run you approve (for example "approve scope <ID>").`;
+      const ids = [...wl.map(([, run]) => run), ...(requestOpen ? [ctx.act] : [])];
+      const unnamed = pt.split(/[,;\n]/).some((sg) => sg.trim() !== '' && !ids.some((run) => namesRun(sg, run)));
+      wl = wl.filter(([, run]) => unnamed || namesRun(pt, run));
     }
   }
   if (wl.length && ctx.act !== 'INVALID') {
@@ -182,13 +186,31 @@ export async function handle(ctx) {
   }
   rmf(marker);
   let hint = '';
-  if (ctx.act !== '' && ctx.act !== 'INVALID') hint = await recordAcceptances(ctx, promptCapture);
+  if (ctx.act !== '' && ctx.act !== 'INVALID') hint = await recordAcceptances(ctx, promptCapture, ctx.sroot, ctx.act, {});
+  // A410 (issue 402): the open questions of a run in a worktree (night mode) are answered from the user's message too, by THAT worktree's agent.sh after
+  // agent.sh worktree-root confirmed the folder (as for its approvals); the core refuses an answer that does not name its run while another run asks too
+  if (ctx.act !== 'INVALID') {
+    for (const d of names(`${ctx.sharedLocal}/worktrees`)) {
+      const wlD = `${ctx.sharedLocal}/worktrees/${d}`;
+      if (wlD === ctx.sroot) continue;
+      for (const run of names(`${wlD}/.agents/runs`)) {
+        if (run === '' || /[^A-Za-z0-9_-]/.test(run) || !openQuestionFiles(`${wlD}/.agents/runs/${run}/questions`).length) continue;
+        const w = await ctx.agent(['worktree-root', wlD], { keepRole: true });
+        if (w.status !== 0 || w.stdout.replace(/\n+$/, '') !== wlD || !isFile(`${wlD}/.agents/scripts/agent.sh`)) continue;
+        const h2 = await recordAcceptances(ctx, promptCapture, wlD, run, { agentPath: `${wlD}/.agents/scripts/agent.sh` });
+        if (hint === '') hint = h2;
+      }
+    }
+  }
   await ctx.flush();
   if (hint !== '') msgs = `${msgs !== '' ? `${msgs} ` : ''}${hint}`;
   if (warn !== '') msgs = `${warn}${msgs !== '' ? ` ${msgs}` : ''}`;
   if (msgs === '') return undefined;
   return `{"systemMessage":"${jesc(msgs)}","hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"${jesc(msgs)}"}}\n`;
 }
+
+/** The open question files of a questions folder (`NNN.md` without `NNN.answer.md`). @param {string} dir */
+function openQuestionFiles(dir) { const list = names(dir); return list.filter((n) => /^[0-9]{3}\.md$/.test(n) && !list.includes(`${n.slice(0, 3)}.answer.md`)); }
 
 /** `date -u +%Y-%m-%dT%H:%M:%SZ` */
 function utcStamp() { return `${new Date().toISOString().slice(0, 19)}Z`; }
@@ -211,22 +233,25 @@ function trimSpool(file) {
  * acceptance of that token or one of the answer forms the question lists.
  * Not silent (A347): when the core says a SHORT one-line message (an answer is short; chat is not) is not one of the forms of the single open question, the
  * user gets ONE line with the accepted forms; a longer message, a question, or a message for an assumption token gets no line.
- * Returns that line, or ''.
- * @param {import('../lib/context.mjs').HookContext} ctx @param {{ session: string, time: number, sha256: string, text: string }} promptCapture
+ * Returns that line, or ''. A410: also the closed questions of the lead and the control plane (asked in a session, with listed options; no line on a miss: the lead
+ * can still type the answer), for the run of this tree and for each run of a worktree (TREE and RUN; OPTS carries that worktree's agent.sh).
+ * @param {import('../lib/context.mjs').HookContext} ctx @param {{ session: string, time: number, sha256: string, text: string }} promptCapture @param {string} tree @param {string} run
+ * @param {{ agentPath?: string }} opts
  */
-async function recordAcceptances(ctx, promptCapture) {
-  const dir = `${ctx.sroot}/.agents/runs/${ctx.act}/questions`;
-  const list = names(dir);
+async function recordAcceptances(ctx, promptCapture, tree, run, opts) {
+  const dir = `${tree}/.agents/runs/${run}/questions`;
   let hint = '';
   const short = promptCapture.text.trim().length <= 80 && !promptCapture.text.trim().includes('\n');
-  for (const n of list) {
-    const m = /^([0-9]{3})\.md$/.exec(n);
-    if (!m || list.includes(`${m[1]}.answer.md`) || !/^[ \t]*(ASSUMPTION: [^ \t]+|SPLIT: .*|USER_ONLY: .*)[ \t]*$/m.test(readText(`${dir}/${n}`))) continue;
-    const r = await ctx.agent(['answer', ctx.act, String(Number(m[1])), '--captured'], { promptCapture });
+  for (const n of openQuestionFiles(dir)) {
+    const qt = readText(`${dir}/${n}`);
+    const userOnly = /^[ \t]*(ASSUMPTION: [^ \t]+|SPLIT: .*|USER_ONLY: .*)[ \t]*$/m.test(qt);
+    // A410: a question the lead or the control plane asked in this session with listed options is tried too (the core records only one of its answers)
+    if (!userOnly && !(/^asked_session: /m.test(qt) && /^[ \t]*(options|seçenekler|secenekler):/m.test(qt))) continue;
+    const r = await ctx.agent(['answer', run, String(Number(n.slice(0, 3))), '--captured'], { promptCapture, ...opts });
     const miss = /not one of the accepted answers of question ([0-9]+) \(accepted: ([^\n]*?); nothing is recorded/.exec(r.stderr);
-    if (miss && short && hint === '') {
+    if (miss && short && hint === '' && userOnly) {
       miss[2] = miss[2].replace(/[\u0000-\u001f\u007f]/g, ' ');   // jesc (shared with the byte-exact capture) does not escape other control characters: a stray one in a form must not make the JSON invalid
-      const lang = await ctx.agent(['run-language', ctx.act]);   // only on a miss: one more process, never on the normal path
+      const lang = await ctx.agent(['run-language', run], opts);   // only on a miss: one more process, never on the normal path
       hint = lang.status === 0 && lang.stdout.trim() === 'tr'
         ? `proofline: ${miss[1]}. soru yanıtınızı bekliyor ve bu mesaj kabul edilen yanıtlardan biri değil, bu yüzden hiçbir şey kaydedilmedi. Tam olarak şunlardan biriyle yanıtlayın: ${miss[2]}.`
         : `proofline: question ${miss[1]} waits for your answer, and this message is not one of its accepted answers, so nothing was recorded. Answer with exactly one of: ${miss[2]}.`;

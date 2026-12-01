@@ -379,6 +379,66 @@ export function knownRunWords(ctx, runId, plain = () => true) {
   return out;
 }
 
+/**
+ * The real runs of the project (A410): every run folder of this tree, the main tree and its worktrees whose RUN.yaml is the control plane's (`realRun`), once per id, with the folder
+ * that holds it. A folder an agent made without that record is no run. @param {Context} ctx @returns {Array<{ id: string, dir: string }>}
+ */
+export function projectRuns(ctx) {
+  /** @type {Array<{ id: string, dir: string }>} */ const out = [];
+  if (typeof ctx.root !== 'string' || typeof ctx.sharedMain !== 'function') return out;
+  const main = ctx.sharedMain();
+  const roots = [`${ctx.root}/.agents/runs`, `${main}/.agents/runs`];
+  for (const w of sortedNames(`${main}/.agents/local/worktrees`, /^[A-Za-z0-9_.-]+$/)) roots.push(`${main}/.agents/local/worktrees/${w}/.agents/runs`);
+  for (const r of roots) {
+    for (const n of sortedNames(r, /^[A-Za-z0-9_-]+$/)) if (!out.some((x) => x.id === n) && realRun(ctx, `${r}/${n}`, n)) out.push({ id: n, dir: `${r}/${n}` });
+  }
+  return out;
+}
+
+/**
+ * The words of the kinds a run waits for in THIS message (A410; the words a reply names them by, `approvalWords`): its valid open requests, and the kinds this very message has
+ * already approved there (each run is approved in its own step, so a run approved earlier by the same reply still counts as waiting for it). @param {Context} ctx @param {string} ad the approvals folder
+ */
+function waitingKinds(ctx, ad) {
+  const cap = /** @type {{ promptCapture?: { session: string, time: number, sha256: string } }} */ (ctx.io).promptCapture;
+  const captureId = cap ? `${cap.session}:${cap.time}:${cap.sha256}` : '';
+  const all = sortedNames(ad, /^[0-9]{3}-.*\.yaml$/);
+  /** @type {Map<string, string>} */ const newest = new Map();
+  for (const n of all) { const m = /^([0-9]{3})-request-(.*)\.yaml$/.exec(n); if (m && m[1] > (newest.get(m[2]) ?? '')) newest.set(m[2], m[1]); }
+  /** @type {Set<string>} */ const out = new Set();
+  for (const [slug, num] of newest) {
+    const f = `${ad}/${num}-request-${slug}.yaml`;
+    if (!validRequestFile(ctx, ad, `${num}-request-${slug}.yaml`)) continue;
+    if (all.some((n) => { const a = /^([0-9]{3})-(.*)\.yaml$/.exec(n); return a !== null && a[2] === slug && a[1] >= num; })) continue;
+    out.add(gateField(ctx, f, 'joint') || (gateField(ctx, f, 'delivery') !== '' ? 'delivery' : gateField(ctx, f, 'kind')));
+  }
+  if (captureId !== '') {
+    for (const n of sortedNames(ad, /^[0-9]{3}-(?!request-).*\.yaml$/)) {
+      const f = `${ad}/${n}`;
+      if (!plainFile(f)) continue;
+      const kind = gateField(ctx, f, 'kind');
+      if (validApprovalKind(kind) && gateField(ctx, f, 'answered_by') === 'user' && gateField(ctx, f, 'capture_id') === captureId && validRequestFile(ctx, ad, gateField(ctx, f, 'request'))) out.add(gateField(ctx, f, 'delivery') !== '' ? 'delivery' : kind);
+    }
+  }
+  return [...out];
+}
+
+/**
+ * The OTHER runs that wait for an approval (A410, issue 402): the real runs (`projectRuns`) besides RUNID that wait for a kind (`waitingKinds`), with the words of those kinds. Empty for the no-run
+ * scope `-` and for a lexical check without a project. With one or more of them a reply must say which run it approves (the multi-run rule of `approvalMultiScan`).
+ * @param {Context} ctx @param {string} runId @returns {Array<{ id: string, words: string[] }>}
+ */
+export function otherWaitingRuns(ctx, runId) {
+  if (runId === '' || runId === '-') return [];
+  /** @type {Array<{ id: string, words: string[] }>} */ const out = [];
+  for (const r of projectRuns(ctx)) {
+    if (r.id === runId) continue;
+    const words = waitingKinds(ctx, `${r.dir}/approvals`);
+    if (words.length > 0) out.push({ id: r.id, words });
+  }
+  return out;
+}
+
 /** How many requests of a named kind (`rationale:`, `rule:`, `reopen:`) are open for the run and the no-run scope; 0 for a lexical check without a project. @param {Context} ctx @param {string} runId @param {string} prefix */
 function openOfKind(ctx, runId, prefix) {
   if (typeof ctx.root !== 'string' || typeof ctx.sharedMain !== 'function') return 0;

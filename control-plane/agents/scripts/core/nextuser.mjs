@@ -7,6 +7,7 @@ import { readdirSync, statSync } from 'node:fs';
 import { fileLines, readBytes, textLines } from './records.mjs';
 import * as proc from './proc.mjs';
 import { isDir, isFile } from './paths.mjs';
+import { otherWaitingRuns } from './approvals.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -306,6 +307,8 @@ export function nextUser(ctx, args) {
     }
     if (text.includes('{Q}')) text = sub(text, '{Q}', question(ctx, id));
     if (cmd.startsWith('product-')) text = sub(text, '<SLUG>', id !== '' ? id : '<slug>');
+    // A410 (issue 402): while another run waits for an approval the reply must name the run, so the phrase carries the id
+    if (text.includes('"approve delivery"') && id !== '' && installed && otherWaitingRuns(ctx, id).length > 0) text = sub(text, '"approve delivery"', `"approve delivery ${id}"`);
     text = sub(text, '<ID>', id !== '' ? id : '<TASK-ID>');
   }
   ctx.out(`Next step: ${text}\n`);

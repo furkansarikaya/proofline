@@ -2,7 +2,7 @@
 // The lexical side of a user's answer (A347, A350): accepted forms of a user-only question, the hedge check and the segments of a message that holds approvals beside an answer.
 // A leaf module (no import of approve.mjs or answer.mjs): approve.mjs reads it for the multi-approval scan and answer.mjs for the answer, without an import cycle. Nothing here writes a file.
 import { existsSync } from 'node:fs';
-import { approvalNormSpace, sharedDirOf, sortedNames, textHasApproval, validApprovalKind } from './approvals.mjs';
+import { approvalNormSpace, projectRuns, sharedDirOf, sortedNames, textHasApproval, validApprovalKind } from './approvals.mjs';
 import { fileLines, gateField } from './records.mjs';
 import { runDir } from './runs.mjs';
 
@@ -278,6 +278,46 @@ export function labelForm(lines, letter) {
   return null;
 }
 
+/**
+ * The lettered options of a question (A410): `a) "böl" | b) "devam et"` (the form after each letter) and the control plane's own `(a) text; (b) text` (the text up to the next `;`),
+ * as letter -> text (text, not bytes). @param {string[]} lines @returns {Map<string, string>}
+ */
+export function optionLetters(lines) {
+  /** @type {Map<string, string>} */ const out = new Map();
+  const opt = optionsLine(lines);
+  if (opt === null) return out;
+  const body = opt.slice(opt.indexOf(':') + 1);
+  for (const x of body.split('|')) {
+    const m = /^\s*([a-z])\)\s*(.*)$/i.exec(x);
+    if (m) { const f = (/"([^"]+)"/.exec(m[2])?.[1] ?? m[2].trim().replace(/^['`]|['`]$/g, '')).trim(); if (f !== '' && !out.has(fold(m[1]))) out.set(fold(m[1]), f); }
+  }
+  for (const m of body.matchAll(/(?:^|[;|])\s*\(([a-z])\)\s*([^;|]*)/gi)) { const f = m[2].trim(); if (f !== '' && !out.has(fold(m[1]))) out.set(fold(m[1]), f); }
+  return out;
+}
+
+/**
+ * A closed question the user answers by typing (A410, issue 402): ONE numbered question whose options line lists at least two answer forms or lettered options. The lead's `ask`
+ * and the control plane's own questions (the tests-review cap) are such questions; free text questions are not. @param {string[]} lines
+ */
+export function closedQuestion(lines) {
+  if (questionBlocks(lines).length !== 1) return false;
+  return formsOf(lines).length >= 2 || optionLetters(lines).size >= 2;
+}
+
+/**
+ * A run prefix `<RUN>:` at the start of a piece (A410): `named` when it is RUNID (removed from `rest`), null when it is another real run of the project (the piece is for that run),
+ * else the piece as it is. @param {Context} ctx @param {string} piece byte string @param {string} runId
+ * @returns {{ rest: string, named: boolean } | null}
+ */
+export function runPrefix(ctx, piece, runId) {
+  const m = /^[ \t]*([A-Za-z0-9_-]+)[ \t]*:[ \t]*/.exec(piece);
+  if (!m) return { rest: piece, named: false };
+  const id = m[1].toLowerCase();
+  if (id === runId.toLowerCase()) return { rest: piece.slice(m[0].length), named: true };
+  if (projectRuns(ctx).some((r) => r.id.toLowerCase() === id)) return null;
+  return { rest: piece, named: false };
+}
+
 /** The part of a segment after its `soru N:` prefix, and the form a letter stands for: null when the prefix names another question. @param {string} seg byte string @param {string[]} lines @param {number} n */
 export function afterPrefix(seg, lines, n) {
   const t = seg.trim();
@@ -285,20 +325,79 @@ export function afterPrefix(seg, lines, n) {
   if (!m) return { rest: t, prefixed: false };
   if (Number(m[1]) !== n) return null;
   const rest = t.slice(m[0].length).trim();
-  const f = labelForm(lines, fold(text(rest)));
-  return { rest: f === null ? rest : bytes(f), prefixed: true };
+  return { rest: letterForm(lines, rest), prefixed: true };
 }
 
-/** Does this segment answer an open user-only question of the run (an accepted form, or `soru N: <form or option letter>`)? @param {Context} ctx @param {string} runId @param {string} seg */
+/** A bare option letter (`b`, `b)`, `(b)`, `b.`) as the form or option text it stands for; any other piece as it is. @param {string[]} lines @param {string} piece byte string */
+function letterForm(lines, piece) {
+  const m = /^[ \t]*\(?([a-zA-Z])\)?[.!]?[ \t]*$/.exec(piece);
+  const f = m ? optionLetters(lines).get(fold(m[1])) : undefined;
+  return f === undefined ? piece : bytes(f);
+}
+
+/** Does this answer text match the question: one accepted form, or (for lettered options) exactly the text of one option? @param {string} ans byte string @param {string[]} lines */
+function isAnswer(ans, lines) {
+  const n = approvalNormSpace(ans);
+  if (matchesAcceptedForm(n, lines)) return true;
+  if (n.includes('?')) return false;
+  const t = fold(text(n));
+  return [...optionLetters(lines).values()].some((v) => fold(v) === t);
+}
+
+/**
+ * The user's answer to question N of RUNID in a message (A410, issue 402), or null. Tried in order, each piece with a run prefix `<RUNID>:` removed (a piece for another run is never
+ * this run's answer) and a bare option letter read as its option: the whole message; the message without its approval segments (A350); the FIRST line of a message of several
+ * lines; the first sentence of a long message (over 80 characters). The answer itself holds no hedge and no question mark, and for the first line or sentence the rest of the
+ * message names no other listed form of the question. `named`: the run was named by its prefix.
+ * @param {Context} ctx @param {string} runId @param {string} message byte string @param {string[]} lines @param {number} n
+ * @returns {{ answer: string, whole: boolean, named: boolean } | null}
+ */
+export function findAnswer(ctx, runId, message, lines, n) {
+  /** @param {string} piece */
+  const one = (piece) => {
+    const rp = runPrefix(ctx, piece.trim(), runId);
+    if (rp === null) return null;
+    const a = afterPrefix(rp.rest, lines, n);
+    if (a === null) return null;
+    const ans = letterForm(lines, a.rest);
+    return isAnswer(ans, lines) ? { answer: ans, named: rp.named } : null;
+  };
+  const whole = one(message);
+  if (whole !== null) return { ...whole, whole: whole.answer.trim() === message.trim() };
+  const red = reduceToAnswer(ctx, runId, message, lines, n);
+  if (red !== null) { const r = one(red); if (r !== null) return { ...r, whole: false }; }
+  const forms = [...formsOf(lines), ...optionLetters(lines).values()].map(fold);
+  /** @param {string} head @param {string} rest */
+  const lead = (head, rest) => {
+    const r = one(head);
+    if (r === null) return null;
+    const pick = fold(text(approvalNormSpace(r.answer)));
+    const low = fold(text(rest));
+    if (forms.some((f) => f !== pick && !pick.includes(f) && f.length > 1 && low.includes(f))) return null;   // the rest names another option: no decision
+    return { ...r, whole: false };
+  };
+  const ls = message.split('\n');
+  const at = ls.findIndex((l) => l.trim() !== '');
+  if (at >= 0 && ls.slice(at + 1).some((l) => l.trim() !== '')) { const r = lead(ls[at], ls.slice(at + 1).join('\n')); if (r !== null) return r; }
+  if (text(message).trim().length > 80) {
+    const m = /^([^\n]*?[^.!\s])[.!](?:[ \t]|$)/.exec(message.trim());
+    if (m) { const r = lead(m[1], message.trim().slice(m[0].length)); if (r !== null) return r; }
+  }
+  return null;
+}
+
+/** Does this segment answer an open user-only or closed question of the run (an accepted form, an option letter, or `soru N: <form or option letter>`, with or without the run prefix, A410)? @param {Context} ctx @param {string} runId @param {string} seg */
 export function answersOpenQuestion(ctx, runId, seg) {
   if (runId === '' || runId === '-') return false;
   const dir = runDir(ctx, runId);
   for (const f of sortedNames(`${dir}/questions`, /^[0-9]{3}\.md$/)) {
     if (existsSync(`${dir}/questions/${f.slice(0, -3)}.answer.md`)) continue;
     const lines = fileLines(ctx, `${dir}/questions/${f}`);
-    if (userOnlyKind(lines) === '') continue;
-    const a = afterPrefix(seg, lines, Number(f.slice(0, 3)));
-    if (a !== null && matchesAcceptedForm(approvalNormSpace(a.rest), lines)) return true;
+    if (userOnlyKind(lines) === '' && !closedQuestion(lines)) continue;
+    const rp = runPrefix(ctx, seg, runId);
+    if (rp === null) continue;
+    const a = afterPrefix(rp.rest, lines, Number(f.slice(0, 3)));
+    if (a !== null && isAnswer(letterForm(lines, a.rest), lines)) return true;
   }
   return false;
 }
@@ -314,7 +413,11 @@ export function reduceToAnswer(ctx, runId, message, lines, n) {
   let changed = false;
   for (let i = 0; i < parts.length; i += 2) {
     if (parts[i].trim() === '' || isApprovalSegment(ctx, runId, parts[i])) { changed = true; continue; }
-    kept.push({ sep: i > 0 ? parts[i - 1] : '', piece: parts[i] });
+    // A410: a piece for another run (`GH-46: b`) is not this run's; this run's own prefix is dropped
+    const rp = runPrefix(ctx, parts[i], runId);
+    if (rp === null) { changed = true; continue; }
+    if (rp.named) changed = true;
+    kept.push({ sep: i > 0 ? parts[i - 1] : '', piece: rp.rest });
   }
   if (kept.length === 0) return null;
   const joined = kept.map((k, i) => (i === 0 ? '' : k.sep) + k.piece).join('');

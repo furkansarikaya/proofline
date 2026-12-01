@@ -4,8 +4,8 @@
 import { statusBlockUpdate } from './statusblock.mjs';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { now } from './clock.mjs';
-import { approvalNormSpace, latestCapture, quoteLines, sortedNames } from './approvals.mjs';
-import { acceptedForms, askSpec, bytes, hedged, matchesAcceptedForm, questionBlocks, reduceToAnswer, sameUiAsk, uiPicks, userOnlyKind } from './answerforms.mjs';
+import { approvalNormSpace, latestCapture, projectRuns, quoteLines, sortedNames } from './approvals.mjs';
+import { acceptedForms, askSpec, bytes, closedQuestion, findAnswer, hedged, matchesAcceptedForm, optionLetters, questionBlocks, sameUiAsk, uiPicks, userOnlyKind } from './answerforms.mjs';
 import { captureField, safeSession } from './capture.mjs';
 import { requireLead } from './approve.mjs';
 import { fail } from './errors.mjs';
@@ -40,6 +40,26 @@ function openUserOnly(ctx, dir) {
     if (userOnlyKind(fileLines(ctx, `${dir}/questions/${f}`)) !== '') c++;
   }
   return c;
+}
+
+/** The number of open questions of the run (no answer file). @param {string} dir */
+function openQuestions(dir) { return sortedNames(`${dir}/questions`, /^[0-9]{3}\.md$/).filter((f) => !existsSync(`${dir}/questions/${f.slice(0, -3)}.answer.md`)).length; }
+
+/** The accepted answers of a question for a message: its forms, else its option letters. @param {string[]} lines */
+function answerList(lines) {
+  const f = acceptedForms(lines);
+  return (f.length >= 2 ? f : [...optionLetters(lines).keys()]).map((x) => `"${x}"`).join(' | ');
+}
+/** One accepted answer of a question, for an example. @param {string[]} lines */
+function answerExample(lines) { const l = [...optionLetters(lines).keys()]; return l.length > 0 ? l[0] : (acceptedForms(lines)[0] ?? ''); }
+
+/** Does another real run of the project have an open question the user answers by typing (a user-only or closed one asked in a session)? @param {Context} ctx @param {string} id */
+function otherRunsAsking(ctx, id) {
+  return projectRuns(ctx).some((r) => r.id !== id && sortedNames(`${r.dir}/questions`, /^[0-9]{3}\.md$/).some((f) => {
+    if (existsSync(`${r.dir}/questions/${f.slice(0, -3)}.answer.md`)) return false;
+    const lines = fileLines(ctx, `${r.dir}/questions/${f}`);
+    return gateField(ctx, `${r.dir}/questions/${f}`, 'asked_session') !== '' && (userOnlyKind(lines) !== '' || closedQuestion(lines));
+  }));
 }
 
 const TOKEN_LINE = /^[ \t\n\v\f\r]*ASSUMPTION: ([^ \t\n\v\f\r]*)[ \t\n\v\f\r]*$/;
@@ -79,8 +99,8 @@ export function answer(ctx, args) {
     const askedSession = gateField(ctx, q, 'asked_session');
     if (askedSession === '') fail(`question ${n} has no asking session on record: the user's answer is not recorded from a message (ask again with ask)`);
     if (safeSession(askedSession) !== handed.session) fail(`this message is from another session than the one that asked question ${n}`);
-    // a question mark anywhere: the user is asking, not answering (as for approvals)
-    if (handed.text.includes('?')) fail(`this message holds a question mark, so it is not an answer to question ${n}`);
+    // a question mark anywhere: the user is asking, not answering (as for approvals); A410: an answer form in the first line or sentence of a longer message is judged on its own (findAnswer)
+    if (handed.text.includes('?') && fileLines(ctx, q).some((l) => TOKEN_LINE.test(l))) fail(`this message holds a question mark, so it is not an answer to question ${n}`);
     // strictly newer than the question (a message of the same second as the question is not its answer)
     if (BigInt(handed.time) <= BigInt(a0)) fail(`this message is not newer than question ${n}`);
     pick = `${handed.time}-${handed.sha256.slice(0, 8)}.txt`;
@@ -136,13 +156,20 @@ export function answer(ctx, args) {
   if (cm) {
     by = 'user';
     if (tok !== '' && assumptionPromptAccepts(norm, tokId)) acc = true;
-    else if (tok === '' && userOnlyKind(qtext) !== '') {
-      // a split override or another user-only question: the single open one, answered by one of the forms the question lists
-      if (!ui && openUserOnly(ctx, dir) !== 1) fail(`question ${n} is not the only open user-only question: ask the user again`);
-      // A350: the message may hold approvals beside the answer ("approve scope; böl", "approve plan, soru 1: b"): the approval segments are not part of the answer
-      const reduced = matchesAcceptedForm(norm, qtext) || ui ? norm : reduceToAnswer(ctx, id, text, qtext, Number(n.replace(/^0+/, '') || '0'));
-      if (reduced !== norm && reduced !== null) resolved = reduced;
-      if (reduced === null || !matchesAcceptedForm(approvalNormSpace(reduced), qtext)) fail(`this message is not one of the accepted answers of question ${n} (accepted: ${acceptedForms(qtext).map((f) => `"${f}"`).join(' | ')}; nothing is recorded; ask the user again)`);
+    else if (tok === '' && (userOnlyKind(qtext) !== '' || (!ui && closedQuestion(qtext)))) {
+      // a split override or another user-only question: the single open one, answered by one of the forms the question lists. A410 (issue 402): a closed question of the
+      // lead or the control plane too (one numbered question with listed options): the user's typed answer is the user's, not the lead's
+      if (!ui && (userOnlyKind(qtext) !== '' ? openUserOnly(ctx, dir) : openQuestions(dir)) !== 1) fail(`question ${n} is not the only open ${userOnlyKind(qtext) !== '' ? 'user-only ' : ''}question: ask the user again`);
+      if (ui) { if (!matchesAcceptedForm(norm, qtext)) fail(`this message is not one of the accepted answers of question ${n} (accepted: ${acceptedForms(qtext).map((f) => `"${f}"`).join(' | ')}; nothing is recorded; ask the user again)`); } else {
+        // A350: the message may hold approvals beside the answer ("approve scope; böl", "approve plan, soru 1: b"); A410: the run prefix ("GH-46: b"), an option letter, and the
+        // answer in the first line or sentence of a longer message
+        const found = findAnswer(ctx, id, text, qtext, Number(n.replace(/^0+/, '') || '0'));
+        if (found === null && text.includes('?')) fail(`this message holds a question mark, so it is not an answer to question ${n}`);
+        if (found === null) fail(`this message is not one of the accepted answers of question ${n} (accepted: ${answerList(qtext)}; nothing is recorded; ask the user again)`);
+        // A410: while another run has an open question too, the answer must name this run (ambiguity is refused, never guessed)
+        if (!found.named && otherRunsAsking(ctx, id)) fail(`several runs wait for an answer: this message does not name ${id}, so it is not recorded for question ${n} (start the answer with the run id, for example "${id}: ${answerExample(qtext)}")`);
+        if (!found.whole) resolved = found.answer;
+      }
       acc = true;
     } else if (tok === '' && uiClosed) acc = true;   // every answer was checked against its question above
     else if (tok === '') fail(`question ${n} is not a question the user answers through the prompt hook (the lead types the answer; it is recorded as the lead's)`);

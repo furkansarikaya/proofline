@@ -104,16 +104,19 @@ function ledgerPart(ledger) {
   return o;
 }
 
-/** The metrics part: dispatches, rounds, cost and tokens of the run. @param {string[]} rec @param {string} id */
-function recordsPart(rec, id) {
+/** The metrics part: dispatches, rounds, cost and tokens of the run. @param {string[]} rec @param {string} id @param {string[]} ledger */
+function recordsPart(rec, id, ledger) {
   const key = `"task":"${id}"`;
-  let nd = 0; let dt = 0; let seen = false; let fr = ''; let de = ''; let du = '';
+  let nd = 0; let dt = 0; let seen = false; let de = ''; let du = '';
   for (const l of rec) {
     if (!l.includes(key)) continue;
     const k = jv(l, 'kind', true); const r = jv(l, 'result', true);
     if (k === 'dispatch') { nd++; if (r === 'timeout') dt++; }
-    if (k === 'run' && !seen) { seen = true; fr = jv(l, 'fix_rounds', true); de = jv(l, 'delegations', true); du = jv(l, 'duration_s', true); }
+    if (k === 'run' && !seen) { seen = true; de = jv(l, 'delegations', true); du = jv(l, 'duration_s', true); }
   }
+  // A410 (issue 402): the fix rounds are the `handoff:IMPLEMENTING fix_round=N` rows of the ledger (fixRoundsLedger), as the completion report counts them; the run record's
+  // `fix_rounds` is the rounds still counted against the budget at the end (a waiver or a reopen lowers it), so GH-44 printed 0 for three rounds
+  const fr = String(ledger.filter((l) => / event=handoff:IMPLEMENTING .*detail=fix_round=/.test(l)).length);
   const d = (/** @type {string} */ x) => (/^[0-9]+$/.test(x) ? x : 'unknown');
   let o = `- dispatch timeouts: ${dt} (of ${nd} dispatches)\n\n## Repeated rounds\n\n- fix rounds used: ${d(fr)}\n- delegated steps: ${d(de)}\n\n## Cost\n\n- run duration seconds: ${d(du)}\n`;
   // tokens: the sum of the non-null integers over the records of the run that are not the run record, with how many records reported
@@ -156,7 +159,7 @@ export function frictionReport(ctx, id) {
   const rec = metricsOn ? lines(readText(recordsFile(ctx))) : [];
   // A203: the hook timings live in HOOKS.log (not in the ledger); an older run's hook lines are still in the ledger
   const ledger = [...lines(readText(led)), ...(isFile(hk) ? lines(readText(hk)) : [])];
-  const text = `# proofline friction report\n\nschema: proofline.friction.v1\n\n${ledgerPart(ledger)}${recordsPart(rec, id)}`;
+  const text = `# proofline friction report\n\nschema: proofline.friction.v1\n\n${ledgerPart(ledger)}${recordsPart(rec, id, ledger)}`;
   const bad = scrub(ctx, text);
   if (bad !== '') { ctx.err(`${bad}\n`); return 1; }
   // A203: one file per run (a later run no longer replaces an earlier run's report); latest.md stays the one `show`, `send` and the approval use

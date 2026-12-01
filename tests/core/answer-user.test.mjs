@@ -165,13 +165,16 @@ test('the A171 override: "proceed without splitting" handed over by the hook let
   assert.match(read(d, 'LEDGER.log'), /event=split_override .*scope_paths=4 max=3 class=STANDARD answer=questions\//);
 });
 
-test('a user-only question is recorded by the hook only when it is the single open one, and a plain question never is', () => {
+test('a user-only question is recorded by the hook only when it is the single open one; a closed question is the user\'s (A410), a free-text one never is', () => {
   const d = project('plain'); ask(d, SPLITQ); ask(d, SPLITQ.replace('SPLIT: 4', 'USER_ONLY: scope'));
   const two = hookAnswer(d, ['answer', 'LC', '1', '--captured'], { text: 'proceed without splitting', time: now() + 1 });
   assert.notEqual(two.status, 0); assert.match(two.text, /not the only open user-only question/);
   const e = project('plain'); ask(e);
-  const plain = hookAnswer(e, ['answer', 'LC', '1', '--captured'], { text: 'a', time: now() + 1 });
-  assert.notEqual(plain.status, 0); assert.match(plain.text, /not a question the user answers through the prompt hook/);
+  const closed = hookAnswer(e, ['answer', 'LC', '1', '--captured'], { text: 'a', time: now() + 1 });
+  assert.equal(closed.status, 0, closed.text); assert.match(read(e, 'questions/001.answer.md'), /^answered_by: user$/m);
+  const f = project('plain'); ask(f, '1. What should the button say?\n   recommended: Copy\n');
+  const free = hookAnswer(f, ['answer', 'LC', '1', '--captured'], { text: 'Copy', time: now() + 1 });
+  assert.notEqual(free.status, 0); assert.match(free.text, /not a question the user answers through the prompt hook/);
 });
 
 /** The supervised freeze needs the plan approved first: request, the user's reply through the hook-side `approve-pending`. @param {string} d */
