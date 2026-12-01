@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.241 — 2026-12-02
+
+- Docs (A420): issue 410 AC-2 and AC-3 checked against the GH-48 records. No mechanical key ties the 8 reworded waived rows (the row id is the reviewer's row number, one line holds several problems, the only code was dropped), so they stay asked; the saved visual-proof report records only "not reached by Tab" items, the same as a real unreachable control, so only a re-measure can pass it. Evidence table in `docs/limits.md` (A414.1, A420.1); `tests/core/waiver-stable-key.test.mjs` pins that a different problem under a waived row id is asked.
+
 ## 0.0.240 — 2026-12-02
 
 - Fix (A419): an UNSUPPORTED visual or performance focus (a missing browser or benchmark setup) is carried over a fix round like a pass and not dispatched again until its tool appears or the round changes what it reads; a later IMPLEMENTED of a run does not double-run the tests when only prose documents changed since its clean double run; before the freeze `next` lists existing test files outside the scope that name a scope file (`lint=scope_test_readers`) so the lead asks one scope question instead of a BLOCKED round; the batch split and accept questions get a typed-only option c that keeps the answer as a standing preference for tasks of the same class (`revoke proceed-unsplit`) or keeps the listed DESIGN.md rationales while their exact lines stay.
