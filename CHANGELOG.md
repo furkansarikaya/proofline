@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.242 — 2026-12-02
+
+- Docs (A421): the end-to-end runtime matrix follows A415: Codex roles run with `-s danger-full-access` and the project's hooks guard both runtimes, a Codex worker starts only while the hook is wired and the project is trusted (else BLOCKED, `codex_untrusted`); a Codex lead's hook is named; dated end-to-end results get a note that they predate A415.
+
 ## 0.0.241 — 2026-12-02
 
 - Docs (A420): issue 410 AC-2 and AC-3 checked against the GH-48 records. No mechanical key ties the 8 reworded waived rows (the row id is the reviewer's row number, one line holds several problems, the only code was dropped), so they stay asked; the saved visual-proof report records only "not reached by Tab" items, the same as a real unreachable control, so only a re-measure can pass it. Evidence table in `docs/limits.md` (A414.1, A420.1); `tests/core/waiver-stable-key.test.mjs` pins that a different problem under a waived row id is asked.

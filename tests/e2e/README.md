@@ -151,6 +151,8 @@ The campaign of 2026-11 scored the `N-` items as follows. TRIVIAL 5/5; STANDARD 
 
 ### Codex and mixed configurations (results below ran the lead on `gpt-6-luna`, before A135 required the base model; effort none; never full scenarios)
 
+The dated runs on this page predate A415 (0.0.238). Where they name a Codex `workspace-write` sandbox or the `proofline-worker` profile (for example its refused loopback listener in FAILOVER, or M-4 of the 2026-10 Codex-only TRIVIAL run), they describe the runtime as it was then: a Codex worker now runs with `-s danger-full-access`, guarded by the project's hooks as a Claude worker is, and is started only in a project the Codex config trusts (`tests/e2e/expected/RUNTIME_MATRIX.md`, A421). No scored run has been made since.
+
 The two scored FAILOVER runs of 2026-11 are the exception to the model note above: see the last row of the table.
 
 Hard call caps: attempt 1 five calls, restart three calls, rerun one call (nine model calls in total, no quota
