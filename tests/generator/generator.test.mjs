@@ -136,7 +136,7 @@ test('5. TOML structure and escaping', () => {
   ck('backslashes survive in literal string', has(rv, 'back\\slash and C:\\path\\n.'));
   ck('codex description escaped', has(rv, 'description = "Reviews a change against the plan. Use when: per tier (D14) | \\"quoted\\" \\\\ slash"'));
   ck('codex sandbox read-only', has(rv, 'sandbox_mode = "read-only"'));
-  ck('codex sandbox workspace-write', has(im, 'sandbox_mode = "workspace-write"'));
+  ck('codex sandbox workspace-write is danger-full-access (A415)', has(im, 'sandbox_mode = "danger-full-access"'));
   ck('codex default profile model', has(im, 'model = "gpt-x-mid"'));
 });
 

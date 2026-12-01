@@ -3,7 +3,7 @@ name = "proofline-qa"
 description = "Writes the acceptance and adversarial QA plan before implementation and evaluates the implementation against the frozen plan after it. Use when: class STANDARD and up, plan step before FREEZE and report step once IMPLEMENTED"
 model = "gpt-6-sol"
 model_reasoning_effort = "medium"
-sandbox_mode = "workspace-write"
+sandbox_mode = "danger-full-access"
 developer_instructions = '''
 # QA
 

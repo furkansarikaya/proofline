@@ -774,14 +774,14 @@ function plan(ctx, argv, stage) {
     o(`- lint commands: <none set>; proposal: ${lp.length > 0 ? lp.join('; ') : 'nothing discovered (proofline doctor --commands)'}\n`);
     o(`- WARNING: ${lintWarning(ctx)}. Your approval of this batch records the proposal above when it has one (proofline doctor --apply-commands); this is a warning, not a stop\n`);
   }
-  // A372 (issue 338 U2), A386: the Codex worker permission, shown only when a role runs on Codex or the failover is on (a batch without Codex writes the summary it always wrote, same bytes)
+  // A372 (issue 338 U2), A386, A415: the Codex worker permission, shown only when a role runs on Codex or the failover is on (a batch without Codex writes the summary it always wrote, same bytes)
   {
     const perm = sandboxPermission(ctx.config());
     const onCodex = codexRoles(ctx.config());
     if (onCodex.length > 0 || perm.failover) {
-      o('\n## Codex sandbox permission (A372, A386)\n\n');
+      o('\n## Codex sandbox permission (A372, A386, A415)\n\n');
       o(`- ${permissionLine(perm)} (the failover is off by default; you set it, in .agents/config.yaml)\n`);
-      for (const r of onCodex) o(`- role ${r} runs on Codex: the same reach as a Claude worker (workspace, git folder, $TMPDIR, network, loopback test server); the proofline hooks guard both\n`);
+      for (const r of onCodex) o(`- role ${r} runs on Codex: the same reach as a Claude worker (no OS sandbox: your account's files, network, a browser, a loopback test server); the proofline hooks guard both\n`);
     }
   }
   o('\n## Stop rules\n\n');

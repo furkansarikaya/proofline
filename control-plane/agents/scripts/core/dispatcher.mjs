@@ -4,12 +4,12 @@
 // submission status and never parses the final message.
 //
 //   node proofline-core.mjs dispatch <TASK-ID> <role> [--focus F] [--prompt-file F] [--model M] [--effort E] [--runtime RT]
-//   node proofline-core.mjs dispatch codex-profile <TASK-ID>      (the Codex permission profile of a run; tests/real-session/codex-sandbox.mjs)
+//   node proofline-core.mjs dispatch codex-profile <TASK-ID>      (the sandbox arguments of a Codex worker of a run, A415: `-s danger-full-access`; tests/real-session/codex-sandbox.mjs)
 //
 // 1 decision: `decide` runs IN PROCESS with the dispatcher's authority (core/decide.mjs); nothing here re-decides it.
 // 2 prompt: the role's instructions (stable prefix), then the task-specific suffix (header, optional lines, --prompt-file), which must fit the decision's
 //   context_bytes (never truncated).
-// 3 run: codex `exec` (a permission profile that lists the writable paths one by one, A199), claude `-p` running the generated agent (`--agent proofline-<role>`
+// 3 run: codex `exec` (no OS sandbox, `-s danger-full-access`, only while .codex/hooks.json wires the PreToolUse hook, A415), claude `-p` running the generated agent (`--agent proofline-<role>`
 //   from .claude/agents/, else `--agents` JSON built from .agents/roles/<role>.md and .agents/tools.conf; never the Agent/Task tools), or
 //   dispatch.command_template.<runtime> (D8). The runtime is a child in its own process group under a watchdog: TERM at the timeout (config
 //   dispatch.timeout_seconds, default 5400, times timeouts.scale; pipelines.<CLASS>.dispatch_timeout_seconds of the run's class wins, A171), KILL after the
@@ -31,12 +31,11 @@
 // Exit: 0 recorded | 1 task failure or record rejected | 2 usage/config | 5 NEEDS_INPUT | 6 BLOCKED | 124 timeout | 143 stopped from outside.
 // Runtime binaries: PROOFLINE_CODEX_BIN, PROOFLINE_CLAUDE_BIN (tests use fake runtimes). The watchdog's grace and the shortest timeout are options of
 // startDispatch(), not environment values.
-import { closeSync, copyFileSync, existsSync, mkdirSync, lstatSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ProfileRefused, gitEntries, gitFolderGrants, worktreeGrants } from './codexprofile.mjs';
-import { profileNetworkArgs, sandboxBlockLines, sandboxPermission } from './codexsandbox.mjs';
+import { codexConfigDir, codexTrust, sandboxBlockLines, sandboxPermission, trustStep, workerHookArgs, workerSandboxArgs } from './codexsandbox.mjs';
 import { limitActive, limitFile, limitWindow, isoOf, readLimit, writeLimit } from './codexlimit.mjs';
 import { bytes } from './config.mjs';
 import { Context } from './context.mjs';
@@ -246,7 +245,7 @@ class Dispatcher {
     const a = this.argv;
     if (a[0] === 'codex-profile' && a.length === 2) {
       if (!isDir(`${this.root}/.agents/runs/${a[1]}`)) throw this.die(`no such run: ${a[1]}`);
-      for (const l of this.codexProfileArgs(a[1], this.root)) this.stdout(`${l}\n`);
+      for (const l of workerSandboxArgs()) this.stdout(`${l}\n`);
       return 0;
     }
     if (a.length < 2) throw this.usage();
@@ -354,7 +353,7 @@ class Dispatcher {
       if (submissions >= 2) {
         let hint = '';
         if (this.rt === 'codex' && dt.worktreeSandboxRefusal(this.logText())) {
-          hint = '; the Codex sandbox refused a git worktree or git metadata write (A386: a Codex worker writes what git needs for a commit and a new worktree, never its config, hooks or commondir, so an evidence worktree under $TMPDIR works; a refusal here is a path outside the workspace, $TMPDIR and the git folder): run this role with --runtime claude';
+          hint = '; a Codex sandbox refused a git worktree or git metadata write (A415: a dispatched Codex worker has no sandbox of its own, so this comes from a sandbox around the dispatcher, e.g. a Codex lead session in workspace-write): run the lead without that sandbox, or this role with --runtime claude';
         }
         throw this.blocked(`no valid submission from ${this.role} after one retry${err === '' ? '' : ` (last rejection: ${err})`}${hint}; nothing recorded`);
       }
@@ -463,33 +462,19 @@ class Dispatcher {
   logText() { try { return readLatin1(this.log); } catch { return ''; } }
 
   // ---- one attempt -----------------------------------------------------------------------------------------------------------------------------
-  /** The Codex permission profile (A199, A203): the `-c` arguments, one per element. @param {string} id @param {string} root @returns {string[]} */
-  codexProfileArgs(id, root) {
-    let rules = `".agents"="read",".agents/runs/${id}"="write",".agents/runs/${id}/approvals"="read",".agents/runs/${id}/waivers"="read",".agents/local/locks"="write",".agents/local/submissions"="write"`;
-    // A263: the reads go through hgit (the sanctioned wrapper: no repository configuration steers them); the answers are the same refs and paths
-    const git = (/** @type {string[]} */ args) => {
-      const r = hgit(this.ctx(), root, args, { env: this.env });
-      return r.status === 0 ? r.stdout.toString('utf8').replace(/\n$/, '') : '';
-    };
-    const real = (/** @type {string} */ p) => { try { return process.platform === 'win32' ? realpathSync.native(p) : realpathSync(p); } catch { return p; } };
-    /** @type {string} */ let abs;
-    try { abs = worktreeGrants(root, { git, real, isDir, isFile, isPlainFile: (p) => { try { return lstatSync(p).isFile(); } catch { return false; } }, mkdirp: (p) => { mkdirSync(p, { recursive: true }); },
-      readText: (p) => { try { return readFileSync(p, 'utf8'); } catch { return ''; } } }); } catch (e) {
-      if (e instanceof ProfileRefused) throw (this.role ? this.blocked(e.message) : this.die(e.message));   // a worktree whose git folders are not where its path says (A263): no profile, the dispatch stops
-      throw e;
-    }
-    // A386 (parity with a Claude worker): what git writes for a commit, a ref and an evidence worktree is writable, as git is for a Claude worker; the config, hooks, commondir,
-    // config.worktree, info and modules are not (the hook refuses them for a Claude worker too: they would turn the git hooks off). The main tree: the workspace's own `.git`; a run worktree: the main tree's
-    const plainDir = (/** @type {string} */ p) => { try { return lstatSync(p).isDirectory(); } catch { return false; } };
-    const list = (/** @type {string} */ d) => { try { return readdirSync(d); } catch { return []; } };
-    try {
-      if (abs === '') { if (plainDir(`${root}/.git`)) rules += gitEntries('.git', list(`${root}/.git/worktrees`)); } else abs += gitFolderGrants(abs, plainDir, list);
-    } catch (e) {
-      if (e instanceof ProfileRefused) throw (this.role ? this.blocked(e.message) : this.die(e.message));
-      throw e;
-    }
-    if ((rules + abs).includes('\\')) throw this.die('a path with a backslash cannot be placed in the Codex permission profile');
-    return ['-c', 'default_permissions="proofline-worker"', '-c', 'permissions.proofline-worker.extends=":workspace"', '-c', `permissions.proofline-worker.filesystem={":workspace_roots"={${rules}}${abs}}`, ...profileNetworkArgs()];
+  /**
+   * A415: the proofline PreToolUse hook is the guard of a Codex worker, which runs without the OS sandbox (as a Claude worker, A114): the script must be present and
+   * non-empty and parse (`node --check`, as for Claude), and the project's .codex/hooks.json must wire it for Codex (`proofline-hook.mjs pretool codex`) in a PreToolUse group
+   * whose matcher covers every tool (`.*` or none, as the shipped adapters/codex/hooks.json), so shell commands and apply_patch both reach it.
+   */
+  codexHookWired() {
+    const hook = `${this.root}/.agents/hooks/proofline-hook.mjs`;
+    if (!(sizeOf(hook) > 0)) return false;
+    /** @type {unknown} */ let groups;
+    try { groups = (JSON.parse(readFileSync(`${this.root}/.codex/hooks.json`, 'utf8')).hooks ?? {}).PreToolUse ?? []; } catch { return false; }
+    const wired = Array.isArray(groups) && groups.some((/** @type {any} */ x) => x !== null && typeof x === 'object' && (x.matcher === undefined || x.matcher === '.*')
+      && Array.isArray(x.hooks) && x.hooks.some((/** @type {any} */ h) => /proofline-hook\.mjs"? pretool codex\b/.test(String(h?.command))));
+    return wired && proc.run(process.execPath, ['--check', hook], { env: this.env, stdio: 'ignore' }).status === 0;
   }
 
   /** The text of the role's instructions file and its path: the one place that knows where they live. @param {string} role @returns {string} '' when none */
@@ -586,11 +571,27 @@ class Dispatcher {
       for (const [name, value] of [['prompt_file', fFull], ['output_file', this.out], ['root', this.root], ['model', this.model], ['effort', this.effort]]) t = dt.subst(t, name, dt.shellQuote(bytes(value)));
       argv = proc.userShellArgv(asArg(t));
     } else if (rt === 'codex') {
+      // A415: no OS sandbox (danger-full-access), as a Claude worker; the project's hooks run without a stored trust (--dangerously-bypass-hook-trust) and are the guard, so the
+      // worker is not started while .codex/hooks.json does not wire the PreToolUse hook. The specialist runs `agent.sh submit` itself; what a role may write stays decided by
+      // owns.conf (PreToolUse hook), the fingerprint check below and the control plane's gates.
+      if (!this.codexHookWired()) throw this.blocked("codex worker not started: the proofline PreToolUse hook is not wired in .codex/hooks.json (run 'proofline doctor', then install); a Codex worker runs without the OS sandbox only while the hook guards it (A415)");
+      {
+        // A415: Codex runs no project hook in a project it does not trust (--dangerously-bypass-hook-trust skips only the review of the hooks), so the worker is started only
+        // when the Codex configuration it will read trusts its folder or the main tree; a missing or unreadable file counts as untrusted (fail closed)
+        const dir = codexConfigDir(this.env); const file = dir === '' ? '' : `${dir}/config.toml`;
+        let text = null; try { text = file === '' ? null : readFileSync(file, 'utf8'); } catch { /* missing: untrusted */ }
+        const main = this.ctx().sharedMain();
+        const real = (/** @type {string} */ p) => { try { return realpathSync(p); } catch { return p; } };
+        const t = codexTrust(text, [this.root, real(this.root), main, real(main)]);
+        if (!t.trusted) {
+          this.note(`codex_untrusted worker=${role} config=${file === '' ? 'none' : file} reason=${t.why}`);
+          throw this.blocked(`codex worker not started: Codex runs this project's hooks only in a trusted project, and ${real(main)} is not trusted in ${file === '' ? 'the Codex config (no HOME)' : file} (${t.why}); without the hooks a Codex worker would run with no guard at all (A415). ${trustStep(file === '' ? '~/.codex/config.toml' : file, real(main))}; then dispatch again, or run this role with --runtime claude`);
+        }
+      }
       argv = [this.env.PROOFLINE_CODEX_BIN || 'codex', 'exec', '-C', this.root, '-m', this.model, '-c', `model_reasoning_effort=${this.effort}`, '-c', 'approval_policy="never"', '--dangerously-bypass-hook-trust', '-o', this.out];
-      // The specialist runs `agent.sh submit` itself. Its write access is the profile of codexProfileArgs (A199), which lists every path one by one; what a role may
-      // write inside the product tree stays decided by owns.conf (PreToolUse hook) and the fingerprint check below.
+      argv.push(...workerHookArgs());   // A415: hooks on whatever the config says ([features] hooks = false would leave a trusted project unguarded)
       for (const d of [`${this.run}/worker-evidence`, `${this.run}/reports`, `${this.run}/approvals`, `${this.run}/waivers`, `${this.root}/.agents/local/locks`, `${this.root}/.agents/local/submissions`]) mkdirSync(d, { recursive: true });
-      argv.push(...this.codexProfileArgs(id, this.root), '-');
+      argv.push(...workerSandboxArgs(), '-');
     } else if (rt === 'claude') {
       const an = `proofline-${role.replace(/_/g, '-')}`;
       const af = `${this.root}/.claude/agents/${an}.md`;

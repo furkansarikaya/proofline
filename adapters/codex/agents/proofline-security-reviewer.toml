@@ -3,7 +3,7 @@ name = "proofline-security-reviewer"
 description = "Reviews the task-owned diff as an attacker and reports only exploitable findings, each reproduced or traced from source to sink. Use when: full tier (D14), always for CRITICAL class"
 model = "gpt-6-astra"
 model_reasoning_effort = "high"
-sandbox_mode = "workspace-write"
+sandbox_mode = "danger-full-access"
 developer_instructions = '''
 # Security Reviewer
 

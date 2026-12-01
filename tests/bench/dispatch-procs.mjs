@@ -15,6 +15,7 @@ import { pathToFileURL } from 'node:url';
 import { cleanEnv } from '../hook/harness.mjs';
 import { project } from '../core/legacy-lib.mjs';
 import { repo } from '../core/helpers.mjs';
+import { trustInCodex } from '../core/dispatch-lib.mjs';
 
 const SHIMMED = ['sh', 'jq', 'awk', 'sed', 'tr', 'cat', 'dirname', 'basename', 'date', 'mkdir', 'find', 'git', 'grep', 'cut', 'shasum', 'sha256sum', 'head', 'tail', 'wc', 'mv', 'rm', 'cp', 'sort', 'mktemp', 'node', 'perl', 'sleep', 'kill', 'ps', 'ls', 'readlink', 'uname', 'id', 'touch', 'chmod', 'ln', 'xargs', 'expr', 'rmdir', 'od', 'cksum', 'pwd', 'tee', 'uniq', 'comm', 'env', 'printf', 'test'];
 const FAKE = `#!/bin/sh
@@ -61,6 +62,8 @@ export function measureAll(o = {}) {
     mkdirSync(path.join(a, 'hooks'), { recursive: true }); mkdirSync(path.join(d, '.claude'), { recursive: true });
     writeFileSync(path.join(a, 'hooks/proofline-hook.mjs'), '0;\n');
     writeFileSync(path.join(d, '.claude/settings.json'), '{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"node .agents/hooks/proofline-hook.mjs pretool claude"}]}]}}\n');
+    mkdirSync(path.join(d, '.codex'), { recursive: true });   // A415: a Codex worker starts only while .codex/hooks.json wires the PreToolUse hook
+    writeFileSync(path.join(d, '.codex/hooks.json'), '{"hooks":{"PreToolUse":[{"matcher":".*","hooks":[{"type":"command","command":"node .agents/hooks/proofline-hook.mjs pretool codex"}]}]}}\n');
     const log = path.join(work, 'procs.log');
     const shims = path.join(work, 'shim');
     makeShims(shims, log);
@@ -77,7 +80,8 @@ export function measureAll(o = {}) {
       for (let i = 0; i <= repeat; i++) {   // the first run is the warm-up and is not measured
         reset();
         writeFileSync(log, '');
-        const env = { ...cleanEnv({}), PATH: `${shims}:${process.env.PATH ?? ''}`, REAL_PATH: process.env.PATH ?? '', FAKE_ROOT: d, PROOFLINE_CODEX_BIN: path.join(bin, 'fake-codex'), PROOFLINE_CLAUDE_BIN: path.join(bin, 'fake-claude') };
+        trustInCodex(path.join(work, 'home', '.codex'), d);   // A415: Codex runs the project's hooks only in a trusted project
+        const env = { ...cleanEnv({}), HOME: path.join(work, 'home'), PATH: `${shims}:${process.env.PATH ?? ''}`, REAL_PATH: process.env.PATH ?? '', FAKE_ROOT: d, PROOFLINE_CODEX_BIN: path.join(bin, 'fake-codex'), PROOFLINE_CLAUDE_BIN: path.join(bin, 'fake-claude') };
         const t0 = Date.now();
         const r = spawnSync('sh', argv, { cwd: d, env, input: '', encoding: 'utf8', timeout: 300000 });
         const ms = Date.now() - t0;

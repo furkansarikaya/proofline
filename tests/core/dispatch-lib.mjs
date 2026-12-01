@@ -4,7 +4,7 @@
 // a fixture stub that fixes class and tier). `dispatch(args)` runs the dispatcher in process (grace and shortest timeout are options), `launch(args)` runs
 // the launcher dispatch.sh as a process.
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { run } from '../../control-plane/agents/scripts/proofline-core.mjs';
 import { startDispatch } from '../../control-plane/agents/scripts/core/dispatcher.mjs';
@@ -137,6 +137,18 @@ export function writeConfig(dir, o = {}) {
  *   launch: (args: string[], extraEnv?: Record<string, string>) => { status: number | null, out: string, err: string }, ledger: () => string, runFile: (rel: string) => string }} Fixture */
 
 /**
+ * A415: mark DIR (as written and as its real path) trusted in the Codex `config.toml` of the folder CODEXDIR, the form Codex writes (`[projects."<path>"]`, `trust_level = "trusted"`);
+ * appended, so several fixtures can share one config folder. @param {string} codexDir @param {string} dir
+ */
+export function trustInCodex(codexDir, dir) {
+  mkdirSync(codexDir, { recursive: true });
+  const f = path.join(codexDir, 'config.toml');
+  let text = ''; try { text = readFileSync(f, 'utf8'); } catch { /* new file */ }
+  for (const p of new Set([dir, realpathSync(dir)])) if (!text.includes(`[projects.${JSON.stringify(p)}]`)) text += `\n[projects.${JSON.stringify(p)}]\ntrust_level = "trusted"\n`;
+  writeFileSync(f, text);
+}
+
+/**
  * @param {{ recipe?: string }} [o] @returns {Fixture}
  */
 export function fixture(o = {}) {
@@ -155,8 +167,14 @@ export function fixture(o = {}) {
   mkdirSync(path.join(a, 'hooks'), { recursive: true }); mkdirSync(path.join(dir, '.claude'), { recursive: true });
   writeFileSync(path.join(a, 'hooks/proofline-hook.mjs'), '0;\n');
   writeFileSync(path.join(dir, '.claude/settings.json'), '{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"node .agents/hooks/proofline-hook.mjs pretool claude"}]}]}}\n');
+  // and the project's Codex hooks (a Codex worker runs without the OS sandbox only while they wire the PreToolUse hook; A415)
+  mkdirSync(path.join(dir, '.codex'), { recursive: true });
+  writeFileSync(path.join(dir, '.codex/hooks.json'), '{"hooks":{"PreToolUse":[{"matcher":".*","hooks":[{"type":"command","command":"node .agents/hooks/proofline-hook.mjs pretool codex"}]}]}}\n');
   writeFileSync(path.join(dir, 'product.txt'), 'original\n');
-  const env = cleanEnv({ FAKE_LOC: loc, FAKE_ROOT: dir, PROOFLINE_CODEX_BIN: path.join(bin, 'fake-codex'), PROOFLINE_CLAUDE_BIN: path.join(bin, 'fake-claude') });
+  // A415: the Codex configuration the worker reads trusts the project (Codex runs its hooks only then); HOME is the fixture's parent folder, as the golden cases record it
+  const home = path.dirname(dir);
+  trustInCodex(path.join(home, '.codex'), dir);
+  const env = cleanEnv({ HOME: home, FAKE_LOC: loc, FAKE_ROOT: dir, PROOFLINE_CODEX_BIN: path.join(bin, 'fake-codex'), PROOFLINE_CLAUDE_BIN: path.join(bin, 'fake-claude') });
   mkdirSync(path.join(loc, 'fake'), { recursive: true });
   const fx = /** @type {Fixture} */ ({
     dir, loc, bin, env,

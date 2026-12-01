@@ -27,7 +27,7 @@ End-to-end results are an evaluator's `E2E: PASS` on a dated run; the results, w
 | `id`, `name`, `purpose`, `conditional` | agent name `proofline-<id>` with `_` -> `-` (`proofline-security-reviewer`; the role id keeps its underscore); description = `<purpose>. Use when: <conditional>` |
 | `tools` | space-separated Claude tool names; map to the target's tool or permission names |
 | `owns` | paths the role writes; rendered into `owns.conf` (enforced by the PreToolUse hook and `dispatch.sh`, not by the agent file) |
-| `sandbox` | `read-only` or `workspace-write`; map to the target's sandbox/permission mode. A Codex worker's profile has the reach of a Claude worker (A386): network, a loopback listener and of the git folder only what a commit, a ref and a new worktree write (never config, hooks or commondir), see [enforcement layers](../docs/concepts/enforcement-layers.md) |
+| `sandbox` | `read-only` or `workspace-write`; map to the target's sandbox/permission mode. Codex: `workspace-write` is generated as `danger-full-access`, and a dispatched Codex worker runs with `-s danger-full-access` (no OS sandbox, A415), as a Claude worker; the hooks guard both, see [enforcement layers](../docs/concepts/enforcement-layers.md) |
 | `model.<profile>`, `effort.<profile>` | per profile `max`, `balanced`, `economy`; `claude=<m> codex=<m>` pairs |
 | `tier_floor` | capability floor 1..3, consumed by the execution policy, not by the agent file |
 | body | the instructions; `{{skill:x}}` marks a skill reference |

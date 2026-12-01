@@ -3,7 +3,7 @@ name = "proofline-implementer"
 description = "Implements the frozen plan inside its scope with recorded RED, GREEN and REFACTOR evidence, and fixes bounded findings. Use when: always, the only role that writes product code, one per run"
 model = "gpt-6-sol"
 model_reasoning_effort = "high"
-sandbox_mode = "workspace-write"
+sandbox_mode = "danger-full-access"
 developer_instructions = '''
 # Implementer
 

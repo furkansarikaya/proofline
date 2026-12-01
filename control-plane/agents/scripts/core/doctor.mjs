@@ -3,7 +3,7 @@
 // repository (the project's own installed hooks and scripts are copied there). Prints PASS / WARN / FAIL lines and exits non-zero on any FAIL. It runs from the plugin's core
 // (bin/proofline calls it in process, A233) for the project it was started in: a project whose own engine is broken or missing is still diagnosed. PL_HOME names the
 // plugin checkout and PROOFLINE_VERSION its version. Text here is JavaScript text; the byte strings of the core (config values, command outputs) are decoded with `u`.
-import { accessSync, closeSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, closeSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { loadavg, availableParallelism, tmpdir } from 'node:os';
 import path from 'node:path';
 import { agentCall } from './batch.mjs';
@@ -25,7 +25,7 @@ import { strayRunFolders } from './runs.mjs';
 import { eolText, nullDevice, realpathPosix, samePath } from './pathin.mjs';
 import { detectPlatform, droppedNetVars, warnText } from './platform.mjs';
 import * as proc from './proc.mjs';
-import { permissionLine, sandboxPermission } from './codexsandbox.mjs';
+import { codexConfigDir, codexTrust, permissionLine, sandboxPermission, trustStep } from './codexsandbox.mjs';
 import { binOf, commandV } from './runtimedetect.mjs';
 import { applyScale, proposeScale } from './scale.mjs';
 
@@ -765,7 +765,7 @@ class Doctor {
     this.doctorCodexSandbox(used);
   }
 
-  /** A372, A386: the Codex worker permission (the failover; network and a loopback server are always on, as for a Claude worker), shown whenever Codex is used or a key is set. @param {string} used */
+  /** A372, A386, A415: the Codex worker permission (no OS sandbox, as for a Claude worker; the failover), shown whenever Codex is used or a key is set. @param {string} used */
   doctorCodexSandbox(used) {
     const p = sandboxPermission(this.cfg);
     if (!used.includes(' codex ') && !p.failover && p.invalid.length === 0 && p.retired.length === 0) return;
@@ -784,7 +784,13 @@ class Doctor {
       const miss = EVENTS.filter((e) => !hookHas(`${this.root}/.codex/hooks.json`, e)).map((e) => ` ${e}`).join('');
       if (miss === '') this.pass('codex hooks: .codex/hooks.json wires all 7 proofline events');
       else this.fail(`codex hooks: .codex/hooks.json lacks proofline hooks for:${miss} (run: proofline init)`);
-      this.warn('codex trust: Codex loads project hooks only once the project is trusted and the hooks are reviewed; open codex here and approve them with /hooks (doctor cannot check this)');
+      // A415: the check the dispatcher makes before it starts a Codex worker (the Codex config of this HOME must trust the project, or Codex runs none of its hooks)
+      const dir = codexConfigDir(this.ctx.env); const file = dir === '' ? '' : `${dir}/config.toml`;
+      let text = null; try { text = file === '' ? null : readFileSync(file, 'utf8'); } catch { /* missing */ }
+      let real = this.root; try { real = realpathSync(this.root); } catch { /* as given */ }
+      const t = codexTrust(text, [this.root, real]);
+      if (t.trusted) this.pass(`codex trust: ${file} trusts ${real}, so Codex runs the project's hooks (a dispatched worker passes --dangerously-bypass-hook-trust; in your own codex session approve them once with /hooks)`);
+      else this.warn(`codex trust: Codex loads project hooks only once the project is trusted, and ${real} is not trusted in ${file === '' ? 'the Codex config (no HOME)' : file} (${t.why}); a Codex worker is refused until then. ${trustStep(file === '' ? '~/.codex/config.toml' : file, real)} (A415)`);
     }
   }
 

@@ -1,20 +1,21 @@
 // @ts-check
-// The Codex worker permission (A372, issue 338 U2; A386, issue 370: parity with a Claude worker): the profile always grants network, a loopback listener and the git folder
-// (config and hooks read-only); the retired keys network and local_server change nothing and are named by doctor; the line doctor and the batch summary show; the handover of a
+// The Codex worker permission (A372, issue 338 U2; A386, issue 370; A415, issue 408: parity with a Claude worker): a Codex worker of every role starts without the OS sandbox
+// (danger-full-access, no permission profile) and only while .codex/hooks.json wires the PreToolUse hook; the retired keys network and local_server change nothing and are named by
+// doctor; the line doctor and the batch summary show; the handover of a
 // sandbox-stopped Codex implementer to Claude only when the user granted it; the config check; and that no agent can write the config that holds the switch. A fake Codex
 // runtime, a throwaway project, no real wait.
 import assert from 'node:assert/strict';
-import { appendFileSync, chmodSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import { repo } from './helpers.mjs';
 import { cfgMergeNew } from '../../control-plane/agents/scripts/core/cfgcli.mjs';
 import { checkConfigLines } from '../../control-plane/agents/scripts/core/commands/config-check.mjs';
-import { codexRoles, permissionLine, profileNetworkArgs, sandboxBlockLines, sandboxPermission } from '../../control-plane/agents/scripts/core/codexsandbox.mjs';
+import { codexConfigDir, codexRoles, codexSessionsDir, codexTrust, permissionLine, sandboxBlockLines, sandboxPermission, workerSandboxArgs } from '../../control-plane/agents/scripts/core/codexsandbox.mjs';
 import { cfgSet } from '../../control-plane/agents/scripts/core/configset.mjs';
 import { skipOnWin32 } from '../lib/winpath.mjs';
 import { AB, bnew, binstall, fakes, mktask, summaryOf } from './batch-lib.mjs';
-import { fixture } from './dispatch-lib.mjs';
+import { fixture, trustInCodex } from './dispatch-lib.mjs';
 import { sandbox } from './frontend-lib.mjs';
 import { A, project } from './legacy-lib.mjs';
 
@@ -35,12 +36,36 @@ describe('the permission value', () => {
     const old = sandboxPermission(cfg({ 'codex.sandbox.network': 'off', 'codex.sandbox.local_server': 'on' }));
     assert.deepEqual(old.retired, ['codex.sandbox.network', 'codex.sandbox.local_server']);
     assert.equal(old.failover, false);
-    assert.match(permissionLine(d), /^codex network and local server: on \(as for a Claude worker\), failover to the Claude implementer on a sandbox block: off$/);
+    assert.match(permissionLine(d), /^codex workers: no OS sandbox \(danger-full-access, as a Claude worker; the hooks guard both\), failover to the Claude implementer on a sandbox block: off$/);
     assert.match(permissionLine(on), /sandbox block: ON$/);
   });
-  test('A386: the network table is always on (outbound network and a loopback listener, as a Claude worker has), and it names no filesystem key', () => {
-    const a = profileNetworkArgs();
-    assert.deepEqual(a, ['-c', 'permissions.proofline-worker.network.enabled=true', '-c', 'permissions.proofline-worker.network.allow_local_binding=true']);
+  test('A415: the sandbox arguments of a Codex worker are danger-full-access and name no permission profile', () => {
+    assert.deepEqual(workerSandboxArgs(), ['-s', 'danger-full-access']);
+  });
+  test('A415: Codex trust of the worker folder: the worktree path or its main tree trusted; a parent, another value, a missing or unreadable file is untrusted (fail closed)', () => {
+    const main = '/w/proj'; const wt = '/w/proj/.agents/local/worktrees/T-1';
+    const dirs = [wt, wt, main, main];   // the dispatcher passes the worker folder, its real path, the main tree and its real path
+    const table = (/** @type {string} */ p, v = '"trusted"') => `model = "x"\n\n[projects.${JSON.stringify(p)}]\ntrust_level = ${v}\n`;
+    assert.deepEqual(codexTrust(table(wt), dirs), { trusted: true, why: 'trusted' }, 'the worktree path itself');
+    assert.deepEqual(codexTrust(table(main), dirs), { trusted: true, why: 'trusted' }, 'the main tree only (Codex 0.172 trusts a linked worktree of a trusted repository)');
+    assert.deepEqual(codexTrust(`[projects.'${main}/']\ntrust_level = 'trusted' # literal strings, a trailing slash\n`, dirs), { trusted: true, why: 'trusted' });
+    assert.deepEqual(codexTrust(table('/w'), dirs), { trusted: false, why: 'untrusted' }, 'a trusted parent folder does not count (probe)');
+    assert.deepEqual(codexTrust(table(main, '"untrusted"'), dirs), { trusted: false, why: 'untrusted' });
+    assert.deepEqual(codexTrust('[projects."/other"]\ntrust_level = "trusted"\n[tui]\nx = 1\n', dirs), { trusted: false, why: 'untrusted' });
+    assert.deepEqual(codexTrust(`[mcp_servers.a]\ncommand = "x"\n[projects.${JSON.stringify(main)}]\nnote = """\n[not a header]\n"""\ntrust_level = "trusted"\n`, dirs), { trusted: false, why: 'unparsable' }, 'a file with a multi-line string is not read (fail closed)');
+    // review: a multi-line string whose content looks like a trusted table must not trust anything
+    assert.deepEqual(codexTrust(`x = """\n[projects.${JSON.stringify(main)}]\ntrust_level = "trusted"\n"""\n`, dirs), { trusted: false, why: 'unparsable' }, 'a faked table inside a basic multi-line string');
+    assert.deepEqual(codexTrust(`y = '''\n[projects.${JSON.stringify(main)}]\ntrust_level = "trusted"\n'''\n`, dirs), { trusted: false, why: 'unparsable' }, 'a faked table inside a literal multi-line string');
+    assert.deepEqual(codexTrust(null, dirs), { trusted: false, why: 'missing' });
+    assert.deepEqual(codexTrust(`[projects.${JSON.stringify(main)}\ntrust_level = "trusted"\n`, dirs), { trusted: false, why: 'unparsable' }, 'an unterminated header');
+    assert.deepEqual(codexTrust(`x = """\nopen\n[projects.${JSON.stringify(main)}]\ntrust_level = "trusted"\n`, dirs), { trusted: false, why: 'unparsable' }, 'an unterminated multi-line string');
+    assert.equal(codexConfigDir({ HOME: '/h' }), '/h/.codex');
+    assert.equal(codexConfigDir({ HOME: '/h', CODEX_HOME: '/c' }), '/c');
+    assert.equal(codexConfigDir({ HOME: '/h', CODEX_HOME: '/c', PROOFLINE_CODEX_HOME_DIR: '/i' }), '/i/.codex', 'the HOME the dispatcher gives the worker wins');
+    assert.equal(codexConfigDir({}), '');
+    assert.equal(codexSessionsDir({ HOME: '/h', CODEX_HOME: '/c' }), '/c/sessions', 'the sessions of a CODEX_HOME (the evidence check read ~/.codex/sessions only before A415)');
+    assert.equal(codexSessionsDir({ HOME: '/h' }), '/h/.codex/sessions');
+    assert.equal(codexSessionsDir({ HOME: '/h', CODEX_HOME: '/c', CODEX_SESSION_DIR: '/s' }), '/s');
   });
   test('the roles on Codex follow runtime.roles, then the group', () => {
     assert.deepEqual(codexRoles(cfg({})), []);
@@ -74,24 +99,79 @@ describe('upgrade', () => {
   });
 });
 
-describe('the profile and the dispatch', () => {
+describe('the launch and the dispatch', () => {
   const fx = fixture();
-  fakeTest('A386: the profile grants network, a loopback listener and the git folder allowlist (never the folder itself, its config, hooks or commondir), whatever the retired keys say', async () => {
+  // every role a project may give to Codex (runtime.roles.<role>: codex); the lead is the user's own session, never dispatched
+  const CODEX_ROLES = ['task_author', 'explorer', 'architect', 'data_architect', 'designer', 'qa', 'implementer', 'reviewer', 'security_reviewer', 'verifier'];
+  for (const r of CODEX_ROLES) if (!existsSync(path.join(fx.dir, '.agents/roles', `${r}.md`))) writeFileSync(path.join(fx.dir, '.agents/roles', `${r}.md`), `You are the proofline ${r}. STABLE-PREFIX-${r}\n`);
+  // the fixture's roles.conf has no row for these three: one row per profile and runtime, as for the others
+  for (const r of ['task_author', 'data_architect', 'qa']) for (const p of ['balanced', 'max', 'economy']) appendFileSync(path.join(fx.dir, '.agents/roles.conf'), `${r} ${p} claude sonnet medium 1\n${r} ${p} codex tier2 medium 1\n`);
+  fakeTest('A415: a Codex role of every kind starts with -s danger-full-access, no workspace-write and no proofline-worker profile, with the project hooks run (--dangerously-bypass-hook-trust)', async () => {
+    for (const role of CODEX_ROLES) {
+      fx.reset();
+      const d = await fx.dispatch(['LC', role, '--runtime', 'codex']);
+      assert.ok(existsSync(loc(fx, 'codex.argv')), `${role}: the Codex runtime was not started\n${d.err}${d.out}`);
+      const argv = argvOf(fx).split('\n').slice(0, -1);
+      const s = argv.indexOf('-s');
+      assert.ok(s > 0 && argv[s + 1] === 'danger-full-access', `${role}: -s danger-full-access: ${argv.join(' ')}`);
+      assert.equal(argv.filter((a) => a === '-s' || a === '--sandbox').length, 1, `${role}: one sandbox mode`);
+      assert.ok(argv.includes('--dangerously-bypass-hook-trust'), `${role}: the project's Codex hooks run`);
+      const h = argv.indexOf('features.hooks=true');
+      assert.ok(h > 0 && argv[h - 1] === '-c', `${role}: the hooks feature is switched on on the command line ([features] hooks = false cannot unguard a trusted project)`);
+      assert.doesNotMatch(argv.join('\n'), /workspace-write|proofline-worker|default_permissions|permissions\.|sandbox_mode|--add-dir|features\.hooks=false/, `${role}: no sandbox profile`);
+      assert.equal(argv.at(-1), '-', `${role}: the prompt on stdin`);
+    }
+  });
+  fakeTest('A415: a retired key changes nothing (the arguments are the same with codex.sandbox.network and local_server off)', async () => {
     fx.reset();
     assert.equal((await fx.dispatch(['LC', 'reviewer', '--runtime', 'codex'])).code, 0);
     const def = argvOf(fx);
-    assert.match(def, /^permissions\.proofline-worker\.network\.enabled=true$/m);
-    assert.match(def, /^permissions\.proofline-worker\.network\.allow_local_binding=true$/m);
-    const fs = (/** @type {string} */ t) => t.split('\n').filter((l) => l.startsWith('permissions.proofline-worker.filesystem='));
-    assert.equal(fs(def).length, 1);
-    for (const w of ['objects', 'refs', 'logs', 'worktrees', 'index', 'HEAD']) assert.ok(fs(def)[0].includes(`,".git/${w}"="write"`), `an evidence worktree and a commit need .git/${w}`);
-    assert.doesNotMatch(fs(def)[0], /"\.git"="write"|"\.git\/(config|hooks|commondir|info|modules)"="write"/, 'review round 1: not the git folder itself (.git/commondir), its config or its hooks');
-    assert.match(fs(def)[0], /"\.agents"="read"/, 'the rest of .agents stays read-only');
     fx.setConfig({ sandbox: { network: 'off', local_server: 'off' } });
     fx.reset();
     assert.equal((await fx.dispatch(['LC', 'reviewer', '--runtime', 'codex'])).code, 0);
-    assert.equal(argvOf(fx), def, 'a retired key changes nothing');
+    assert.equal(argvOf(fx), def);
     fx.setConfig();
+  });
+  fakeTest('A415: without the PreToolUse hook wired for Codex in .codex/hooks.json for every tool (missing, Claude-only, unparsable, a narrower matcher, or the hook script empty or broken) the Codex worker is not started: BLOCKED', async () => {
+    const hooks = path.join(fx.dir, '.codex/hooks.json'); const keep = readFileSync(hooks, 'utf8');
+    const script = path.join(fx.dir, '.agents/hooks/proofline-hook.mjs'); const keepScript = readFileSync(script, 'utf8');
+    try {
+      for (const [what, setup] of /** @type {[string, () => void][]} */ ([
+        ['no .codex/hooks.json', () => rmSync(hooks)],
+        ['the hook wired for Claude only', () => writeFileSync(hooks, keep.replace('pretool codex', 'pretool claude'))],
+        ['a PostToolUse hook only', () => writeFileSync(hooks, keep.replace('PreToolUse', 'PostToolUse'))],
+        ['an unparsable file', () => writeFileSync(hooks, '{')],
+        ['an empty hook script', () => { writeFileSync(hooks, keep); writeFileSync(script, ''); }],
+        ['a hook script that does not parse', () => { writeFileSync(hooks, keep); writeFileSync(script, 'export const = ;\n'); }],
+        ['a matcher for shell commands only (apply_patch would pass by)', () => writeFileSync(hooks, keep.replace('"matcher":".*"', '"matcher":"Bash"'))],
+      ])) {
+        fx.reset(); setup();
+        const d = await fx.dispatch(['LC', 'reviewer', '--runtime', 'codex']);
+        assert.equal(d.code, 6, `${what}: ${d.err}${d.out}`);
+        assert.match(d.out + d.err, /codex worker not started: the proofline PreToolUse hook is not wired in \.codex\/hooks\.json/, what);
+        assert.equal(existsSync(loc(fx, 'codex.argv')), false, `${what}: the runtime was started`);
+        writeFileSync(hooks, keep); writeFileSync(script, keepScript);
+      }
+    } finally { writeFileSync(hooks, keep); writeFileSync(script, keepScript); }
+    fx.reset();
+    assert.equal((await fx.dispatch(['LC', 'reviewer', '--runtime', 'codex'])).code, 0, 'wired again: it starts');
+  });
+  fakeTest('A415: a project Codex does not trust (another HOME: no config file, an unreadable one, one that trusts another folder) gets no Codex worker: BLOCKED with the one-time step', async () => {
+    const other = path.join(path.dirname(fx.dir), `untrusted-home-${path.basename(fx.dir)}`);
+    for (const [what, text] of /** @type {[string, string | null][]} */ ([['no config file', null], ['an unreadable file', '[projects."/x"\n'], ['another folder trusted', '[projects."/elsewhere"]\ntrust_level = "trusted"\n']])) {
+      rmSync(other, { recursive: true, force: true });
+      if (text !== null) { mkdirSync(path.join(other, '.codex'), { recursive: true }); writeFileSync(path.join(other, '.codex/config.toml'), text); }
+      fx.reset();
+      const d = await fx.dispatch(['LC', 'reviewer', '--runtime', 'codex'], { HOME: other });
+      assert.equal(d.code, 6, `${what}: ${d.err}${d.out}`);
+      assert.match(d.out + d.err, /codex worker not started: Codex runs this project's hooks only in a trusted project/, what);
+      assert.match(d.out + d.err, /trust_level = "trusted"/, `${what}: the message names the one-time step`);
+      assert.equal(existsSync(loc(fx, 'codex.argv')), false, `${what}: the runtime was started`);
+      assert.match(fx.ledger(), /codex_untrusted worker=reviewer/);
+    }
+    rmSync(other, { recursive: true, force: true });
+    fx.reset();
+    assert.equal((await fx.dispatch(['LC', 'reviewer', '--runtime', 'codex'])).code, 0, 'the fixture HOME trusts the project: it starts');
   });
   fakeTest('a Codex implementer whose sandbox blocks its API: BLOCKED with the guidance by default; handed to Claude when the user granted it (reason sandbox_block)', async () => {
     fx.reset();
@@ -148,9 +228,9 @@ describe('what the user sees', () => {
     writeFileSync(conf, readFileSync(conf, 'utf8').replace(/^ {2}worker: claude$/m, '  worker: codex'));
     assert.equal(AB(F, dir, ['batch-plan', '--replace', 'T-1']).status, 0);
     const s = summaryOf(dir);
-    assert.match(s, /## Codex sandbox permission \(A372, A386\)/);
-    assert.match(s, /- codex network and local server: on \(as for a Claude worker\), failover to the Claude implementer on a sandbox block: off/);
-    assert.match(s, /- role implementer runs on Codex: the same reach as a Claude worker/);
+    assert.match(s, /## Codex sandbox permission \(A372, A386, A415\)/);
+    assert.match(s, /- codex workers: no OS sandbox \(danger-full-access, as a Claude worker; the hooks guard both\), failover to the Claude implementer on a sandbox block: off/);
+    assert.match(s, /- role implementer runs on Codex: the same reach as a Claude worker \(no OS sandbox/);
     assert.doesNotMatch(s, /preflight|WARNING: a permission is ON/);
     assert.ok(cfgSet(conf, 'codex.sandbox.failover', 'claude'));
     assert.equal(AB(F, dir, ['batch-plan', '--replace', 'T-1']).status, 0);
@@ -169,10 +249,20 @@ describe('doctor and the status block', () => {
     edit(`${d}/.agents/config.yaml`, (t) => t.replace(/^ {4}failover: off$/m, '    network: off\n    local_server: on\n    failover: yes'));
     const [ra, rb, rd] = await Promise.all([a, b, d].map((x) => sb.plAsync(x, ['doctor'], env)));
     assert.doesNotMatch(ra.out, /codex sandbox:/);
-    assert.match(rb.out, /^PASS codex sandbox: codex network and local server: on \(as for a Claude worker\), failover to the Claude implementer on a sandbox block: off$/m);
+    assert.match(rb.out, /^PASS codex sandbox: codex workers: no OS sandbox \(danger-full-access, as a Claude worker; the hooks guard both\), failover to the Claude implementer on a sandbox block: off$/m);
     assert.doesNotMatch(rb.out, /^WARN codex sandbox/m);
     assert.match(rd.out, /^WARN codex sandbox: codex\.sandbox\.network and codex\.sandbox\.local_server no longer change anything \(A386/m);
     assert.match(rd.out, /^WARN codex sandbox: codex\.sandbox\.failover: yes \(want claude\|off; read as off\)/m);
+  });
+  test('A415 doctor: the Codex trust of the project, read from the same config the dispatcher reads: WARN with the one-time step when untrusted, PASS when trusted', async () => {
+    const p = sb.copy('cs-trust'); const ch = path.join(sb.T, 'trust-codex-home');
+    rmSync(ch, { recursive: true, force: true });
+    const env = { PROOFLINE_DOCTOR_PROBES: '0', CODEX_HOME: ch };
+    const before = await sb.plAsync(p, ['doctor'], env);
+    assert.match(before.out, /^WARN codex trust: Codex loads project hooks only once the project is trusted, and .* is not trusted in .*config\.toml \(missing\); a Codex worker is refused until then. Trust the project once: .*trust_level = "trusted"/m);
+    trustInCodex(ch, p);
+    const after = await sb.plAsync(p, ['doctor'], env);
+    assert.match(after.out, /^PASS codex trust: .*config\.toml trusts .*, so Codex runs the project's hooks/m);
   });
   test('the status block has no codex_sandbox line, a retired key in the file or not', () => {
     const d = project('scaffold standalone');

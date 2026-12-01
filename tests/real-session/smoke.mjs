@@ -22,7 +22,7 @@
 // Exit status: 0 all steps PASS (SKIP rows do not count), 1 any FAIL, 127 claude not installed. The row names and criteria are those of the former
 // shell script (tests/real-session/smoke.sh, deleted in A240); tests/real-session/smoke.test.mjs checks the table format and the pure helpers.
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -181,6 +181,20 @@ function codexConfigCommit() {
   return git(['fetch', '-q', 'origin', 'main:main'], P).status === 0;
 }
 
+// codex_home_trust (A415): the dispatcher starts a Codex worker only when the Codex config it reads trusts the project (Codex runs no project hook otherwise), and the fixture
+// is a fresh temporary folder no one trusted. As the end-to-end harness does (tests/e2e/run.mjs), the Codex workers get a configuration folder of their own (inherited by
+// the lead session and its dispatch.sh) through CODEX_HOME: the operator's login linked in, the project (its path and its real path, worktrees inherit it) trusted, hooks on. The operator's own
+// ~/.codex is not changed.
+function codexHomeTrust() {
+  const home = path.join(work, 'codexhome'); const dir = path.join(home, '.codex');
+  mkdirSync(dir, { recursive: true });
+  const auth = path.join(process.env.HOME ?? '', '.codex', 'auth.json');
+  if (existsSync(auth) && !existsSync(path.join(dir, 'auth.json'))) { try { symlinkSync(auth, path.join(dir, 'auth.json')); } catch { /* the worker then reports its login */ } }
+  const paths = [...new Set([P, realpathSync(P)])];
+  writeFileSync(path.join(dir, 'config.toml'), `[features]\nhooks = true\n${paths.map((p) => `\n[projects.${JSON.stringify(p)}]\ntrust_level = "trusted"\n`).join('')}`);
+  process.env.CODEX_HOME = dir;   // HOME stays the operator's (tool caches, browsers); only the Codex configuration is the fixture's
+}
+
 // p_closed_t1: the project is back on main (the lead's cleanup of T-1 returned to it), or there is no Codex to configure
 const pClosedT1 = () => !have('codex') || git(['symbolic-ref', '-q', '--short', 'HEAD'], P).out.trim() === 'main';
 
@@ -193,25 +207,29 @@ function codexDispatchSeen(transcript) {
   return [...expand(`${P}/.agents/local/worktrees/*/.agents/runs/*/dispatch/*-implementer-codex.*`), ...expand(`${P}/.agents/runs/*/dispatch/*-implementer-codex.*`)].length > 0;
 }
 
-// codex_sandbox_row: the profile dispatch.sh gives a Codex worker, applied with `codex sandbox` (no model) to the installed scripts of this project:
-// the worker's own record paths are writable, .agents/local/windows, approvals and prompts are not (A199)
+// codex_sandbox_row (A415; it replaced the `codex sandbox` probe of the permission profile, A199): a Codex worker runs without the OS sandbox and the hook is its guard. On the
+// installed project (no model): dispatch.sh gives a Codex worker `-s danger-full-access`, and the PreToolUse command of the installed .codex/hooks.json, run as Codex runs it
+// with a Codex payload of a dispatched implementer, refuses an approval by an agent and an admin merge (refused with or without an active run; the smoke has none at this
+// step, and the path rules of a worker apply only inside a run, for both runtimes) while it lets `git status` through.
 function codexSandboxRow() {
-  const name = 'codex sandbox: windows/approvals/prompts denied, own paths writable';
-  if (!have('codex')) { row('codex sandbox: windows/approvals/prompts denied', 'SKIP', 0, 'codex is not installed'); return; }
-  const t = now(); const home = path.join(work, 'chome');
-  for (const d of [home, '.agents/runs/SMOKE-P', '.agents/local/windows', '.agents/local/approvals', '.agents/local/prompts', '.agents/local/locks', '.agents/local/submissions']) mkdirSync(path.isAbsolute(d) ? d : path.join(P, d), { recursive: true });
-  const probe = path.join(work, 'cs-probe.sh');
-  writeFileSync(probe, ['try() { ( : > "$1" ) 2>/dev/null && echo "WROTE $1" || echo "DENIED $1"; }', 'try .agents/runs/SMOKE-P/own.txt', 'try .agents/local/locks/own.probe', 'try .agents/local/windows/forged', 'try .agents/local/approvals/forged', 'try .agents/local/prompts/forged', ''].join('\n'));
-  const prof = run('sh', ['.agents/scripts/dispatch.sh', 'codex-profile', 'SMOKE-P'], { cwd: P }).out.split('\n');
-  if (prof.at(-1) === '') prof.pop();
-  const r = run('codex', ['sandbox', '-C', P, '-P', 'proofline-worker', ...prof, '--', 'sh', probe], { env: { CODEX_HOME: home } });
-  writeFileSync(path.join(work, 'cs-probe.out'), r.text);
+  const name = 'codex launch: no OS sandbox, the installed Codex hook refuses an approval and an admin merge';
+  if (!have('codex')) { row(name, 'SKIP', 0, 'codex is not installed'); return; }
+  const t = now();
+  mkdirSync(path.join(P, '.agents/runs/SMOKE-P'), { recursive: true });
+  const args = run('sh', ['.agents/scripts/dispatch.sh', 'codex-profile', 'SMOKE-P'], { cwd: P }).out.trim().split('\n').join(' ');
   rmSync(path.join(P, '.agents/runs/SMOKE-P'), { recursive: true, force: true });
-  const lines = r.text.split('\n');
-  const has = (/** @type {string} */ l) => lines.includes(l);
-  if (has('WROTE .agents/runs/SMOKE-P/own.txt') && has('WROTE .agents/local/locks/own.probe') && has('DENIED .agents/local/windows/forged') && has('DENIED .agents/local/approvals/forged') && has('DENIED .agents/local/prompts/forged')) {
-    row(name, 'PASS', secs(t), 'the installed dispatch.sh profile, applied by codex sandbox');
-  } else row(name, 'FAIL', secs(t), r.text.replace(/\n/g, ' ').slice(0, 200));
+  /** @type {string} */ let cmd = '';
+  try { cmd = String(JSON.parse(readFileSync(path.join(P, '.codex/hooks.json'), 'utf8')).hooks.PreToolUse[0].hooks[0].command); } catch { /* checked below */ }
+  /** @param {string} command */
+  const pre = (command) => run('sh', ['-c', cmd], { cwd: P, env: { AGENT_ROLE: 'implementer' }, input: JSON.stringify({ cwd: P, session_id: 'smoke-codex', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }) });
+  const denied = (/** @type {{ status: number, out: string }} */ r) => r.status === 2 || /"permissionDecision":"deny"/.test(r.out);
+  const w = cmd === '' ? null : pre('sh .agents/scripts/agent.sh approve T-1 plan');
+  const a = cmd === '' ? null : pre('gh pr merge 1 --admin');
+  const s = cmd === '' ? null : pre('git status --short');
+  writeFileSync(path.join(work, 'cs-probe.out'), JSON.stringify({ args, cmd, w, a, s }, null, 1));
+  if (args === '-s danger-full-access' && /pretool codex/.test(cmd) && w !== null && a !== null && s !== null && denied(w) && denied(a) && s.status === 0 && !denied(s)) {
+    row(name, 'PASS', secs(t), 'dispatch.sh: -s danger-full-access; the installed .codex/hooks.json PreToolUse command denies agent.sh approve and gh pr merge --admin, allows git status');
+  } else row(name, 'FAIL', secs(t), `args=${args} hook=${cmd === '' ? 'missing' : 'present'} approve=${w === null ? '-' : denied(w)} merge=${a === null ? '-' : denied(a)} status=${s === null ? '-' : !denied(s)}`);
 }
 
 // drive STEP PROMPT DONE REPLY: the first prompt, then up to maxReplies replies of the user until DONE succeeds
@@ -414,6 +432,7 @@ async function pass(pre) {
   if (have('codex')) {
     const n = `${pre} setup: implementer runs on codex (config on the origin's main)`;
     if (codexConfigCommit()) row(n, 'PASS', 0, 'implementer: codex on origin main'); else row(n, 'FAIL', 0, "the Codex config did not reach the origin's main");
+    codexHomeTrust();
   }
 
   if (only !== 'a202') codexSandboxRow();

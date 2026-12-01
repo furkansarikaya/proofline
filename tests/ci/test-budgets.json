@@ -368,10 +368,6 @@
       "test_ms": 45000,
       "suite_ms": 60000
     },
-    "tests/core/codexprofile.test.mjs": {
-      "test_ms": 2000,
-      "suite_ms": 10000
-    },
     "tests/core/commandsprop.test.mjs": {
       "test_ms": 7500,
       "suite_ms": 15000
