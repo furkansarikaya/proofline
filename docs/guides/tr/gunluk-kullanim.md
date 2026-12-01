@@ -1,6 +1,6 @@
 # Günlük kullanım
 
-<!-- translated-from: docs/guides/daily-use.md; blob: 1d4fa7105fd9ff8cfeeddbab54fff36e56eed1d2 -->
+<!-- translated-from: docs/guides/daily-use.md; blob: 0aea2520d2cfcb3219697cfa859bdb6733b9744d -->
 
 Bu belge, [daily-use.md](../daily-use.md) İngilizce sayfasının Türkçe çevirisidir; çevirinin izlediği İngilizce metnin git blob kimliği dosya başındaki `translated-from` satırındadır. İngilizce sürüm esastır, çeviri geride kalabilir (CI bunu uyarı olarak bildirir).
 
@@ -61,6 +61,8 @@ Control plane Node kodudur; `.agents/scripts/agent.sh` onu başlatan ince bir la
 - Boş bir `commands.lint`, batch özetinde `proofline doctor --commands` önerisiyle ve bir WARNING ile gösterilir; lint'in bilerek olmadığını söylemek için `commands.lint: none` yaz (A366).
 - 3'ten az veya 6'dan fazla kabul kriteri olan bir task, batch özetinde bir WARNING satırı alır (A377); yalnızca bir uyarıdır, task yine çalışır.
 - Pull request'lerde CI check'i olmayan bir proje de batch çalıştırır: her pull request yalnızca commit'inin temiz bir kopyasında build ve test geçtikten sonra birleştirilir ve "verified locally, no CI" der.
+- Onaylanmış bir batch'in ilk `batch-next` çıktısı bilgisayarı uyanık tutmayı (`batch-awake`) bir kez önerir; önceki bir oturumla biten uyku engelleyici de bir kez söylenir (A412). Bir batch için Claude Code'un `/goal` komutunu kullanıyorsan, hedef metninde senin cevabını beklemenin hedefi bitirdiğini yaz (lead'in son satırı o zaman `waiting for the user: <ID>: <question>` olur); önerilen metin [night mode](../../concepts/night-mode.md#using-claude-codes-goal-with-a-batch) sayfasındadır.
+- Metninde "no new dependency" (yeni bağımlılık yok) yazan bir task'a batch ön kontrolünün bağımlılık sorusu sorulmaz; yalnızca bir bağımlılık ekleyen veya kuran task'a sorulur (A412).
 - Bir batch'i iptal etmek için bunu oturumda söyle: lead `agent.sh cleanup --batch` çalıştırır; yalnızca o batch'in run worktree'lerini, run kayıtlarını (önce arşivlenir), kanıt worktree'lerini ve dosyalarını siler; sana bir `rm` komutu kalmaz. Commit'te olmayan iş taşıyan bir worktree işlemi durdurur ve adıyla gösterilir; yalnızca sen silinsin dedikten sonra gider. Task branch'leri ve pull request'ler kalır.
 - Ön kontrol, bir task'ın ters tırnak içinde yazdığı adlardan yalnızca repo yollarını sayar: bir sayfa adresi (`/login`, `https://...`, `example.com/page`) veya git'in yok saydığı bir derleme çıktısı (`dist/app.js`) kapsam yolu değildir.
 

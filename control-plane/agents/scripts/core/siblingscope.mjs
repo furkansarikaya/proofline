@@ -187,14 +187,21 @@ const NOT_BUILT = /(^|[^A-Za-z])(not|never|false|absent|missing|without|doesNotM
 const MAX_FILE = 1024 * 1024;
 const MAX_HITS = 100;
 
-/** The backticked values of the bullets of `## Changed outputs` (at least 3 characters each), in order. @param {string} plan */
+/** The shortest value the scan matches (A412): four characters keep a short menu label (`Docs`) while three-character fragments (`.md`, `api`) match a line of almost every test file. */
+const MIN_VALUE = 4;
+/** A value that is only a file extension or a path suffix (`.md`, `*.html`, `.test.mjs`): it pins no output, every file name of that type holds it (A412, GH-47's `.md` matched 10+ lines of one test). */
+const SUFFIX_ONLY = /^\*?(\.[A-Za-z0-9]+)+$/;
+/** Whether the scan matches a value (A412). @param {string} v */
+export function scannedValue(v) { return v.length >= MIN_VALUE && !SUFFIX_ONLY.test(v); }
+
+/** The backticked values of the bullets of `## Changed outputs` that the scan matches (`scannedValue`), in order. @param {string} plan */
 export function changedOutputs(plan) {
   /** @type {string[]} */ const out = [];
   let inside = false;
   for (const l of textLines(plan)) {
     if (l.startsWith('## ')) { inside = new RegExp(`^## Changed outputs${WS}*$`).test(l); continue; }
     if (!inside || !new RegExp(`^${WS}*[-*]${WS}`).test(l)) continue;
-    for (const m of l.matchAll(/`([^`]+)`/g)) if (m[1].length >= 3 && !out.includes(m[1])) out.push(m[1]);
+    for (const m of l.matchAll(/`([^`]+)`/g)) if (scannedValue(m[1]) && !out.includes(m[1])) out.push(m[1]);
   }
   return out;
 }
@@ -203,7 +210,7 @@ export function changedOutputs(plan) {
 function forms(v) {
   const out = [v];
   const bare = v.replace(/^\/+/, '');
-  if (bare !== v && bare.length >= 3) out.push(bare);
+  if (bare !== v && scannedValue(bare)) out.push(bare);
   if (v.endsWith('/')) for (const x of [...out]) out.push(`${x}index.html`);
   return out;
 }

@@ -253,6 +253,20 @@ test('the pre-flight asks split, exempt, dependency, criteria and class; the ans
   assert.match(AB(F, dir, ['batch-answers', 'P-1']).out.split('\n').filter((l) => l.startsWith('Q1 ')).pop() ?? '', /option a/);
 });
 
+test('A412 (issue 402): a task that says it needs no new dependency is not asked the dependency question; a task that adds one still is', () => {
+  const F = fakes(); const dir = bnew();
+  const said = ['No new dependency.', 'No new dependencies; the page uses what exists.', 'It is built without new dependencies or packages.', 'Do not add a new dependency.'];
+  said.forEach((s, i) => put(`${dir}/.agents/tasks/N-${i + 1}.md`, `# Task: N-${i + 1} — page\n\n${body(`Adds a page.\n\n- ${s}`)}\n## Suggested class\n\nSTANDARD\n`));
+  put(`${dir}/.agents/tasks/D-1.md`, `# Task: D-1 — parser\n\n${body('No new dependency on a framework; this adds a new dependency on a YAML library.')}\n## Suggested class\n\nSTANDARD\n`);
+  put(`${dir}/.agents/tasks/D-2.md`, `# Task: D-2 — parser\n\n${body('No new dependency. Parse YAML: npm install yaml.')}\n## Suggested class\n\nSTANDARD\n`);
+  gOk(dir, ['add', '-A']); binstall(dir, { remote: false });
+  const r = BP(F, dir, ['N-1', 'N-2', 'N-3', 'N-4', 'D-1', 'D-2']);
+  assert.equal(r.status, 0, r.text);
+  const sum = summaryOf(dir);
+  said.forEach((s, i) => assert.ok(!sum.includes(`[N-${i + 1}, dep]`), `N-${i + 1} ("${s}") was asked the dependency question:\n${sum}`));
+  for (const id of ['D-1', 'D-2']) assert.ok(sum.includes(`[${id}, dep]`), `${id} adds a dependency but was not asked:\n${sum}`);
+});
+
 test('the empty-commands proposal is covered by the user\'s own words only; a batch approval covers a proposal its summary names (sc_commands_check)', () => {
   const F = fakes(); const dir = bnew();
   binstall(dir, { remote: false });

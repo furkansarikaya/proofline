@@ -208,6 +208,7 @@ resume: answer the open questions (or reopen a run), then run /proofline batch i
 --- exit 0
 --- stdout
 batch <BID>, approved at <TS>
+awake: nothing keeps the computer awake for this batch: offer the user to keep it awake now and on a yes run agent.sh batch-awake (caffeinate or systemd-inhibit, tied to this session); told once (A412)
 task | state | detail | pending question
 T-3 | open | run | -
 T-1 | open | run | -

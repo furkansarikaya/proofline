@@ -107,6 +107,15 @@ test('AC-1: the freeze warns about a scanned test that ## Sibling tests does not
   assert.doesNotMatch(accepted(A(site(), ['pipeline', 'LC']), 'pipeline').out, /^sibling\./m);
 });
 
+test('A412 (issue 402 finding 8): a value that is only a file extension (GH-47: `.md`) or shorter than 4 characters is not scanned; a real value on the same lines still is', () => {
+  const d = site({ plan: '\n## Changed outputs\n\n- `.md`: pages are now Markdown\n- `*.html`: no longer built\n- `en`: a language code\n- `agents.md`: the new page\n' });
+  const many = Array.from({ length: 12 }, (_, i) => `assert.ok(files[${i}].endsWith('.md') && !x.endsWith('.html'), 'en');`).join('\n');
+  buildState(() => { put(d, 'tests/agents-page.test.mjs', `${many}\nassert.equal(page, 'agents.md');\n`); commitAll(d, 'GH-47 shaped test'); });
+  const out = accepted(A(d, ['pipeline', 'LC']), 'pipeline').out;
+  assert.doesNotMatch(out, /value=(\.md|\*\.html|en) /, out);
+  assert.deepEqual(out.match(/^sibling\.scan=.*$/gm), ['sibling.scan=tests/agents-page.test.mjs:13 pinned-output value=agents.md listed=no'], out);
+});
+
 /** A supervised single-task run with the user's plan approval, RED/GREEN of impl.txt and impl_test.txt recorded, amendment 001 adding both site tests to ## Sibling tests (not refrozen yet). */
 function blockedOnSiblings() {
   const d = site({ autonomy: 'supervised' });

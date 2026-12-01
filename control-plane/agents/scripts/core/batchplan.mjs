@@ -178,6 +178,13 @@ function classWhy(text) {
   return '';
 }
 
+/**
+ * A412 (issue 402): the words of a task that rule a new dependency OUT ("No new dependency", "without new dependencies or packages", "do not add a new dependency"; proofline-site GH-46 and
+ * GH-47 say so). They are cut from the line before DEP_RE reads it, so only the rest of the line can raise the question: "no new dependency on X; this adds a new library" is still asked.
+ */
+const NO_DEP_RE = /(^|[^a-z])(no|without|not (add|introduce|install)|never (add|introduce|install)|(do|does|must|should|will)( not|n't) (add|introduce|install|need|require))( any| a| an)?( new| extra| additional| further)?( runtime| third-party| external)? (depend(ency|encies)|librar(y|ies)|packages?|modules?)( or (librar(y|ies)|packages?|modules?))?/gi;
+/** Whether a line of a task implies a new dependency (A200, A412). @param {string} l */
+export function impliesDependency(l) { return DEP_RE.test(l.replace(NO_DEP_RE, '$1')); }
 const DEP_RE = /(new|add(s|ed|ing)?|introduc(e|es|ed|ing)|install(s|ed|ing)?|upgrade|bump)[^.]{0,40}(depend(ency|encies)|librar(y|ies)|package|module|crate|gem)|npm (i|install) |pip install|go get |cargo add|yarn add|pnpm add/i;
 // A377 (issue 338 U4, the deferred part of A366.1): the criteria-count rule of skills/task-author/scripts/validate-task.mjs (AC_MIN, AC_MAX and its parse:
 // HTML comments removed, the `## Acceptance criteria` section, lines `AC-<n>:` with an optional `-` or `*` bullet). A skill is installable alone, so the rule is
@@ -261,7 +268,7 @@ function lintTask(ctx, pk, id, file, cls) {
     out.push([id, 'exempt', `The task names ${cont} content or document path(s) (${cl}${cont > 4 ? ', ...' : ''}). A document has no RED/GREEN to show, so the plan needs a tdd_exemption for each, or a test. Which?`,
       'a) tdd_exemption with a specific reason per path, verified by the check the task names [recommended]|b) a test for each path (the plan names it)', 'a', '-']);
   }
-  if (lt(text).some((l) => DEP_RE.test(l))) {
+  if (lt(text).some(impliesDependency)) {
     out.push([id, 'dep', 'The task reads as if it adds or changes a dependency. A new dependency needs your own approval, which this batch does not cover. Which?',
       'a) no new dependency: the task uses what exists [recommended]|b) a dependency is needed: park the task until you decide it yourself', 'a', '-']);
   }

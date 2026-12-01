@@ -222,9 +222,112 @@ function configMentionOnly(cmd) {
   if (scan.commands.some((c) => CFG_RUNNERS.test(c.word.replace(/^.*\//, '')))) return false;
   // a glob or brace word, as the scanner returned it or as written (the scanner reads a leading `{` as a group): the strict verdict judges it
   if ([...tokens, ...cmd.split(/[\s;&|()<>`]+/)].some((t) => /[*?[\]{}]/.test(t) && globNames(t).some((g) => g.pl || g.cfg))) return false;
-  const pl = tokens.some((t) => /^proofline(\.mjs)?$/i.test(t.replace(/^.*\//, '')));
-  const cf = tokens.some((t) => /^config$/i.test(t));
+  if (scan.records.some((r) => r.kind === 'V' && r.value.startsWith('xargs'))) return false; // A412 review round 2: xargs runs a command with words read from stdin
+  if (!scan.commands.every(mentionsAsData)) return false;
+  const pl = tokens.some((t) => /^proofline(\.mjs)?$/i.test(unquoted(t).replace(/^.*\//, '')));
+  const cf = tokens.some((t) => /^config$/i.test(unquoted(t)));
   return !(pl && cf);
+}
+/** A412 review round 2: a git grep that opens its hits in a "pager" (`-O<cmd>`, `--open-files-in-pager[=<cmd>]`, abbreviations from `--op`), which runs through a shell. @param {{ word: string, args: string[] }} c */
+const gitGrepPager = (c) => c.word === 'git' && c.args.includes('grep') && c.args.some((a) => /^-[A-Za-z]*O/.test(a) || (a.length >= 4 && '--open-files-in-pager'.startsWith(a.split('=')[0])));
+/** A412 review round 2: a token as configEvidence normalises it: quotes and backslashes inside it removed (`con""fig`, `con\fig`). @param {string} t */
+const unquoted = (t) => t.replace(/['"\\]/g, '');
+/**
+ * A412 (review round 1): an argument that names both words is a mention only where the program reads it as data: an echo or printf argument, a git commit or tag message, a gh
+ * title, body or notes, or the pattern of a grep or rg with allowlisted options only (READ_OPTS). Anywhere else it may be a program text the command runs
+ * (`git grep -O'<cmd>'`, `git -c core.pager='<cmd>' log`), so the strict verdict judges it. @param {{ word: string, args: string[] }} c
+ */
+function mentionsAsData(c) {
+  // review round 2: a git grep that opens its hits in a "pager" runs that text through a shell (`-O<cmd>`, `--open-files-in-pager[=<cmd>]` and its abbreviations from `--op`)
+  if (gitGrepPager(c)) return false;
+  const both = (/** @type {string} */ t) => PL_WORD.test(unquoted(t)) && CONFIG_WORD.test(unquoted(t));
+  if (!c.args.some(both)) return true;
+  if (c.word === 'echo' || c.word === 'printf') return true;
+  const at = c.args.map((t, i) => (both(t) ? i : -1)).filter((i) => i >= 0);
+  if (c.word === 'git') {
+    let i = 0;
+    while (c.args[i] === '-C') i += 2;
+    return (c.args[i] === 'commit' || c.args[i] === 'tag') && at.every((k) => k > i && GIT_MSG.test(c.args[k - 1] ?? ''));
+  }
+  if (c.word === 'gh') return ['pr', 'issue', 'release'].includes(c.args[0] ?? '') && ['create', 'edit', 'comment', 'review'].includes(c.args[1] ?? '') && at.every((k) => k > 1 && GH_MSG.test(c.args[k - 1] ?? ''));
+  if (Object.hasOwn(READ_OPTS, c.word) && ['grep', 'egrep', 'fgrep', 'rg'].includes(c.word) && onlyKnownOptions(c.args, READ_OPTS[c.word])) return true;
+  return false;
+}
+/**
+ * A412: the read-only tools and, per tool, the ALLOWLIST of options known to only read (review round 1: a denylist did not hold, `git grep -O<cmd>`, `rg --hostname-bin`,
+ * `tree -o`, `file -C` run a program or write a file). `s`: short flags without a value; `v`: short options with a value, given as the next word or as attached digits only
+ * (`-A3`, `-n5`); `l`: long options (or find's single-dash predicates), compared whole, `--name=value` by its name; `num`: `-<digits>` (head -5, git log -3). An option token
+ * outside the set, an abbreviation (`--op`) included, makes the command not read-only. `echo` and `printf` are never read-only here (an echo of `proofline config <key> <value>`
+ * fails closed, A376).
+ * @type {Record<string, { s: string, v: string, l: string[], num?: boolean }>}
+ */
+const READ_OPTS = {
+  cat: { s: 'AbeEnstTuv', v: '', l: ['--number', '--number-nonblank', '--show-all', '--show-ends', '--show-tabs', '--squeeze-blank'] },
+  ls: { s: 'aAlhRrtS1dFGiknpsuUcCmQ', v: '', l: ['--all', '--almost-all', '--human-readable', '--recursive', '--reverse', '--color', '--directory', '--classify'] },
+  grep: { s: 'rRniIlLcwvxsqFEGPHhoZz', v: 'eABCm', l: ['--recursive', '--line-number', '--ignore-case', '--files-with-matches', '--files-without-match', '--count', '--word-regexp', '--line-regexp', '--invert-match', '--fixed-strings', '--extended-regexp', '--perl-regexp', '--include', '--exclude', '--exclude-dir', '--color', '--colour', '--regexp', '--context', '--after-context', '--before-context', '--max-count', '--with-filename', '--no-filename', '--only-matching', '--quiet', '--silent', '--no-messages'] },
+  rg: { s: 'inlcwvxFHSsuULNo', v: 'eABCmgt', l: ['--line-number', '--ignore-case', '--files-with-matches', '--files-without-match', '--count', '--word-regexp', '--line-regexp', '--invert-match', '--fixed-strings', '--hidden', '--no-ignore', '--glob', '--type', '--context', '--after-context', '--before-context', '--max-count', '--smart-case', '--case-sensitive', '--files', '--no-heading', '--with-filename', '--no-filename', '--only-matching', '--color', '--regexp'] },
+  head: { s: 'qv', v: 'nc', l: ['--lines', '--bytes', '--quiet', '--silent', '--verbose'], num: true },
+  tail: { s: 'qvfFr', v: 'nc', l: ['--lines', '--bytes', '--quiet', '--silent', '--verbose', '--follow'], num: true },
+  wc: { s: 'lwcmL', v: '', l: ['--lines', '--words', '--bytes', '--chars', '--max-line-length'] },
+  stat: { s: 'Llsrx', v: 'fct', l: ['--dereference', '--format', '--printf', '--terse'] },
+  diff: { s: 'uNraqbiwBsy', v: 'UC', l: ['--unified', '--recursive', '--brief', '--new-file', '--text', '--ignore-all-space', '--ignore-space-change', '--ignore-case', '--ignore-blank-lines', '--report-identical-files', '--side-by-side', '--color', '--context'] },
+  cmp: { s: 'lsb', v: 'in', l: ['--verbose', '--silent', '--quiet', '--print-bytes'] },
+  jq: { s: 'rcnsSejaC', v: '', l: ['--raw-output', '--compact-output', '--null-input', '--slurp', '--sort-keys', '--exit-status', '--join-output', '--ascii-output', '--color-output', '--monochrome-output', '--tab', '--arg', '--argjson'] },
+  pwd: { s: 'LP', v: '', l: [] },
+  find: { s: 'LHP', v: '', l: ['-name', '-iname', '-path', '-ipath', '-wholename', '-type', '-maxdepth', '-mindepth', '-print', '-print0', '-size', '-mtime', '-mmin', '-newer', '-empty', '-not', '-o', '-or', '-a', '-and', '-regex', '-iregex', '-prune', '-depth', '-perm', '-user', '-group', '-links'] },
+};
+READ_OPTS.egrep = READ_OPTS.grep; READ_OPTS.fgrep = READ_OPTS.grep;
+const GIT_LOG_OPTS = { s: 'pswR', v: 'nU', l: ['--oneline', '--stat', '--shortstat', '--numstat', '--name-only', '--name-status', '--graph', '--decorate', '--all', '--format', '--pretty', '--since', '--until', '--after', '--before', '--author', '--grep', '--max-count', '--reverse', '--no-merges', '--merges', '--first-parent', '--patch', '--cached', '--staged', '--word-diff', '--color', '--no-color', '--abbrev-commit', '--date', '--follow', '--unified', '--no-patch', '--'], num: true };
+/** git read verbs and their option allowlists (no `git grep`: its -O/--open-files-in-pager runs a command, review round 1) @type {Record<string, { s: string, v: string, l: string[], num?: boolean }>} */
+const GIT_READ = {
+  log: GIT_LOG_OPTS, show: GIT_LOG_OPTS, diff: GIT_LOG_OPTS, shortlog: { s: 'sne', v: '', l: ['--summary', '--numbered', '--email', '--'] },
+  status: { s: 'sbu', v: '', l: ['--short', '--branch', '--porcelain', '--untracked-files', '--'] },
+  blame: { s: 'wse', v: 'L', l: ['--'] }, 'ls-files': { s: 'omdcsz', v: '', l: ['--others', '--modified', '--deleted', '--cached', '--exclude-standard', '--'] },
+  'rev-parse': { s: '', v: '', l: ['--show-toplevel', '--abbrev-ref', '--short', '--verify', '--git-dir', '--is-inside-work-tree', '--'] },
+  describe: { s: '', v: '', l: ['--tags', '--always', '--abbrev'] }, 'cat-file': { s: 'ptse', v: '', l: [] },
+};
+const GH_READ = new Set(['view', 'list', 'status', 'diff', 'checks']);
+const GH_NOUNS = new Set(['issue', 'pr', 'repo', 'run', 'release', 'workflow', 'label']); // built-in nouns only: a gh alias may run a shell
+const GH_OPTS = { s: 'wcq', v: 'RLstSlABHq', l: ['--repo', '--json', '--jq', '--template', '--limit', '--state', '--search', '--label', '--author', '--assignee', '--base', '--head', '--web', '--comments', '--name-only', '--patch', '--color', '--branch', '--workflow', '--status', '--log', '--log-failed', '--required', '--watch'] };
+/** Whether every option token of ARGS is in SPEC (A412). @param {string[]} args @param {{ s: string, v: string, l: string[], num?: boolean }} spec */
+function onlyKnownOptions(args, spec) {
+  return args.every((a) => {
+    if (!a.startsWith('-') || a === '-') return true;
+    if (spec.num && /^-[0-9]+$/.test(a)) return true;
+    if (spec.l.includes(a.split('=')[0])) return true;
+    if (a.startsWith('--')) return false;
+    for (let i = 1; i < a.length; i++) {
+      const ch = /** @type {string} */ (a[i]);
+      if (spec.v.includes(ch)) return /^[0-9]*$/.test(a.slice(i + 1)); // a value attached only as digits; any other text could be read as more flags
+      if (!spec.s.includes(ch)) return false;
+    }
+    return true;
+  });
+}
+/**
+ * A412 (issue 402 finding 10): every simple command only reads (READ_OPTS; git with a read verb of GIT_READ after `-C <dir>`, `--no-pager`; gh with `<noun> view|list|status|diff|checks`),
+ * each with allowlisted options only, the scanner saw each literally (no X or B record, no substitution as a command word, no xargs feeding one) and nothing is written but
+ * /dev/null. Such a command cannot run or change `proofline config` whatever words it names (`gh issue view 1 -R o/proofline | grep config`). Anything else keeps the strict
+ * verdict below. @param {string} cmd
+ */
+function readOnlyNaming(cmd) {
+  const scan = scanCommand(cmd);
+  if (scan.commands.length === 0 || SUBST_CW.test(cmd)) return false;
+  for (const r of scan.records) {
+    if (r.kind === 'X' || r.kind === 'B' || r.kind === 'E' || r.kind === 'P' || r.kind === 'Q' || r.kind === 'N' || r.kind === 'H') return false;
+    if (r.kind === 'W' && r.value !== '/dev/null') return false;
+    if (r.kind === 'V' && r.value.startsWith('xargs')) return false;
+  }
+  return scan.commands.every((c) => {
+    if (c.word === 'git') {
+      let i = 0;
+      while (c.args[i] === '-C' || c.args[i] === '--no-pager') i += c.args[i] === '-C' ? 2 : 1;
+      const verb = c.args[i] ?? '';
+      return Object.hasOwn(GIT_READ, verb) && onlyKnownOptions(c.args.slice(i + 1), GIT_READ[verb]);
+    }
+    if (c.word === 'gh') return GH_NOUNS.has(c.args[0] ?? '') && GH_READ.has(c.args[1] ?? '') && onlyKnownOptions(c.args.slice(2), GH_OPTS);
+    return Object.hasOwn(READ_OPTS, c.word) && onlyKnownOptions(c.args, READ_OPTS[c.word]);
+  });
 }
 const PL_PATH = '(?:[A-Za-z0-9_./-]*/)?proofline(?:\\.mjs)?';
 const CONFIG_READ = new RegExp(`^${PL_PATH} config(?: [A-Za-z0-9_.-]+)?$`);
@@ -279,7 +382,9 @@ function bodyLinesNamingBoth(cmd) {
  * @param {string} cmd @param {boolean} specialist @returns {'' | 'read-only' | 'user-key' | 'wrapper'}
  */
 export function configCommandVerdict(cmd, specialist) {
-  if (configMentionOnly(cmd)) return '';
+  if (configMentionOnly(cmd) || readOnlyNaming(cmd)) return '';
+  // A412 review round 2: a git grep pager text runs through a shell and its words may be glued to the option (`-O'pro""ofline config ...'`): either word anywhere refuses it
+  if (scanCommand(cmd).commands.some(gitGrepPager) && /proofline|config/i.test(unquoted(cmd))) return specialist ? 'read-only' : 'user-key';
   const { pls, cfgs, wrapper } = configEvidence(bodyLinesNamingBoth(cmd));
   if ((pls.length > 0 || cfgs.length > 0) && wrapper) return 'wrapper';
   if (pls.length === 0 || cfgs.length === 0) return '';
