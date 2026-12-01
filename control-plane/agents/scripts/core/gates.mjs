@@ -85,9 +85,27 @@ export function gateLatestFile(ctx, dir, gate, focus) {
 
 // ---- validity of a record -------------------------------------------------------------------------------------------------------
 
-/** `gate_bound_to_contract` @param {Context} ctx @param {string} dir @param {string} rec */
+/**
+ * `gate_bound_to_contract` @param {Context} ctx @param {string} dir @param {string} rec
+ * A408: across a scenario correction of the QA plan the records of the other gates keep their status (issue 402 AC-2), although a reviewer reads QA_PLAN.md too: their `qa_plan_sha256`
+ * reaches the frozen one through the sealed `qa-correct` rows (A408.2 in docs/limits.md). QA and VERIFY records are recorded again.
+ */
 export function gateBoundToContract(ctx, dir, rec) {
-  return ['task', 'evidence', 'plan', 'qa_plan'].every((k) => gateField(ctx, rec, `${k}_sha256`) === sectionValue(ctx, dir, 'freeze', `${k}_sha256`));
+  if (!['task', 'evidence', 'plan'].every((k) => gateField(ctx, rec, `${k}_sha256`) === sectionValue(ctx, dir, 'freeze', `${k}_sha256`))) return false;
+  const was = gateField(ctx, rec, 'qa_plan_sha256'); const now = sectionValue(ctx, dir, 'freeze', 'qa_plan_sha256');
+  if (was === now) return true;
+  if (['QA', 'VERIFY'].includes(gateField(ctx, rec, 'gate'))) return false;
+  return qaCorrectedTo(ctx, dir, was) === now;
+}
+
+/** The QA plan hash a chain of `qa-correct` ledger rows (A408) leads to from FROM, in ledger order; FROM itself when no row starts there. @param {Context} ctx @param {string} dir @param {string} from */
+function qaCorrectedTo(ctx, dir, from) {
+  let cur = from;
+  for (const r of ledgerRows(ctx, dir, 'qa-correct')) {
+    const m = /(?:^| )from=([0-9a-f]{64}) to=([0-9a-f]{64})(?: |$)/.exec(r.detail);
+    if (m && m[1] === cur) cur = m[2];
+  }
+  return cur;
 }
 
 /** `gate_bound_after_refreeze` (A200): a refreeze that changed only the QA plan keeps a SECRETS or SECURITY pass. @param {Context} ctx @param {string} dir @param {string} rec */

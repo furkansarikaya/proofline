@@ -53,6 +53,10 @@ AGENT_ROLE=<role> sh .agents/scripts/agent.sh submit <ID> --agent <token> [--foc
   tolerated); ids are assigned (`<GATE>-<n>` or `<role>-<n>`). For a gate role `RESULT` follows from the
   findings (FAIL exactly when a `blocking` row exists); a contradicting `--result` is rejected. `BLOCKED` takes
   `--reason`; if the report does not exist the script writes the reason into it.
+- Scenario correction (A408, role `qa` only): `submit <ID> --correct-scenario QA-<n> --report FILE|- --reason TEXT` hands over the
+  whole corrected `QA_PLAN.md` after a QA FAIL of the frozen plan named that scenario; only its title and `expected:` line may
+  change (and a manual scenario's reason and human-check), once per scenario per run. It records no result: the control plane checks it, writes the file and the freeze hash, and seals one `qa-correct` row
+  with the scenario id and the old and new sha256.
 - `--findings none` is zero rows. Only one of `--report`/`--findings` may read stdin (`-`); two stdin sources are refused
   before stdin is read, except one document with the report, a line `=== FINDINGS ===`, then the rows (A104).
 - Evidence is re-derived, never taken on the report's word (A107). `submit` runs the skill's own validator

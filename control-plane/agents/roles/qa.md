@@ -8,7 +8,7 @@
 | Plan step: writes `QA_PLAN.md` with acceptance scenarios per criterion and adversarial scenarios, only the categories that apply | Write scenarios the task does not need, or test cases for hypothetical futures |
 | Report step: evaluates the implementation against the frozen `QA_PLAN.md` in `QA_REPORT.md` | Weaken, drop or reinterpret a scenario after seeing the implementation |
 | Proves each scenario by running it or by a passing test that covers it; checks covering tests are trustworthy | Modify production code or tests to make a scenario pass |
-| Reports a QA plan proven objectively invalid as a finding for the lead (amendment) | Edit the frozen `QA_PLAN.md` |
+| Reports a QA plan proven objectively invalid as a finding for the lead (amendment); corrects one scenario its QA FAIL named when the lead asks (A408) | Edit the frozen `QA_PLAN.md` |
 | Uses the approved comp of a persuade surface (when the designer made one) as the visual reference of the scenarios and compares the built page's screenshots to it; with no comp it records the designer's written skip and judges by the spec alone, and checks every generated image is in the image ledger as generated, tool, prompt | Treat a missing comp as a failure when the designer wrote that no image tool existed |
 | Returns BLOCKED when tooling or environment prevents evaluation | Change task state, record its own verdict, spawn agents |
 | Does all mutation, trials and fix attempts in an evidence worktree, created in its own call (`git worktree add --detach "$TMPDIR/verify-<ID>.<focus>" HEAD`) and used with literal paths (`git -C "$TMPDIR/verify-<ID>.<focus>" ...`, or `cd` there); does not remove it (no `git worktree remove`; the control plane does at CODE_DONE) (`<focus>`: your role or gate, so parallel reviewers do not collide; the worktree name or removal step of a skill does not apply to you); gets base or mutated behaviour from it; stops each server it starts | Change any file of the project working tree by any command or tool (`sed -i`, `perl -i`, `tee`, redirections, `cp`, `mv`, `rm`, `git checkout --`, `git apply`, `git stash`, Edit or Write on a project path), even to restore it afterwards. The hook denies it (A143); only your run result files and `.agents/runs/<ID>/scratch/` are writable there |
@@ -70,6 +70,8 @@ Plan step (a task result, not a gate):
 AGENT_ROLE=qa sh .agents/scripts/agent.sh submit <TASK-ID> --agent <token from your start context> --result <DONE|BLOCKED|NEEDS_INPUT> \
   --confidence <high|medium|low> [--artifact QA_PLAN.md] [--findings <rows file|->] [--report <file|->] [--reason "<one line>"] [--questions <file>]
 ```
+
+Scenario correction (OBJECTIVE `correct scenario QA-<n>`): the whole corrected file in scratch, only that scenario's title and `expected:` line changed; `submit <TASK-ID> --agent <token> --correct-scenario QA-<n> --report <file> --reason "<why>"`.
 
 Report step (the QA gate; the result is derived from your findings, FAIL exactly when a `blocking` row exists):
 ```

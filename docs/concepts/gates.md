@@ -214,7 +214,13 @@ ends with an `ADEQUACY:` line (units closed, units with survivors, survivors fou
 labelled `new class` and are not new findings). When the round cap or the minutes cap is reached with REVIEW_TESTS still failing, the gate does
 NOT pass: the state is `test review cap reached` and you are asked once to choose between a larger cap (an amended plan), a
 written waiver of the named residual survivors (your message only; SECURITY and SECRETS findings are never waived), or
-stopping the run.
+stopping the run. The tests review's gate record lists the mutants it ran (`mutants:` and one `mutant:` line per claim) and
+each surviving mutant (`survivor:`, the finding id, the reviewer's `F00n` and the one sentence of the mutant), read by the
+control plane from `findings.json` (A408). The question lists every survivor by its finding id and that sentence, and ONE
+approval accepts exactly them: the waiver request of one survivor id lists all of them, your one reply (`approve
+REVIEW_TESTS-1`) writes one approval record, and `waive <ID> REVIEW_TESTS-1 --group` records a waiver for each survivor of
+that record and nothing else (not a flaky or unmeasured test, not the not-mutated row, never SECRETS or SECURITY; an id you
+name that is not a survivor and was not asked for is not recorded).
 
 ## Waivers
 

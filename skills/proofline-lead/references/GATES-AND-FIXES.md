@@ -53,7 +53,12 @@ re-run it on a weaker model (D7).
    with a `tdd_exemption` needs none), then `handoff <ID> IMPLEMENTED`, then every gate again, VERIFY
    included. A commands-only amendment on a non-exempt path has no honest RED: complete `## Verification
    commands` before freeze. If the verifier merely failed to cite a configured or planned command (A107
-   rows), re-dispatch it instead. Never a silent fix; environment -> BLOCKED. A fix round never lists PLAN.md,
+   rows), re-dispatch it instead. A QA FAIL whose row is a defect of one scenario of the frozen QA plan (its
+   expectation contradicts the design or a review) needs no refreeze and no waiver (A408): dispatch qa with
+   `OBJECTIVE: correct scenario QA-<n>` (it submits the whole corrected file with `submit <ID> --correct-scenario
+   QA-<n> --report <file> --reason <text>`), then dispatch the QA gate again; the other gates keep their records.
+   Only its title and `expected:` line may change, once per scenario per run; any other change is still an
+   amendment and a refreeze. Never a silent fix; environment -> BLOCKED. A fix round never lists PLAN.md,
    VERIFY.md or another control artifact as a `fix_path` (A127). debug-proof may locate the cause; it never
    edits code.
 2. **Reopen:** `A handoff <ID> IMPLEMENTING`.
@@ -88,7 +93,9 @@ re-run it on a weaker model (D7).
    `test review cap reached`, REVIEW_TESTS still fails and nothing passes: relay the recorded question
    (`agent.sh questions <ID>`) once, verbatim. A larger cap is an amendment of the plan's `## Test review budget`
    (the usual `amend`/`refreeze` and the user's approval); accepting residual survivors is `agent.sh waive` with
-   the user's own words naming each mutant (never SECURITY or SECRETS); criteria the cap left without a claim mutant
+   the user's own words (never SECURITY or SECRETS): the question lists each survivor of the latest record (A408), so
+   ask ONE approval, `request-approval <ID> waive:<first survivor id>` (the request lists them all), relay it, and after
+   the user's reply record `waive <ID> <that id> --group --reason TEXT`: it waives exactly those survivors; criteria the cap left without a claim mutant
    are one `NOT MUTATED:` row the user accepts once (`request-approval <ID> waive:<that id>`, then `waive`), which
    never covers a survivor, a claim killed by an error, SECRETS or SECURITY; otherwise `agent.sh terminate`. Do not
    type a cap yourself, and do not run `raise-budget` for a budget the user already approved: the control plane

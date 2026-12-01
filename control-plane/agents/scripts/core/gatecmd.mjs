@@ -11,6 +11,7 @@ import { gateFingerprint, hashFile } from './fingerprint.mjs';
 import { standingWaiverKey } from './knownissues.mjs';
 import { addStanding } from './standing.mjs';
 import { measureBinding, measureRows, measureWhere } from './standingmeasure.mjs';
+import { recordSurvivors } from './survivors.mjs';
 import { findingWaiverKey, gateFocus, gateOwner, gateStatus, notMutatedFinding, resolveTopology } from './gates.mjs';
 import { taskChangedPaths } from './signals.mjs';
 import { gateDefaultArtifact, gatePreconditions, validGateName, writeGate } from './gatewrite.mjs';
@@ -410,7 +411,7 @@ export function waiveCommand(ctx, args) {
   }
   consumeApproval(ctx, id, app);
   carryWaivers(ctx, id, rec, list, app, fid);
-  if (group) ctx.out(`group waiver recorded: ${id} ${rep} and ${list.length} finding(s) of the same rule (${gate}): ${list.join(' ')}\n`);
+  if (group) ctx.out(recordSurvivors(ctx, rec).some((s) => s.id === rep) ? `group waiver recorded: ${id} the ${list.length} surviving mutant(s) of ${path.basename(rec)} (${gate}), one approval: ${list.join(' ')}\n` : `group waiver recorded: ${id} ${rep} and ${list.length} finding(s) of the same rule (${gate}): ${list.join(' ')}\n`);
   return 0;
 }
 

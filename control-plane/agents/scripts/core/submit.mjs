@@ -32,11 +32,12 @@ import { inKnowledgeScope } from './scope.mjs';
 import { now } from './clock.mjs';
 import { missingFindings } from './testreview.mjs';
 import { unapprovedClearings } from './exceptionsapproval.mjs';
+import { correctQaScenario } from './qacorrect.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
 const WSC = '[ \\t\\n\\v\\f\\r]';
-const USAGE = 'usage: agent.sh submit <ID> [--result R] --confidence C [--focus F] [--artifact P] [--findings FILE|-] [--reason T] [--evidence P[@SHA256]]... [--validator-result PASS|FAIL] [--questions FILE] [--agent TOKEN]';
+const USAGE = 'usage: agent.sh submit <ID> [--result R] --confidence C [--focus F] [--artifact P] [--findings FILE|-] [--reason T] [--evidence P[@SHA256]]... [--validator-result PASS|FAIL] [--questions FILE] [--agent TOKEN] | submit <ID> --correct-scenario QA-<n> --report FILE|- --reason T [--agent TOKEN] (role qa, A408)';
 
 /** `[ -f F ]` (links followed) @param {string} f */
 function isFileFollow(f) { try { return statSync(f).isFile(); } catch { return false; } }
@@ -196,7 +197,7 @@ export function submitResult(ctx, id, args) {
   const role = ctx.role;
   const sd = `${ctx.agents}/local/submissions`;
   let res = ''; let conf = ''; let focus = ctx.env.PROOFLINE_FOCUS ?? ''; let art = ''; let findingsSrc = ''; let reason = ''; let questionsSrc = ''; let report = '';
-  let evidence = ''; let evlist = ''; let vres = ''; let agent = ctx.env.PROOFLINE_AGENT ?? '';
+  let evidence = ''; let evlist = ''; let vres = ''; let agent = ctx.env.PROOFLINE_AGENT ?? ''; let correct = '';
   const a = [...args];
   while (a.length > 0) {
     if (a.length < 2) fail(USAGE);
@@ -212,6 +213,7 @@ export function submitResult(ctx, id, args) {
       case '--evidence': evidence = v; evlist = `${evlist}\n${v}`; break;
       case '--validator-result': vres = v; break;
       case '--questions': questionsSrc = v; break;
+      case '--correct-scenario': correct = v; break;
       case '--agent': if ((ctx.env.PROOFLINE_AGENT ?? '') === '' || existsSync(`${sd}/${v}.started`)) agent = v; break;
       default: fail(`submit: unknown option ${k}`);
     }
@@ -234,6 +236,22 @@ export function submitResult(ctx, id, args) {
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 
   function submitBody() {
+    // A408: the qa role corrects one scenario of the frozen QA plan after a QA FAIL that names it (qacorrect.mjs); no result is recorded, one ledger row is
+    if (correct !== '') {
+      if (report === '') submitFail('--correct-scenario needs --report <the whole corrected QA_PLAN.md> (or --report - on stdin)');
+      if (findingsSrc !== '' || questionsSrc !== '' || res !== '') submitFail('--correct-scenario takes only --report, --reason and --agent');
+      let text;
+      if (report === '-') text = readStdin();
+      else { const f = diskPath(ctx, report); if (!isFileFollow(f)) submitFail(`report file not found: ${report}`); text = readFileSync(f, 'latin1'); }
+      let r;
+      try {
+        if (ctx.locks) { takeCommandLocks(/** @type {import('./lock.mjs').LockSet} */ (ctx.locks), ctx, 'record', [id]); forgetFiles(ctx); }
+        try { r = correctQaScenario(ctx, id, correct, text, reason); } finally { ctx.locks?.releaseAll(); }
+      } catch (e) { if (e instanceof ProoflineError && e.exitCode !== 0) submitFail(e.message.replace(/\n/g, ' ')); throw e; }
+      submitStatus(ctx, [agent, 'ok', id, role, 'DONE', '', '', '']);
+      ctx.out(`QA scenario corrected: ${id} ${r.scenario} (QA_PLAN.md ${r.from.slice(0, 12)}... -> ${r.to.slice(0, 12)}...; ledger row qa-correct; the other gates keep their records; record the QA gate again)\n`);
+      return 0;
+    }
     // A104: stdin is one stream
     let nstdin = 0;
     for (const v of [report, findingsSrc, questionsSrc]) if (v === '-') nstdin++;

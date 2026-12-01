@@ -69,8 +69,8 @@ const trim = (s) => s.replace(/^[ \t\n\v\f\r]+/, '').replace(/[ \t\n\v\f\r]+$/, 
  * `write_gate ID GATE RESULT ROLE CONFIDENCE FOCUS ARTIFACT FINDINGS RESULT-FILE FINGERPRINT [UNSUPPORTED-EVIDENCE] [NOT_RERUN]`.
  * @param {Context} ctx
  * @param {{ id: string, gate: string, result: string, role: string, confidence: string, focus: string, artifact: string,
- *   findings: string[], resultFile: string, fingerprint: string, unsupportedEvidence?: string, notRerun?: string }} g
- * `findings` holds the rows "id|severity|path:line|finding|evidence".
+ *   findings: string[], resultFile: string, fingerprint: string, unsupportedEvidence?: string, notRerun?: string, extra?: string[] }} g
+ * `findings` holds the rows "id|severity|path:line|finding|evidence"; `extra` holds whole record lines (A408: the `mutants:`, `mutant:` and `survivor:` lines of a tests review).
  */
 export function writeGate(ctx, g) {
   const dir = runDir(ctx, g.id);
@@ -120,6 +120,7 @@ export function writeGate(ctx, g) {
   }
   if ((g.notRerun ?? '') !== '') t += `not_rerun: "${g.notRerun}"\n`;
   for (const row of g.findings) t += `finding: ${row}\n`;
+  for (const l of g.extra ?? []) t += `${l}\n`;
   t += `timestamp: "${n.iso}"\nepoch: ${n.epoch}\n`;
   const file = `${gd}/${name}.yaml`;
   try { writeFileSync(file, latin1Buf(t)); } catch { fail('could not write gate record'); }

@@ -20,6 +20,7 @@ import { approvedMeasureTargets, evidenceRepairCovers } from './evidencerepair.m
 import { planTestsWithoutDurationOf } from './testreview.mjs';
 import { ensurePlanningWindow } from './planningattest.mjs';
 import { settleSpecialists } from './specialists.mjs';
+import { recordSurvivors } from './survivors.mjs';
 import { fixRoundsUsed, gateLatestFile, gateStatus, maxFixRounds, notMutatedFinding, testReviewCap, testReviewCapReason, testReviewClock, testReviewMinutesCap, testReviewRounds, patchManifest, reopenedFindings, requiredGates, taskPatchFingerprint, verifyLifecycleGates, verifyMutationOwnership, verifyRequiredGates } from './gates.mjs';
 import { git } from './git.mjs';
 import { languageFailText, languageScanFiles } from './language.mjs';
@@ -250,10 +251,14 @@ function testReviewCapStop(ctx, id, dir) {
   const key = why === 'rounds' ? `rounds=${used}` : `minutes=${mcap} rounds=${used}`;
   const state = why === 'rounds' ? `after ${used} rounds (cap ${cap})` : `after ${mins} minutes of mutant work in the tests reviewer's own dispatches of this loop (cap ${mcap} minutes; ${used} of ${cap} rounds)`;
   // A402: the not-mutated row of the latest REVIEW_TESTS record (criteria the time cap left without a claim mutant) is accepted with ONE waiver of that row
-  const nm = notMutatedFinding(ctx, gateLatestFile(ctx, dir, 'REVIEW_TESTS', '-'));
+  const last = gateLatestFile(ctx, dir, 'REVIEW_TESTS', '-');
+  const nm = notMutatedFinding(ctx, last);
+  // A408: the question lists each surviving mutant of the latest tests review by its finding id and one sentence; one approval of the first id covers exactly them
+  const sv = recordSurvivors(ctx, last);
+  const survivors = sv.length === 0 ? 'naming each mutant (a waiver of those specific mutants' : `listed here, with ONE waiver: approving waive:${sv[0].id} accepts exactly these ${sv.length} surviving mutant(s) and nothing else:${sv.map((x) => ` ${x.id}: ${x.text};`).join('')} (one reply of the user, recorded once with 'agent.sh waive ${id} ${sv[0].id} --group'`;
   const accept = nm === null ? '' : `; (d) accept the criteria left without a claim mutant (${nm.text}) once, by approving the waiver of ${nm.id} (they are recorded as not mutated, accepted by the user; a survivor, a claim killed only by an error, SECURITY and SECRETS are not covered)`;
   if (!ledgerRows(ctx, dir, 'test-review-cap').some((r) => r.detail === key)) {
-    askQuestion(ctx, id, `QUESTIONS:\n1. test review cap reached: REVIEW_TESTS still fails ${state}. What now?\n   options: (a) continue with a larger cap (amend PLAN ## Test review budget ${why === 'rounds' ? 'rounds' : 'minutes'}, one scope approval); (b) accept the residual survivors in writing, naming each mutant (a waiver of those specific mutants; SECURITY and SECRETS are never waived); (c) stop the run${accept}\n   recommended: none (the user decides)\n`);
+    askQuestion(ctx, id, `QUESTIONS:\n1. test review cap reached: REVIEW_TESTS still fails ${state}. What now?\n   options: (a) continue with a larger cap (amend PLAN ## Test review budget ${why === 'rounds' ? 'rounds' : 'minutes'}, one scope approval); (b) accept the residual survivors in writing, ${survivors}; SECURITY and SECRETS are never waived); (c) stop the run${accept}\n   recommended: none (the user decides)\n`);
     ledgerAppend(dir, ctx.role, 'test-review-cap', '-', '-', key);
     ctx.forget('file:');
   }
