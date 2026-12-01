@@ -9,6 +9,7 @@
 // The parsing and the check take the time as an argument (the clock is read by the dispatcher only), so tests pass fixed instants.
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeSync } from 'node:fs';
 import path from 'node:path';
+import { asciiLower } from './shellglob.mjs';
 
 /** The window when the log names no reset time that can be read: 30 minutes. */
 export const FALLBACK_S = 1800;
@@ -64,20 +65,20 @@ export function parseResetAt(log, now, tz) {
   if (rel) {
     let s = 0; let n = 0;
     for (const m of (/** @type {string} */ (rel[1])).matchAll(/(\d+)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])/gi)) {
-      s += Number(m[1]) * /** @type {number} */ (UNIT_S[/** @type {string} */ (m[2]).toLowerCase()[0] ?? 's']); n++;
+      s += Number(m[1]) * /** @type {number} */ (UNIT_S[asciiLower(/** @type {string} */ (m[2]))[0] ?? 's']); n++;
     }
     if (n > 0) at = now + s;
   } else {
     const m = /^try again at (?:([A-Za-z]{3,9})\.? (\d{1,2})(?:st|nd|rd|th)?,? (\d{4}),? )?(\d{1,2}):(\d{2})(?::\d{2})? ?(?:([AaPp])\.?[Mm]\.?)?(?: ?(UTC|GMT|Z|[+-]\d{2}:?\d{2})(?![0-9A-Za-z]))?/i.exec(text);
     if (!m) return null;
     let h = Number(m[4]); const mi = Number(m[5]);
-    const ap = (m[6] ?? '').toLowerCase();
+    const ap = asciiLower(m[6] ?? '');
     if (mi > 59) return null;
     if (ap !== '') { if (h < 1 || h > 12) return null; h = (h % 12) + (ap === 'p' ? 12 : 0); } else if (h > 23) return null;
     const zone = zoneMinutes(m[7]);
     const off = zone ?? tz;
     if (m[1] !== undefined) {
-      const mo = MONTHS.indexOf(m[1].slice(0, 3).toLowerCase());
+      const mo = MONTHS.indexOf(asciiLower(m[1].slice(0, 3)));
       const day = Number(m[2]); const year = Number(m[3]);
       if (mo < 0) return null;
       const ms = Date.UTC(year, mo, day, h, mi);
