@@ -206,7 +206,9 @@ sheets; a hero visual that is a CSS background on a small element is not counted
   ancestor `opacity` is not composited. Placeholder and form-field value text are not measured.
 - `focus_visible` counts any pixel change (a caret, a hover style that happens to apply); `focus_order`
   proves reachability and the absence of positive `tabindex`, not that the order matches the visual
-  reading order (that is judged).
+  reading order (that is judged). The Tab run starts at the top of the page, or at an open modal dialog when
+  one is open (the rest of the page is inert then; A417: a run that started mid-list reported every stop of a
+  search dialog as not reached); a control the page's own script makes Tab skip still fails.
 - Overlap is checked at the element's centre only; elements clipped by a scroll container are listed as
   element-level `not_measured`.
 - Only same-document content is measured (no iframes, no shadow roots).

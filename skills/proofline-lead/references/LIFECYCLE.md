@@ -133,6 +133,11 @@ endpoint, form handler, CLI argument, queue consumer, webhook) without a `## Val
   records the approval from the user's reply (approval phrase and kind word). After the reply run
   `A next <ID>`; when it still asks for the approval, the answer was a refusal or a change request: revise
   the plan and ask again.
+- Design lines the plan cannot meet (A417): the plan request also lists, as numbered lines, every `info` row
+  `DESIGN GAP: <design line>; reason: <why>` of the latest architect and designer results, and the control plane
+  writes them once as a deviations question (options "accept deviations" | "widen the task" | "stop"). Relay the
+  whole request; the user's answer to that question is recorded like any answer. After "accept deviations", a later
+  finding located at one of those design lines is recorded with `A waive <ID> <FINDING-ID>` and no new request.
 - An unverified `high`-risk assumption blocks the freeze (A79). `A freeze <ID>` refuses and records one
   question per such assumption (`ASSUMPTION: <id>@<hash>`, the D13 `ask` machinery); relay it verbatim
   (`A questions <ID>`, RESULT NEEDS_INPUT). The user answers `accept <id>` BEFORE the freeze (the destructive, scope and delivery approvals come later and do not cover it; for example `accept AS-1`; the answer is recorded as theirs,

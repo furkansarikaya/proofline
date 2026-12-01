@@ -169,9 +169,15 @@ function probeSource() {
     },
     // Blur, and move the sequential-focus starting point back to the top: blur() and scrollTo(0, 0) leave it on
     // the last element focused or scrolled into view, so the next Tab would start mid-page and skip everything before it.
+    // An open modal dialog makes the rest of the document inert: body cannot take the focus, so the starting point
+    // stayed on the element the screenshot loop scrolled to last and the Tab run began mid-list (A417: 70 false
+    // "not reached by Tab" rows on a search dialog whose real order was field, clear, close, results). The top of
+    // a modal dialog is the dialog itself.
     blur() {
       if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
-      const b = document.body, t = b.getAttribute("tabindex");
+      let modal = null;
+      try { modal = document.querySelector("dialog:modal"); } catch { modal = null; }
+      const b = modal || document.body, t = b.getAttribute("tabindex");
       b.tabIndex = -1; b.focus({ preventScroll: true }); b.blur();
       if (t === null) b.removeAttribute("tabindex"); else b.setAttribute("tabindex", t);
     },

@@ -6,11 +6,11 @@ claude_md	450
 session_start	250
 entry_skill	16300
 role.lead.skill	45900
-role.architect.agent	7850
+role.architect.agent	8050
 role.architect.skill	12700
 role.data_architect.agent	8000
 role.data_architect.skill	18100
-role.designer.agent	8650
+role.designer.agent	8850
 role.designer.skill	17050
 role.explorer.agent	8900
 role.explorer.skill	14100

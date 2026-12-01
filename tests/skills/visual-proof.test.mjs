@@ -483,3 +483,29 @@ test("browser: focus_order ignores closed-details links and starts Tab at the to
   assert.deepEqual(rows.filter((m) => m.status === "fail").map((m) => [m.viewport, m.selector, m.note]), []);
   assert.ok(rows.some((m) => m.status === "pass" && /46 tab stops/.test(m.note)), JSON.stringify(rows));
 });
+
+// A417 (issue 410 AC-3): inside an open modal dialog the rest of the document is inert, so the probe's Tab start reset (focus body, blur) did nothing and the run began
+// after the element the screenshot loop scrolled to last: every stop of a search dialog whose real order is field, clear, close, results read "not reached by Tab"
+// (70 rows in a real run). The start of a modal is the dialog itself. A control the page's own script makes Tab skip is still a failure.
+test("browser: focus_order in a modal dialog starts at the dialog; a control Tab cannot reach still fails", { skip: !BROWSER && "no browser installed" }, () => {
+  const dir = mktmp(), out = join(dir, "out");
+  const links = Array.from({ length: 8 }, (_, i) => `<li><a href="#r${i}">result ${i}</a></li>`).join("");
+  writeFileSync(join(dir, "index.html"), `<!doctype html><meta name=viewport content="width=device-width"><body><header><a href="#top">home</a></header>
+    <dialog id=d aria-label=Search><input aria-label=field><button type=button id=clear>clear</button><button type=button id=close>close</button>
+    <button type=button id=skipped>skipped</button><ul id=res>${links}</ul></dialog></body>`);
+  // the page's own key handler moves Tab from close past #skipped: a real keyboard defect the probe must keep reporting
+  const trap = `document.querySelector('#close').addEventListener('keydown', (e) => { if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); document.querySelector('#res a').focus(); } });`;
+  // like a search widget that keeps loading: a stop after the listed ones that the probe does not list (a setup note registered with mark)
+  const open = (/** @type {string} */ extra) => `const d = document.querySelector('#d'); d.showModal(); mark(document.querySelector('header'));
+    const n = document.createElement('a'); n.href = '#more'; n.textContent = 'more'; d.append(mark(n)); ${extra}`;
+  const cfg = { class: "STANDARD", base_url: pathToFileURL(dir + "/").href, viewports: [{ name: "phone", width: 360, height: 300 }, { name: "desktop", width: 1280, height: 400 }],
+    screens: [{ id: "dialog", path: "index.html", states: [{ name: "open", ready: "#d[open]", setup: open("document.querySelector('#skipped').remove();") }] },
+      { id: "trap", path: "index.html", states: [{ name: "open", ready: "#d[open]", setup: open(trap) }] }] };
+  writeFileSync(join(dir, "visual.json"), JSON.stringify(cfg));
+  const r = spawnSync(process.execPath, [MEASURE, "--config", join(dir, "visual.json"), "--out", out, "--repo", dir, ...(process.env.CI ? ["--no-sandbox"] : [])], { encoding: "utf8" });
+  assert.ok(r.status === 0 || r.status === 1, r.stderr);
+  const rows = JSON.parse(readFileSync(join(out, "report.json"), "utf8")).measured.filter((m) => m.check === "focus_order");
+  const of = (/** @type {string} */ screen) => rows.filter((m) => m.screen === screen);
+  assert.deepEqual(of("dialog").map((m) => [m.viewport, m.status, m.note]), [["phone", "pass", "11 tab stops in document order"], ["desktop", "pass", "11 tab stops in document order"]]);
+  assert.deepEqual(of("trap").map((m) => [m.viewport, m.status, m.selector, m.note]), [["phone", "fail", "#skipped", "not reached by Tab"], ["desktop", "fail", "#skipped", "not reached by Tab"]]);
+});

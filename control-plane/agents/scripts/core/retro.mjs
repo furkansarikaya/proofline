@@ -16,7 +16,7 @@ import { requireInstalled } from './doctor.mjs';
 import { ProoflineError } from './errors.mjs';
 import { parseLedgerLine } from './records.mjs';
 import { asciiLower } from './shellglob.mjs';
-import { TAR_LIMITS, readTarGz } from './tarlite.mjs';
+import { RETRO_WANT, TAR_LIMITS, readTarGz } from './tarlite.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -127,7 +127,7 @@ function findLedger(root, runId, livePaths, notRead) {
     const dir = `${root}/.agents/local/archive/${runId}`;
     const arcs = names(dir).filter((n) => /^[A-Za-z0-9_.-]+\.tar\.gz$/.test(n)).reverse();
     for (const a of arcs) {
-      const t = readTarGz(`${dir}/${a}`, (n) => (/^[A-Za-z0-9_-]+\/LEDGER\.log$/.test(n) ? n : null));
+      const t = readTarGz(`${dir}/${a}`, RETRO_WANT);
       if (t.refused > 0) notRead.push(`${runId}: ${plural(t.refused, 'archive entry', 'archive entries')} refused (unsafe name or not a plain file), nothing written`);
       if (!t.ok) { notRead.push(`${runId}: archive ${archiveName(a)} unreadable: ${t.why}`); continue; }
       for (const _k of t.tooLarge) notRead.push(`${runId}: LEDGER.log over the entry limit (${TAR_LIMITS.entryBytes} bytes), not read`);

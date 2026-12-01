@@ -141,7 +141,11 @@ against the hook-captured user prompt.
    `A questions <ID>`. After the user's "accept deviations", a later finding with the same gate and key is recorded with
    `A waive <ID> <FINDING-ID>` (no `--reason`, no request: the answer is the approval and carries the reason);
    `request-approval` refuses such a finding. Any other finding, and every `SECRETS-*` or `SECURITY-*` one, is asked as above.
-   Never write such a question with plain `ask`: only `--deviations` is read as an acceptance.
+   Never write such a question with plain `ask`: only `--deviations` is read as an acceptance. A design line the plan
+   could not meet is asked earlier, with the plan request (A417): a finding located at a design line the user accepted
+   there is recorded the same way.
+   A visual-proof entry the user waived at QA (`reviews/visual-proof/report.json`, unchanged since) is not asked again
+   at VERIFY (A417): `request-approval` finds no open finding for it.
 
 ## 5. Reopen a FAILED or BLOCKED run
 

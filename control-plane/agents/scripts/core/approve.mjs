@@ -42,7 +42,7 @@ import { standingWaiverKey } from './knownissues.mjs';
 import { measureBinding, measureRows, measureWhere } from './standingmeasure.mjs';
 import { COVERS_MARK, PLAN_SIBLING_COVER, PLAN_SIBLING_COVER_TR } from './siblingscope.mjs';
 import { boundNames, listNames } from './ledger.mjs';
-import { deviationCover } from './deviations.mjs';
+import { deviationCover, planDesignGapRows } from './deviations.mjs';
 
 
 const bs = (/** @type {string} */ s) => Buffer.from(s, 'utf8').toString('latin1');
@@ -680,6 +680,8 @@ export function requestApproval(ctx, id0, kind0) {
   } else {
     out += `   options: approve | reject\n   accepted answers: ${approvalPhrases(ctx)} (with the kind word, for example "approve ${first}"; besides those only the words: ${bs(APPROVAL_FILLERS)}); or the whole reply as one full sentence: ${approvalExample(kind)}; any other word makes the reply ambiguous: it is not an approval and the question is asked again\n   recommended: none (the user decides)\n   why: ${approvalWhy(ctx, kind, bound, false)}\n`;
   }
+  // A417 (issue 410 AC-6): the design lines the plan cannot meet inside its scope (the architect's and the designer's DESIGN GAP rows) are asked with the plan, as one deviations question
+  if (kind === 'plan' && id !== '-') { const gr = planDesignGapRows(ctx, id); if (gr !== '') out += `${gr}\n`; }
   // A202 item 31: several open requests are answered by one message, one exact phrase per comma or line
   const says = [...new Set(approvalPendingPairs(ctx, id).map(([t, k]) => `${t} ${k}`))].sort()
     .map((p) => `${approvalSay(ctx, p.slice(0, p.indexOf(' ')), p.slice(p.indexOf(' ') + 1))}${p.startsWith('- ') ? '' : runSfx}`);
