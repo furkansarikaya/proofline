@@ -49,6 +49,7 @@ const APPROVE_LOG = [
   `${iso(410)} approval step stopped after 20s (prompt hook budget)`,
   `${iso(420)} multi: 1 of 2 segments read as approvals, 1 approval record(s) written`,
   `${iso(420)} multi: not recorded: push it: no open request`,
+  `${iso(420)} runs: not recorded: approve scope: several runs wait for an approval (TASK-A TASK-OTHER): say which run you approve`,   // A410: a continuation line too
   `${iso(430)} target=- kinds=plan rc=1 output: approval refused: none of the open requests`,
   `${iso(500)} target=TASK-OTHER kinds=plan rc=0 output: approval recorded: TASK-OTHER plan (tty)`,
 ].join('\n');
@@ -81,9 +82,9 @@ test('approve.log and status-block.log are counted per run and in total; ledger 
   assert.deepEqual(a.approval_sources, { prompt_capture: 1, tty: 1 });
   assert.deepEqual(a.approve_log, { steps: 2, recorded: 1, not_recorded: 1, kinds: { commit: 1, plan: 1, push: 1 }, records_by_source: { prompt_capture: 1 }, stopped_by_hook_budget: 1, span_s: 280 });
   assert.deepEqual(a.status_block_log, { failed: 2, events: { merged: 1, 'pr-opened': 1 }, span_s: 60, sent: 'not recorded' });
-  assert.equal(j.logs.approve_lines, 8);
-  assert.deepEqual(j.logs.approve_no_run, { steps: 1, stopped: 1, multi_reports: 1 }, 'a target=- step names no run; a multi continuation line is not a report');
-  assert.equal(j.logs.approve_other_lines, 0);
+  assert.equal(j.logs.approve_lines, 9);
+  assert.deepEqual(j.logs.approve_no_run, { steps: 1, stopped: 1, multi_reports: 1 }, 'a target=- step names no run; a multi or runs continuation line is not a report');
+  assert.equal(j.logs.approve_other_lines, 0, 'the runs: continuation line of A410 was not read as one');
   assert.equal(j.logs.approve_steps, 2, 'the line of another run is not counted for TASK-A');
 });
 

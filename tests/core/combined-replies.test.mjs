@@ -11,6 +11,7 @@ import { test } from 'node:test';
 import { A, AB, bnew, binstall, fakes, mktask, path, put, real, repo, wtp } from './batch-lib.mjs';
 import { Context } from '../../control-plane/agents/scripts/core/context.mjs';
 import { approvalMultiScan } from '../../control-plane/agents/scripts/core/approve.mjs';
+import { findAnswer } from '../../control-plane/agents/scripts/core/answerforms.mjs';
 import { recordsAge } from '../enforcement/enforcement-a-lib.mjs';
 
 const PLAN_X = '---\nscope:\n  - path: x.txt\n    criteria: [AC-1]\n---\n# Plan\n';
@@ -180,8 +181,39 @@ test('GH-44 shape: the answer to the lead\'s question and to the control plane\'
 const firstLine = (msg) => { const { main, wt } = waiting({ 'W-44': [] }); ask(wt['W-44'], 'W-44', LEADQ); older(main); hook(main, msg); return answerOf(wt['W-44'], 'W-44'); };
 
 test('the answer in the first line or first sentence of a long message is recorded', () => {
-  assert.match(firstLine('b\nand please also check the footer, why is it grey?'), /^answer: Copy link$/m);
-  assert.match(firstLine('b. The header text was discussed as well; keep the rest of the page as it is for now, please.'), /^answer: Copy link$/m);
+  assert.match(firstLine('b\nand please also check the footer, it looks grey to me'), /^answer: Copy link$/m);
+  assert.match(firstLine('Copy link. The header text was discussed as well; keep the rest of the page as it is for now, please.'), /^answer: Copy link$/m);
+});
+
+// the security review of A410: the rest of a message whose first line or sentence is an answer must not retract or hedge it (Core invariant 3: the user's decision, never a guess)
+const GOQ = '1. Go on?\n   options: a) "continue" | b) "stop"\n';
+test('findAnswer table: a hedged, questioning or retracting rest, a lone letter or another option in the rest, and a bare letter as a first sentence record nothing', () => {
+  const d = real(bnew());
+  mkdirSync(`${d}/.agents/runs/R-1`, { recursive: true });
+  writeFileSync(`${d}/.agents/runs/R-1/RUN.yaml`, 'task:\n  id: R-1\n');
+  const ctx = new Context({ env: { ...process.env }, cwd: d, stdout: { write() {} }, stderr: { write() {} } }, `${d}/.agents/scripts/agent.sh`);
+  const b = (/** @type {string} */ s) => Buffer.from(s, 'utf8').toString('latin1');
+  /** @param {string} q @param {string} msg */
+  const find = (q, msg) => { const r = findAnswer(ctx, 'R-1', b(msg), b(q).split('\n'), 1); return r === null ? null : Buffer.from(r.answer, 'latin1').toString('utf8'); };
+  for (const [q, msg] of [
+    [GOQ, 'continue\nno wait, do not continue yet'],
+    [GOQ, 'b\nactually never mind, let me think'],
+    [GOQ, 'continue\nbut only if the security review passes'],
+    [GOQ, 'A\nwait, I am not sure; explain the tradeoffs first please'],
+    [GOQ, 'B. Smith said the build is broken and I have not decided anything yet, so hold everything for today.'],
+    [LEADQ, 'Copy link\nactually no, just Copy'],
+    [LEADQ, 'Copy link\njust Copy'],
+    [GOQ, 'b. wait, what does option a cost?'],
+    [GOQ, 'b\na'],
+    [GOQ, 'continue\nthen a) later'],
+  ]) assert.equal(find(q, msg), null, msg);
+  // the positives
+  assert.equal(find(GOQ, 'b'), 'stop');
+  assert.equal(find(GOQ, 'b\nthe deadline moved to next week'), 'stop');
+  assert.equal(find(GOQ, 'b)\nthe deadline moved to next week'), 'stop');
+  assert.equal(find(GOQ, 'R-1: b'), 'stop');
+  assert.equal(find(GOQ, 'continue\nthe tests are green on my machine and the page looks right'), 'continue');
+  assert.equal(find(GOQ, 'continue. The tests are green on my machine and the page looks right to me, thanks.'), 'continue');
 });
 
 test('a first line that is no answer, a rest that names the other option, or a question records nothing', () => {

@@ -353,35 +353,58 @@ function isAnswer(ans, lines) {
  * @returns {{ answer: string, whole: boolean, named: boolean } | null}
  */
 export function findAnswer(ctx, runId, message, lines, n) {
-  /** @param {string} piece */
-  const one = (piece) => {
+  /** @param {string} piece @param {'any' | 'line' | 'none'} [letters] which bare option letters stand for their option: any form (`b`, `(b)`, `b.`), only `b` or `b)`, none */
+  const one = (piece, letters = 'any') => {
     const rp = runPrefix(ctx, piece.trim(), runId);
     if (rp === null) return null;
     const a = afterPrefix(rp.rest, lines, n);
     if (a === null) return null;
+    const bare = /^[ \t]*\(?[a-zA-Z]\)?[.!]?[ \t]*$/.test(a.rest);
+    if (bare && !a.prefixed && (letters === 'none' || (letters === 'line' && !/^[ \t]*[a-zA-Z]\)?[ \t]*$/.test(a.rest)))) return null;
     const ans = letterForm(lines, a.rest);
     return isAnswer(ans, lines) ? { answer: ans, named: rp.named } : null;
   };
+  const forms = [...new Set([...formsOf(lines), ...optionLetters(lines).values()].map(fold))];
+  const letters = [...optionLetters(lines).keys()];
+  const esc = (/** @type {string} */ w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  /** A whole-word match in folded text. @param {string} hay @param {string} w */
+  const word = (hay, w) => new RegExp(`(^|[^\\p{L}\\p{N}\\p{M}])${esc(w)}($|[^\\p{L}\\p{N}\\p{M}])`, 'u').test(hay);
+  /**
+   * The text after the answer is no retraction either (security review of A410): no hedge and no question mark (the rest check of matchesAcceptedForm), no lone option letter
+   * (`a`, `a)`, `(a)`) and no other option's text as a whole word (also one the chosen answer contains: "Copy link ... just Copy"). PICK is the folded answer.
+   * @param {string} rest byte string @param {string} pick
+   */
+  const restOk = (rest, pick) => {
+    const low = fold(text(rest));
+    if (low.includes('?') || hedgedText(` ${low} `)) return false;
+    if (forms.some((f) => f !== pick && word(low, f))) return false;
+    return !(/^\s*\(?[a-z]\)?[.!]?\s*$/u.test(low) || letters.some((l) => new RegExp(`(^|[^\\p{L}\\p{N}])\\(?${esc(l)}\\)([^\\p{L}\\p{N}]|$)`, 'u').test(low)));
+  };
   const whole = one(message);
-  if (whole !== null) return { ...whole, whole: whole.answer.trim() === message.trim() };
+  if (whole !== null) {
+    // the whole message starts with a listed form and goes on (A347 accepts that): the rest is checked like the rest of a first line
+    const msg = fold(text(approvalNormSpace(message))).replace(/^[ \t\n]+/, '');
+    const f = forms.filter((x) => msg.startsWith(x) && !/[\p{L}\p{N}\p{M}]/u.test(msg.charAt(x.length))).sort((x, y) => y.length - x.length)[0];
+    if (f === undefined || msg.replace(/[.!]+$/, '').length === f.length) return { ...whole, whole: whole.answer.trim() === message.trim() };
+    if (!restOk(bytes(msg.slice(f.length)), f)) return null;
+    const orig = [...formsOf(lines), ...optionLetters(lines).values()].find((x) => fold(x) === f) ?? f;
+    return { answer: bytes(orig), named: whole.named, whole: false };
+  }
   const red = reduceToAnswer(ctx, runId, message, lines, n);
   if (red !== null) { const r = one(red); if (r !== null) return { ...r, whole: false }; }
-  const forms = [...formsOf(lines), ...optionLetters(lines).values()].map(fold);
-  /** @param {string} head @param {string} rest */
-  const lead = (head, rest) => {
-    const r = one(head);
-    if (r === null) return null;
-    const pick = fold(text(approvalNormSpace(r.answer)));
-    const low = fold(text(rest));
-    if (forms.some((f) => f !== pick && !pick.includes(f) && f.length > 1 && low.includes(f))) return null;   // the rest names another option: no decision
+  /** The first line or sentence as the answer, only when the rest passes `restOk`. @param {string} head @param {string} rest @param {'line' | 'none'} mode */
+  const lead = (head, rest, mode) => {
+    const r = one(head, mode);
+    if (r === null || !restOk(rest, fold(text(approvalNormSpace(r.answer))))) return null;
     return { ...r, whole: false };
   };
   const ls = message.split('\n');
   const at = ls.findIndex((l) => l.trim() !== '');
-  if (at >= 0 && ls.slice(at + 1).some((l) => l.trim() !== '')) { const r = lead(ls[at], ls.slice(at + 1).join('\n')); if (r !== null) return r; }
+  if (at >= 0 && ls.slice(at + 1).some((l) => l.trim() !== '')) { const r = lead(ls[at], ls.slice(at + 1).join('\n'), 'line'); if (r !== null) return r; }
   if (text(message).trim().length > 80) {
+    // the first sentence: a full option form only, never a bare letter ("B. Smith said ...")
     const m = /^([^\n]*?[^.!\s])[.!](?:[ \t]|$)/.exec(message.trim());
-    if (m) { const r = lead(m[1], message.trim().slice(m[0].length)); if (r !== null) return r; }
+    if (m) { const r = lead(m[1], message.trim().slice(m[0].length), 'none'); if (r !== null) return r; }
   }
   return null;
 }
