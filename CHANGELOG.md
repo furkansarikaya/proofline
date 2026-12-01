@@ -9,6 +9,7 @@
 ## 0.0.231 — 2026-12-01
 
 - Fix (A410, part of issue 402): a combined reply is recorded segment by segment while several runs wait ("approve review_tests-1, approve review_tests-2, approve scope GH-47" records all three; "approve scope GH-47, GH-46: b" records the scope and the answer of GH-46); a plain "approve scope" while two runs wait is still refused and named back with the phrase to type ("approve scope GH-46" or "approve scope GH-47"), and `request-approval` and `next-user deliver` print the phrase with the run id then. An answer typed to a closed question of the lead or of the control plane (also an option letter, `GH-46: b`, or the first line or sentence of a longer message) is recorded as the user's (`answered_by: user`), for worktree runs too. The friction report's `fix rounds used` counts the `fix_round` handoffs of the ledger.
+- Fix (A412, part of issue 402): a night batch's first `batch-next` offers to keep the computer awake (`batch-awake`) and an ended sleep inhibitor is told once, not on every `batch-next`; the sibling-test scan ignores changed outputs shorter than 4 characters or made only of a file extension (`.md`); a read-only command (`cat`, `grep`, `git log`, `gh issue view` ...) that names proofline and a `config` word is no longer refused by the hook, while writes stay refused; a task that says "No new dependency" is not asked the pre-flight dependency question; docs/concepts/night-mode.md gives the `/goal` text for a batch.
 
 ## 0.0.230 — 2026-12-01
 

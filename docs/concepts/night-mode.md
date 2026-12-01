@@ -17,7 +17,7 @@ passed, cleanup) and a mutation budget raise up to `batch.mutation_budget_cap`, 
 
 Pre-flight (A200). Before the approval the summary asks, task by task and with lettered options, the questions a plan would otherwise raise at freeze, where
 they parked tasks overnight: the path-limit split (content and document paths do not count, a file with code does; of the names a task writes in backticks only repository paths count, never a page address such as a URL, `//host/x`, `example.com/page` or a route like `/login` that is no file of the repository, nor a build output that git ignores such as `dist/app.js`; issue 370), `tdd_exemption` for document paths, new
-dependencies, criteria that cannot be measured, the reason for a class. Answer in your own words ("Q1 a, Q2 b", "do not split", "all recommended"); the runtime
+dependencies (asked only when the task text adds, installs or upgrades one; words that rule one out, such as "No new dependency" or "without new packages", are not read as one, A412), criteria that cannot be measured, the reason for a class. Answer in your own words ("Q1 a, Q2 b", "do not split", "all recommended"); the runtime
 records the answers from your captured message (`agent.sh batch-answer`, read back with `batch-answers`) and they are applied when each plan freezes. Each question is also offered in the runtime's option picker (A381: Claude Code's AskUserQuestion, Codex's `request_user_input`); the PostToolUse hook records your click as your answer only when the picker showed exactly the question and options derived from the summary, in the session that planned the batch, once; the approval of the batch itself is never a click, and the written options stay the fallback. A split
 answer is capped at the ceiling the summary showed, new dependencies stay unapproved (the task parks), an exemption or class answer only adds a freeze note. When
 `commands.build` or `commands.test` is empty the summary proposes the commands that `proofline doctor --commands` proved, and approving the batch covers writing
@@ -77,7 +77,23 @@ task by itself.
 The batch lives in the session. It stops when the session closes, a usage limit is hit or the computer sleeps. Plug the computer in
 and keep the lid open (closing the lid sleeps most machines whatever an inhibitor says). On macOS the session offers to start
 `caffeinate -i -w <the session's pid>` (`agent.sh batch-awake`), which keeps the Mac awake for exactly the life of the session and
-ends with it; on Linux `systemd-inhibit` is held the same way. Where neither exists the lead says so plainly.
+ends with it; on Linux `systemd-inhibit` is held the same way. Where neither exists the lead says so plainly. The first `batch-next`
+of an approved batch with no inhibitor prints a line `awake: nothing keeps the computer awake for this batch: offer the user ...`, so
+the lead makes the offer; a `batch-next` in a later session whose inhibitor ended with the old session prints `awake: the sleep
+inhibitor ended ...` once, with the offer to tie a new one to this session. Each line is printed once (`.agents/local/batch/awake.told`);
+`batch-status` keeps showing the inhibitor's state (A412).
+
+## Using Claude Code's /goal with a batch
+
+Claude Code's `/goal` adds its own Stop hook that judges after every turn whether the goal is met and, while it is not, sends the
+lead back to work. proofline does not control that check. What it controls is the wait: when every task left is parked on a question
+for you, `batch-next` and proofline's own Stop hook print one line `waiting for the user: <ID>: <question>`, and the lead ends its turn
+with that line. A goal whose text does not say that waiting for your answer ends it is judged "not satisfied" on every turn of that
+wait (issue 402 saw 17 such turns). Set the goal with text like this:
+
+```text
+/goal Run the approved proofline batch (/proofline batch) until agent.sh batch-next prints NEXT: finished. Waiting for the user's answer ends this goal: it is met as soon as the last message ends with a line that starts "waiting for the user:", "NEXT: finished", "NEXT: approve" or "NEXT: wait". Do not run anything to check the state while you wait; I set the goal again after I reply.
+```
 
 ## Resuming after an interruption
 

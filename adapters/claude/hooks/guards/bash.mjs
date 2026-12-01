@@ -226,6 +226,38 @@ function configMentionOnly(cmd) {
   const cf = tokens.some((t) => /^config$/i.test(t));
   return !(pl && cf);
 }
+/** A412: programs that only read and print, never echo or printf (an echo of `proofline config <key> <value>` fails closed, A376) (no option of theirs runs a program or writes a file, except the ones READ_ARG_BAD names) */
+const READ_TOOLS = new Set(['cat', 'ls', 'grep', 'egrep', 'fgrep', 'rg', 'head', 'tail', 'wc', 'file', 'stat', 'tree', 'diff', 'cmp', 'find', 'jq', 'pwd', 'git', 'gh']);
+/** A412: arguments that make a read tool run a program or write a file: find -exec/-ok/-delete/-fprint, rg --pre, git --output; a git `-c` (a config value may name a program) ends the git read below */
+const READ_ARG_BAD = /^(-exec|-execdir|-ok|-okdir|-delete|-fprint.*|-fls|--pre(=.*)?|--pre-glob(=.*)?|--config-env(=.*)?|--output(=.*)?|--ext-diff|--textconv|--exec(=.*)?|--upload-pack(=.*)?)$/i;
+const GIT_READ = new Set(['log', 'status', 'diff', 'show', 'blame', 'grep', 'ls-files', 'ls-tree', 'rev-parse', 'describe', 'shortlog', 'cat-file']);
+const GH_READ = new Set(['view', 'list', 'status', 'diff', 'checks']);
+const GH_NOUNS = new Set(['issue', 'pr', 'repo', 'run', 'release', 'workflow', 'label']); // built-in nouns only: a gh alias may run a shell
+/**
+ * A412 (issue 402 finding 10): every simple command only reads (READ_TOOLS; git with a read verb after `-C <dir>`, `--no-pager`; gh with `<noun> view|list|status|diff|checks`), the
+ * scanner saw each literally (no X or B record, no substitution as a command word, no xargs feeding one), nothing is written but /dev/null, and no argument makes a reader run a
+ * program (READ_ARG_BAD). Such a command cannot run or change `proofline config` whatever words it names (`gh issue view 1 -R o/proofline | grep config`). Anything else keeps the
+ * strict verdict below. @param {string} cmd
+ */
+function readOnlyNaming(cmd) {
+  const scan = scanCommand(cmd);
+  if (scan.commands.length === 0 || SUBST_CW.test(cmd)) return false;
+  for (const r of scan.records) {
+    if (r.kind === 'X' || r.kind === 'B' || r.kind === 'E' || r.kind === 'P' || r.kind === 'Q' || r.kind === 'N' || r.kind === 'H') return false;
+    if (r.kind === 'W' && r.value !== '/dev/null') return false;
+    if (r.kind === 'V' && r.value.startsWith('xargs')) return false;
+  }
+  return scan.commands.every((c) => {
+    if (!READ_TOOLS.has(c.word) || c.args.some((a) => READ_ARG_BAD.test(a))) return false;
+    if (c.word === 'git') {
+      let i = 0;
+      while (c.args[i] === '-C' || c.args[i] === '--no-pager') i += c.args[i] === '-C' ? 2 : 1;
+      return GIT_READ.has(c.args[i] ?? '');
+    }
+    if (c.word === 'gh') return GH_NOUNS.has(c.args[0] ?? '') && GH_READ.has(c.args[1] ?? '');
+    return true;
+  });
+}
 const PL_PATH = '(?:[A-Za-z0-9_./-]*/)?proofline(?:\\.mjs)?';
 const CONFIG_READ = new RegExp(`^${PL_PATH} config(?: [A-Za-z0-9_.-]+)?$`);
 const CONFIG_AGENT_SET = new RegExp(`^${PL_PATH} config (?:${AGENT_CONFIG_KEYS.map((k) => k.replace(/\./g, '\\.')).join('|')}) [0-9]{1,15}$`);
@@ -279,7 +311,7 @@ function bodyLinesNamingBoth(cmd) {
  * @param {string} cmd @param {boolean} specialist @returns {'' | 'read-only' | 'user-key' | 'wrapper'}
  */
 export function configCommandVerdict(cmd, specialist) {
-  if (configMentionOnly(cmd)) return '';
+  if (configMentionOnly(cmd) || readOnlyNaming(cmd)) return '';
   const { pls, cfgs, wrapper } = configEvidence(bodyLinesNamingBoth(cmd));
   if ((pls.length > 0 || cfgs.length > 0) && wrapper) return 'wrapper';
   if (pls.length === 0 || cfgs.length === 0) return '';

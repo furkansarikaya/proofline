@@ -222,6 +222,7 @@ batch: Q6 (S-1, scope): option b recorded from the user's message <EPOCH>-dddd44
 --- exit 0
 --- stdout
 batch <BID>, approved at <TS>
+awake: nothing keeps the computer awake for this batch: offer the user to keep it awake now and on a yes run agent.sh batch-awake (caffeinate or systemd-inhibit, tied to this session); told once (A412)
 task | state | detail | pending question
 P-1 | PARKED | criteria to write | you answered Q4 with a: the acceptance criteria are written (task-author) first; then agent.sh batch-park P-1 --clear
 P-2 | open | run | -

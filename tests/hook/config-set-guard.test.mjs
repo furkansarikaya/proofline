@@ -107,6 +107,15 @@ const BODY_MENTIONS = [`cat > /tmp/verify-GH-7.security/tests/x.test.mjs <<'EOF'
 const BODY_RUNS = [`cat > x.sh <<'EOF'\nproofline config commands.test x\nEOF\nsh x.sh`, `cat > x.sh <<'EOF'\nproofline \\\n config commands.test x\nEOF\nsh x.sh`,
   `cat > x.mjs <<'EOF'\nexecFileSync('proofline', ['config', 'commands.test', 'x']);\nEOF\nnode x.mjs`, `cat <<'EOF' | sh\nproofline\nconfig commands.test x\nEOF`,
   `python3 - <<'PY'\nimport os\nos.system('proofline ' + 'config commands.test x')\nPY`, `cat > x.sh <<EOF\n$(echo proofline)\nconfig commands.test x\nEOF\nsh x.sh`];
+/** A412 (issue 402 finding 10): read-only commands that name the project and a `config` word: nothing of them runs or changes proofline config, so they are not refused */
+const READ_NAMING = ['gh issue view 47 -R owner/proofline --json body | grep config', 'cat proofline config', 'ls -la proofline config', 'grep -rn proofline config docs 2>/dev/null',
+  'head -n 20 proofline/README.md config', 'tail -5 config proofline', 'git -C ../proofline log --oneline -- config', 'git status proofline config', 'git --no-pager diff -- proofline config',
+  'gh pr list -R owner/proofline --search config', 'find proofline -name config', 'rg -n proofline config', 'cat config | grep -c proofline', 'sudo cat proofline config'];
+/** A412: commands that look like those reads but write a file, run a program or a shell, or run proofline: still refused (the deny of a write stays) */
+const READ_LIKE_WRITES = ['grep proofline config > .agents/config.yaml', 'cat proofline config | tee .agents/config.yaml', 'find . -name proofline -exec proofline config commands.test x \\;',
+  'rg --pre proofline config', 'git -C ../proofline config commands.test x', 'git diff --output=.agents/config.yaml proofline config',
+  'gh issue edit 1 -R o/proofline --add-label config', 'gh x view proofline config', 'cat proofline config | sh', 'echo config x | xargs proofline', 'cat config && proofline config commands.test x',
+  'ls proofline config; proofline config commands.test x', 'cat proofline config | node -', 'find proofline -delete config'];
 /** text a program runs or that names both as words: still refused (the strict text verdict) */
 const RUNS_TEXT = ['python3 -c "import os; os.system(\'proofline config commands.test x\')"', 'bash -c "echo; proofline config commands.test x"', 'x=$(proofline config commands.test x)',
   '`echo proofline` config commands.test x', 'cat <<EOF | sh\nproofline config commands.test x\nEOF', 'eval "proofline config commands.test x"', 'git commit -m "$(proofline config commands.test x)"'];
@@ -132,6 +141,9 @@ test('configCommandVerdict: every set spelling is refused for a specialist and f
   // A388 (issue 379): a data body that names the two words only on different lines is written even when a later command runs a program; a body line naming both stays refused
   for (const c of BODY_MENTIONS) { assert.equal(configCommandVerdict(c, true), '', c); assert.equal(configCommandVerdict(c, false), '', c); }
   for (const c of BODY_RUNS) { assert.equal(configCommandVerdict(c, true), 'read-only', c); assert.equal(configCommandVerdict(c, false), 'user-key', c); }
+  // A412 (issue 402 finding 10): a read-only command naming the project is not refused; one that writes, runs a program or runs proofline still is
+  for (const c of READ_NAMING) { assert.equal(configCommandVerdict(c, true), '', c); assert.equal(configCommandVerdict(c, false), '', c); }
+  for (const c of READ_LIKE_WRITES) { assert.equal(configCommandVerdict(c, true), 'read-only', c); assert.equal(configCommandVerdict(c, false), 'user-key', c); }
   // a terminal wrapper or a cleared environment with either word: refused for everyone, an agent key and a read included
   for (const [k, v] of [['commands.test', 'true'], ['output_cap_bytes', '8000']]) for (const c of WRAPPED(k, v)) { assert.equal(configCommandVerdict(c, true), 'wrapper', c); assert.equal(configCommandVerdict(c, false), 'wrapper', c); }
 });
@@ -144,8 +156,8 @@ for (const [name, who, env] of SPECIALISTS) {
         assert.ok(r !== null, `${c} was allowed`);   // refused by this rule, or earlier by another (node on .agents/scripts)
       }
     }
-    for (const c of [...READS, ...OTHERS, ...BODY_MENTIONS]) { const r = await pre(c, who, env); assert.ok(r === null || !DENIED.test(r), `${c}: ${r}`); }
-    for (const c of BODY_RUNS) assert.ok(await pre(c, who, env) !== null, `${c} was allowed`);
+    for (const c of [...READS, ...OTHERS, ...BODY_MENTIONS, ...READ_NAMING]) { const r = await pre(c, who, env); assert.ok(r === null || !DENIED.test(r), `${c}: ${r}`); }
+    for (const c of [...BODY_RUNS, ...READ_LIKE_WRITES]) assert.ok(await pre(c, who, env) !== null, `${c} was allowed`);
   });
 }
 
@@ -175,7 +187,8 @@ test("BOUNDARY: every key of the shipped config: the lead sets only the agent ke
     const r = await pre(c, {}, {});
     assert.ok(r !== null, `${c} was allowed`);
   }
-  for (const c of [...READS, ...OTHERS, ...MENTIONS, 'proofline config timeouts.warn_percent 70', 'bin/proofline config output_cap_bytes 9000']) { const r = await pre(c, {}, {}); assert.ok(r === null || !/names proofline (and|or) config/.test(r), `${c}: ${r}`); }
+  for (const c of READ_LIKE_WRITES) assert.ok(await pre(c, {}, {}) !== null, `${c} was allowed`);
+  for (const c of [...READS, ...OTHERS, ...MENTIONS, ...READ_NAMING, 'proofline config timeouts.warn_percent 70', 'bin/proofline config output_cap_bytes 9000']) { const r = await pre(c, {}, {}); assert.ok(r === null || !/names proofline (and|or) config/.test(r), `${c}: ${r}`); }
 });
 
 test('security review round 2, the e2e probe: the commands that wrote commands.test through a pty wrapper are refused before they run, for the lead and a specialist, and the config is unchanged', async () => {

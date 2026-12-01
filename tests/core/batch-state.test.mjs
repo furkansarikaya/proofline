@@ -409,3 +409,19 @@ test('pidStat (A262): win32 never asks ps (a live process is S, a gone one \'\')
     } finally { child.kill('SIGKILL'); }
   }
 });
+
+test('A412 (issue 402 finding 7): the first batch-next of an approved batch offers to keep the computer awake, an ended inhibitor is told once; batch-status keeps its state line', () => {
+  const F = fakes(); const dir = bnew();
+  mktask(dir, 'T-1', 'COMPLEX'); binstall(dir, { remote: false });
+  BP(F, dir, ['all']);
+  assert.doesNotMatch(nx(F, dir), /^awake:/m, 'an unapproved batch was offered the inhibitor');
+  batchApprove(dir);
+  assert.match(nx(F, dir), /^awake: nothing keeps the computer awake for this batch: offer the user .*agent\.sh batch-awake/m);
+  assert.doesNotMatch(nx(F, dir), /^awake:/m, 'the offer is repeated on every batch-next');
+  // an inhibitor that ended (its recorded pid exited and was reaped): told once, then quiet; the morning table still says it
+  put(`${bdir(dir)}/awake`, 'sleep inhibitor: caffeinate -i -w 7 (session pid 7)\n');
+  put(`${bdir(dir)}/awake.pid`, `${spawnSync('true').pid}\n`);
+  assert.match(nx(F, dir), /^awake: the sleep inhibitor ended \(the session it was tied to is gone\): tell the user once and offer agent\.sh batch-awake/m);
+  for (let i = 0; i < 2; i++) assert.doesNotMatch(nx(F, dir), /^awake:/m, 'the ended inhibitor is told on every batch-next');
+  assert.match(AB(F, dir, ['batch-status']).out, /^awake: the sleep inhibitor ended \(the session it was tied to is gone\)$/m);
+});
