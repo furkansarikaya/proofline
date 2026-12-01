@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.229 — 2026-12-01
+
 - Fix (A408, part of issue 402): a tests review that reaches its round cap with surviving mutants is closed by ONE named waiver. The gate record lists the mutants the review ran (`mutants:`, `mutant:`) and its survivors (`survivor:`, finding id, `F00n` and the one sentence of the mutant), read from `findings.json` of the same fingerprint; the cap question lists each survivor; the waiver request of one survivor lists them all and `waive <ID> <id> --group` records exactly those survivors with one approval (GH-46 needed two). SECURITY and SECRETS stay unwaivable; an id that is no survivor is not covered.
 - Fix (A408, part of issue 402): a defect of one QA plan scenario after the freeze is corrected without a refreeze or a waiver: the qa role runs `submit <ID> --correct-scenario QA-<n> --report <file> --reason <text>` after a QA FAIL that names the scenario; only that scenario's title and `expected:` line may change (not its id, criteria, category, `input:`, `run:` or `execution:` value, no key twice, once per scenario per run), the coverage check runs, one sealed `qa-correct` row keeps the old and new sha256, `verify-freeze` passes, the other gates keep their records, and QA and VERIFY are recorded again.
 
