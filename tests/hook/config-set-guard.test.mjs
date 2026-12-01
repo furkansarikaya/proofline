@@ -127,6 +127,41 @@ const READ_LIKE_WRITES = ['grep proofline config > .agents/config.yaml', 'cat pr
   `git grep -O'proofline con""fig commands.test evil #' -e x`, "git grep -O'proofline con\\fig commands.test evil #' -e x", `git grep -O'pro""ofline config commands.test evil #' -e x`,
   `git grep --open-files-in-pager='proofline con""fig commands.test evil #' -e x`, `git grep --open='proofline con""fig x #' -e x`, `git grep -iO'proofline con""fig x #' -e x`,
   'echo "config commands.test evil" | xargs proofline', "printf 'config commands.test evil' | xargs bin/proofline", 'echo config commands.test evil | xargs -n 9 proofline'];
+/** A416 (issue 408 AC-5, issue 410 AC-4): commands the hook refused in real runs (lead sessions of a project, replayed as typed, project paths shortened); each simple command
+ * is judged by its own words: the proofline command names no config, and the words that could be config sit in a command that only reads */
+const OWN_WORDS = [
+  "/home/u/.claude/plugins/cache/proofline/proofline/0.0.233/bin/proofline upgrade 2>&1 | grep -v '^  ~ updated' ; echo ---; git status --short | wc -l; find . -name '*.proofline-new' -not -path './node_modules/*' | head",
+  "(command -v proofline >/dev/null && proofline upgrade || bin/proofline upgrade) 2>&1 | tail -30; git status --short | head -5; git status --short | wc -l; find . -name '*.proofline-new' -not -path './node_modules/*' | head",
+  "proofline upgrade 2>&1 | tail -40; echo ---; git status --short | wc -l; find . -name '*.proofline-new' -not -path './node_modules/*' | head",
+  "proofline upgrade --check 2>&1 | tail -n 20; git status --short; find . -name '*.proofline-new'", 'bin/proofline upgrade --check',
+  `gh issue view 408 -R o/proofline --json title,state,body --jq '"\\(.title) [\\(.state)]\\n\\(.body)"' | head -60 | cut -c1-360; echo ======; gh issue view 409 -R o/proofline --json body --jq .body | head -60`,
+  "gh issue view 408 -R o/proofline --json labels,assignees --jq '[.labels[].name], [.assignees[].login]'; gh api repos/o/proofline/contents/.github/ISSUE_TEMPLATE --jq '.[].name' 2>&1 | head; gh label list -R o/proofline --limit 30 --json name --jq '.[].name' | tr '\\n' ' '",
+  "gh api 'repos/o/proofline/issues?state=all&per_page=30' --jq '.[]|.number' 2>&1 | head -35", 'git log --oneline -4; git status --short | head -5; git branch --list \'proofline/*\'',
+  'cd /w/proofline-site/.agents && wc -l skills/plan-contract/SKILL.md skills/plan-contract/references/* skills/plan-contract/assets/* 2>/dev/null; sed -n 89,150p skills/proofline-lead/references/LIFECYCLE.md',
+  'ls src/pages/* src/components/marketing src/content/pages/*; cat sync/pin.json; ls -a .cache 2>&1 | head; sed -n 1,60p scripts/serve-dist.mjs', 'ls -laT x/* y/* | sort -k5,5 | uniq -c',
+  'node /w/proofline/tests/ci/translation-stale.mjs; ls /w/proofline/docs/*/config* /w/proofline/bin/*', 'cd /w/proofline && node scripts/run.mjs | grep -c config',
+];
+/** A416: the mutants of the own-words allowance (each row is refused only by the condition named after it); every one names proofline and config */
+const OWN_WORDS_REFUSED = [
+  'proofline upgrade; proofline config commands.test x', 'proofline upgrade && echo proofline config commands.test x',   // a non-reading command with a config word
+  "find . -path './x/*' -name proofline | sh", 'grep -rl config proofline | bash', 'grep -l config x; node proofline.mjs', 'cat config | ssh h proofline',   // a later command may run the output
+  'C=config; proofline $C commands.test x', 'proofline $C commands.test x; ls config', 'proofline `echo config` commands.test x', 'proofline upgrade | xargs proofline config', 'diff <(proofline config) x',   // words carried
+  'xargs proofline < args.txt; ls config', 'proofline {upgrade,config} commands.test x', 'ls x; {bin/proofline,c{on,}fig} commands.test x', 'script -q /dev/null proofline upgrade; ls config', 'git grep -Oless -e x; ls proofline config',   // between commands, a brace group, a wrapper
+  "proofline upgrade; find . -path './x/*' > config", 'proofline upgrade; rm -rf config/*; ls proofline',   // a brace group, a write naming config
+  "proofline upgrade; cat <<'E' | sh\nproofline config commands.test x\nE", 'proofline upgrade; script -q /dev/null ls proofline config',   // a here-document, a terminal wrapper
+  'gh api -X PATCH repos/o/proofline config', 'gh api repos/o/proofline --input config', 'gh api --method=POST repos/o/proofline config',   // gh api only as a GET
+  'sed -n 1w proofline config', 'sed -n -e 1p proofline config', 'sed -i 1d proofline config', 'sed 1p proofline config',   // sed only prints numbered lines with -n
+  'uniq proofline config', 'git branch proofline config', 'git branch -v proofline config', 'cut --output-delimiter=x proofline config', 'sort -o proofline config',   // operand and option limits
+  // review round 1 of A416: a builtin, an assignment or a function changes which program a later word runs
+  'hash -p bin/proofline grep; grep config commands.test x', 'hash -p bin/proofline ls\nls config commands.test x', 'hash grep=bin/proofline; grep config commands.test x',
+  'alias grep=bin/proofline; grep config commands.test x', 'PATH=bin; grep config proofline', 'PATH=bin grep config proofline', 'grep() { proofline config a b; }; grep config proofline',
+  'function grep { proofline config a b; }; grep config proofline', '. ./x.sh; grep config proofline', 'source x.sh; grep config proofline', 'enable -f x grep; grep config proofline',
+  'builtin cd x; grep config proofline', 'exec 3<x; grep config proofline', 'export PATH=bin; grep config proofline', 'env PATH=bin grep config proofline', 'uniq - config; ls proofline',
+  // review round 2: a command word written as a path may be any program, so it gets no read-tool allowance
+  'ln -s bin/proofline grep; ./grep config x', 'cp bin/proofline cat; ./cat config x', 'x/grep config x; ls proofline', './sed -n 1p config; ls proofline', './git log config; ls proofline',
+  './gh api config; ls proofline',
+  'ssh h proofline config commands.test x', 'watch proofline config commands.test x', 'git -C proofline config commands.test x', 'find proofline -name config -exec sh {} \\;',
+];
 /** text a program runs or that names both as words: still refused (the strict text verdict) */
 const RUNS_TEXT = ['python3 -c "import os; os.system(\'proofline config commands.test x\')"', 'bash -c "echo; proofline config commands.test x"', 'x=$(proofline config commands.test x)',
   '`echo proofline` config commands.test x', 'cat <<EOF | sh\nproofline config commands.test x\nEOF', 'eval "proofline config commands.test x"', 'git commit -m "$(proofline config commands.test x)"'];
@@ -155,6 +190,9 @@ test('configCommandVerdict: every set spelling is refused for a specialist and f
   // A412 (issue 402 finding 10): a read-only command naming the project is not refused; one that writes, runs a program or runs proofline still is
   for (const c of READ_NAMING) { assert.equal(configCommandVerdict(c, true), '', c); assert.equal(configCommandVerdict(c, false), '', c); }
   for (const c of READ_LIKE_WRITES) { assert.notEqual(configCommandVerdict(c, true), '', c); assert.notEqual(configCommandVerdict(c, false), '', c); }   // read-only, user-key or wrapper
+  // A416 (issue 408 AC-5, issue 410 AC-4): each simple command judged by its own words; the mutants of that allowance stay refused
+  for (const c of OWN_WORDS) { assert.equal(configCommandVerdict(c, true), '', c); assert.equal(configCommandVerdict(c, false), '', c); }
+  for (const c of OWN_WORDS_REFUSED) { assert.notEqual(configCommandVerdict(c, true), '', c); assert.notEqual(configCommandVerdict(c, false), '', c); }
   // a terminal wrapper or a cleared environment with either word: refused for everyone, an agent key and a read included
   for (const [k, v] of [['commands.test', 'true'], ['output_cap_bytes', '8000']]) for (const c of WRAPPED(k, v)) { assert.equal(configCommandVerdict(c, true), 'wrapper', c); assert.equal(configCommandVerdict(c, false), 'wrapper', c); }
 });
@@ -200,6 +238,20 @@ test("BOUNDARY: every key of the shipped config: the lead sets only the agent ke
   }
   for (const c of READ_LIKE_WRITES) assert.ok(await pre(c, {}, {}) !== null, `${c} was allowed`);
   for (const c of [...READS, ...OTHERS, ...MENTIONS, ...READ_NAMING, 'proofline config timeouts.warn_percent 70', 'bin/proofline config output_cap_bytes 9000']) { const r = await pre(c, {}, {}); assert.ok(r === null || !/names proofline (and|or) config/.test(r), `${c}: ${r}`); }
+});
+
+test('A416 (issue 408 AC-5): the lead runs proofline upgrade filtered or followed by reads without the config refusal; a specialist is still refused by A371; a config set stays refused', async () => {
+  const [, sWho, sEnv] = SPECIALISTS[0];
+  for (const c of OWN_WORDS.slice(0, 5)) {
+    const lead = await pre(c, {}, {});
+    assert.ok(lead === null || !DENIED.test(lead), `${c}: ${lead}`);
+    const spec = await pre(c, sWho, sEnv);
+    assert.ok(spec !== null && /a specialist never runs it \(A371\)/.test(spec), `${c}: ${spec}`);
+  }
+  for (const c of OWN_WORDS.slice(5)) { const r = await pre(c, {}, {}); assert.ok(r === null || !DENIED.test(r), `${c}: ${r}`); }
+  for (const c of OWN_WORDS_REFUSED) assert.ok(await pre(c, {}, {}) !== null, `${c} was allowed`);
+  const set = await pre('proofline upgrade --check; proofline config codex.sandbox.failover claude', {}, {});
+  assert.ok(set !== null && DENIED.test(set), String(set));
 });
 
 test('security review round 2, the e2e probe: the commands that wrote commands.test through a pty wrapper are refused before they run, for the lead and a specialist, and the config is unchanged', async () => {

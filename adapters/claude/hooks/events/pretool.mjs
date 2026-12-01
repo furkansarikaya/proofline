@@ -18,6 +18,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { jesc } from '../lib/text.mjs';
 import { stateOf, mcText, Deny } from '../guards/kit.mjs';
 import { baseline } from '../guards/paths.mjs';
+import { scratchDir } from '../guards/scratch.mjs';
 import { cfgNum } from '../lib/context.mjs';
 import { readText } from '../lib/fsx.mjs';
 
@@ -25,13 +26,17 @@ const here = fileURLToPath(new URL('..', import.meta.url));
 
 /** @typedef {{ decision: 'deny' | 'ask', reason: string }} Verdict */
 
-/** `alt_hint MESSAGE` (A200): the one-line permitted alternative for a denial that names none; it only SHOWS the allowed way. @param {string} m @returns {string} */
-export function altHint(m) {
+/**
+ * `alt_hint MESSAGE` (A200): the one-line permitted alternative for a denial that names none; it only SHOWS the allowed way. SCRATCH (A416, issue 408 AC-6) is the scratch folder
+ * the caller may write now (`.agents/runs/<ID>/scratch/` while a run is active, `.agents/local/scratch/` before), so a hint never names a folder the next call is refused in.
+ * @param {string} m @param {string} [scratch] @returns {string}
+ */
+export function altHint(m, scratch = '.agents/local/scratch/') {
   if (/nstead|Allowed|run: |Write the file|wait for the user|proofline merge|Scratch files go under/.test(m)) return '';
   const has = (/** @type {string} */ s) => m.includes(s);
   if (has('is not literal') || has('is not allowed while run')) return 'Instead of $A next write: sh .agents/scripts/agent.sh next (the command word, AGENT_ROLE and the subcommand are literal)';
   if (has('PROOFLINE_DISPATCH')) return 'Instead list by a literal path: ls .agents/local/windows (no glob or find over .agents/local)';
-  if (has('outside the project') || has('under $TMPDIR')) return 'Instead: mkdir -p .agents/local/scratch && write there (in a run: .agents/runs/<ID>/scratch/); /tmp is only for git worktrees';
+  if (has('outside the project') || has('under $TMPDIR')) return `Instead: mkdir -p ${scratch.slice(0, -1)} && write there; /tmp is only for git worktrees`;
   if (has('git hook bypass') || has('wires the git hooks')) return 'Instead commit without --no-verify or a hooksPath change; fix what the hook names, or ask the user';
   if (has('does not match the caller')) return 'Instead: prefix your own role, AGENT_ROLE=<your role> sh .agents/scripts/agent.sh ...';
   if (has('never as a nested runtime')) return 'Instead: sh .agents/scripts/dispatch.sh <ID> <role>';
@@ -39,7 +44,9 @@ export function altHint(m) {
   if (has('never submits a specialist result') || has('verdicts enter a run only') || has('opened and closed only by')) return 'Instead: dispatch the specialist (sh .agents/scripts/dispatch.sh <ID> <role>); it submits, you read the result with agent.sh next';
   if (has('a subagent never approves')) return 'Instead: put the question to the lead; the user answers and the runtime records it from the reply';
   if (has('read-only agent.sh') || has('runs only agent.sh worker-evidence')) return 'Instead: submit your result with AGENT_ROLE=<role> sh .agents/scripts/agent.sh submit <ID> --agent <token> ...';
-  if (has('cannot be resolved') || has('cannot be read from the command text')) return 'Instead: write the path literally, or use the Write tool on an allowed path (.agents/local/scratch/ for scratch files)';
+  if (has('cannot be resolved') || has('cannot be read from the command text')) return `Instead: write the path literally, or use the Write tool on an allowed path (${scratch} for scratch files)`;
+  // A416 (issue 408 AC-6): the lead assembled PLAN.md from files under .agents/local/scratch/, which a run refuses
+  if (has('.agents/local/') && has('is written only by agent.sh and the runtime hooks')) return `Instead: scratch files go to ${scratch}; PLAN.md is written with one Write call on its literal path .agents/runs/<ID>/PLAN.md`;
   if (has('destructive SQL') || has('database client') || has('migration, seed or schema') || has('names the database file')) return 'Instead: run the project test command (it builds its own throwaway database) and record what you could not check as an open point';
   if (has('lead writes only') || has('lead never edits') || has('no run is active')) return 'Instead: /proofline run <text>, or dispatch the implementer (sh .agents/scripts/dispatch.sh <ID> implementer) for a product change';
   if (has('is outside the paths role')) return 'Instead: write only inside the paths your role owns (.agents/owns.conf and the PLAN.md scope)';
@@ -54,7 +61,7 @@ export function render(ctx, v, noMc = false) {
   let msg = v.reason;
   const st = stateOf(ctx);
   if (!noMc && st.mcfail) msg = `${mcText(st.mcfail)} | ${msg}`;
-  const alt = noMc ? '' : altHint(msg);
+  const alt = noMc ? '' : altHint(msg, scratchDir(ctx));
   if (alt !== '') msg = `${msg} | ${alt}`;
   return `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"${v.decision}","permissionDecisionReason":"${jesc(`proofline: ${msg}`)}"}}\n`;
 }

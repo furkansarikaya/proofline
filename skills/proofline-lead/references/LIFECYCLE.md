@@ -99,7 +99,11 @@ Design roles run before the plan, only when their condition holds (D9):
 Architect and data_architect may run in parallel; the designer after the architect when both run.
 `destructive: yes` from data_architect: classify CRITICAL now if the run is lower.
 
-Plan: follow the plan-contract skill in team mode. Paste the returned sections unchanged. Then
+Plan: follow the plan-contract skill in team mode. Paste the returned sections (architect, data architect,
+designer) unchanged. Write `PLAN.md` directly with the Write tool on its literal path `.agents/runs/<ID>/PLAN.md`
+(one call, the whole file; a later fix is an Edit of that file): never assemble it from files under
+`.agents/local/scratch/` (the hook refuses them during a run) or through a variable path (`$R/PLAN.md` cannot be
+resolved); scratch files of a run go under `.agents/runs/<ID>/scratch/` (A416). Then
 `node <plan-contract-skill-dir>/scripts/validate-plan.mjs .agents/runs/<ID>/PLAN.md .agents/runs/<ID>/TASK.md
 --class <CLASS> --repo .` exits 0; fix the plan, never the task. `PLAN.md` carries the mandatory
 `## Assumptions` register (`none` or the table): what the plan relies on without a verified claim, carrying

@@ -1,6 +1,6 @@
 # Günlük kullanım
 
-<!-- translated-from: docs/guides/daily-use.md; blob: 0aea2520d2cfcb3219697cfa859bdb6733b9744d -->
+<!-- translated-from: docs/guides/daily-use.md; blob: 2b018a7a7a2fab1b1548b783c651fd4413c06f2a -->
 
 Bu belge, [daily-use.md](../daily-use.md) İngilizce sayfasının Türkçe çevirisidir; çevirinin izlediği İngilizce metnin git blob kimliği dosya başındaki `translated-from` satırındadır. İngilizce sürüm esastır, çeviri geride kalabilir (CI bunu uyarı olarak bildirir).
 
@@ -62,7 +62,8 @@ Control plane Node kodudur; `.agents/scripts/agent.sh` onu başlatan ince bir la
 - 3'ten az veya 6'dan fazla kabul kriteri olan bir task, batch özetinde bir WARNING satırı alır (A377); yalnızca bir uyarıdır, task yine çalışır.
 - Pull request'lerde CI check'i olmayan bir proje de batch çalıştırır: her pull request yalnızca commit'inin temiz bir kopyasında build ve test geçtikten sonra birleştirilir ve "verified locally, no CI" der.
 - Onaylanmış bir batch'in ilk `batch-next` çıktısı bilgisayarı uyanık tutmayı (`batch-awake`) bir kez önerir; önceki bir oturumla biten uyku engelleyici de bir kez söylenir (A412). Bir batch için Claude Code'un `/goal` komutunu kullanıyorsan, hedef metninde senin cevabını beklemenin hedefi bitirdiğini yaz (lead'in son satırı o zaman `waiting for the user: <ID>: <question>` olur); önerilen metin [night mode](../../concepts/night-mode.md#using-claude-codes-goal-with-a-batch) sayfasındadır.
-- Metninde "no new dependency" (yeni bağımlılık yok) yazan bir task'a batch ön kontrolünün bağımlılık sorusu sorulmaz; yalnızca bir bağımlılık ekleyen veya kuran task'a sorulur (A412).
+- Metni yeni bir bağımlılık bildiren bir task batch'e alınmaz: özet onu soruların önünde, `## Needs its own run: a new dependency` başlığı altında, tek başına çalıştırma komutuyla (`/proofline run 48`) adlandırır, çünkü yeni bir bağımlılık batch'in kapsamadığı kendi onayını ister; diğer task'lar onsuz sunulur, yalnızca bu tür task'lardan oluşan bir batch reddedilir. Okuma yanlışsa, o task'ın `deprun` sorusunu kendi mesajında b ile cevapla: sonraki `batch-plan` onu geri alır. Metninde "no new dependency" (yeni bağımlılık yok) yazan bir task adlandırılmaz (A412, A416).
+- Ön kontrolün doküman sorusunun bir c seçeneği vardır: kendi yazdığın mesajla ("Q2 c") cevaplarsan düz yazı dokümanlar (`.md`, `.rst`, `.adoc`, ADR'ler dahil; asla `.mdx`, `docs/openapi.json` gibi bir veri dosyası veya kod içeren bir dosya değil) sonraki her batch ve run'da sorulmadan, yol başına belirli bir gerekçeyle `tdd_exemption` alır; özet bunu kalıcı onayların altında listeler, "revoke tdd-exempt-docs" mesajın onu kaldırır. Hiçbir agent bunu ayarlayamaz: yalnızca mesajın prompt geçmişinde durduğu ve bunu söylediği sürece geçerlidir (A416).
 - Bir batch'i iptal etmek için bunu oturumda söyle: lead `agent.sh cleanup --batch` çalıştırır; yalnızca o batch'in run worktree'lerini, run kayıtlarını (önce arşivlenir), kanıt worktree'lerini ve dosyalarını siler; sana bir `rm` komutu kalmaz. Commit'te olmayan iş taşıyan bir worktree işlemi durdurur ve adıyla gösterilir; yalnızca sen silinsin dedikten sonra gider. Task branch'leri ve pull request'ler kalır.
 - Ön kontrol, bir task'ın ters tırnak içinde yazdığı adlardan yalnızca repo yollarını sayar: bir sayfa adresi (`/login`, `https://...`, `example.com/page`) veya git'in yok saydığı bir derleme çıktısı (`dist/app.js`) kapsam yolu değildir.
 

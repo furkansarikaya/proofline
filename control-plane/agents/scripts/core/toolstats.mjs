@@ -12,7 +12,7 @@ import { DENIAL_WORDS } from './denialwords.mjs';
 import { isLocalAbsolute } from './pathin.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
-/** @typedef {{ log: 'ok' | 'unreadable' | 'malformed', calls: number | null, resultBytes: number | null, denied: number | null, denials?: Record<string, number> | null, byTool: Record<string, { calls: number, bytes: number }> | null, reason?: string | null }} ToolStats */
+/** @typedef {{ log: 'ok' | 'unreadable' | 'malformed', calls: number | null, resultBytes: number | null, denied: number | null, denials?: Record<string, number> | null, refused?: string[] | null, byTool: Record<string, { calls: number, bytes: number }> | null, reason?: string | null }} ToolStats */
 
 const MAX_TOOLS = 40;
 const MAX_STRING = 64;                  // every string of a record is cut to this many characters after the reduction: one line stays under about 5 KB
@@ -21,6 +21,29 @@ const DENIED = /^PreToolUse:[A-Za-z0-9_]+ hook error/;
 
 const MAX_DENIAL_KEYS = 8;
 const MAX_DENIAL_WORDS = 8;
+const MAX_REFUSED = 16;                 // A416: the last 16 refused shell commands of a log are kept per record
+const REFUSED_CHARS = 120;              // A416: of each, the first 120 characters
+
+/**
+ * A416 (issue 410 AC-4): the start of a shell command the hook refused, so a later change of a rule can be replayed against real refusals (the reasons alone, `denials`, cannot
+ * be replayed). Only a REFUSED call's command is kept, never an allowed one, a tool result or any other input. The first 120 characters, with control characters as spaces; a
+ * word that looks like a credential is masked first: the value of an assignment, option or header whose name holds token, secret, password, passwd, auth, key, cookie or
+ * credential (`--password=x`, `--token x`), the word after Bearer, Basic or Digest, URL userinfo (`://user:pw@`), the value of `-u user:pass`, `sshpass -p x` and an attached `-p<value>`, and any run of 32 or more letters, digits and `+/=_-` (an API key, a bearer token; a 40-character commit id too, which a replay does not need).
+ * @param {unknown} cmd @returns {string} '' when there is no command text
+ */
+export function refusedCommand(cmd) {
+  if (typeof cmd !== 'string' || cmd === '') return '';
+  return cmd
+    .replace(/\b(Bearer|Basic|Digest)\s+[^\s'"]+/gi, '$1 ***')
+    .replace(/(:\/\/)[^\s/@'"]+@/g, '$1***@')                                                  // URL userinfo (://user:pw@)
+    .replace(/(^|\s)(-u|--user)(\s+|=)("[^"]*"|'[^']*'|\S*:\S*)/g, '$1$2$3***')                  // curl -u user:pass
+    .replace(/(\bsshpass\s+-p)\s*("[^"]*"|'[^']*'|\S+)/g, '$1 ***')                              // sshpass -p x
+    .replace(/(^|\s)-p(?=[^\s-])("[^"]*"|'[^']*'|\S+)/g, '$1-p***')                                // an attached -p<value> (mysql -psecret)
+    .replace(/((?:token|secret|password|passwd|auth[a-z]*|api[_-]?key|key|cookie|credential)s?\s*[=:]\s*|--(?:[a-z-]*(?:token|secret|password|key|auth)[a-z-]*)[= ]\s*)("[^"]*"|'[^']*'|\S+)/gi, '$1***')
+    .replace(/[A-Za-z0-9+/=_-]{32,}/g, '***')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .slice(0, REFUSED_CHARS);
+}
 
 /**
  * C8a: the class of one refusal, from the text of its result (`PreToolUse:Bash hook error: [..]: proofline: <reason> | <hint>`, Codex: `blocked by PreToolUse hook: proofline: <reason>`).
@@ -139,6 +162,8 @@ export function readToolStats(file) {
   /** @type {Map<string, number>} */ const bytesOf = new Map();
   let denied = 0;
   /** @type {Map<string, number>} */ const reasons = new Map();
+  /** @type {Map<string, unknown>} */ const command = new Map();
+  /** @type {string[]} */ const refused = [];
   for (let i = 0; i < lines.length; i++) {
     let d;
     try { d = JSON.parse(lines[i]); } catch { if (i === lines.length - 1) break; return bad('malformed', 'bad-line'); }
@@ -146,24 +171,24 @@ export function readToolStats(file) {
     if (!Array.isArray(content)) continue;
     for (const b of content) {
       if (!b || typeof b !== 'object') continue;
-      if (b.type === 'tool_use' && d.type === 'assistant' && typeof b.id === 'string' && !tool.has(b.id)) tool.set(b.id, (typeof b.name === 'string' ? reduce(b.name) : '') || '?');
+      if (b.type === 'tool_use' && d.type === 'assistant' && typeof b.id === 'string' && !tool.has(b.id)) { tool.set(b.id, (typeof b.name === 'string' ? reduce(b.name) : '') || '?'); if (b.name === 'Bash') command.set(b.id, b.input?.command); }
       else if (b.type === 'tool_result' && d.type === 'user' && typeof b.tool_use_id === 'string' && !answered.has(b.tool_use_id)) {
         answered.add(b.tool_use_id);
         const t = textOf(b.content);
         bytesOf.set(b.tool_use_id, Buffer.byteLength(t));
-        if (DENIED.test(t)) { denied++; const k = denialClass(t); reasons.set(k, (reasons.get(k) ?? 0) + 1); }
+        if (DENIED.test(t)) { denied++; const k = denialClass(t); reasons.set(k, (reasons.get(k) ?? 0) + 1); const c = refusedCommand(command.get(b.tool_use_id)); if (c !== '') { refused.push(c); if (refused.length > MAX_REFUSED) refused.shift(); } }
       }
     }
   }
-  return summarize(tool, bytesOf, denied, reasons);
+  return summarize(tool, bytesOf, denied, reasons, refused);
 }
 
 
 /**
  * The totals and the per-tool table of the calls seen: the 40 tools with the most calls keep their names, the rest is summed under "other".
- * @param {Map<string, string>} tool call id to reduced tool name @param {Map<string, number>} bytesOf call id to result bytes @param {number} denied @param {Map<string, number>} reasons @returns {ToolStats}
+ * @param {Map<string, string>} tool call id to reduced tool name @param {Map<string, number>} bytesOf call id to result bytes @param {number} denied @param {Map<string, number>} reasons @param {string[]} [refused] @returns {ToolStats}
  */
-function summarize(tool, bytesOf, denied, reasons) {
+function summarize(tool, bytesOf, denied, reasons, refused = []) {
   /** @type {Map<string, { calls: number, bytes: number }>} */ const per = new Map();
   let total = 0;
   for (const [id, name] of tool) {
@@ -180,7 +205,7 @@ function summarize(tool, bytesOf, denied, reasons) {
   for (const [n, e] of keep) put(n, e);
   const rest = ranked.slice(MAX_TOOLS);
   if (rest.length > 0) put('other', rest.reduce((a, [, e]) => ({ calls: a.calls + e.calls, bytes: a.bytes + e.bytes }), { calls: 0, bytes: 0 }));
-  return { log: 'ok', calls: tool.size, resultBytes: total, denied, denials: denialTable(reasons), byTool, reason: null };
+  return { log: 'ok', calls: tool.size, resultBytes: total, denied, denials: denialTable(reasons), refused, byTool, reason: null };
 }
 
 // ---- Codex (A255, #181) -------------------------------------------------------------------------------------------------------------------------
@@ -193,6 +218,18 @@ const CODEX_RESULTS = new Set(['function_call_output', 'custom_tool_call_output'
 
 /** @param {number} n */
 const two = (n) => String(n).padStart(2, '0');
+
+/**
+ * A416: the shell command of a Codex call: `arguments` (a JSON text) with `cmd` or `command` (a string, or a list whose last item is the script of `bash -lc`), or the `action.command` list of a
+ * local_shell_call. @param {any} p @returns {string}
+ */
+function codexCommand(p) {
+  /** @param {unknown} v */
+  const text = (v) => (typeof v === 'string' ? v : Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v.length >= 3 && /(^|\/)(ba|z)?sh$/.test(v[0]) && /^-[a-z]*c$/.test(v[1]) ? v[v.length - 1] : v.join(' ')) : '');
+  if (p.type === 'local_shell_call') return text(p.action?.command);
+  if (typeof p.arguments !== 'string') return '';
+  try { const a = JSON.parse(p.arguments); return text(a?.cmd) || text(a?.command); } catch { return ''; }
+}
 
 /** The day directories (`YYYY/MM/DD`, local time and UTC, today and the 3 days before) a session that is submitting now can live in. @param {number} epoch seconds, from the injected clock @returns {string[]} */
 export function codexDayDirs(epoch) {
@@ -249,6 +286,8 @@ export function readCodexToolStats(file) {
   /** @type {Map<string, number>} */ const bytesOf = new Map();
   let denied = 0; let typed = false; let total = 0;
   /** @type {Map<string, number>} */ const reasons = new Map();
+  /** @type {Map<string, unknown>} */ const command = new Map();
+  /** @type {string[]} */ const refused = [];
   let fd = -1;
   try {
     fd = openSync(file, 'r');
@@ -268,12 +307,12 @@ export function readCodexToolStats(file) {
       const p = d.payload;
       if (d.type !== 'response_item' || !p || typeof p !== 'object' || typeof p.call_id !== 'string') return true;
       const id = p.call_id;
-      if (CODEX_CALLS.has(p.type)) { if (!tool.has(id)) tool.set(id, (typeof p.name === 'string' ? reduce(p.name) : '') || (p.type === 'local_shell_call' ? 'local_shell' : p.type === 'tool_search_call' ? 'tool_search' : '?')); }
+      if (CODEX_CALLS.has(p.type)) { if (!tool.has(id)) { tool.set(id, (typeof p.name === 'string' ? reduce(p.name) : '') || (p.type === 'local_shell_call' ? 'local_shell' : p.type === 'tool_search_call' ? 'tool_search' : '?')); command.set(id, codexCommand(p)); } }
       else if (CODEX_RESULTS.has(p.type) && !answered.has(id)) {
         answered.add(id);
         const t = codexText(p.output);
         bytesOf.set(id, Buffer.byteLength(t));
-        if (t.slice(0, 300).includes('blocked by PreToolUse hook')) { denied++; const k = denialClass(t); reasons.set(k, (reasons.get(k) ?? 0) + 1); }
+        if (t.slice(0, 300).includes('blocked by PreToolUse hook')) { denied++; const k = denialClass(t); reasons.set(k, (reasons.get(k) ?? 0) + 1); const c = refusedCommand(command.get(id)); if (c !== '') { refused.push(c); if (refused.length > MAX_REFUSED) refused.shift(); } }
       }
       return true;
     };
@@ -303,7 +342,7 @@ export function readCodexToolStats(file) {
     }
   } catch { return bad('unreadable', 'read-error'); } finally { if (fd >= 0) try { closeSync(fd); } catch { /* ignore */ } }
   if (!typed) return bad('malformed', 'no-events');
-  return summarize(tool, bytesOf, denied, reasons);
+  return summarize(tool, bytesOf, denied, reasons, refused);
 }
 
 /**
@@ -324,8 +363,9 @@ export function toolsRecord(ctx, f) {
   const st = f.log === '' ? (codex || lead ? none('unreadable', f.reason ?? (codex ? 'no-rollout' : 'no-transcript')) : none('no-log', null))
     : (() => { try { return codex ? readCodexToolStats(f.log) : readToolStats(f.log); } catch { return none('unreadable', 'read-error'); } })();
   const den = !('denials' in st) || !st.denials ? 'null' : `{${Object.entries(st.denials).map(([k, v]) => `"${k}":${v}`).join(',')}}`;
+  const ref = !('refused' in st) || !st.refused ? 'null' : JSON.stringify(st.refused);
   const by = st.byTool === null ? 'null' : `{${Object.entries(st.byTool).map(([k, e]) => `"${k}":{"calls":${e.calls},"bytes":${e.bytes}}`).join(',')}}`;
-  const line = `{"schema":"proofline.tools/1","kind":"${lead ? 'lead' : 'step'}","time":"${now().iso}","task":${s(f.task)},"role":${s(f.role)},"focus":${s(f.focus)},"gate":${s(f.gate)},"runtime":${s(f.runtime)},"log":"${st.log}","calls":${n(st.calls)},"result_bytes":${n(st.resultBytes)},"denied":${n(st.denied)},"denials":${den},"by_tool":${by},"reason":${st.reason ? `"${reduce(st.reason)}"` : 'null'}${lead ? `,"session":${s(f.session ?? '')}` : ''}${lead && f.context ? `,"ctx_turns":${f.context.turns},"ctx_mean":${f.context.mean},"ctx_p90":${f.context.p90},"cache_read":${f.context.cacheRead}` : ''}}\n`;
+  const line = `{"schema":"proofline.tools/1","kind":"${lead ? 'lead' : 'step'}","time":"${now().iso}","task":${s(f.task)},"role":${s(f.role)},"focus":${s(f.focus)},"gate":${s(f.gate)},"runtime":${s(f.runtime)},"log":"${st.log}","calls":${n(st.calls)},"result_bytes":${n(st.resultBytes)},"denied":${n(st.denied)},"denials":${den},"refused":${ref},"by_tool":${by},"reason":${st.reason ? `"${reduce(st.reason)}"` : 'null'}${lead ? `,"session":${s(f.session ?? '')}` : ''}${lead && f.context ? `,"ctx_turns":${f.context.turns},"ctx_mean":${f.context.mean},"ctx_p90":${f.context.p90},"cache_read":${f.context.cacheRead}` : ''}}\n`;
   const file = `${ctx.sharedMain()}/.agents/local/metrics/tools.jsonl`;
   try { mkdirSync(path.dirname(file), { recursive: true }); appendFileSync(file, line, { encoding: 'utf8' }); } catch { /* best effort */ }
 }

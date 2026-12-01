@@ -42,7 +42,7 @@ user in one line, in their language, that resetting the context is safe: `/proof
 4. Dispatch architect (COMPLEX, CRITICAL), data_architect (persistence change), designer (UI change) as the
    task needs; `agent.sh pipeline` lists the risk signals of the planned scope and `design_role.<role>=`
    names the design role that must declare each flag before FREEZE (A78). A destructive data plan makes the class CRITICAL and needs a `destructive` approval after the freeze, before IMPLEMENT.
-5. Write `PLAN.md` with .agents/skills/plan-contract/SKILL.md (it names every file of TASK.md `## Existing pattern references` and follows it; the freeze refuses a plan path in `## Forbidden scope` or outside `## Allowed scope`, A202) (its `## Assumptions` register is mandatory); STANDARD and up:
+5. Write `PLAN.md` with .agents/skills/plan-contract/SKILL.md, with one Write call on the literal path `.agents/runs/<ID>/PLAN.md` and the architect's, data architect's and designer's sections pasted unchanged (never assembled from `.agents/local/scratch/` files or through a variable path, A416) (it names every file of TASK.md `## Existing pattern references` and follows it; the freeze refuses a plan path in `## Forbidden scope` or outside `## Allowed scope`, A202) (its `## Assumptions` register is mandatory); STANDARD and up:
    dispatch qa for `QA_PLAN.md`. Supervised: stop for the `plan` approval. Then `agent.sh freeze`, which
    refuses while an unverified high-risk assumption stands: relay the recorded question as NEEDS_INPUT, the
    user's `accept <id>` (or a corrected fact) resolves it; never accept an assumption yourself.

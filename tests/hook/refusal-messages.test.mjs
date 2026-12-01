@@ -124,3 +124,24 @@ test('a variable command word is refused; the message shows the argument form th
   for (const who of [QA, REVIEWER, IMPL]) assert.equal(await pre(d, run, who), null, `${who.agent_type} may run the example`);
   assert.ok(await pre(d, 'A=.agents/scripts/agent.sh; $A status LC', IMPL), 'the variable command word stays refused');
 });
+
+test('A416 (issue 408 AC-6): the lead\'s Write under .agents/local/scratch/ in a run names the run scratch folder and the literal PLAN.md path, and both pass; a hint never names the refused folder', async () => {
+  const d = copyProject(withRun, base);
+  /** @param {string} rel */
+  const write = async (rel) => {
+    const r = await runHook('node', d, 'pretool', { hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: `${d}/${rel}`, content: 'x\n' } }, { env: { TMPDIR: PINNED_TMPDIR } });
+    return r.stdout === '' ? null : /** @type {string} */ (JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason);
+  };
+  const why = await write('.agents/local/scratch/plan-head.md');
+  assert.ok(why, 'refused');
+  const m = /Instead: scratch files go to (\S+); PLAN\.md is written with one Write call on its literal path (\S+)$/.exec(why);
+  assert.deepEqual(m?.slice(1), ['.agents/runs/<ID>/scratch/'.replace('<ID>', 'LC'), '.agents/runs/<ID>/PLAN.md']);
+  assert.equal(await write(`${m?.[1]}plan-head.md`), null);
+  assert.equal(await write('.agents/runs/LC/PLAN.md'), null);
+  // the Bash hints of a run name the run folder too, never .agents/local/scratch/ (row 141 of the GH-48 transcript: a hint the next call was refused in)
+  for (const c of ['O=$(pwd)/x; echo hi > $O/out.txt', 'echo hi > /tmp/x']) {
+    const b = await pre(d, c, {});
+    assert.ok(b, `${c} refused`);
+    assert.ok(!b.includes('.agents/local/scratch'), b);
+  }
+});

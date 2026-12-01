@@ -92,7 +92,7 @@ record carries cost, the `step` record carries the gate verdict.
 `records.jsonl` has no tool data and its format does not change (ADR D3). The control plane writes one more file,
 `.agents/local/metrics/tools.jsonl`, with one `kind: step` record per recorded specialist result (the same moment as the
 `step` record of `records.jsonl`: `submit` / `record`). It is built from the runtime's own session log, the transcript whose path is
-line 1 of `.agents/local/submissions/<token>.started` (the file the token counts already come from); for a Codex worker, its rollout log (see "Codex" below). No model-written text is copied.
+line 1 of `.agents/local/submissions/<token>.started` (the file the token counts already come from); for a Codex worker, its rollout log (see "Codex" below). No model-written text is copied, except the start of a shell command the hook refused (`refused`, A416).
 
 | Key | Type | Meaning |
 |---|---|---|
@@ -105,6 +105,7 @@ line 1 of `.agents/local/submissions/<token>.started` (the file the token counts
 | `result_bytes` | integer or null | UTF-8 bytes of the text of the tool results that came back (images and other non-text blocks count 0) |
 | `denied` | integer or null | calls whose result is the hook's refusal (`PreToolUse:<Tool> hook error ...`): a call spent and answered with a rule, so a wasted round trip |
 | `denials` | object or null | A363: the refused calls (`denied`) counted by the class of the refusal text, `{"<class>": n}`: at most 8 classes (keys in byte order), the rest summed as `other`. A class is the fixed prose of the hook's reason (at most 8 plain lower-case words and a decision number, at most 64 characters); the bracketed command, anything in quotes, back ticks or parentheses and every word that is not plain lower-case letters are dropped, so no tool input, path or secret is recorded. A refusal with no text left is `no-reason` |
+| `refused` | array or null | A416 (issue 410 AC-4): the shell commands the hook refused (Claude `Bash`, Codex `exec`/`local_shell`), the last 16 of the log, each cut to its first 120 characters, so a later change of a rule can be replayed against real refusals. Only a refused call's command is kept (never an allowed one, a tool result or another tool's input); before the cut, the value of an assignment, option or header whose name holds token, secret, password, auth, key, cookie or credential, the word after `Bearer`/`Basic`/`Digest`, URL userinfo (`://user:pw@`), the value of `-u user:pass`, `sshpass -p x` and an attached `-p<value>`, and every run of 32 or more letters, digits and `+/=_-` are replaced by `***`, and control characters become spaces. The file stays under `.agents/local/` (never committed); a credential the masking does not recognise can still land there. `[]` when nothing was refused |
 | `by_tool` | object or null | per tool name (reduced; at most 40 names, the rest summed as `other`; keys in byte order): `{"calls": n, "bytes": n}` |
 | `reason` | string or null | last key (A255); null when `log` is `ok` or `no-log`. Why a log is `unreadable` or `malformed`: `read-error`, `too-large`, `not-a-file`, `line-too-long`, `bad-line`, `no-events`; for Codex also `no-session-id`, `no-codex-home`, `no-rollout` (the log was not found) |
 

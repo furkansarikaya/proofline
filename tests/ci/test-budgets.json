@@ -300,6 +300,10 @@
       "test_ms": 6400,
       "suite_ms": 21000
     },
+    "tests/core/batch-docpref-ownrun.test.mjs": {
+      "test_ms": 6000,
+      "suite_ms": 10000
+    },
     "tests/core/batch-golden.test.mjs": {
       "test_ms": 15000,
       "suite_ms": 35000
