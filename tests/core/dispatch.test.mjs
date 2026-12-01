@@ -421,7 +421,8 @@ describe('A411 (issue 402 AC-6): one Codex usage-limit failover per limit window
     assert.equal(count(/failover from=codex to=claude reason=limit/), 1);
     assert.match(ledger(fx), /failover from=codex to=claude reason=limit worker=reviewer .* codex_limit_until=\S+Z source=printed/);
     assert.equal(sv('source'), 'printed');
-    assert.equal(sv('set_by'), 'LC/reviewer');
+    assert.equal(sv('set_task'), 'LC');
+    assert.equal(sv('set_role'), 'reviewer');
     assert.equal(sv('printed'), 'try again at 5:36 AM.');
     const left = Number(sv('until_epoch')) - Number(sv('set_epoch'));
     assert.ok(left > 0 && left <= 86400, `the next 5:36 AM, not later: ${left}s`);
@@ -460,13 +461,27 @@ describe('A411 (issue 402 AC-6): one Codex usage-limit failover per limit window
   fakeTest('with failover ask or off the window changes nothing: the config decides what a failing Codex step does', async () => {
     fx.reset();
     assert.equal((await fx.dispatch(['LC', 'reviewer', '--runtime', 'codex'], { FAKE_CODEX: 'limitat', FAKE_CLAUDE: 'usage' })).code, 0);
-    fx.setConfig({ failover: 'off' });
     try {
-      rmSync(loc(fx, 'codex.argv'), { force: true });
-      const r = await fx.dispatch(['LC', 'implementer'], { FAKE_CODEX: 'ok' });
-      assert.equal(r.code, 0, r.err);
-      assert.equal(existsSync(loc(fx, 'codex.argv')), true);
+      for (const mode of ['off', 'ask']) {
+        fx.setConfig({ failover: mode });
+        rmSync(loc(fx, 'codex.argv'), { force: true });
+        const r = await fx.dispatch(['LC', 'implementer'], { FAKE_CODEX: 'ok' });
+        assert.equal(r.code, 0, `${mode}: ${r.err}`);
+        assert.equal(existsSync(loc(fx, 'codex.argv')), true, `${mode}: Codex runs`);
+      }
     } finally { fx.setConfig(); }
+  });
+  fakeTest('a 429 or an overload is no usage limit: the failover happens, no window is stored, the next Codex dispatch tries Codex', async () => {
+    fx.reset();
+    const before = count(/failover from=codex/);
+    const r = await fx.dispatch(['LC', 'reviewer', '--runtime', 'codex'], { FAKE_CODEX: 'overloaded', FAKE_CLAUDE: 'usage' });
+    assert.equal(r.code, 0, r.err);
+    assert.equal(count(/failover from=codex to=claude reason=limit/), before + 1);
+    assert.doesNotMatch(ledger(fx).split('\n').filter((l) => l.includes('failover from=codex')).pop() ?? '', /codex_limit_until/);
+    assert.equal(existsSync(loc(fx, 'codex-limit')), false, 'no window file');
+    rmSync(loc(fx, 'codex.argv'), { force: true });
+    assert.equal((await fx.dispatch(['LC', 'implementer'], { FAKE_CODEX: 'ok' })).code, 0);
+    assert.equal(existsSync(loc(fx, 'codex.argv')), true);
   });
 });
 

@@ -3,9 +3,11 @@
 // limit resets ("try again at 5:36 AM", "try again in 3 hours 5 minutes"); until that instant every dispatch of any role that the policy gives to Codex goes to Claude
 // directly, with no Codex attempt and no second failover note. The state is one file shared by every run of the project (.agents/local/codex-limit, in the main
 // checkout). A limit lifted early still sends work to Claude until the stored instant, so the window is never open-ended: a reset time that cannot be read gives a
-// short window (FALLBACK_S), and a printed one is used only when it lies within MAX_WINDOW_S. Deleting the file ends the window at once.
+// short window (FALLBACK_S), and a printed one is used only when it lies within MAX_WINDOW_S. Deleting the file ends the window at once. Only Codex's own usage-limit
+// line opens a window and names its reset (a 429 or an overload keeps the failover of each dispatch); a stored window is read back only when it is one this module
+// could have written (bounded instants, known source, plain names), and the file is written through a fresh temporary file, never through a link.
 // The parsing and the check take the time as an argument (the clock is read by the dispatcher only), so tests pass fixed instants.
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeSync } from 'node:fs';
 import path from 'node:path';
 
 /** The window when the log names no reset time that can be read: 30 minutes. */
@@ -16,14 +18,25 @@ export const MAX_WINDOW_S = 8 * 86400;
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const UNIT_S = /** @type {Record<string, number>} */ ({ d: 86400, h: 3600, m: 60, s: 1 });
 
-/** The line of the log that names the reset ('' when none): the last "try again in|at" of the last 60 lines. @param {string} log */
-export function resetText(log) {
+/** Codex's own usage-limit message ("You've hit your usage limit", a quota); a 429 or an overload is not one. */
+const RE_USAGE = /usage limit|hit your limit|quota/i;
+
+/** The last usage-limit line of the log's last 60 lines, or null when there is none. @param {string} log @returns {string | null} */
+export function usageLimitLine(log) {
   const rows = log.split('\n').slice(-60);
-  for (let i = rows.length - 1; i >= 0; i--) {
-    const m = /try again (?:in|at) [^\n]*/i.exec(/** @type {string} */ (rows[i]));
-    if (m) return m[0].slice(0, 160);
-  }
-  return '';
+  for (let i = rows.length - 1; i >= 0; i--) if (RE_USAGE.test(/** @type {string} */ (rows[i]))) return /** @type {string} */ (rows[i]);
+  return null;
+}
+
+/**
+ * The reset the runtime named ('' when none): the "try again in|at" of the usage-limit line itself, never of another line of the log (a model's output can print one).
+ * @param {string} log
+ */
+export function resetText(log) {
+  const line = usageLimitLine(log);
+  if (line === null) return '';
+  const m = /try again (?:in|at) [^\n]*/i.exec(line);
+  return m ? m[0].slice(0, 160) : '';
 }
 
 /** A zone written after the time (UTC, GMT, Z, +03:00, -0500), in minutes east of UTC; null when there is none. @param {string | undefined} z */
@@ -82,16 +95,19 @@ export function parseResetAt(log, now, tz) {
 }
 
 /**
- * The window a Codex limit failover opens: the printed reset, else NOW + FALLBACK_S.
+ * The window a Codex limit failover opens: the printed reset, else NOW + FALLBACK_S; null when the log has no usage-limit line (a 429 or an overload opens none).
  * @param {string} log @param {number} now @param {number} tz
- * @returns {{ until: number, source: 'printed' | 'fallback', printed: string }}
+ * @returns {{ until: number, source: 'printed' | 'fallback', printed: string } | null}
  */
 export function limitWindow(log, now, tz) {
+  if (usageLimitLine(log) === null) return null;
   const at = parseResetAt(log, now, tz);
   return at === null ? { until: now + FALLBACK_S, source: 'fallback', printed: resetText(log) } : { until: at, source: 'printed', printed: resetText(log) };
 }
 
-/** @typedef {{ until: number, source: string, set: number, by: string }} LimitState */
+/** @typedef {{ until: number, source: 'printed' | 'fallback', set: number, by: string }} LimitState */
+
+const NAME = /^[A-Za-z0-9._-]{1,64}$/;
 
 /** The state file of a project. @param {string} sharedMain the main checkout */
 export function limitFile(sharedMain) { return `${sharedMain}/.agents/local/codex-limit`; }
@@ -99,29 +115,69 @@ export function limitFile(sharedMain) { return `${sharedMain}/.agents/local/code
 /** @param {number} e */
 export const isoOf = (e) => new Date(e * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
 
-/** The stored window, or null when there is none or it cannot be read. @param {string} file @returns {LimitState | null} */
-export function readLimit(file) {
+/**
+ * The stored window at NOW, or null when there is none or it is not one this module could have written: a regular file (no link) of at most 4 KiB, set no later
+ * than NOW, ending at most MAX_WINDOW_S after it was set and after NOW, source printed or fallback, task and role of [A-Za-z0-9._-].
+ * @param {string} file @param {number} now @returns {LimitState | null}
+ */
+export function readLimit(file, now) {
   let t = '';
-  try { t = readFileSync(file, 'latin1'); } catch { return null; }
+  let fd = -1;
+  try {
+    fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > 4096) return null;
+    const buf = Buffer.alloc(st.size);
+    let got = 0;
+    while (got < st.size) { const n = readSync(fd, buf, got, st.size - got, got); if (n <= 0) break; got += n; }
+    t = buf.subarray(0, got).toString('latin1');
+  } catch { return null; } finally { if (fd >= 0) closeSync(fd); }
   const v = (/** @type {string} */ k) => { const l = t.split('\n').find((x) => x.startsWith(`${k}=`)); return l === undefined ? '' : l.slice(k.length + 1); };
-  if (!/^[0-9]+$/.test(v('until_epoch'))) return null;
-  return { until: Number(v('until_epoch')), source: v('source'), set: Number(v('set_epoch') || '0'), by: v('set_by') };
+  const digits = (/** @type {string} */ x) => /^[0-9]{1,12}$/.test(x);
+  if (!digits(v('until_epoch')) || !digits(v('set_epoch'))) return null;
+  const until = Number(v('until_epoch')); const set = Number(v('set_epoch'));
+  if (set > now || until - set > MAX_WINDOW_S || until > now + MAX_WINDOW_S) return null;
+  const source = v('source');
+  if (source !== 'printed' && source !== 'fallback') return null;
+  if (!NAME.test(v('set_task')) || !NAME.test(v('set_role'))) return null;
+  return { until, source, set, by: `${v('set_task')}/${v('set_role')}` };
 }
 
 /** Is the window open at NOW? @param {LimitState | null} state @param {number} now */
 export function limitActive(state, now) { return state !== null && now < state.until; }
 
+let tmpSeq = 0;
+
 /**
- * Store the window (replaces an earlier one: the latest limit message is the runtime's latest word). Best effort: a write that fails leaves the dispatch as before.
- * @param {string} file @param {{ until: number, source: string, printed: string }} w @param {number} now @param {string} by "<task>/<role>"
+ * Store the window (replaces an earlier one: the latest limit message is the runtime's latest word). The text goes to a temporary file of a fresh name (pid and a
+ * counter) created exclusively and never through a link, then is renamed over the target; a target that is not a regular file (a link, a folder) is refused. Best
+ * effort: false leaves the dispatch as before.
+ * @param {string} file @param {{ until: number, source: string, printed: string }} w @param {number} now @param {string} task @param {string} role
  */
-export function writeLimit(file, w, now, by) {
+export function writeLimit(file, w, now, task, role) {
+  if (!NAME.test(task) || !NAME.test(role)) return false;
   const clean = (/** @type {string} */ s) => s.replace(/[^ -~]/g, '?');
-  const text = `until_epoch=${w.until}\nuntil=${isoOf(w.until)}\nsource=${w.source}\nset_epoch=${now}\nset_by=${clean(by)}\nprinted=${clean(w.printed)}\n`;
+  const text = `until_epoch=${w.until}\nuntil=${isoOf(w.until)}\nsource=${w.source}\nset_epoch=${now}\nset_task=${task}\nset_role=${role}\nprinted=${clean(w.printed)}\n`;
+  let tmp = '';
+  let fd = -1;
   try {
     mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(`${file}.tmp`, text, 'latin1');
-    renameSync(`${file}.tmp`, file);
+    try { if (!lstatSync(file).isFile()) return false; } catch (e) { if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'ENOENT') return false; }
+    // a name that exists (whatever it is, a planted link included) is skipped, never opened or removed
+    for (let i = 0; i < 100 && fd < 0; i++) {
+      const name = `${file}.${process.pid}.${++tmpSeq}.tmp`;
+      try { fd = openSync(name, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600); tmp = name; } catch (e) {
+        if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'EEXIST') return false;
+      }
+    }
+    if (fd < 0) return false;
+    writeSync(fd, Buffer.from(text, 'latin1'));
+    closeSync(fd); fd = -1;
+    renameSync(tmp, file);
     return true;
-  } catch { return false; }
+  } catch {
+    if (fd >= 0) closeSync(fd);
+    if (tmp !== '') rmSync(tmp, { force: true });   // only the file this call created
+    return false;
+  }
 }

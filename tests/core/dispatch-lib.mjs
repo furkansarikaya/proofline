@@ -36,6 +36,7 @@ case "\${FAKE_CODEX:-ok}" in
   rejected) printf 'x\\n' > "$o"; mkdir -p "$FAKE_ROOT/.agents/local/submissions"; printf 'status=rejected\\nerror=--confidence must be high, medium or low\\n' > "$FAKE_ROOT/.agents/local/submissions/$PROOFLINE_AGENT.status" ;;
   late) printf 'x\\n' > "$o"; n=$(cat "$loc/attempts" 2>/dev/null || echo 0); echo $((n + 1)) > "$loc/attempts"; [ "$n" -lt 1 ] || sub DONE ;;
   limit) echo "ERROR: You've hit your usage limit. Try again later." >&2; exit 1 ;;
+  overloaded) echo 'stream error: API overloaded, please retry' >&2; exit 1 ;;   # reason=limit, but no usage limit (A411: no window)
   limitat) echo "ERROR: You've hit your usage limit. Upgrade to Pro or try again at 5:36 AM." >&2; exit 1 ;;   # the GH-47 text (A411): a printed reset time
   network) echo 'workspace routing discovery failed: error sending request' >&2; exit 1 ;;
   flaky) n=$(cat "$loc/attempts" 2>/dev/null || echo 0); echo $((n + 1)) > "$loc/attempts"

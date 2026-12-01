@@ -412,8 +412,8 @@ class Dispatcher {
       // A411: a Codex usage limit opens the project's limit window (the reset Codex printed, else a short fallback); the note names its end
       if (from === 'codex' && reason === 'limit') {
         const now = nowEpoch();
-        const w = limitWindow(this.logText(), now, zoneAt(now));
-        if (writeLimit(limitFile(this.ctx().sharedMain()), w, now, `${this.id}/${this.role}`)) cost += ` codex_limit_until=${isoOf(w.until)} source=${w.source}`;
+        const w = limitWindow(this.logText(), now, zoneAt(now));   // null: no usage-limit line (a 429, an overload): no window, the next dispatch tries Codex
+        if (w !== null && writeLimit(limitFile(this.ctx().sharedMain()), w, now, this.id, this.role)) cost += ` codex_limit_until=${isoOf(w.until)} source=${w.source}`;
       }
       if (!this.note(`failover from=${from} to=${other} reason=${reason} worker=${this.role} ${cost}`)) throw this.blocked(`runtime ${this.rt} failed (${reason}); failover could not be ledgered`);
       // retries split between the two records: the failed runtime's own extra attempts here, the rest on the final record, so their sum is the dispatch's attempts - 1 as before
@@ -439,8 +439,9 @@ class Dispatcher {
   codexLimitRedirect(cfg) {
     if (this.oRuntime !== '' && this.oRuntime !== 'codex') return;
     if ((cfg.get('failover', '') || 'auto') !== 'auto') return;
-    const st = readLimit(limitFile(this.ctx().sharedMain()));
-    if (st === null || !limitActive(st, nowEpoch())) return;
+    const now = nowEpoch();
+    const st = readLimit(limitFile(this.ctx().sharedMain()), now);
+    if (st === null || !limitActive(st, now)) return;
     const dargs = ['decide', this.id, this.role, '--dry'];
     if (this.focus !== '') dargs.push('--focus', this.focus);
     if (this.oRuntime !== '') dargs.push('--runtime', this.oRuntime);
