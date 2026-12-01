@@ -202,3 +202,19 @@ describe('the Codex tools.jsonl record', () => {
     assert.deepEqual([b.runtime, b.log, b.calls, b.reason], ['codex', 'unreadable', null, 'no-session-id']);
   });
 });
+
+test('A416: a refused Codex shell command keeps its first 120 characters (arguments cmd or command, bash -lc script, local_shell action); an allowed one keeps nothing', () => {
+  const dir = makeProject();
+  const fc = (/** @type {string} */ id, /** @type {unknown} */ args) => item({ type: 'function_call', call_id: id, name: 'exec_command', arguments: JSON.stringify(args) });
+  const f = writeLog(dir, [
+    meta,
+    fc('a', { cmd: 'ALLOWED-TEXT' }), item({ type: 'function_call_output', call_id: 'a', output: 'ok' }),
+    fc('b', { cmd: 'proofline config codex.model x' }), item({ type: 'function_call_output', call_id: 'b', output: BLOCKED }),
+    fc('c', { command: ['bash', '-lc', 'GH_TOKEN=ghp_x gh api y'] }), item({ type: 'function_call_output', call_id: 'c', output: BLOCKED }),
+    item({ type: 'local_shell_call', call_id: 'd', action: { type: 'exec', command: ['ls', '-la'] } }), item({ type: 'function_call_output', call_id: 'd', output: BLOCKED }),
+    call('e', 'exec'), out('e', BLOCKED),                  // a custom tool without a command: counted, nothing kept
+  ]);
+  const s = readCodexToolStats(f);
+  assert.equal(s.denied, 4);
+  assert.deepEqual(s.refused, ['proofline config codex.model x', 'GH_TOKEN=*** gh api y', 'ls -la']);
+});

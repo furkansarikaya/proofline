@@ -8,7 +8,7 @@ import path from 'node:path';
 import { after, describe, test } from 'node:test';
 import { Context } from '../../control-plane/agents/scripts/core/context.mjs';
 import { metricsStep } from '../../control-plane/agents/scripts/core/resultutil.mjs';
-import { denialClass, readToolStats, toolsRecord } from '../../control-plane/agents/scripts/core/toolstats.mjs';
+import { denialClass, readToolStats, refusedCommand, toolsRecord } from '../../control-plane/agents/scripts/core/toolstats.mjs';
 import { makeProject, memoryIo, repo } from './helpers.mjs';
 
 /** @param {unknown[]} entries */
@@ -86,7 +86,7 @@ describe('tools.jsonl record', () => {
     const text = readFileSync(fileOf(root), 'utf8');
     assert.ok(!text.includes('SECRET'));
     const o = JSON.parse(text);
-    assert.deepEqual(Object.keys(o), ['schema', 'kind', 'time', 'task', 'role', 'focus', 'gate', 'runtime', 'log', 'calls', 'result_bytes', 'denied', 'denials', 'by_tool', 'reason']);
+    assert.deepEqual(Object.keys(o), ['schema', 'kind', 'time', 'task', 'role', 'focus', 'gate', 'runtime', 'log', 'calls', 'result_bytes', 'denied', 'denials', 'refused', 'by_tool', 'reason']);
     assert.equal(o.schema, 'proofline.tools/1'); assert.equal(o.kind, 'step');
     assert.match(o.time, /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$/);
     assert.deepEqual([o.task, o.role, o.focus, o.gate, o.runtime, o.log, o.calls, o.result_bytes, o.denied], ['T-1', 'reviewer', 'rules+tests', 'REVIEW_SMALL', 'claude', 'ok', 2, 15, 0]);
@@ -189,6 +189,39 @@ describe('fix round 1 (A235)', () => {
     toolsRecord(ctx, { task: 'T-1', role: 'qa', focus: '', gate: 'QA', runtime: 'claude', log: root });   // a directory: the read throws
     const o = JSON.parse(readFileSync(path.join(root, '.agents/local/metrics/tools.jsonl'), 'utf8').trim().split('\n').pop() ?? '');
     assert.equal(o.log, 'unreadable'); assert.equal(o.calls, null);
+  });
+});
+
+describe('A416 refused commands (issue 410 AC-4)', () => {
+  test('a refused Bash command keeps its first 120 characters, credentials masked; an allowed command, a result and another tool keep nothing; the last 16 are kept', () => {
+    const { root, ctx } = (() => { const r = makeProject(); const { io } = memoryIo(r); return { root: r, ctx: new Context(io, io.scriptPath ?? '') }; })();
+    const long = `gh issue view 408 -R o/proofline --json body --jq .body | head -60 | cut -c1-360; echo ${'x'.repeat(10)} ${'y '.repeat(80)}`;
+    const e = [
+      use('a', 'Bash', { command: 'ALLOWED-COMMAND-TEXT' }), res('a', 'ALLOWED-OUTPUT'),
+      use('b', 'Bash', { command: long }), res('b', DENY),
+      use('c', 'Bash', { command: 'GH_TOKEN=ghp_secretvalue curl -H "Authorization: Bearer abc.def" --api-key=k1 x\ny' }), res('c', DENY),
+      use('d', 'Write', { file_path: '/WRITE-TARGET' }), res('d', 'PreToolUse:Write hook error: proofline: outside'),
+    ];
+    for (let i = 0; i < 20; i++) e.push(use(`n${i}`, 'Bash', { command: `ls n${i}` }), res(`n${i}`, DENY));
+    const log = writeLog(root, e);
+    const s = readToolStats(log);
+    assert.equal(s.denied, 23);
+    assert.equal(s.refused?.length, 16);
+    assert.deepEqual(s.refused?.slice(-2), ['ls n18', 'ls n19']);
+    const few = readToolStats(writeLog(root, e.slice(0, 8)));
+    assert.deepEqual(few.refused, [long.slice(0, 120), 'GH_TOKEN=*** curl -H "Authorization: *** ***" --api-key=*** x y']);
+    toolsRecord(ctx, { task: 'T-1', role: 'implementer', focus: '', gate: '', runtime: 'claude', log: writeLog(root, e.slice(0, 8)) });
+    const text = readFileSync(path.join(root, '.agents/local/metrics/tools.jsonl'), 'utf8');
+    for (const secret of ['ALLOWED', 'WRITE-TARGET', 'ghp_secretvalue', 'abc.def', 'k1 ']) assert.ok(!text.includes(secret), secret);
+    assert.deepEqual(JSON.parse(text).refused, few.refused);
+    assert.equal(refusedCommand(`git show ${'a'.repeat(40)}:x`), 'git show ***:x');
+    // review round 1 of A416: more credential spellings
+    for (const [c, want] of [
+      ['git clone https://bob:hunter2@host/r.git', 'git clone https://***@host/r.git'], ['curl -u bob:hunter2 https://h', 'curl -u *** https://h'],
+      ["curl --user 'bob:hunter2' h", 'curl --user *** h'], ['sshpass -p hunter2 ssh h', 'sshpass -p *** ssh h'], ['mysql -uroot -phunter2 db', 'mysql -uroot -p*** db'],
+      ['psql --password=hunter2 x', 'psql --password=*** x'], ['gh x --token hunter2 y', 'gh x --token *** y'], ['tool --api-token=hunter2', 'tool --api-token=***'],
+    ]) { assert.equal(refusedCommand(c), want, c); assert.ok(!refusedCommand(c).includes('hunter2'), c); }
+    assert.equal(refusedCommand('mkdir -p x && ls -p y'), 'mkdir -p x && ls -p y');
   });
 });
 

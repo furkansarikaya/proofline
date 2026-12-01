@@ -92,7 +92,7 @@ describe('the record at the end of a run', () => {
     assert.equal(r.out, 'run terminated: LC BLOCKED\n');
     const lead = records(dir).filter((x) => x.kind === 'lead');
     assert.equal(lead.length, 1);
-    assert.deepEqual({ ...lead[0], time: 'T' }, { schema: 'proofline.tools/1', kind: 'lead', time: 'T', task: 'LC', role: 'lead', focus: null, gate: null, runtime: 'claude', log: 'ok', calls: 2, result_bytes: 42, denied: 1, denials: { refused: 1 }, by_tool: { Bash: { calls: 1, bytes: 7 }, Read: { calls: 1, bytes: 35 } }, reason: null, session: SID });
+    assert.deepEqual({ ...lead[0], time: 'T' }, { schema: 'proofline.tools/1', kind: 'lead', time: 'T', task: 'LC', role: 'lead', focus: null, gate: null, runtime: 'claude', log: 'ok', calls: 2, result_bytes: 42, denied: 1, denials: { refused: 1 }, refused: [], by_tool: { Bash: { calls: 1, bytes: 7 }, Read: { calls: 1, bytes: 35 } }, reason: null, session: SID });
     assert.ok(!readFileSync(path.join(dir, '.agents/local/metrics/tools.jsonl'), 'utf8').includes(SECRET));
     // insights shows the lead under its own role
     const t = insightsReport(insightsStream(dir, ''), { json: false, only: '', off: false });

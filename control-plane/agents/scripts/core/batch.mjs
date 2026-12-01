@@ -41,6 +41,7 @@ import { ASK_USE, codexAsk, sameUiAsk, text as utf8Text, uiPick } from './answer
 import { safeSession } from './capture.mjs';
 import { now } from './clock.mjs';
 import { limitRows } from './outputshape.mjs';
+import { DOC_PREF_FP, DOC_PREF_RULE, addStanding, preferenceMessageId } from './standing.mjs';
 import { afterFrontMatter, scopeEntryCovers } from './taskfile.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -686,6 +687,13 @@ export function batchAnswer(ctx) {
     appendFileSync(`${bd}/answers.tsv`, `${b}\t${qid}\t${qn}\t${qkind}\t${l}\t${param}\t${pick}\n`);
     count++;
     ctx.out(`batch: ${qn} (${qid}, ${qkind}): option ${l} recorded from the user's message ${pick}\n`);
+    // A416 (issue 408 AC-3): option c of a document question is the user's standing preference, kept for the project from this typed message (never from a click or an agent)
+    if (qkind === 'exempt' && l === 'c') {
+      const message = preferenceMessageId(ctx, Buffer.from(pick, 'latin1').toString('utf8'));
+      const added = message !== '' && addStanding(ctx, { scope: 'preference', rule: DOC_PREF_RULE, surface: 'project', fp: DOC_PREF_FP, message, origin: `batch:${b}:${qn}`, named: asciiLower(qn) });
+      ctx.out(added ? `batch: ${qn}: your standing preference ${DOC_PREF_RULE} is recorded: later batches ask no document question for document and content paths (never a file that holds code); remove it with the message "revoke ${DOC_PREF_RULE}"\n`
+        : `batch: ${qn}: the standing preference ${DOC_PREF_RULE} is already in force or the message could not be bound; this batch takes the answer as option a\n`);
+    }
   }
   if (count === 0) fail(`batch: the user's message ${pick} answers no question in a form this script understands (letters after the question number, or 'all recommended'); the unanswered questions are asked again at freeze`);
   appendFileSync(`${pd}/consumed`, `${pick}\n`);

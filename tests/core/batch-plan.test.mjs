@@ -198,16 +198,16 @@ test('batch planning never reads a finished task\'s completion report: its ID co
   } finally { chmodSync(`${dir}/.agents/tasks/done/T-9.md`, 0o600); }
 });
 
-test('the pre-flight asks split, exempt, dependency, criteria and class; the answers are the user\'s captured words (sc_preflight)', () => {
+test('the pre-flight asks split, exempt, criteria and class; the answers are the user\'s captured words (sc_preflight)', () => {
   const F = fakes(); const dir = bnew();
   let paths = ''; for (let i = 1; i <= 18; i++) paths += ` \`src/m${i}.js\``;
-  put(`${dir}/.agents/tasks/P-1.md`, `# Task: P-1 — wide task\n\n${body(`Changes${paths} and the pages \`docs/g1.md\`, \`docs/g2.md\`. This adds a new dependency on a library.`, 'AC-1: the output is better')}\n## Suggested class\n\nCOMPLEX because it touches many modules\n`);
+  put(`${dir}/.agents/tasks/P-1.md`, `# Task: P-1 — wide task\n\n${body(`Changes${paths} and the pages \`docs/g1.md\`, \`docs/g2.md\`.`, 'AC-1: the output is better')}\n## Suggested class\n\nCOMPLEX because it touches many modules\n`);
   mktask(dir, 'P-2', 'STANDARD'); mktask(dir, 'P-3', 'COMPLEX');
   gOk(dir, ['add', '-A']); binstall(dir, { remote: false });
   assert.equal(BP(F, dir, ['P-1', 'P-2', 'P-3']).status, 0);
   const sum = summaryOf(dir);
   assert.match(sum, /^## Pre-flight questions/m);
-  for (const k of ['split', 'exempt', 'dep', 'ac']) assert.ok(sum.includes(`[P-1, ${k}]`), `no ${k} question for P-1`);
+  for (const k of ['split', 'exempt', 'ac']) assert.ok(sum.includes(`[P-1, ${k}]`), `no ${k} question for P-1`);
   assert.ok(!sum.includes('[P-2'), 'a plain task raised a question');
   assert.ok(sum.includes('code paths (2 content or document paths are not counted)'));
   assert.match(sum, /\[P-3, class\].*Its reason/);
@@ -220,15 +220,15 @@ test('the pre-flight asks split, exempt, dependency, criteria and class; the ans
   const now = Math.floor(Date.now() / 1000) + 10;
   put(`${hist}/${now}-aaaa1111.txt`, 'thanks, looks fine\n');
   refused(AB(F, dir, ['batch-answer']), 'a remark is no answer', 'no captured user message since the summary');
-  put(`${hist}/${now + 1}-bbbb2222.txt`, 'Q1: do not split, Q2 a, Q3 b\nQ4 a.\n');
+  put(`${hist}/${now + 1}-bbbb2222.txt`, 'Q1: do not split, Q2 a\nQ3 a.\n');
   assert.equal(AB(F, dir, ['batch-answer']).status, 0);
   const ans = AB(F, dir, ['batch-answers', 'P-1']).out;
   assert.match(ans, /Q1 P-1 split: option b \(up to 27\)/);
-  assert.match(ans, /Q3 P-1 dep: option b/); assert.match(ans, /Q4 P-1 ac: option a/);
+  assert.match(ans, /Q3 P-1 ac: option a/);
   const nx = AB(F, dir, ['batch-next']).out;
-  assert.match(nx, /^P-1 \| PARKED \| new dependency/m, 'a dependency answer "park" did not park the task');
+  assert.match(nx, /^P-1 \| PARKED \| criteria to write/m, 'a criteria answer "park" did not park the task');
   const st = AB(F, dir, ['batch-status']).out;
-  assert.match(st, /^P-1 \| PARKED \| .*new dependency/m, 'batch-status does not show P-1 as PARKED with its reason');
+  assert.match(st, /^P-1 \| PARKED \| .*criteria to write/m, 'batch-status does not show P-1 as PARKED with its reason');
   assert.match(st, /^P-2 \| pending \| /m, 'the running-to-be task is not told apart from the parked one');
   assert.ok(!/^P-1 \| parked/m.test(nx), 'batch-next writes a parked task like an ordinary state');
   assert.match(nx, /^NEXT: run P-2/m);
@@ -253,7 +253,7 @@ test('the pre-flight asks split, exempt, dependency, criteria and class; the ans
   assert.match(AB(F, dir, ['batch-answers', 'P-1']).out.split('\n').filter((l) => l.startsWith('Q1 ')).pop() ?? '', /option a/);
 });
 
-test('A412 (issue 402): a task that says it needs no new dependency is not asked the dependency question; a task that adds one still is', () => {
+test('A412 (issue 402), A416: a task that says it needs no new dependency stays in the batch unnamed; a task that adds one is named and left out', () => {
   const F = fakes(); const dir = bnew();
   const said = ['No new dependency.', 'No new dependencies; the page uses what exists.', 'It is built without new dependencies or packages.', 'Do not add a new dependency.'];
   said.forEach((s, i) => put(`${dir}/.agents/tasks/N-${i + 1}.md`, `# Task: N-${i + 1} — page\n\n${body(`Adds a page.\n\n- ${s}`)}\n## Suggested class\n\nSTANDARD\n`));
@@ -264,7 +264,9 @@ test('A412 (issue 402): a task that says it needs no new dependency is not asked
   assert.equal(r.status, 0, r.text);
   const sum = summaryOf(dir);
   said.forEach((s, i) => assert.ok(!sum.includes(`[N-${i + 1}, dep]`), `N-${i + 1} ("${s}") was asked the dependency question:\n${sum}`));
-  for (const id of ['D-1', 'D-2']) assert.ok(sum.includes(`[${id}, dep]`), `${id} adds a dependency but was not asked:\n${sum}`);
+  // A416 (issue 408 AC-4): a task that adds one is named before the questions and left out of the batch
+  for (const id of ['D-1', 'D-2']) assert.ok(sum.includes(`- ${id}: its text declares a new dependency`) && !orderIds(dir).split(' ').includes(id), `${id} adds a dependency but was not named or was kept:\n${sum}`);
+  assert.equal(orderIds(dir), 'N-1 N-2 N-3 N-4');
 });
 
 test('the empty-commands proposal is covered by the user\'s own words only; a batch approval covers a proposal its summary names (sc_commands_check)', () => {

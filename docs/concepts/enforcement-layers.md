@@ -90,6 +90,13 @@ The guard is a tripwire against an honest mistake, not a sandbox against a hosti
 
 A Codex worker runs under the permission profile `proofline-worker` (built by the dispatcher, `core/dispatcher.mjs`; `dispatch.sh codex-profile <ID>` prints it): the product tree is writable, `.agents` is read-only, and only these `.agents` paths are writable: the run's own folder `.agents/runs/<ID>` (its `approvals/` and `waivers/` stay read-only), `.agents/local/locks`, `.agents/local/submissions`, in a worktree also the main tree's `.agents/local/locks`, and the git `worktrees` folder for mutation evidence. `windows/`, `approvals/`, `prompts/` and `batch/` are read-only in the main tree and in a worktree, so a worker cannot forge a write window, an approval or a captured user message. Every lock lives in `.agents/local/locks/` for that reason; the old `.agents/local/.lock` is still honoured. A386: of the git folder (the main tree's `.git`, or `<main>/.git` for a run worktree) an allowlist is writable too, never its config, hooks, `commondir`, `config.worktree`, `info` or `modules`, so a worker commits, creates an evidence worktree under `$TMPDIR` and runs a loopback test server; outbound network is on. `tests/real-session/codex-sandbox.mjs` shows it in a real Codex sandbox (no model). `agent.sh friction-note <ID> proofline_bug` records any proofline failure the lead worked around.
 
+## Browser-tool output in the scope check (A416)
+
+`verify-scope` (run by `handoff`, by every gate record and by `verify`) prints an untracked file under `.playwright-mcp/` (the page snapshots of a
+specialist's browser tool) as ignored tool output instead of an unexpected path, so it no longer stops `handoff <ID> IMPLEMENTED`. Only this check
+ignores it: a tracked path there, or any other untracked path outside the plan scope, still stops it, and `diff-digest`, a commit and the archive see
+the file as before ([limits](../limits.md), A416.1).
+
 ## Paths inside a run worktree (A184, A185)
 
 A run that lives in its own git worktree (`<main>/.agents/local/worktrees/<ID>`, night mode or `agent.sh worktree-add`) is judged by the same

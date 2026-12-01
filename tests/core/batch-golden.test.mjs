@@ -84,13 +84,15 @@ test('golden: the pre-flight questions, the answers in the user\'s words, and th
   const dir = bnew();
   const body = (/** @type {string} */ extra) => `## Goal\n\nIt works.\n\n## Context\n\nChanges${extra}.\n\n## Acceptance criteria\n\n- AC-1: the output is better\n\n## Out of scope\n\n- Other.\n\n## Constraints\n\n- POSIX sh.\n\n## Risks\n\n- None.\n\n## Suggested class\n\nCOMPLEX because it touches many modules\n`;
   let paths = ''; for (let i = 1; i <= 18; i++) paths += ` \`src/m${i}.js\``;
-  put(`${dir}/.agents/tasks/P-1.md`, `# Task: P-1 — wide task\n\n${body(`${paths} and the pages \`docs/g1.md\`, \`docs/g2.md\`. This adds a new dependency on a library`)}`);
+  put(`${dir}/.agents/tasks/P-1.md`, `# Task: P-1 — wide task\n\n${body(`${paths} and the pages \`docs/g1.md\`, \`docs/g2.md\``)}`);
+  // A416: a task that declares a new dependency is named before the questions and left out of the batch
+  put(`${dir}/.agents/tasks/D-1.md`, `# Task: D-1 — search\n\n${body('New dependency: a search library as an exact version.')}`);
   mktask(dir, 'P-2', 'STANDARD'); mktask(dir, 'P-3', 'COMPLEX');
   put(`${dir}/.agents/tasks/S-1.md`, '# Task: S-1 — scoped\n\n## Goal\n\nIt works.\n\n## Context\n\nChanges `src/a.js` and `lib/x.js`.\n\n## Acceptance criteria\n\n- AC-1: the output lists three rows\n\n## Out of scope\n\n- Other.\n\n## Constraints\n\n- POSIX sh.\n\n## Risks\n\n- None.\n\n## Suggested class\n\nSTANDARD because it is small.\n\n## Allowed scope\n\n- `src/`\n\n## Forbidden scope\n\n- `lib/y.js`\n');
   put(`${dir}/.agents/tasks/B-1.md`, '# Task: B-1 — Crash\n\n---\ntype: bug\n---\n\n## Goal\n\nIt works.\n\n## Acceptance criteria\n\n- AC-1: it works\n\n## Suggested class\n\nTRIVIAL\n');
   binstall(dir, { remote: false });
   const out = [];
-  const plan = AB(F, dir, ['batch-plan', 'P-1', 'P-2', 'P-3', 'S-1', 'B-1']);
+  const plan = AB(F, dir, ['batch-plan', 'P-1', 'P-2', 'P-3', 'S-1', 'B-1', 'D-1']);
   out.push(['plan', norm(show(plan), dir)]);
   out.push(['lint.tsv', norm(readIf(`${dir}/.agents/local/batch/lint.tsv`), dir)]);
   out.push(['answers before', norm(show(AB(F, dir, ['batch-answers'])), dir)]);
@@ -101,14 +103,14 @@ test('golden: the pre-flight questions, the answers in the user\'s words, and th
   const now = Math.floor(Date.now() / 1000) + 10;
   put(`${hist}/${now}-aaaa1111.txt`, 'thanks, looks fine\n');
   out.push(['answer remark', norm(show(AB(F, dir, ['batch-answer'])), dir)]);
-  put(`${hist}/${now + 1}-bbbb2222.txt`, 'Q1: do not split, Q2 a, Q3 b\nQ4 a. Q5 recommended\n');
+  put(`${hist}/${now + 1}-bbbb2222.txt`, 'Q1: do not split, Q2 a\nQ3 a. Q4 recommended\n');   // A416: no dependency question any more, so the numbers moved up by one
   out.push(['answer 1', norm(show(AB(F, dir, ['batch-answer'])), dir)]);
   out.push(['answers', norm(show(AB(F, dir, ['batch-answers'])), dir)]);
   out.push(['answers P-1', norm(show(AB(F, dir, ['batch-answers', 'P-1'])), dir)]);
   put(`${hist}/${now + 2}-cccc3333.txt`, 'all recommended\n');
   out.push(['answer 2', norm(show(AB(F, dir, ['batch-answer'])), dir)]);
   out.push(['answers 2', norm(show(AB(F, dir, ['batch-answers'])), dir)]);
-  put(`${hist}/${now + 3}-dddd4444.txt`, 'Q1 bölmeli\nQ2 hayir\nQ6 b\n');
+  put(`${hist}/${now + 3}-dddd4444.txt`, 'Q1 bölmeli\nQ2 hayir\nQ5 b\n');
   out.push(['answer 3', norm(show(AB(F, dir, ['batch-answer'])), dir)]);
   out.push(['next', norm(show(AB(F, dir, ['batch-next'])), dir)]);
   out.push(['status', norm(show(AB(F, dir, ['batch-status'])), dir)]);
