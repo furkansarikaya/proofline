@@ -35,6 +35,7 @@ import { evidenceRepairPlan, evidenceRepairRun } from './evidencerepair.mjs';
 import { notRunRelative } from './pathin.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 import { bytes } from './config.mjs';
+import { deviationCover } from './deviations.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -357,6 +358,36 @@ function carryWaivers(ctx, id, rec, list, app, fid) {
   }
 }
 
+/**
+ * A414: the open finding FID and the accepted deviation that covers it, or null (no open blocking finding of that id on the current content, or no cover).
+ * @param {Context} ctx @param {string} id @param {string} fid0 @returns {{ fid: string, rec: string, dev: { question: string, answer: string, reason: string } } | null}
+ */
+function deviationTarget(ctx, id, fid0) {
+  const fid = waiveCanon(ctx, id, fid0);
+  let rec;
+  try { rec = waiveTarget(ctx, id, fid); } catch (e) { if (e instanceof Error && e.name === 'ProoflineError') return null; throw e; }
+  const dev = deviationCover(ctx, runDir(ctx, id), rec, fid);
+  return dev === null ? null : { fid, rec, dev };
+}
+
+/**
+ * A414: the waiver of a finding the user accepted as a known deviation. The record names the user's answer as its approval and the question's reason; `deviation` names the
+ * question. No approval is consumed (the answer is the user's one decision for every finding of those deviations). @param {Context} ctx @param {string} id @param {string} dir
+ * @param {string} rec @param {string} fid @param {{ question: string, answer: string, reason: string }} dev
+ */
+function waiveByDeviation(ctx, id, dir, rec, fid, dev) {
+  const gate = gateField(ctx, rec, 'gate');
+  mkdirSync(`${dir}/waivers`, { recursive: true });
+  const n = nextNum(`${dir}/waivers`);
+  const reason = `Known deviation accepted by the user (${dev.question}): ${dev.reason}`;
+  const t = `finding: "${fid}"\ngate: "${gate}"\ngate_record: "${path.basename(rec)}"\ngate_record_sha256: "${hashFile(rec)}"\nfinding_key: "${findingWaiverKey(ctx, rec, fid)}"\nfingerprint: "${gateFingerprint(ctx)}"\nreason: ${oneLine(reason)}\napproval: "${dev.answer}"\ndeviation: "${dev.question}"\nanswered_by: "user"\nfollowup: "none"\ntimestamp: "${now().iso}"\n`;
+  writeFileSync(`${dir}/waivers/${n}-${fid}.yaml`, latin1Buf(t));
+  ctx.forget('file:');
+  if (gatesEnforced(ctx, dir)) led(ctx, id, 'waive', '-', '-', `${ledgerToken(dir, `waivers/${n}-${fid}.yaml`)} ${fid} gate=${gate} deviation=${dev.question} reason=${oneLine(reason)}`);
+  ctx.out(`waiver recorded: ${id} ${fid} (${gate}), a known deviation the user accepted in ${dev.answer}; no approval was asked\n`);
+  return 0;
+}
+
 /** `waive ID FINDING-ID --reason TEXT [--group]` @param {Context} ctx @param {string[]} args */
 export function waiveCommand(ctx, args) {
   const id = need(args, 0); let fid = need(args, 1);
@@ -367,6 +398,12 @@ export function waiveCommand(ctx, args) {
   }
   requireRun(ctx, id); requireLead(ctx); requireOpenRun(ctx, id);
   const dir = runDir(ctx, id);
+  // A414: the user accepted this finding as a known deviation with one answer (the same gate and stable key, the answer sealed as the user's): the waiver needs no approval of
+  // its own and carries the question's reason, so no --reason is needed; an approval that names the finding still wins (it is the more specific decision)
+  if (!group) {
+    const d = deviationTarget(ctx, id, fid);
+    if (d !== null && findApproval(ctx, id, `waive:${d.fid}`, `${path.basename(d.rec)}@${hashFile(d.rec)}#${d.fid}`) === null) return waiveByDeviation(ctx, id, dir, d.rec, d.fid, d.dev);
+  }
   if (!justificationOk(reason)) fail('waive requires a specific --reason (>=20 chars)');
   fid = waiveCanon(ctx, id, fid);
   const nowFp = gateFingerprint(ctx);

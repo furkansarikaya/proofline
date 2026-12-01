@@ -89,6 +89,32 @@ function scan(src) {
   return out;
 }
 
+/**
+ * A414 (issue 409 AC-5): the module specifiers a JavaScript or TypeScript file imports, read from real code tokens only (a name inside a string, a comment or a template is
+ * never an import): `import ... 'm'` (static, the first string after `import` before a `;`), `import('m')`, `require('m')` and `export ... from 'm'`. Null when the scanner is
+ * in doubt (the caller then infers nothing). @param {string} text @returns {Set<string> | null}
+ */
+export function importedModules(text) {
+  /** @type {ReturnType<typeof scan>} */ let toks;
+  try { toks = scan(text); } catch (e) { if (e instanceof Doubt) return null; throw e; }
+  /** @type {Set<string>} */ const out = new Set();
+  const punct = (/** @type {number} */ i, /** @type {string} */ v) => toks[i]?.k === 'p' && toks[i].v === v;
+  const str = (/** @type {number} */ i) => (toks[i]?.k === 's' && typeof toks[i].v === 'string' ? /** @type {string} */ (toks[i].v) : null);
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (t.k !== 'id' || punct(i - 1, '.')) continue;
+    if ((t.v === 'require' || t.v === 'import') && punct(i + 1, '(') && str(i + 2) !== null && punct(i + 3, ')')) { out.add(/** @type {string} */ (str(i + 2))); continue; }
+    // `import type ...` / `export type ...` is erased at compile time: it loads nothing
+    if ((t.v === 'import' || t.v === 'export') && toks[i + 1]?.k === 'id' && toks[i + 1].v === 'type' && !punct(i + 2, '=') && !punct(i + 2, ',') && !(toks[i + 2]?.k === 'id' && toks[i + 2].v === 'from')) continue;
+    if ((t.v === 'import' || t.v === 'export') && !punct(i + 1, '.')) {
+      let j = i + 1; while (j < toks.length && j < i + 400 && toks[j].k !== 's' && !punct(j, ';') && !punct(j, '(')) j++;
+      const s = str(j);
+      if (s !== null && (t.v === 'import' || (toks[j - 1]?.k === 'id' && toks[j - 1].v === 'from'))) out.add(s);
+    }
+  }
+  return out;
+}
+
 const RUNNER = new Set(['test', 'it']);
 const SHADOWABLE = new Set(['test', 'it', 'describe', 'suite']);
 

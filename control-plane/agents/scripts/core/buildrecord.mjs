@@ -25,9 +25,15 @@ import { gitBlobSha } from './hash.mjs';
 import { isFile } from './paths.mjs';
 import * as proc from './proc.mjs';
 import { commandV } from './runtimedetect.mjs';
-import { requireRun } from './runs.mjs';
+import { requireRun, runDir } from './runs.mjs';
 import { builtinScan } from './secretscan.mjs';
-import { measureRun } from './testmeasure.mjs';
+import { KINDS, kindNameKey, measureRun, planKindOf, planKinds } from './testmeasure.mjs';
+import { runnerEntriesAll } from './evidencerepair.mjs';
+import { requireOpenRun } from './approve.mjs';
+import { ledgerIf } from './lifecycle.mjs';
+import { fileText, sectionValue } from './records.mjs';
+import { sha256 } from './hash.mjs';
+import { git } from './git.mjs';
 import { reviewInputs } from './testreview.mjs';
 import { tmScaled, verifyCommandTimeout } from './timeouts.mjs';
 import { prepareWorktree } from './worktree.mjs';
@@ -309,7 +315,59 @@ export function buildRecord(ctx, op, rev = '', runId = '') {
   }
 }
 
-const USAGE = 'usage: agent.sh build-record <ID> [run|show|scan [--json]|mutant-known <file> <id>|mutant-record <file> <id> killed|survived|mutant-summary]';
+const USAGE = 'usage: agent.sh build-record <ID> [run|show|scan [--json]|base|kind <unit|integration|e2e> <test name>|mutant-known <file> <id>|mutant-record <file> <id> killed|survived|mutant-summary]';
+
+/**
+ * A414 (issue 409 AC-3, AC-4): `build-record <ID> base`, lead only. The configured test command(s) run on the run's `repository.base_sha` in a separate export (the build record of
+ * that commit, made once like any other), and the per-test durations their output reports are kept in the run as `base-measure.tsv` (`<command>\t<test name>\t<ms>`), bound by a
+ * sealed `base-measure` row. The measurement compares a test over its budget with its own base time under the SAME command only (a GREEN command that is not the configured test
+ * command has no base time and stays a finding). @param {Context} ctx @param {string} id
+ */
+function baseMeasure(ctx, id) {
+  if (ctx.role !== 'lead') { ctx.err('build-record: only the lead runs the base measurement (agent.sh build-record <ID> base)\n'); return 2; }
+  requireOpenRun(ctx, id);
+  const dir = runDir(ctx, id);
+  const base = sectionValue(ctx, dir, 'repository', 'base_sha');
+  if (!/^[0-9a-f]{7,64}$/.test(base)) { ctx.err(`build-record: the run has no recorded base commit (repository.base_sha is '${base}'); run agent.sh baseline ${id} first\n`); return 2; }
+  if (git(ctx, ['merge-base', '--is-ancestor', base, 'HEAD']).status !== 0) { ctx.err(`build-record: the run's base commit ${base.slice(0, 12)} is not an ancestor of HEAD; nothing is measured\n`); return 2; }
+  const r = buildRecord(ctx, 'run', base, '');
+  ctx.out(r.out); ctx.err(r.err);
+  let k;
+  try { k = recordKey(ctx, base); } catch (e) { if (e instanceof Stop) { ctx.err(e.message); return e.code; } throw e; }
+  if (!isFile(`${k.dir}/done`)) { ctx.err(`build-record: no finished record of the base commit ${base.slice(0, 12)}; nothing is measured\n`); return r.status === 0 ? 1 : r.status; }
+  /** @type {string[]} */ const rows = [];
+  for (const l of readText(`${k.dir}/steps`).split('\n')) {
+    const sid = l.split('\t')[0] ?? '';
+    if (!/^test(\.[0-9]+)?$/.test(sid)) continue;
+    const cmd = catSub(`${k.dir}/${sid}.cmd`);
+    if (cmd === '' || /[\t\n]/.test(cmd)) continue;
+    let text = ''; try { text = readFileSync(`${k.dir}/${sid}.out`, 'utf8'); } catch { continue; }
+    for (const e of runnerEntriesAll(text)) if (!/[\t\n\r]/.test(e.name)) rows.push(`${cmd}\t${e.name}\t${e.ms}\n`);
+  }
+  const body = rows.join('');
+  writeFileSync(`${dir}/base-measure.tsv`, latin1Buf(body));
+  ledgerIf(ctx, id, 'base-measure', '-', '-', `file=base-measure.tsv@${sha256(Buffer.from(body, 'latin1'))} base=${base} tests=${rows.length}`);
+  ctx.out(`base measurement: ${rows.length} test duration(s) of the configured test command(s) on ${base.slice(0, 12)} (base-measure.tsv); a test over its budget on the change and at or over it here, not slower by more than 20% and 200 ms, is info\n`);
+  return 0;
+}
+
+/**
+ * A414 (issue 409 AC-5): `build-record <ID> kind <kind> <test name>`, lead only: the kind of a recorded test that no `## Tests` line of the frozen plan names (a test added after the
+ * freeze), as a sealed `test-kind` row. It changes neither the plan, its hash nor its approval. The implementer whose test it is cannot write it (Core invariant 5).
+ * @param {Context} ctx @param {string} id @param {string[]} rest
+ */
+function kindRecord(ctx, id, rest) {
+  if (ctx.role !== 'lead') { ctx.err('build-record: only the lead records the kind of a test (agent.sh build-record <ID> kind <kind> <test name>)\n'); return 2; }
+  const kind = rest[0] ?? ''; const name = rest.slice(1).join(' ').trim();
+  if (!KINDS.includes(kind) || name === '' || /[\n\r]/.test(name)) { ctx.err(`${USAGE}\n`); return 2; }
+  requireOpenRun(ctx, id);
+  const plan = fileText(ctx, `${runDir(ctx, id)}/PLAN.md`) ?? '';
+  const pk = planKindOf(name, planKinds(plan).names);
+  if (pk !== null) { ctx.err(`build-record: the plan names "${name}" (test_kind: ${pk}); its kind is the plan's and is not recorded here\n`); return 2; }
+  ledgerIf(ctx, id, 'test-kind', '-', '-', `kind=${kind} name_sha=${kindNameKey(name)} name=${name.replace(/[ \t]+/g, ' ')}`);
+  ctx.out(`test kind recorded: "${name}" is ${kind} for ${id} (no ## Tests line names it; the plan and its approval are unchanged)\n`);
+  return 0;
+}
 
 /** `agent.sh build-record <ID> [run|show]`. @param {Context} ctx @param {string[]} args */
 export function buildRecordCommand(ctx, args) {
@@ -326,6 +384,8 @@ export function buildRecordCommand(ctx, args) {
     return r.status;
   }
   if (op === 'mutant-known' || op === 'mutant-record' || op === 'mutant-summary') return mutantCommand(ctx, id, op, args.slice(2));   // A359
+  if (op === 'base' && args.length === 2) return baseMeasure(ctx, id);   // A414
+  if (op === 'kind') return kindRecord(ctx, id, args.slice(2));   // A414
   if (op !== 'run' && op !== 'show') { ctx.err(`${USAGE}\n`); return 2; }
   const r = buildRecord(ctx, op, '', id);
   ctx.out(r.out); ctx.err(r.err);

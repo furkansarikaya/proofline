@@ -20,7 +20,7 @@ import { evidenceRunCounts, fixRoundsDone, reportExecution, reportFacts } from '
 import { requireRun, runDir } from './runs.mjs';
 import { languageFailText, languageScanFiles } from './language.mjs';
 import { asciiLower } from './shellglob.mjs';
-import { fixRoundsLedger, fixRoundsUsed, gateLatestFile, maxFixRounds, requiredGates, riskNotRerun, riskUnsupported } from './gates.mjs';
+import { carriedFindings, fixRoundsLedger, fixRoundsUsed, gateLatestFile, maxFixRounds, requiredGates, riskNotRerun, riskUnsupported } from './gates.mjs';
 import { sha256, sha256File } from './hash.mjs';
 import { humanChecks, records, sectionLines } from './taskfile.mjs';
 import { freshness } from './commands/verify.mjs';
@@ -28,6 +28,7 @@ import { unrecordedIssue } from './trackersync.mjs';
 import { listNames } from './ledger.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 import { siblingScopeRows } from './siblingscope.mjs';
+import { measureRun } from './testmeasure.mjs';
 import { auditClaims, checkClaimsBlock, claimsBlock, CLAIMS_BEGIN, CLAIMS_END, duplicateBlocks, verifyClaimsBlock } from './verifyclaims.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -177,6 +178,21 @@ function validateStructure(ctx, id) {
       for (const p of r.added) if (!am.some((l) => l.includes(p) && asciiLower(l).includes(word))) miss += ` ${p} (${word})`;
     }
     if (miss !== '') fail(`completion report: '## Amendments' does not name every sibling test file an in-class refreeze added with the approval that covered it:${miss}. Write one line per file, for example '- 001.md: adds the existing test <path> to ## Sibling tests, covered by the batch approval (no scope approval asked)'; the amendment file and the sibling-scope ledger row name them (A403)`);
+  }
+  // A414 (issue 409 AC-3): a test over its budget that the base commit is over too stays visible: the report names each one under `## Known Limitations / Follow-up`
+  {
+    const kl = sectionBody(lines, 'Known Limitations / Follow-up');
+    const miss = measureRun(ctx, id).budgetInfo.map((b) => /^BASE-OVER test "([^"]*)"/.exec(b)?.[1] ?? '').filter((n) => n !== '' && !kl.some((l) => asciiLower(l).includes(asciiLower(n))));
+    if (miss.length > 0) fail(`completion report: '## Known Limitations / Follow-up' does not name the test(s) over their time budget on the base commit too (info, A414): ${miss.map((n) => `"${n}"`).join(', ')}; name each with its budget, its time and the base's time (agent.sh build-record ${id} scan lists them)`);
+  }
+  // A414: a finding an earlier waiver carries (the same gate, line and code, reworded) is named in `## Waivers` with its current text, so the carried decision stays visible
+  {
+    const ws = sectionBody(lines, 'Waivers');
+    const miss = carriedFindings(ctx, dir).filter((c) => {
+      const head = c.text.trim().slice(0, 30);
+      return !ws.some((l) => namesId([l], c.gate, c.id) && l.includes(head));
+    });
+    if (miss.length > 0) fail(`completion report: '## Waivers' does not name the finding(s) an earlier waiver carries with their current text (A414): ${miss.map((c) => `${c.gate} ${c.id} (waivers/${c.waiver}): "${c.text.trim().slice(0, 80)}"`).join('; ')}`);
   }
   // A79: every assumption that is not verified is listed in `## Assumptions`
   const sec = sectionBody(lines, 'Assumptions');

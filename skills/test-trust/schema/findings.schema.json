@@ -800,8 +800,14 @@
         "outcome": {
           "enum": [
             "over",
-            "plan_justified"
+            "plan_justified",
+            "base_over"
           ]
+        },
+        "base_ms": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The test's time on the base commit under the same command (required for base_over, copied from the BASE-OVER line of the measurement)."
         },
         "plan_exception": {
           "type": "string",

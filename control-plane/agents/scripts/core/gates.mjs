@@ -285,18 +285,74 @@ export function findingWaived(ctx, dir, rec, finding) {
   if (all.length === 0) return false;
   const rs = hashOnce(ctx, rec);
   const base = rec.slice(rec.lastIndexOf('/') + 1);
-  let ck = '';
-  for (const n of boundNames(ctx, dir, 'waivers', 'waive$', all)) {
+  const bound = boundNames(ctx, dir, 'waivers', 'waive$', all);
+  for (const n of bound) {
     const f = `${dir}/waivers/${n}`;
     if (gateField(ctx, f, 'gate_record') === base && gateField(ctx, f, 'gate_record_sha256') === rs && gateField(ctx, f, 'finding') === finding) return true;
-    // the same finding on a later record of the same gate (a re-run): the waiver carries the finding's persistent key
-    const wk = gateField(ctx, f, 'finding_key');
-    if (wk !== '' && gateField(ctx, f, 'gate') === gate) {
-      if (ck === '') ck = findingWaiverKey(ctx, rec, finding);
-      if (ck !== '' && ck === wk) return true;
+  }
+  return carriedWaiver(ctx, dir, rec, finding, bound) !== '';
+}
+
+/**
+ * A414 (issues 409 and 410): the earlier ledger-bound waiver that covers FINDING of REC because it was given for the same finding on an earlier record of the same gate: the
+ * same stable key (gate, focus, file, the content of the finding's line and its place among equal lines; never the reviewer's wording or the finding id, which change between
+ * rounds). The waiver's own key is computed from ITS gate record (unchanged since: the hash the waiver recorded), never read from a field an agent could edit. Several findings
+ * on one line share a key: the record may carry at most as many of them as one earlier record had waived findings with that key, else none is carried (it cannot be told which one
+ * is new; the safe side). SECRETS and SECURITY never reach here. '' when none. @param {Context} ctx @param {string} dir @param {string} rec @param {string} finding @param {string[]} bound
+ */
+export function carriedWaiver(ctx, dir, rec, finding, bound) {
+  const gate = gateField(ctx, rec, 'gate');
+  if (gate === 'SECRETS' || gate === 'SECURITY') return '';
+  const same = bound.filter((n) => gateField(ctx, `${dir}/waivers/${n}`, 'gate') === gate);
+  if (same.length === 0) return '';
+  const ck = findingWaiverKey(ctx, rec, finding);
+  if (ck === '') return '';
+  /** @type {Map<string, Set<string>>} */ const perRecord = new Map();
+  let first = '';
+  for (const n of same) {
+    const f = `${dir}/waivers/${n}`;
+    const wr = gateField(ctx, f, 'gate_record');
+    if (!/^[0-9]{3}-[A-Z_]+\.yaml$/.test(wr)) continue;
+    const wrec = `${gatesDir(dir)}/${wr}`;
+    if (!isFile(wrec) || hashOnce(ctx, wrec) !== gateField(ctx, f, 'gate_record_sha256')) continue;
+    const fid = gateField(ctx, f, 'finding');
+    if (!blockingFindingIds(ctx, wrec).includes(fid) || findingWaiverKey(ctx, wrec, fid) !== ck) continue;
+    const s = perRecord.get(wr) ?? new Set(); s.add(fid); perRecord.set(wr, s);
+    if (first === '') first = n;
+  }
+  if (first === '') return '';
+  const most = Math.max(...[...perRecord.values()].map((s) => s.size));
+  const here = blockingFindingIds(ctx, rec).filter((x) => findingWaiverKey(ctx, rec, x) === ck).length;
+  return here <= most ? first : '';
+}
+
+/**
+ * A414: the findings of the latest record of each required gate that an earlier waiver carries (no waiver of their own on that record), with their current text: the completion
+ * report names each one, so a carried decision stays visible to the user. @param {Context} ctx @param {string} dir
+ * @returns {Array<{ gate: string, id: string, text: string, waiver: string }>}
+ */
+export function carriedFindings(ctx, dir) {
+  /** @type {Array<{ gate: string, id: string, text: string, waiver: string }>} */ const out = [];
+  const bound = boundNames(ctx, dir, 'waivers', 'waive$', listNames(`${dir}/waivers`, /^[0-9]{3}-.*\.yaml$/));
+  if (bound.length === 0) return out;
+  for (const g of requiredGates(ctx, dir)) {
+    if (g === 'SECRETS' || g === 'SECURITY') continue;
+    const rec = gateLatestFile(ctx, dir, g, '-');
+    if (rec === '' || !isFile(rec)) continue;
+    const base = rec.slice(rec.lastIndexOf('/') + 1);
+    for (const id of blockingFindingIds(ctx, rec)) {
+      const own = bound.some((n) => gateField(ctx, `${dir}/waivers/${n}`, 'gate_record') === base && gateField(ctx, `${dir}/waivers/${n}`, 'finding') === id);
+      if (own) continue;
+      const w = carriedWaiver(ctx, dir, rec, id, bound);
+      if (w === '') continue;
+      const textOf = (/** @type {string} */ r, /** @type {string} */ f) => (findingRows(ctx, r).find((x) => x.split('|')[0] === f) ?? '').split('|')[3] ?? '';
+      const text = textOf(rec, id);
+      // the same words as the waived finding were carried before A414 too; a reworded one is named with its new text
+      const was = textOf(`${gatesDir(dir)}/${gateField(ctx, `${dir}/waivers/${w}`, 'gate_record')}`, gateField(ctx, `${dir}/waivers/${w}`, 'finding'));
+      if (text !== was) out.push({ gate: g, id, text, waiver: w });
     }
   }
-  return false;
+  return out;
 }
 
 /** `git hash-object --stdin` of a text without a final newline (macOS and GNU sed keep a missing final newline missing; the key must equal the one `waive` computes). @param {string} text */
@@ -322,33 +378,50 @@ export function findingKey(ctx, fp, loc0, txt) {
   return `${path0}~${blobId(wordsOf(txt)).slice(0, 12)}`;
 }
 
+/** The leading rule or category code of a finding's text (A414): the first `R002`, `C003`, `F004`, `N3` (one to three capitals and one to four digits, the first of a `C003/C004` list), else a leading test-trust category (`over_budget`, `real_wait`, ...); '' when the text starts with neither. @param {string} txt */
+export function findingCode(txt) {
+  const t = txt.replace(/^[ \t]+/, '');
+  const m = /^([A-Z]{1,3}[0-9]{1,4})(?![A-Za-z0-9])/.exec(t);
+  if (m) return m[1];
+  const c = /^(over_budget|real_wait|clock_not_injected|not_measured|hollow|slow|flaky_[a-z_]+)(?![A-Za-z0-9_])/.exec(t);
+  return c ? c[1] : '';
+}
+
 /**
  * `finding_waiver_key RECORD FINDING-ID`: the persistent identity of a finding, so that a waiver follows the finding and not the gate record; empty when
- * no order can be told (the waiver then binds the record only, the safe side).
- * @param {Context} ctx @param {string} rec @param {string} fid
+ * no order can be told (the waiver then binds the record only, the safe side). A414 (issues 409 and 410): the gate, its focus, the file, the content of the cited
+ * line or of every line of a cited range (trimmed; not its number: an edit above it keeps the key), the place of that content among equal (trimmed) contents of the file,
+ * and the finding's leading rule or category code (`findingCode`): the reviewer's wording and the finding id change between rounds, its code does not. A finding with no
+ * code keeps its words in the key (as before A414), so a reworded finding without a code is asked again; text only narrows a match, never widens it. A finding with no
+ * readable, non-blank line or range of a file has no key. @param {Context} ctx @param {string} rec @param {string} fid
  */
 export function findingWaiverKey(ctx, rec, fid) {
-  const row = findingRows(ctx, rec).find((r) => r.split('|')[0] === fid);
-  if (row === undefined) return '';
-  const cols = row.split('|');
-  const loc = (cols[2] ?? '').replace(/ /g, '');
-  const txt = cols[3] ?? '';
-  const fp = gateField(ctx, rec, 'fingerprint');
-  const fc = gateField(ctx, rec, 'focus');
-  const k = findingKey(ctx, fp, loc, txt);
-  let n = loc.includes(':') ? loc.slice(loc.lastIndexOf(':') + 1) : loc;
-  n = n.replace(/-[^]*$/, '');
-  if (!/^[0-9]+$/.test(n)) return '';
-  if (loc === n) return '';
-  const lt = treeLine(ctx, fp, loc);
-  if (lt === '') return '';
-  let ord = 0;
-  if (Number(n) > 1) {
-    const text = catFile(ctx, `${fp}:${loc.slice(0, loc.lastIndexOf(':'))}`);
-    if (text !== null) { const lines = text.split('\n'); for (let i = 0; i < Number(n) - 1 && i < lines.length; i++) if (lines[i] === lt) ord++; }
-  }
-  const line = `${gateField(ctx, rec, 'gate')}\t${fc === '' ? '-' : fc}\t${k}\t${ord}\t${wordsOf(txt)}\n`;
-  return blobId(line);
+  return ctx.once(`waiver-key:${rec}:${hashOnce(ctx, rec)}:${fid}`, () => {
+    const row = findingRows(ctx, rec).find((r) => r.split('|')[0] === fid);
+    if (row === undefined) return '';
+    const cols = row.split('|');
+    const loc = (cols[2] ?? '').replace(/ /g, '');
+    const fp = gateField(ctx, rec, 'fingerprint');
+    const fc = gateField(ctx, rec, 'focus');
+    if (!loc.includes(':')) return '';
+    const p = loc.slice(0, loc.lastIndexOf(':'));
+    const m = /^([0-9]+)(?:-([0-9]+))?$/.exec(loc.slice(loc.lastIndexOf(':') + 1));
+    if (m === null || p === '') return '';
+    const from = Number(m[1]); const to = m[2] === undefined ? from : Number(m[2]);
+    if (!(from >= 1 && to >= from && to - from < 2000)) return '';
+    const text = treeText(ctx, `${fp}:${p}`);
+    if (text === null) return '';
+    const lines = text.split('\n').map((l) => l.replace(/^[ \t\n\v\f\r]*/, '').replace(/[ \t\n\v\f\r]*$/, ''));
+    if (to > lines.length) return '';
+    const content = lines.slice(from - 1, to).join('\n');
+    if (!/[^ \t\n\v\f\r]/.test(content)) return '';
+    // the place among equal (trimmed) contents before it, counted on the same trimmed form the key hashes
+    let ord = 0;
+    for (let i = 0; i + (to - from) < from - 1; i++) if (lines.slice(i, i + (to - from) + 1).join('\n') === content) ord++;
+    const code = findingCode(cols[3] ?? '');
+    const what = code !== '' ? `code ${code}` : `words ${wordsOf(cols[3] ?? '')}`;
+    return blobId(`${gateField(ctx, rec, 'gate')}\t${fc === '' ? '-' : fc}\t${p}@${blobId(content).slice(0, 12)}\t${ord}\t${what}\n`);
+  });
 }
 
 /** `[ -s FILE ]` @param {string} file */
@@ -641,6 +714,15 @@ export function gateDeps(ctx, dir, gate) {
 
 // ---- fix rounds -----------------------------------------------------------------------------------------------------------------
 
+/**
+ * A file of a fingerprint tree (`<tree>:<path>`), read once per invocation (A414: the stable waiver key reads the records of every earlier waiver; a tree id names
+ * immutable content, so the cache cannot go stale). @param {Context} ctx @param {string} spec @returns {string | null}
+ */
+function treeText(ctx, spec) {
+  if (!/^[0-9a-f]{7,64}:/.test(spec)) return catFile(ctx, spec);
+  return ctx.once(`tree-text:${spec}`, () => catFile(ctx, spec));
+}
+
 /** `tree_line FINGERPRINT PATH:LINE`: the text of that line in that tree ('' when unknown). @param {Context} ctx @param {string} fp @param {string} loc */
 function treeLine(ctx, fp, loc) {
   const colon = loc.lastIndexOf(':');
@@ -648,7 +730,7 @@ function treeLine(ctx, fp, loc) {
   let n = colon < 0 ? loc : loc.slice(colon + 1);
   n = n.replace(/-[^]*$/, '');
   if (!/^[0-9]+$/.test(n) || Number(n) <= 0 || p === loc) return '';
-  const text = catFile(ctx, `${fp}:${p}`);
+  const text = treeText(ctx, `${fp}:${p}`);
   if (text === null) return '';
   const lines = text.split('\n');
   return lines[Number(n) - 1] ?? '';
