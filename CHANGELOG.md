@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.240 — 2026-12-02
+
+- Fix (A419): an UNSUPPORTED visual or performance focus (a missing browser or benchmark setup) is carried over a fix round like a pass and not dispatched again until its tool appears or the round changes what it reads; a later IMPLEMENTED of a run does not double-run the tests when only prose documents changed since its clean double run; before the freeze `next` lists existing test files outside the scope that name a scope file (`lint=scope_test_readers`) so the lead asks one scope question instead of a BLOCKED round; the batch split and accept questions get a typed-only option c that keeps the answer as a standing preference for tasks of the same class (`revoke proceed-unsplit`) or keeps the listed DESIGN.md rationales while their exact lines stay.
+
 ## 0.0.239 — 2026-12-02
 
 - Fix (A418): four hook refusals of legitimate review commands are gone: a `[` in a quoted Python or JavaScript program (`rows=[]`) no longer counts as a glob that could be `proofline` or `config`; the reviewer's `agent.sh submit ... --report - <<'EOF'` with a quoted reason holding `;` or parentheses is a report again; `node --test --test-name-pattern='^name$'` is allowed; a review role's program is refused only where git or gh itself runs a push, branch or tag word (a variable named `worktree` or `a.push(` no longer counts).
@@ -9,7 +13,6 @@
 ## 0.0.238 — 2026-12-02
 
 - Change (A415, part of issue 408): Codex roles run without the OS sandbox, like Claude roles. A Codex worker of every role is started with `codex exec -s danger-full-access` and no `proofline-worker` permission profile, because Codex's sandbox refused Chromium's Mach port and a Codex test reviewer could not run a browser test; the proofline hooks guard both runtimes (a tripwire for honest mistakes, not a boundary), and a Codex worker is started only while `.codex/hooks.json` wires the PreToolUse hook for every tool and the Codex config trusts the project (Codex runs no project hook in an untrusted project; the step is BLOCKED with the one-time step to trust it, and `proofline doctor` reports the same check). Worker evidence of a Codex worker whose CODEX_HOME is not `~/.codex` is no longer rejected (its sessions are looked up in that folder). A Codex worker can now write `$HOME` like a Claude worker (limit A386.1 closed, A415.1 added). `codex.sandbox.failover` stays for a sandbox around the dispatcher itself (a Codex lead in `workspace-write`).
-- Fix (A419): an UNSUPPORTED visual or performance focus (a missing browser or benchmark setup) is carried over a fix round like a pass and not dispatched again until its tool appears or the round changes what it reads; a later IMPLEMENTED of a run does not double-run the tests when only prose documents changed since its clean double run; before the freeze `next` lists existing test files outside the scope that name a scope file (`lint=scope_test_readers`) so the lead asks one scope question instead of a BLOCKED round; the batch split and accept questions get a typed-only option c that keeps the answer as a standing preference for tasks of the same class (`revoke proceed-unsplit`) or keeps the listed DESIGN.md rationales while their exact lines stay.
 
 ## 0.0.237 — 2026-12-01
 
