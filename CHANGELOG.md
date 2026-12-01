@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.234 — 2026-12-01
+
+- Feature (A413): after a fix round `next` prints, for every gate that runs again, `changed_since=<GATE> <paths>`: the files of that gate's read-set that changed since its record, to paste as `FILES_CHANGED` so the re-review looks at the changed lines. For the QA visual focus it prints `visual_rerun=`: the widths that changed stylesheet declaration lines inside px-width `@media` blocks can reach (a changed brace or comment boundary means every width; viewport names are letters, digits, `_` and `-` only) and the viewports whose cells may be reused, or `all`. visual-proof's `measure.mjs` writes `raw.json` and takes `--reuse <raw.json> --reuse-viewports <names>`; `record` accepts a visual PASS with reused cells only outside the changed widths and only when each reused cell equals a cell digest of the earlier visual record. Which gates run is unchanged (A353 read-sets; SECRETS every round, SECURITY on any product change). Measured on the archived site run that motivated it: 0 minutes would have been saved (every re-run followed a FAIL or a change to files the gate read); see A413.
+
 ## 0.0.233 — 2026-12-01
 
 - Fix (A412, part of issue 402): a night batch's first `batch-next` offers to keep the computer awake (`batch-awake`) and an ended sleep inhibitor is told once, not on every `batch-next`; the sibling-test scan ignores changed outputs shorter than 4 characters or made only of a file extension (`.md`); a read-only command (`cat`, `grep`, `git log`, `gh issue view` ...) that names proofline and a `config` word is no longer refused by the hook, while writes stay refused; a task that says "No new dependency" is not asked the pre-flight dependency question; docs/concepts/night-mode.md gives the `/goal` text for a batch.

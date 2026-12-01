@@ -74,8 +74,10 @@ re-run it on a weaker model (D7).
    task or plan changes; `A refreeze <ID> <AMENDMENT> --rebind-qa`); when the batch summary or the plan approval the user
    gave covers that class, the refreeze asks nothing, keeps the earlier RED/GREEN, and the implementer records RED and GREEN
    for each added file. Otherwise the refreeze refuses with the scope refusal and writes the scope request: relay it.
-4. `A handoff <ID> IMPLEMENTED`, `A tier <ID>`, `A pipeline <ID>`. Every gate is now `stale` or `missing`
-   (any byte change); re-run exactly the gates that are not `pass`/`waived`.
+4. `A handoff <ID> IMPLEMENTED`, `A tier <ID>`, `A pipeline <ID>`. A gate whose read-set changed is now `stale`
+   (A353: SECRETS always, SECURITY on any product, dependency or configuration change); re-run exactly the gates that are not `pass`/`waived`.
+   Paste each gate's `changed_since=` line of `A next <ID>` as its `FILES_CHANGED`, and for `qa --focus visual` the `visual_rerun=` line
+   into the OBJECTIVE: it names the widths to measure and the viewports to reuse with `measure.mjs --reuse` (A413); `all` means every cell.
 5. Round 2 sets `escalation=yes`; `decide` adds `fix_round_2` (a stronger effort step for the implementer and the
    re-run gates; a repeated role never runs above its first attempt or `execution_policy.repeat_model_cap`, A362). Never pass a stronger model by hand.
 6. **Exhausted:** after `review.max_fix_rounds` rounds with open findings, `next` prints

@@ -77,7 +77,7 @@ FINDINGS:                                             fix rounds and gate re-run
 | id | severity (blocking\|info) | path:line | finding | evidence |
 |---|---|---|---|---|
 | ... |
-FILES_CHANGED: <paths changed in the previous round>  fix rounds and gate re-runs only
+FILES_CHANGED: <paths changed in the previous round>  fix rounds and gate re-runs only (a re-run gate: its `changed_since=` line of `next`, A413)
 ANSWERS:                                              restart after NEEDS_INPUT only: the user's answers verbatim, numbered as the questions
 1. <user's answer text>
 STOP: <one sentence: when to stop and return>
