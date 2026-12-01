@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.231 — 2026-12-01
+
 - Fix (A410, part of issue 402): a combined reply is recorded segment by segment while several runs wait ("approve review_tests-1, approve review_tests-2, approve scope GH-47" records all three; "approve scope GH-47, GH-46: b" records the scope and the answer of GH-46); a plain "approve scope" while two runs wait is still refused and named back with the phrase to type ("approve scope GH-46" or "approve scope GH-47"), and `request-approval` and `next-user deliver` print the phrase with the run id then. An answer typed to a closed question of the lead or of the control plane (also an option letter, `GH-46: b`, or the first line or sentence of a longer message) is recorded as the user's (`answered_by: user`), for worktree runs too. The friction report's `fix rounds used` counts the `fix_round` handoffs of the ledger.
 
 ## 0.0.230 — 2026-12-01
