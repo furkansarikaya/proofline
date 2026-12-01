@@ -18,6 +18,7 @@ import { captureField } from './capture.mjs';
 import { fail } from './errors.mjs';
 import { HEDGE_WORDS, approvalNorm, approvalPhrases, latestCapture, promptsDir, safeStateFile, sharedDirOf } from './approvals.mjs';
 import { sha256 } from './hash.mjs';
+import { asciiLower, asciiUpper } from './shellglob.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -102,7 +103,7 @@ export function preferenceSaid(ctx, message, qn) {
   let t;
   try { t = readFileSync(f, 'latin1'); } catch { return false; }
   if (sha256(t) !== m[2]) return false;
-  const low = t.toLowerCase().replace(/\n/g, ' ');
+  const low = asciiLower(t).replace(/\n/g, ' ');
   return new RegExp(`(^|[^a-z0-9])${qn}[ :.)=,-]*(?:(?:option|answer) +)?c(?:[^a-z0-9]|$)`).test(low);
 }
 
@@ -114,7 +115,7 @@ export function preferenceSaid(ctx, message, qn) {
 function preferenceAnswered(ctx, r) {
   const o = /^batch:([0-9a-f]{12}):(Q[0-9]+)$/.exec(r.origin);
   const name = r.message.split('#')[0] ?? '';
-  if (o === null || o[2].toLowerCase() !== r.named) return false;
+  if (o === null || asciiLower(o[2]) !== r.named) return false;
   const bd = `${ctx.sharedMain()}/.agents/local/batch`;
   for (const f of [`${bd}/answers.tsv`, `${bd}/history/${o[1]}/answers.tsv`]) {
     if (!existsSync(f) || !safeStateFile(ctx, f)) continue;
@@ -209,7 +210,7 @@ export function rationaleCarried(ctx, rule, surface, hash) { return findStanding
 
 /** The lines the batch summary and `standing list` show. @param {StandingRow} r */
 export function describeStanding(r) {
-  if (r.scope === 'preference') return `preference ${r.rule}: prose documents (.md, .rst, .adoc, ADRs among them; never a file that holds code or data, never .mdx) take a tdd_exemption with a specific reason per path and are not asked again, chosen by you as option c of ${r.named.toUpperCase()} in message ${r.message.split('#')[0]} on ${r.date}, from ${r.origin}`;
+  if (r.scope === 'preference') return `preference ${r.rule}: prose documents (.md, .rst, .adoc, ADRs among them; never a file that holds code or data, never .mdx) take a tdd_exemption with a specific reason per path and are not asked again, chosen by you as option c of ${asciiUpper(r.named)} in message ${r.message.split('#')[0]} on ${r.date}, from ${r.origin}`;
   if (r.scope === 'measure') {
     const k = /^kind:([^:]+):(.*)$/.exec(r.surface);
     const where = r.surface.startsWith('page:') ? `the page ${r.surface.slice(5)}` : k === null ? r.surface : `pages of kind ${k[1]} (paths ${k[2]})`;

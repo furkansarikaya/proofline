@@ -259,7 +259,7 @@ function mentionsAsData(c) {
  * (`-A3`, `-n5`); `l`: long options (or find's single-dash predicates), compared whole, `--name=value` by its name; `num`: `-<digits>` (head -5, git log -3). An option token
  * outside the set, an abbreviation (`--op`) included, makes the command not read-only. `echo` and `printf` are never read-only here (an echo of `proofline config <key> <value>`
  * fails closed, A376).
- * @type {Record<string, { s: string, v: string, l: string[], num?: boolean }>}
+ * @type {Record<string, { s: string, v: string, l: string[], num?: boolean, any?: string }>}
  */
 const READ_OPTS = {
   cat: { s: 'AbeEnstTuv', v: '', l: ['--number', '--number-nonblank', '--show-all', '--show-ends', '--show-tabs', '--squeeze-blank'] },
