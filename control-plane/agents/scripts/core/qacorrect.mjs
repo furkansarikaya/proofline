@@ -18,13 +18,14 @@ import { led } from './lifeutil.mjs';
 import * as proc from './proc.mjs';
 import { fileLines, gateField, gatesEnforced, ledgerRows, sectionValue } from './records.mjs';
 import { runDir } from './runs.mjs';
+import { asciiLower, asciiUpper } from './shellglob.mjs';
 import { pipelineNeeds } from './signals.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
 /** A scenario id by key (case-insensitive, leading zeros ignored, as validate-qa.mjs compares them). @param {string} s */
-const key = (s) => s.toUpperCase().replace(/-0+([0-9])/, '-$1');
+const key = (s) => asciiUpper(s).replace(/-0+([0-9])/, '-$1');
 /** The head line of a scenario: id, criteria, optional category, title. */
 const HEAD = /^- (QA-[0-9]+) \(([^)]*)\)( \[([a-z-]+)\])?: (.*)$/i;
 
@@ -41,7 +42,7 @@ function blocks(lines) {
   return out;
 }
 /** The criteria of a head line as sorted keys. @param {string} s */
-const criteria = (s) => [...s.toUpperCase().matchAll(/AC-0*([0-9]+)/g)].map((m) => `AC-${m[1]}`).sort().join(',');
+const criteria = (s) => [...asciiUpper(s).matchAll(/AC-0*([0-9]+)/g)].map((m) => `AC-${m[1]}`).sort().join(',');
 /**
  * The keyed lines of a block's indented lines: `key -> value` (a line without a `key:` continues the value before it, so no line escapes the comparison), and the keys written more than
  * once (validate-qa.mjs keeps the LAST value of a repeated key, so a repeated key could hide a second `execution:`: refused). @param {string[]} b
@@ -51,7 +52,7 @@ function keyed(b) {
   let cur = '(head)';
   for (const l of b) {
     const m = /^[ \t]+([A-Za-z][A-Za-z_-]*):(.*)$/.exec(l);
-    if (m) { cur = m[1].toLowerCase(); if (kv.has(cur)) dup.push(cur); kv.set(cur, m[2].trim()); } else kv.set(cur, `${kv.get(cur) ?? ''}\n${l.trim()}`);
+    if (m) { cur = asciiLower(m[1]); if (kv.has(cur)) dup.push(cur); kv.set(cur, m[2].trim()); } else kv.set(cur, `${kv.get(cur) ?? ''}\n${l.trim()}`);
   }
   return { kv, dup };
 }
