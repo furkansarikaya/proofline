@@ -16,8 +16,8 @@ role.explorer.agent	8900
 role.explorer.skill	14100
 role.implementer.agent	12600
 role.implementer.skill	14750
-role.qa.agent	12450
-role.qa.skill	16350
+role.qa.agent	12800
+role.qa.skill	16450
 role.reviewer.agent	17950
 role.reviewer.skill	37400
 role.security_reviewer.agent	9450

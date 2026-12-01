@@ -17,6 +17,7 @@ import {
   APPROVAL_FILLERS, HEDGE_WORDS, rationaleLineIn, DESIGN_MD_CANDIDATES,
 } from './approvals.mjs';
 import { answersOpenQuestion } from './answerforms.mjs';
+import { recordSurvivors } from './survivors.mjs';
 import { blockingFindingIds, gateFocusStatus, gateLatestFile, notMutatedFinding, requiredGates, taskPatchFingerprint, testReviewConfigCaps } from './gates.mjs';
 import { forecastRows, readTail } from './forecast.mjs';
 import { gateFingerprint } from './fingerprint.mjs';
@@ -137,14 +138,19 @@ function findingRuleKey(ctx, rec, fid) {
   return '';
 }
 
-/** `waive_group_ids RECORD FINDING-ID`: FINDING-ID first, then the open blocking findings of the same rule. @param {Context} ctx @param {string} rec @param {string} fid */
+/**
+ * `waive_group_ids RECORD FINDING-ID`: FINDING-ID first, then the open blocking findings of the same rule. A408: a surviving mutant of a tests review (a `survivor:` line of the record) groups
+ * with exactly the other survivors of that record, and nothing else. @param {Context} ctx @param {string} rec @param {string} fid
+ */
 export function waiveGroupIds(ctx, rec, fid) {
+  const sv = recordSurvivors(ctx, rec).map((s) => s.id);
+  if (sv.includes(fid)) return [fid, ...sv.filter((x) => x !== fid)];
   const k = findingRuleKey(ctx, rec, fid);
   const out = [fid];
   // A402 (review round 2): the control plane's not-mutated row is never in a group, in either direction
   const nm = notMutatedFinding(ctx, rec)?.id ?? '';
   if (k === '' || fid === nm) return out;
-  for (const x of blockingFindingIds(ctx, rec)) if (x !== fid && x !== nm && findingRuleKey(ctx, rec, x) === k) out.push(x);
+  for (const x of blockingFindingIds(ctx, rec)) if (x !== fid && x !== nm && !sv.includes(x) && findingRuleKey(ctx, rec, x) === k) out.push(x);
   return out;
 }
 
@@ -598,7 +604,11 @@ export function requestApproval(ctx, id0, kind0) {
       // A402: one waiver of the not-mutated row accepts the whole list, and nothing else
       const nmf = notMutatedFinding(ctx, wr);
       if (nmf !== null && wg.includes(nmf.id)) rows += `${rows === '' ? '' : '\n'}   this one approval accepts the criteria the minutes cap left without a claim mutant: ${nmf.text}; they are recorded as not mutated, accepted by the user, and the run goes on with the same cap. It does not cover a surviving mutant, a claim killed only by an error, or any SECRETS or SECURITY finding`;
-      if (wg.length > 1) rows +=`${rows === '' ? '' : '\n'}   this one decision covers ${wg.length} findings of the same rule in ${wr.slice(wr.lastIndexOf('/') + 1)}: ${wg.slice(0, 3).join(' ')} ... (detail: that gate record and the report); the lead records it with: agent.sh waive ${id} ${kind.slice(6)} --group --reason TEXT`.replace(' ... (detail', '... (detail');
+      // A408: the surviving mutants of a tests review: each one listed, and the one approval covers exactly them
+      const sv = recordSurvivors(ctx, wr);
+      if (sv.some((x) => x.id === kind.slice(6))) {
+        rows += `${rows === '' ? '' : '\n'}   this one approval accepts the ${wg.length} surviving mutant(s) of ${wr.slice(wr.lastIndexOf('/') + 1)} in writing, and nothing else:${sv.map((x) => `\n     ${x.id}: ${x.text}`).join('')}\n   it does not cover another finding of that record, a criterion left without a claim mutant, or any SECRETS or SECURITY finding; the lead records it with: agent.sh waive ${id} ${kind.slice(6)} --group --reason TEXT`;
+      } else if (wg.length > 1) rows +=`${rows === '' ? '' : '\n'}   this one decision covers ${wg.length} findings of the same rule in ${wr.slice(wr.lastIndexOf('/') + 1)}: ${wg.slice(0, 3).join(' ')} ... (detail: that gate record and the report); the lead records it with: agent.sh waive ${id} ${kind.slice(6)} --group --reason TEXT`.replace(' ... (detail', '... (detail');
     }
   }
   if (kind === 'scope' && plan !== null) rows = scopeExceptionRows(ctx, id, plan);

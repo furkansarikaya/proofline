@@ -16,6 +16,7 @@ export const USAGE_LINES = [
   "  open-runs | discard-stray <ID> <FILE-NAME|evidence/FILE-NAME>   (lead: remove one stray, non-artifact regular file of the run directory or of its evidence/ folder, A219)",
   "  discard-untracked <ID> <PATH>...   (lead, A357: remove the untracked files or folders the run created outside its plan scope, e.g. the stray folder of a role; never a tracked, baseline or scope path, never through a link; ledgered)",
   "  submit <ID> [--result R] --confidence C [--focus F] [--artifact P] [--findings FILE|-] [--report FILE|-] [--reason T] [--questions F] [--agent TOKEN]",
+  "  submit <ID> --correct-scenario QA-<n> --report FILE|- --reason T [--agent TOKEN]   (A408, role qa: corrects one scenario of the frozen QA plan that a QA FAIL named)",
   "  record <ID> [--file F] | gate <ID> <GATE> <pass|fail> [ARTIFACT] | secret-scan <ID>",
   "  decide <ID> <ROLE> --dry|--agent-path [--focus F] [--runtime RT] [--model M] [--effort E] [--context-bytes N] | ledger-note <ID> <TEXT>",
   "  hook-time <ID> (runtime hooks: move the hook timings spooled in .agents/local/hook-times into the ledger) | language-check [FILE|-] (the write-time language check; exit 1 on non-English text outside a '> ' quote block)",
