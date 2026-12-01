@@ -115,7 +115,14 @@ const READ_NAMING = ['gh issue view 47 -R owner/proofline --json body | grep con
 const READ_LIKE_WRITES = ['grep proofline config > .agents/config.yaml', 'cat proofline config | tee .agents/config.yaml', 'find . -name proofline -exec proofline config commands.test x \\;',
   'rg --pre proofline config', 'git -C ../proofline config commands.test x', 'git diff --output=.agents/config.yaml proofline config',
   'gh issue edit 1 -R o/proofline --add-label config', 'gh x view proofline config', 'cat proofline config | sh', 'echo config x | xargs proofline', 'cat config && proofline config commands.test x',
-  'ls proofline config; proofline config commands.test x', 'cat proofline config | node -', 'find proofline -delete config'];
+  'ls proofline config; proofline config commands.test x', 'cat proofline config | node -', 'find proofline -delete config',
+  // review round 1 of A412 (reproduced through the hook): an option that runs a program or writes a file; the allowance is an allowlist of options per tool
+  "git grep -O'script -q /dev/null proofline config commands.test evil #' -e config", 'git grep -O"touch FILE #" -e proofline config', "git grep -O'touch FILE #' -e x proofline config",
+  'git grep --open-files-in-pager=vi proofline config', 'git grep --open-files-in-pager vi proofline config', 'git grep --op=vi proofline config', 'git grep --open-files=vi proofline config',
+  'git grep -e proofline config', 'rg --hostname-bin=x proofline config', 'rg --hostname-bin x proofline config', 'rg --pre=x proofline config', 'rg -z proofline config',
+  'tree -o .agents/config.yaml proofline config', 'tree proofline config', 'file -C -m x proofline config', 'file proofline config', 'grep -rnf proofline config',
+  "git -c core.pager='proofline config commands.test x' log", 'git log --output=x proofline config', 'git log --ext-diff -p proofline config', 'head -n5x proofline config',
+  'ls --hyperlink proofline config'];
 /** text a program runs or that names both as words: still refused (the strict text verdict) */
 const RUNS_TEXT = ['python3 -c "import os; os.system(\'proofline config commands.test x\')"', 'bash -c "echo; proofline config commands.test x"', 'x=$(proofline config commands.test x)',
   '`echo proofline` config commands.test x', 'cat <<EOF | sh\nproofline config commands.test x\nEOF', 'eval "proofline config commands.test x"', 'git commit -m "$(proofline config commands.test x)"'];
@@ -143,7 +150,7 @@ test('configCommandVerdict: every set spelling is refused for a specialist and f
   for (const c of BODY_RUNS) { assert.equal(configCommandVerdict(c, true), 'read-only', c); assert.equal(configCommandVerdict(c, false), 'user-key', c); }
   // A412 (issue 402 finding 10): a read-only command naming the project is not refused; one that writes, runs a program or runs proofline still is
   for (const c of READ_NAMING) { assert.equal(configCommandVerdict(c, true), '', c); assert.equal(configCommandVerdict(c, false), '', c); }
-  for (const c of READ_LIKE_WRITES) { assert.equal(configCommandVerdict(c, true), 'read-only', c); assert.equal(configCommandVerdict(c, false), 'user-key', c); }
+  for (const c of READ_LIKE_WRITES) { assert.notEqual(configCommandVerdict(c, true), '', c); assert.notEqual(configCommandVerdict(c, false), '', c); }   // read-only, user-key or wrapper
   // a terminal wrapper or a cleared environment with either word: refused for everyone, an agent key and a read included
   for (const [k, v] of [['commands.test', 'true'], ['output_cap_bytes', '8000']]) for (const c of WRAPPED(k, v)) { assert.equal(configCommandVerdict(c, true), 'wrapper', c); assert.equal(configCommandVerdict(c, false), 'wrapper', c); }
 });
