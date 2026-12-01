@@ -12,6 +12,7 @@ import { catFile, git, objectExists, sortUnique } from './git.mjs';
 import { gateLatestFile, gateReadSetLines, patchManifest, treeDiff, validGateFile } from './gates.mjs';
 import { fileLines, fileText, gateField, textLines } from './records.mjs';
 import { strictTestPath } from './signals.mjs';
+import { asciiLower } from './shellglob.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 /** @typedef {[number, number]} Range inclusive viewport widths in px */
@@ -54,7 +55,7 @@ export function mediaWidthRange(header) {
     if (f === null) return null;
     bound = true;
     const v = Number(f[2]);
-    if (f[1].toLowerCase() === 'min') lo = Math.max(lo, v); else hi = Math.min(hi, v);
+    if (asciiLower(f[1]) === 'min') lo = Math.max(lo, v); else hi = Math.min(hi, v);
   }
   return bound ? [lo, hi] : null;
 }
