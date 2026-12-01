@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.239 — 2026-12-02
+
+- Fix (A418): four hook refusals of legitimate review commands are gone: a `[` in a quoted Python or JavaScript program (`rows=[]`) no longer counts as a glob that could be `proofline` or `config`; the reviewer's `agent.sh submit ... --report - <<'EOF'` with a quoted reason holding `;` or parentheses is a report again; `node --test --test-name-pattern='^name$'` is allowed; a review role's program is refused only where git or gh itself runs a push, branch or tag word (a variable named `worktree` or `a.push(` no longer counts).
+
 ## 0.0.238 — 2026-12-02
 
 - Change (A415, part of issue 408): Codex roles run without the OS sandbox, like Claude roles. A Codex worker of every role is started with `codex exec -s danger-full-access` and no `proofline-worker` permission profile, because Codex's sandbox refused Chromium's Mach port and a Codex test reviewer could not run a browser test; the proofline hooks guard both runtimes (a tripwire for honest mistakes, not a boundary), and a Codex worker is started only while `.codex/hooks.json` wires the PreToolUse hook for every tool and the Codex config trusts the project (Codex runs no project hook in an untrusted project; the step is BLOCKED with the one-time step to trust it, and `proofline doctor` reports the same check). Worker evidence of a Codex worker whose CODEX_HOME is not `~/.codex` is no longer rejected (its sessions are looked up in that folder). A Codex worker can now write `$HOME` like a Claude worker (limit A386.1 closed, A415.1 added). `codex.sandbox.failover` stays for a sandbox around the dispatcher itself (a Codex lead in `workspace-write`).
@@ -9,7 +13,6 @@
 ## 0.0.237 — 2026-12-01
 
 - Fix (A417, issue 410 AC-1, AC-3, AC-6): `proofline retro` streams a run archive in a worker thread (the GH-48 archive of 143,917,070 bytes was `archive-too-large` and every ledger number `n/r`; now it reads 356.5 min, its fix rounds, approvals and waits in under a second), and the archive no longer copies `scratch/` or the screenshots under `reviews/` (one list the writer and the reader share, the ledger always kept); the visual-proof focus-order probe starts its Tab run at an open modal dialog (70 false "not reached by Tab" rows on a search dialog), a control Tab really cannot reach still fails; a visual-proof entry the user waived at QA is not asked again at VERIFY while the report is unchanged; the plan approval request lists the architect's and the designer's `DESIGN GAP:` rows as numbered lines with accept deviations, widen the task or stop, and the user's "accept deviations" covers later findings at those design lines. SECRETS and SECURITY are never carried or covered.
-- Fix (A418): four hook refusals of legitimate review commands are gone: a `[` in a quoted Python or JavaScript program (`rows=[]`) no longer counts as a glob that could be `proofline` or `config`; the reviewer's `agent.sh submit ... --report - <<'EOF'` with a quoted reason holding `;` or parentheses is a report again; `node --test --test-name-pattern='^name$'` is allowed; a review role's program is refused only where git or gh itself runs a push, branch or tag word (a variable named `worktree` or `a.push(` no longer counts).
 
 ## 0.0.236 — 2026-12-01
 
