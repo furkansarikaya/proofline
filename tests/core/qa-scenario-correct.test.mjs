@@ -63,6 +63,7 @@ test('A408 AC-2: the qa role corrects scenario QA-13 on the frozen run; one ledg
   gpass(d, 'VERIFY');
   accepted(A(d, ['handoff', 'LC', 'CODE_DONE']), 'CODE_DONE without a refreeze and without a waiver');
   assert.doesNotMatch(read(d, 'LEDGER.log'), / event=(refreeze|waive) /);
+
 });
 
 test('A408 AC-2: a correction that could hide a lost acceptance check is refused and the QA plan stays byte for byte', () => {
@@ -73,6 +74,9 @@ test('A408 AC-2: a correction that could hide a lost acceptance check is refused
     { what: 'the criteria of the scenario', text: FIXED(frozen).replace('- QA-13 (AC-1) [invalid-input]', '- QA-13 (AC-2) [invalid-input]'), msg: 'keeps its id, its criteria' },
     { what: 'the category of the scenario', text: FIXED(frozen).replace('[invalid-input]', '[boundaries]'), msg: 'keeps its id, its criteria (AC-1) and its category' },
     { what: 'an automatic check made manual', text: FIXED(frozen).replace('  execution: auto\n', '  execution: manual\n  reason: no tool\n  human-check: look\n'), msg: 'keeps its execution: value' },
+    { what: 'an automatic check made manual by a repeated execution: key (the validator keeps the last)', text: FIXED(frozen).replace('  execution: auto\n', '  execution: auto\n  execution: manual\n  reason: no tool\n  human-check: look\n'), msg: 'writes execution more than once' },
+    { what: 'a changed run: line', text: FIXED(frozen).replace('  run: node --test impl_test.txt', '  run: true'), msg: 'keeps its run: line' },
+    { what: 'a changed input: line', text: FIXED(frozen).replace('  input: the config {"rules": []} without a headers key', '  input: any config'), msg: 'keeps its input: line' },
     { what: 'a removed scenario', text: frozen.replace(`${QA13}\n`, ''), msg: 'must keep scenario QA-13 exactly once' },
     { what: 'an unchanged scenario', text: frozen, msg: 'is unchanged' },
   ];
@@ -87,6 +91,16 @@ test('A408 AC-2: a correction that could hide a lost acceptance check is refused
   writeFileSync(path.join(d, RUN, 'QA_PLAN.md'), frozen);
   assert.deepEqual(rows(d), [], 'no qa-correct row');
   assert.equal(rv(d, 'freeze', 'qa_plan_sha256'), tsha(path.join(d, RUN, 'QA_PLAN.md')), 'the freeze hash is unchanged');
+});
+
+test('A408 AC-2 (review): a scenario is corrected once per run', () => {
+  const d = qaFailed();
+  accepted(correct(d, FIXED(read(d, 'QA_PLAN.md'))), 'the first correction');
+  rec(d, 'QA', 'FAIL', ['QA-1|blocking|impl.txt:1|QA-13 still fails on the corrected expectation|ran: node --test impl_test.txt']);
+  const before = read(d, 'QA_PLAN.md');
+  refused(correct(d, before.replace('zero header rules', 'no header rules')), 'a second correction of QA-13', 'was corrected once in this run already');
+  assert.equal(read(d, 'QA_PLAN.md'), before);
+  assert.equal(rows(d).length, 1);
 });
 
 test('A408 AC-2: without a QA FAIL there is nothing to correct', () => {

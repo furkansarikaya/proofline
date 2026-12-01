@@ -57,7 +57,7 @@ re-run it on a weaker model (D7).
    expectation contradicts the design or a review) needs no refreeze and no waiver (A408): dispatch qa with
    `OBJECTIVE: correct scenario QA-<n>` (it submits the whole corrected file with `submit <ID> --correct-scenario
    QA-<n> --report <file> --reason <text>`), then dispatch the QA gate again; the other gates keep their records.
-   A change of the scenario's criteria, category or execution mode, a removed scenario or another line is still an
+   Only its title and `expected:` line may change, once per scenario per run; any other change is still an
    amendment and a refreeze. Never a silent fix; environment -> BLOCKED. A fix round never lists PLAN.md,
    VERIFY.md or another control artifact as a `fix_path` (A127). debug-proof may locate the cause; it never
    edits code.

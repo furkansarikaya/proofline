@@ -78,7 +78,7 @@ AGENT_ROLE=qa sh .agents/scripts/agent.sh submit <TASK-ID> --agent <token from y
   --confidence <high|medium|low> [--artifact QA_PLAN.md] [--findings <rows file|->] [--report <file|->] [--reason "<one line>"] [--questions <file>]
 ```
 
-Scenario correction (OBJECTIVE `correct scenario QA-<n>`): the whole corrected file in scratch, only that scenario's title and indented lines changed; `submit <TASK-ID> --agent <token> --correct-scenario QA-<n> --report <file> --reason "<why>"`.
+Scenario correction (OBJECTIVE `correct scenario QA-<n>`): the whole corrected file in scratch, only that scenario's title and `expected:` line changed; `submit <TASK-ID> --agent <token> --correct-scenario QA-<n> --report <file> --reason "<why>"`.
 
 Report step (the QA gate; the result is derived from your findings, FAIL exactly when a `blocking` row exists):
 ```

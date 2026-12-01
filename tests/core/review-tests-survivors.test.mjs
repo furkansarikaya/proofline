@@ -22,7 +22,8 @@ const hollow = (id, name, summary) => ({ id, kind: 'hollow', verdict: 'confirmed
   observed: { unit: 'impl.txt:lookup', covering_tests: [name], surviving_mutants: [{ diff_path: `evidence/${id}.diff`, summary }] } });
 
 /** The run after one tests reviewer dispatch, with the round cap set to 1 (the project value of the GH-46 batch was 2; 1 reaches it with one record). */
-function dispatched() {
+/** @param {(doc: any) => void} [edit] a change of findings.json before the submit */
+function dispatched(edit = () => {}) {
   const d = reopened();
   const cfg = path.join(d, '.agents/config.yaml');
   writeFileSync(cfg, readFileSync(cfg, 'utf8').replace(/^test_trust:\n/m, 'test_trust:\n  review_rounds: 1\n'));
@@ -32,10 +33,12 @@ function dispatched() {
   const t = path.join(d, RUN, 'reviews/test-trust/tests');
   mkdirSync(t, { recursive: true });
   writeFileSync(path.join(t, 'REPORT.md'), 'tests review: three mutants survived\n');
-  const doc = { mode: 'diff', fingerprint: 'a'.repeat(40), evidence_pruned: true, gate: { result: 'FAIL', failing: ['F001', 'F002', 'F003'] },
+  const fingerprint = A(d, ['fingerprint', 'LC']).out.trim();   // the review of this tree: a findings.json of another tree lists nothing
+  const doc = { mode: 'diff', fingerprint, evidence_pruned: true, gate: { result: 'FAIL', failing: ['F001', 'F002', 'F003'] },
     scope: { slug: 'diff', paths: ['.'], commit: 'abc1234', diff: { base: 'abc1234', thresholds: { repeat: 5, mutation_budget: 20, slow_ratio: 3 }, changed_units: ['impl.txt:lookup'], tests: ['slow one', 'fast one'], mutants_run: 4, not_examined: [],
       claims: [survived('AC-1', 'slow one', 'lookup returns the default for a stored key'), survived('AC-2', 'fast one', 'lookup skips the cache refresh')] } },
     findings: [hollow('F001', 'slow one', 'lookup returns the default for a stored key'), hollow('F002', 'fast one', 'lookup skips the cache refresh'), hollow('F003', 'fast one', 'locate drops the last path segment')] };
+  edit(doc);
   writeFileSync(path.join(t, 'findings.json'), `${JSON.stringify(doc, null, 1)}\n`);
   const rows = [
     'blocking|impl_test.txt:1|F001: the claim mutant of AC-1 survived: slow one does not observe the stored value (hollow)|ran: node --test impl_test.txt against the mutant, it passed',
@@ -70,7 +73,7 @@ test('A408 AC-1: at the round cap the record lists the mutants run and the survi
   const req = A(d, ['request-approval', 'LC', 'waive:REVIEW_TESTS-1']);
   accepted(req, 'the waiver request');
   assert.match(req.out, /this one approval accepts the 3 surviving mutant\(s\) of [0-9]{3}-REVIEW_TESTS\.yaml in writing, and nothing else:\n {5}REVIEW_TESTS-1: F001: .*\n {5}REVIEW_TESTS-2: F002: .*\n {5}REVIEW_TESTS-4: F003: /);
-  approveAsUser(d, 'waive:REVIEW_TESTS-1', 'approve REVIEW_TESTS-1');      // ONE reply of the user
+  approveAsUser(d, 'waive:REVIEW_TESTS-1', 'approve REVIEW_TESTS-1, approve REVIEW_TESTS-2, approve REVIEW_TESTS-4');      // ONE reply of the user naming the three survivors
   const w = A(d, ['waive', 'LC', 'REVIEW_TESTS-1', '--group', '--reason', REASON]);
   accepted(w, 'the group waiver of the survivors');
   assert.match(w.out, /group waiver recorded: LC the 3 surviving mutant\(s\) of [0-9]{3}-REVIEW_TESTS\.yaml \(REVIEW_TESTS\), one approval: REVIEW_TESTS-1 REVIEW_TESTS-2 REVIEW_TESTS-4/);
@@ -80,10 +83,16 @@ test('A408 AC-1: at the round cap the record lists the mutants run and the survi
   assert.equal(gateStatus(d, 'REVIEW_TESTS'), 'fail', 'the unmeasured test is no survivor: the one approval does not cover it');
 });
 
+test('A408 AC-1 (review): a findings.json of another tree lists no survivor', () => {
+  const d = dispatched((doc) => { doc.fingerprint = 'b'.repeat(40); });
+  assert.doesNotMatch(record(d), /^(mutants|mutant|survivor): /m);
+});
+
 test('A408 AC-1: a reply naming an id that is not a survivor waives nothing for it, and SECURITY stays unwaivable', () => {
   const d = dispatched();
   // the lead never asked for REVIEW_TESTS-3: the user's words alone record nothing for it
   approveAsUser(d, 'waive:REVIEW_TESTS-1', 'approve REVIEW_TESTS-1, approve REVIEW_TESTS-3');
+  assert.equal(files(d, 'approvals').filter((x) => /^[0-9]{3}-waive.*REVIEW_TESTS-1/.test(x) && !x.includes('request')).length, 1, 'REVIEW_TESTS-1, the survivor asked for, is recorded');
   refused(A(d, ['approve', 'LC', 'waive:REVIEW_TESTS-3']), 'an approval of a finding no request asked for');
   refused(A(d, ['waive', 'LC', 'REVIEW_TESTS-3', '--reason', REASON]), 'the unmeasured test finding without its own approval', "needs the user's approval naming it");
   // a survivor waived alone (no --group) covers only itself

@@ -12,12 +12,13 @@ const flat = (s) => Buffer.from(String(s ?? ''), 'utf8').toString('latin1').repl
 
 /**
  * The gate record lines of a tests review (record writes them): `mutants:` (the claim mutants killed and survived, the unit mutants run, from findings.json), one `mutant:` line per claim
- * (`AC-n|outcome|the one-sentence mutant`) and one `survivor:` line per blocking row whose finding text starts with the id of a confirmed hollow finding (`F001: ...`):
+ * (`AC-n|outcome|the one-sentence mutant`) and one `survivor:` line per blocking row whose finding text starts with the id of a confirmed hollow finding (`F001: ...`), only when findings.json names the record's fingerprint:
  * `REVIEW_TESTS-n|F001|<the one-sentence summary of its surviving mutant>`. A hollow finding with no row of its own is not listed (it is then waived on its own). No findings.json: no lines.
- * @param {string} dir the run folder @param {string[]} rows the record's finding rows `id|severity|path|finding|evidence` @returns {string[]}
+ * @param {string} dir the run folder @param {string[]} rows the record's finding rows `id|severity|path|finding|evidence` @param {string} fingerprint the record's content fingerprint @returns {string[]}
  */
-export function testReviewMutantLines(dir, rows) {
+export function testReviewMutantLines(dir, rows, fingerprint) {
   let doc; try { doc = JSON.parse(readFileSync(`${dir}/reviews/test-trust/tests/findings.json`, 'utf8')); } catch { return []; }
+  if (typeof doc?.fingerprint !== 'string' || doc.fingerprint !== fingerprint) return []; // a findings.json of another tree (or none named) is not this review's: no lines
   const diff = doc?.scope?.diff;
   const claims = Array.isArray(diff?.claims) ? diff.claims : [];
   const unit = Number.isInteger(diff?.mutants_run) ? diff.mutants_run : 0;

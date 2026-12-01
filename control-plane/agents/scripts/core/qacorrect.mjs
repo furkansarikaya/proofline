@@ -2,7 +2,8 @@
 // A408 (issue 402 AC-2): `submit ID --correct-scenario QA-n --report <corrected QA_PLAN.md> --reason TEXT` (role qa). A QA gate FAIL whose finding is a defect of one scenario of the frozen
 // QA_PLAN.md (GH-47: QA-13 expected a config without `headers` to be rejected, the design says the opposite) is corrected on the frozen run, without a refreeze that would void every gate and
 // without a user waiver. `--rebind-qa` (A392) rewrites only the `Plan sha256:` line, so it cannot carry it. What a correction may change is narrow, so it can never hide a lost acceptance check
-// (Core invariant 6): only the indented lines and the title of that ONE scenario, never its id, its criteria, its category, its `execution:` value or any other line of the file; the latest QA
+// (Core invariant 6): only the title and the `expected:` line of that ONE scenario (and the reason and human-check of a manual one), never its id, criteria, category, input, run or `execution:`
+// value, never a key written twice (the validator keeps the last), never another line of the file, and once per scenario per run; the latest QA
 // record must be a FAIL that names the scenario; the coverage check of verify-qa-plan (and the qa-plan skill's validator when installed) runs on the corrected file, which is put back byte for
 // byte on any refusal. One sealed ledger row `qa-correct` keeps the scenario id and the old and new sha256, and the old bytes stay as a snapshot. The other gates keep their records (their
 // `qa_plan_sha256` reaches the current one through that row: gates.mjs `gateBoundToContract`); the QA gate and VERIFY, which read the QA plan, are recorded again.
@@ -15,7 +16,7 @@ import { languageFailText, languageScanFiles } from './language.mjs';
 import { setRunValue } from './lifecycle.mjs';
 import { led } from './lifeutil.mjs';
 import * as proc from './proc.mjs';
-import { fileLines, gateField, gatesEnforced, sectionValue } from './records.mjs';
+import { fileLines, gateField, gatesEnforced, ledgerRows, sectionValue } from './records.mjs';
 import { runDir } from './runs.mjs';
 import { pipelineNeeds } from './signals.mjs';
 import { latin1Buf } from './wirebytes.mjs';
@@ -41,8 +42,19 @@ function blocks(lines) {
 }
 /** The criteria of a head line as sorted keys. @param {string} s */
 const criteria = (s) => [...s.toUpperCase().matchAll(/AC-0*([0-9]+)/g)].map((m) => `AC-${m[1]}`).sort().join(',');
-/** The `execution:` value of a block. @param {string[]} b */
-const execution = (b) => (b.find((l) => /^[ \t]+execution:/.test(l)) ?? '').replace(/^[ \t]+execution:[ \t]*/, '').trim();
+/**
+ * The keyed lines of a block's indented lines: `key -> value` (a line without a `key:` continues the value before it, so no line escapes the comparison), and the keys written more than
+ * once (validate-qa.mjs keeps the LAST value of a repeated key, so a repeated key could hide a second `execution:`: refused). @param {string[]} b
+ */
+function keyed(b) {
+  /** @type {Map<string, string>} */ const kv = new Map(); /** @type {string[]} */ const dup = [];
+  let cur = '(head)';
+  for (const l of b) {
+    const m = /^[ \t]+([A-Za-z][A-Za-z_-]*):(.*)$/.exec(l);
+    if (m) { cur = m[1].toLowerCase(); if (kv.has(cur)) dup.push(cur); kv.set(cur, m[2].trim()); } else kv.set(cur, `${kv.get(cur) ?? ''}\n${l.trim()}`);
+  }
+  return { kv, dup };
+}
 
 /**
  * Correct ONE scenario of the frozen QA plan (see the file comment). Refuses with the reason; on success writes QA_PLAN.md, the freeze hash, the snapshot and the ledger row.
@@ -78,7 +90,14 @@ export function correctQaScenario(ctx, id, scenario, text, reason) {
   if (!same(was.slice(0, o.at), now.slice(0, n.at)) || !same(was.slice(o.end), now.slice(n.end))) refuse(`the corrected QA plan changes lines outside scenario ${scenario}; a correction changes that one scenario only (another change is an amendment and a refreeze)`);
   const ho = /** @type {RegExpExecArray} */ (HEAD.exec(was[o.at])); const hn = /** @type {RegExpExecArray} */ (HEAD.exec(now[n.at]));
   if (ho[1] !== hn[1] || criteria(ho[2]) !== criteria(hn[2]) || (ho[4] ?? '') !== (hn[4] ?? '')) refuse(`scenario ${scenario} keeps its id, its criteria (${ho[2]}) and its category; a change of what it proves is an amendment and a refreeze`);
-  if (execution(was.slice(o.at + 1, o.end)) !== execution(now.slice(n.at + 1, n.end))) refuse(`scenario ${scenario} keeps its execution: value; a correction never turns an automatic check into a manual one`);
+  // review of A408: only the `expected:` line changes (and the reason and human-check of a manual scenario); input, run, execution and any other line stay, and no key is written twice
+  const ko = keyed(was.slice(o.at + 1, o.end)); const kn = keyed(now.slice(n.at + 1, n.end));
+  if (ko.dup.length > 0 || kn.dup.length > 0) refuse(`scenario ${scenario} writes ${[...new Set([...ko.dup, ...kn.dup])].join(', ')} more than once; each line of a scenario appears once`);
+  if ((ko.kv.get('execution') ?? '') !== (kn.kv.get('execution') ?? '')) refuse(`scenario ${scenario} keeps its execution: value; a correction never turns an automatic check into a manual one`);
+  const free = new Set(['expected', ...(ko.kv.get('execution') === 'manual' ? ['reason', 'human-check'] : [])]);
+  const fixed = [...new Set([...ko.kv.keys(), ...kn.kv.keys()])].filter((k) => !free.has(k) && ko.kv.get(k) !== kn.kv.get(k));
+  if (fixed.length > 0) refuse(`scenario ${scenario} keeps its ${fixed.map((k) => (k === '(head)' ? 'text under the title' : `${k}:`)).join(', ')} line; a correction changes the title and the expected: line only (another change is an amendment and a refreeze)`);
+  if (ledgerRows(ctx, dir, 'qa-correct').some((r) => { const m = /(?:^| )scenario=(QA-[0-9]+) /i.exec(r.detail); return m !== null && key(m[1]) === key(scenario); })) refuse(`scenario ${scenario} was corrected once in this run already; a second correction is an amendment and a refreeze`);
   if (same(was.slice(o.at, o.end), now.slice(n.at, n.end))) refuse(`scenario ${scenario} is unchanged in the corrected QA plan`);
   const write = (/** @type {string} */ t) => { writeFileSync(`${qaFile}.tmp`, latin1Buf(t)); renameSync(`${qaFile}.tmp`, qaFile); ctx.forget('file:'); };
   write(text);

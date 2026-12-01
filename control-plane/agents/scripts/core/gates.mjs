@@ -87,7 +87,8 @@ export function gateLatestFile(ctx, dir, gate, focus) {
 
 /**
  * `gate_bound_to_contract` @param {Context} ctx @param {string} dir @param {string} rec
- * A408: a record of a gate that does not read the QA plan stays bound across a scenario correction: its `qa_plan_sha256` reaches the frozen one through the sealed `qa-correct` rows.
+ * A408: across a scenario correction of the QA plan the records of the other gates keep their status (issue 402 AC-2), although a reviewer reads QA_PLAN.md too: their `qa_plan_sha256`
+ * reaches the frozen one through the sealed `qa-correct` rows (A408.2 in docs/limits.md). QA and VERIFY records are recorded again.
  */
 export function gateBoundToContract(ctx, dir, rec) {
   if (!['task', 'evidence', 'plan'].every((k) => gateField(ctx, rec, `${k}_sha256`) === sectionValue(ctx, dir, 'freeze', `${k}_sha256`))) return false;

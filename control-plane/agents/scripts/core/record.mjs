@@ -357,7 +357,7 @@ function recordApply(ctx, id, raw, v, stepAgent) {
     if (v.res === 'UNSUPPORTED') gres = 'unsupported';
     const nr = lineValue(readFileSync(`${dir}/${rawName}`, 'latin1'), 'NOT_RERUN').replace(/["\\]/g, '').replace(/[^ -~]/g, '').slice(0, 300);
     // A408: a tests review records the mutants it ran and which of its blocking rows are surviving mutants (survivors.mjs), read from findings.json by the control plane, never from result lines
-    const extra = v.gate === 'REVIEW_TESTS' && v.role === 'reviewer' ? testReviewMutantLines(dir, v.findings) : [];
+    const extra = v.gate === 'REVIEW_TESTS' && v.role === 'reviewer' ? testReviewMutantLines(dir, v.findings, v.fp) : [];
     writeGate(ctx, { id, gate: v.gate, result: gres, role: v.role, confidence: v.conf, focus: v.focus, artifact: v.ap, findings: v.findings, resultFile: rawName, fingerprint: v.fp, unsupportedEvidence: v.ue, notRerun: nr, extra });
   }
   if (v.res === 'NEEDS_INPUT') {
