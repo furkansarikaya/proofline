@@ -480,7 +480,7 @@
       "test_ms": 40000,
       "suite_ms": 160000
     },
-    "tests/core/gate-rerun-scope.test.mjs": {
+    "tests/core/gate-reuse-scope.test.mjs": {
       "test_ms": 40000,
       "suite_ms": 160000
     },
