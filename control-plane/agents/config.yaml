@@ -2,7 +2,7 @@
 # Indented YAML of scalars; lists are space-separated (approval.phrases is comma-separated because a phrase may contain spaces); the one exception is
 # commands.build|test|lint, which may be a block list of commands (A173). `proofline doctor --config` lists the basics with their values (read-only),
 # `agent.sh config-get <dotted.key>` reads a value, `agent.sh config-check` validates the file. Semantics: .agents/WORKFLOW.md and .agents/GATES.md.
-proofline_version: 0.0.237
+proofline_version: 0.0.238
 
 # ===== BASICS: the few settings a user is expected to change =====
 # Your own project settings. The comment above each key says what it does in plain words; `proofline doctor --config` shows the value now and the default.
@@ -23,10 +23,10 @@ runtime:
 output_cap_bytes: 6000
 # What happens when a specialist's runtime fails or is out of quota (D7): auto | ask | off.
 failover: auto
-# Codex worker sandbox (A372, A386): a Codex worker has the reach of a Claude worker (the project workspace, the git folder for commits and worktrees but never its config, hooks or commondir, $TMPDIR for
-# evidence worktrees, outbound network and a loopback test server); the proofline hooks guard both runtimes the same way. Your decision, written by you in this file; init and
+# Codex worker sandbox (A372, A386, A415): a Codex worker runs without the OS sandbox (codex exec -s danger-full-access), as a Claude worker; the proofline hooks guard both
+# runtimes the same way, a tripwire for honest mistakes, not a boundary. Your decision, written by you in this file; init and
 # upgrade never change a value. Anything but `claude` reads as off. (`network` and `local_server` of A372 are retired: they no longer change anything.)
-#   failover: claude hands a Codex implementer that the sandbox stopped to the Claude implementer (reason sandbox_block); off parks it BLOCKED with the guidance.
+#   failover: claude hands a Codex implementer that a sandbox stopped (one around the dispatcher itself, e.g. a Codex lead in workspace-write) to the Claude implementer (reason sandbox_block); off parks it BLOCKED with the guidance.
 codex:
   sandbox:
     failover: off

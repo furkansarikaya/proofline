@@ -33,6 +33,6 @@ rule.kill-mass	skills/proofline-lead/SKILL.md	mass kills (`kill -1`, `kill 0`) a
 codex.git-access	skills/proofline-lead/references/DISPATCH.md	A Codex lead needs `.git` write access to create the task branch
 codex.interactive	skills/proofline-lead/references/DISPATCH.md	In interactive use, approve the git commands
 codex.headless	skills/proofline-lead/references/DISPATCH.md	in headless use, run the lead with `danger-full-access`
-codex.workers	skills/proofline-lead/references/DISPATCH.md	Dispatched workers retain `workspace-write` plus access to the run directory
+codex.workers	skills/proofline-lead/references/DISPATCH.md	Dispatched Codex workers run without the OS sandbox
 codex.ownership	skills/proofline-lead/references/DISPATCH.md	Product-code ownership is still enforced by the proofline hooks and gates
 rule.out-of-scope	control-plane/AGENTS.md	If the project has `.out-of-scope/`, read its README before proposing a feature

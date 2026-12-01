@@ -23,7 +23,7 @@ Every value is on the key's own line. Values MUST NOT contain `#` or a newline; 
 | `result` | `gate` (RESULT PASS, FAIL or BLOCKED) or `task` (RESULT DONE, BLOCKED or NEEDS_INPUT) |
 | `tools` | Claude tool names. Never `Agent` or `Task`: no role spawns agents. Includes `Write` and `Edit` exactly when `owns` is set (every role writes an artifact) |
 | `writes_code` | `yes` only for `implementer` (the only role with `PRODUCT_SCOPE`); `no` for every other role, the designer included (design documents only) |
-| `sandbox` | Codex `sandbox_mode`: `workspace-write` for every role that writes an artifact (all roles); writes outside `owns` are denied by the PreToolUse hook and detected by `dispatch.sh`'s fingerprint check |
+| `sandbox` | `workspace-write` for every role that writes an artifact (all roles); the generated `.codex/agents/*.toml` map it to Codex `sandbox_mode = "danger-full-access"` (no OS sandbox, as on Claude, A415; `read-only` stays `read-only`), and `dispatch.sh` starts a Codex worker with `-s danger-full-access`; writes outside `owns` are denied by the PreToolUse hook and detected by `dispatch.sh`'s fingerprint check |
 | `model` | no value; followed by exactly three sub-lines, two-space indented, in the order `max:` `balanced:` `economy:`, each `claude=<model> codex=<model>` |
 | `effort` | no value; followed by the same three sub-lines, each one of `low medium high xhigh` |
 | `tier_floor` | minimum capability tier 1..3; `security_reviewer` is 3 |

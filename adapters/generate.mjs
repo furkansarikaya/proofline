@@ -123,7 +123,8 @@ function renderCodex(r, profile) {
     `description = "${esc(description(r))}"\n`,
     `model = "${esc(pair(r.get(`model.${profile}`), 'codex'))}"\n`,
     `model_reasoning_effort = "${esc(r.get(`effort.${profile}`))}"\n`,
-    `sandbox_mode = "${r.get('sandbox')}"\n`,
+    // A415: a role that writes (sandbox: workspace-write) runs on Codex without the OS sandbox, as on Claude; the hooks guard both. read-only stays read-only.
+    `sandbox_mode = "${r.get('sandbox') === 'workspace-write' ? 'danger-full-access' : r.get('sandbox')}"\n`,
   ].join('');
   // a literal string cannot hold ''' : fall back to a basic multi-line string
   if (cx.includes("'''")) return `${head}developer_instructions = """\n${esc(cx)}"""\n`;

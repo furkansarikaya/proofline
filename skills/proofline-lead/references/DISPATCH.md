@@ -133,6 +133,6 @@ Exactly one per run at a time, and only in this worktree.
 ## 5. Codex lead
 
 A Codex lead needs `.git` write access to create the task branch. In interactive use, approve the git
-commands; in headless use, run the lead with `danger-full-access`. Dispatched workers retain
-`workspace-write` plus access to the run directory. Product-code ownership is still enforced by the
+commands; in headless use, run the lead with `danger-full-access`. Dispatched Codex workers run without
+the OS sandbox (`-s danger-full-access`, A415), as Claude workers do. Product-code ownership is still enforced by the
 proofline hooks and gates.

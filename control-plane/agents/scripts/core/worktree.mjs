@@ -15,7 +15,7 @@ import { ecosystemRowsAt } from './ecodata.mjs';
 import { fail } from './errors.mjs';
 import { wtLinked } from './commands/runcmds.mjs';
 import { isDir, isFile } from './paths.mjs';
-import { inside, linkReachesRoot, realpathPosix, winLinkAction } from './pathin.mjs';
+import { linkReachesRoot, realpathPosix, winLinkAction } from './pathin.mjs';
 import { entryRecordPath } from './codexprofile.mjs';
 import * as proc from './proc.mjs';
 import { hgit } from './hgit.mjs';
@@ -248,30 +248,7 @@ function rwPrepare(ctx, wt) {
   if (rc !== 0) ctx.err('warning: worktree preparation reported a problem (the worktree is usable; dependencies or env files may be missing)\n');
 }
 
-/**
- * The record of the git folder of a run worktree (A263 round 3), written by the core right after `git worktree add`, before any worker ran: the real path of `git rev-parse --git-dir` of the NEW
- * worktree, which must be one folder under `<main>/.git/worktrees/`. The Codex profile grants the git folder only when this record, a regular file outside the worktree and outside every
- * granted folder, names it. Written to a temporary file and renamed (atomic). A failure only warns: the worktree then has no record and a Codex dispatch in it is refused.
- * @param {Context} ctx @param {string} d the worktree folder @returns {boolean}
- */
-function recordEntry(ctx, d) {
-  try {
-    const main = rwMain(ctx);
-    const r = git(ctx, ['rev-parse', '--git-dir'], d);
-    if (r.status !== 0) return false;
-    const entry = physical(path.resolve(d, r.stdout.toString('utf8').replace(/\n+$/, '')));
-    const sub = entry === null ? null : inside(`${main}/.git/worktrees`, entry);
-    if (entry === null || sub === null || sub.includes('/')) return false;
-    const rec = entryRecordPath(main, path.basename(d));
-    mkdirSync(path.dirname(rec), { recursive: true });
-    const tmp = `${rec}.${process.pid}.tmp`;
-    writeFileSync(tmp, `${entry}\n`);
-    renameSync(tmp, rec);
-    return true;
-  } catch { return false; }
-}
-
-/** Remove the record of the worktree D (best effort: a stale record names a folder git no longer has, and `worktree-add` replaces it). @param {string} d */
+/** Remove the record of the worktree D that a version before A415 wrote (A263; nothing writes or reads it since A415: best effort, so an old project loses its stale records). @param {string} d */
 export function dropEntryRecord(d) {
   const id = path.basename(d);
   const tail = `/.agents/local/worktrees/${id}`;
@@ -322,15 +299,11 @@ export function worktreeAdd(ctx, args) {
   if (!synced.ok) fail(`worktree-add refused: ${synced.state === 'diverged' ? '' : `the base is behind origin/${branch}: `}${synced.message}`);
   const sha = git(ctx, ['rev-parse', '-q', '--verify', `refs/heads/${branch}`]);
   mkdirSync(path.dirname(d), { recursive: true });
-  // A264: a record left by an earlier worktree of this id (removed by hand) is deleted BEFORE the new worktree exists, so a failed write of the new record cannot leave the old one to name
-  // a git folder that the new worktree may come to own; when it cannot be deleted nothing is added (fail closed)
-  try { rmSync(entryRecordPath(rwMain(ctx), id), { force: true }); } catch { fail(`the old record of the git folder of ${bytes(d)} could not be deleted; remove ${bytes(entryRecordPath(rwMain(ctx), id))} and run worktree-add again`); }
   // A248 round 6: `worktree add` checks out through a child git whose GIT_DIR is the NEW worktree's, where a `gitdir:` conditioned include can apply that the main tree does not
   // see. So the worktree is made WITHOUT a checkout, its drivers are found in the new worktree itself (hgit does it for the tree of the call), and the checkout runs through hgit there
   const add = hgit(ctx, ctx.root, ['worktree', 'add', '-q', '--no-checkout', '--detach', d, sha.stdout.toString('latin1').replace(/\n+$/, '')], { stdio: ['ignore', 'ignore', 'pipe'] });
   if (add.stderr.length > 0) ctx.err(add.stderr.toString('latin1'));
   if (add.status !== 0) fail(`could not add the worktree ${bytes(d)}`);
-  if (!recordEntry(ctx, d)) ctx.err(`warning: the git folder of ${bytes(d)} could not be recorded; a Codex dispatch in this worktree will be refused (remove it and run worktree-add again)\n`);
   const co = hgit(ctx, d, ['reset', '--hard', '-q', '--no-recurse-submodules'], { stdio: ['ignore', 'ignore', 'pipe'] });
   if (co.status !== 0) {
     ctx.err(co.stderr.toString('latin1'));

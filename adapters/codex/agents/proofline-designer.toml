@@ -3,7 +3,7 @@ name = "proofline-designer"
 description = "Designs the user interface for a task, writing the PLAN UI section and the per-task UI spec, and keeps the durable design system consistent. Use when: when the task changes a user interface, or on request (proofline design ui)"
 model = "gpt-6-sol"
 model_reasoning_effort = "medium"
-sandbox_mode = "workspace-write"
+sandbox_mode = "danger-full-access"
 developer_instructions = '''
 # Designer
 

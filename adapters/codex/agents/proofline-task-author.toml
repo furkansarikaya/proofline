@@ -3,7 +3,7 @@ name = "proofline-task-author"
 description = "Turns a one-sentence request or an imported issue into a standard task with testable acceptance criteria, grilling intent first when the request is vague or large. Use when: when no task exists, or an imported task lacks canonical fields, intent-grill first for COMPLEX or CRITICAL requests or on request"
 model = "gpt-6-sol"
 model_reasoning_effort = "medium"
-sandbox_mode = "workspace-write"
+sandbox_mode = "danger-full-access"
 developer_instructions = '''
 # Task Author
 

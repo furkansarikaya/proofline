@@ -22,6 +22,7 @@ import { controlPlaneOnly, pipelineClass, pipelineDeclared, pipelineNeeds, pipel
 import { inKnowledgeScope } from '../scope.mjs';
 import { asciiLower, expandWords, pathMatches } from '../shellglob.mjs';
 import { taskType } from '../taskfile.mjs';
+import { codexSessionsDir } from '../codexsandbox.mjs';
 import { acceptedPlanHashes } from '../siblingscope.mjs';
 
 /** @typedef {import('../context.mjs').Context} Context */
@@ -482,8 +483,7 @@ function validEvidenceFile(ctx, id, dir, file, role) {
   if (canon !== role) return false;
   const session = f('codex_session_id');
   if (session !== '') {
-    const given = ctx.env.CODEX_SESSION_DIR;
-    const base = given !== undefined && given !== '' ? given : `${ctx.env.HOME ?? ''}/.codex/sessions`;
+    const base = codexSessionsDir(ctx.env);   // A415: CODEX_SESSION_DIR, else the sessions folder of the Codex config the worker read (CODEX_HOME, else ~/.codex)
     if (isDirectory(base)) {
       if (session.includes('\\') || session.includes('\n')) throw unsupported('session id with a backslash');
       const r2 = procRun('grep', ['-RFl', `"${session}"`, base], ctx);

@@ -36,12 +36,9 @@ test('worktree-add|path|remove: one worktree per run, open runs counted per work
   const wt = add.out.trim();
   assert.equal(wt, `${main}/.agents/local/worktrees/W-2`);
   assert.ok(has(`${wt}/.agents/scripts`));
-  // A263 round 3: the core recorded the git folder of the new worktree, outside the worktree, as a regular file, before any worker could run
-  const recPath = `${main}/.agents/local/wt-entries/W-2.entry`;
-  assert.ok(lstatSync(recPath).isFile(), 'no record of the git folder');
-  assert.equal(read(recPath), `${real(`${main}/.git/worktrees/W-2`)}\n`, 'the record is the real path of the worktree\'s git folder');
+  // A415: no record of the git folder is written any more (it fed the removed Codex profile, A263)
+  assert.ok(!existsSync(`${main}/.agents/local/wt-entries`), 'a record of the git folder was written');
   assert.match(read(`${wt}/.git`), /^gitdir: /, 'the worktree\'s .git file');
-  assert.equal(readdirSync(`${main}/.agents/local/wt-entries`).join(), 'W-2.entry', 'no temporary file is left');
   assert.equal(AB(F, dir, ['worktree-add', 'W-2']).out.trim(), wt, 'a second worktree-add did not reuse the worktree');
   // A200: commands written in the main tree after the user's yes (uncommitted) reach a worktree made from the committed branch, only when they are the sole config difference
   const cfgOf = (/** @type {string} */ d) => A(d, ['config-get', 'commands.test']).out.trim();
@@ -82,7 +79,6 @@ test('worktree-add|path|remove: one worktree per run, open runs counted per work
   const ar = readTarGz(tarf, /^W-2\/LEDGER\.log$/);
   assert.ok(ar.ok && ar.files.has('W-2/LEDGER.log'), `the archive holds the run's LEDGER.log (${ar.why}, ${ar.entries} entries)`);
   assert.match(ar.files.get('W-2/LEDGER.log') ?? '', / event=forced-removal role=lead .* detail=worktree-remove W-2 --force$/m);
-  assert.ok(!has(recPath), 'the record outlived the worktree');
   assert.match(AB(F, dir, ['worktree-remove', 'W-2']).out, /no worktree/, 'removing a missing worktree is not a no-op');
   // usage and role
   refused(AB(F, dir, ['worktree-add', '../x']), 'an invalid id', 'usage: agent.sh worktree-add <TASK-ID>');
@@ -528,29 +524,6 @@ test('A248 round 8: worktree-add after a failed checkout that nothing can clean 
     assert.ok(bad.text.includes(`could not check out the worktree ${d}; it could NOT be removed: delete the folder ${d} and run git worktree prune before the next worktree-add`), bad.text);
     assert.ok(existsSync(d), 'the folder that nothing can delete is still there');
   } finally { try { chmodSync(`${d}/ro`, 0o700); } catch { /* not made */ } rmSync(d, { recursive: true, force: true }); }
-});
-
-test('A264: worktree-add deletes an old record of the id BEFORE git worktree add: a refused add leaves no stale record; a record that cannot be deleted stops the add', () => {
-  const F = fakes(); const dir = bnew();
-  binstall(dir, { remote: false });
-  const main = real(dir);
-  const d = `${main}/.agents/local/worktrees/W-8`;
-  const rec = `${main}/.agents/local/wt-entries/W-8.entry`;
-  assert.equal(AB(F, dir, ['worktree-add', 'W-8']).status, 0);
-  assert.ok(lstatSync(rec).isFile(), 'premise: the record exists');
-  // the worktree folder is deleted by hand while git still holds it LOCKED: git refuses the next add ("missing but locked"), and the old record must be gone by then
-  gOk(main, ['worktree', 'lock', d]);
-  rmSync(d, { recursive: true, force: true });
-  const bad = AB(F, dir, ['worktree-add', 'W-8']);
-  assert.notEqual(bad.status, 0, bad.text);
-  assert.ok(bad.text.includes('could not add the worktree'), bad.text);
-  assert.ok(!existsSync(rec), 'the old record survived a refused worktree-add');
-  // a record that cannot be deleted (a non-empty folder where the file should be) stops the add before git runs (fail closed)
-  mkdirSync(`${rec}/x`, { recursive: true });
-  const stuck = AB(F, dir, ['worktree-add', 'W-8']);
-  assert.notEqual(stuck.status, 0, stuck.text);
-  assert.ok(stuck.text.includes('the old record of the git folder'), stuck.text);
-  rmSync(rec, { recursive: true, force: true });
 });
 
 test('worktree-root: the answer for each spelling of a path is the one the code had before W10 (table; the platform rules change nothing on POSIX)', () => {

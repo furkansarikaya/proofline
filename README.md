@@ -29,9 +29,9 @@ Every number below has its source on [docs/proof.md](docs/proof.md), with what i
 
 ## Status
 
-Version 0.0.237 is an early release.
+Version 0.0.238 is an early release.
 It is not yet proven on real projects. In the newest end-to-end team runs (2026-11-16 to 18) no scenario passes in every run (TRIVIAL passed once and failed once on `900c2852`): one COMPLEX run reached DONE on `98f49400` (a single sample, FAIL 37/38 invariants, C-22 only) and STANDARD reached DONE with one unmet item (36 of 37); the other four scenarios were last run on `900c2852`, and the unmet items are recorded as accepted limits ([tests/e2e/README.md](tests/e2e/README.md)).
-Codex in real use: implementer (2026-10-23 to 25), reviewer plan, rules, tests (2026-11-29 to 30); security reviewer ran 2026-11-29 to 30, recorded only BLOCKED results; others not yet tried ([records](tests/e2e/README.md#codex-roles-in-real-use)). A Codex worker has the reach of a Claude worker (A386, [concepts](docs/concepts/enforcement-layers.md)).
+Codex in real use: implementer (2026-10-23 to 25), reviewer plan, rules, tests (2026-11-29 to 30); security reviewer ran 2026-11-29 to 30, recorded only BLOCKED results; others not yet tried ([records](tests/e2e/README.md#codex-roles-in-real-use)). Codex roles run without the OS sandbox, like Claude; hooks are the guard, a tripwire not a boundary ([limits](docs/limits.md)).
 A cheap model follows the route poorly, most of all as lead; give it a base-level model ([roles](docs/concepts/roles.md#the-lead-model)).
 Guaranteed: approvals, database safety, scope, evidence and cleanup. Model-dependent: report wording, plan details and code quality ([limits](docs/concepts/enforcement-layers.md#what-is-guaranteed)). Every accepted limit, with its reason: [docs/limits.md](docs/limits.md).
 
@@ -74,14 +74,14 @@ proofline status          # no run yet; prints the next step
 
 `proofline task` and `proofline run` print these two lines in a terminal. The lead classifies the task, freezes a `PLAN.md` with a `scope:` file list, and dispatches one implementer. Gates run on the exact content; a FAIL goes back for at most `max_fix_rounds` (default 2, COMPLEX and CRITICAL 3), then only gates whose files changed run again. A content or docs task with no code, dependency, configuration or CI change runs a light profile (no mutation budget approval or mutation testing, all gates required: [weight](docs/concepts/gates.md#weight-by-work-type)). You approve the plan for COMPLEX and CRITICAL tasks and every commit and push ([lifecycle](docs/concepts/workflow.md)); plan or batch approval covers adding only existing tests (A403).
 
-On Codex, open it once in the project and approve the hooks with `/hooks`; without this the Codex-side protections do not run (`doctor` warns). Run a role on another runtime with `proofline init --role implementer=codex`. `ast-grep` and `rtk` are used when installed, never required.
+On Codex, trust the project and approve its hooks (`/hooks`) once; an untrusted project runs no hook, so dispatch refuses. Run a role on another runtime with `proofline init --role implementer=codex`. `ast-grep` and `rtk` are used when installed, never required.
 
 ## What it supports
 
 - **Runtimes:** Claude Code (primary); Codex (see Status); any agent that reads `AGENTS.md` and runs shell commands gets the protocol tier ([adapters](adapters/README.md)).
 - **Ecosystems:** ten definitions (npm, Python, Go, JVM, Cargo, .NET, PHP, Ruby, Swift, Dart) in one data file. Test-output recognition was checked against the real runner for node:test, bun, vitest, jest, tsc, unittest, pytest, go test, Minitest, test-unit, swift test and the .NET SDK; mocha, Maven, Gradle, JUnit, cargo, PHPUnit, RSpec and dart/flutter test are from documentation only. The other touch points were read in code and tried on hand-made layouts ([matrix](docs/concepts/ecosystems.md#ecosystem-matrix)).
 - **Task trackers:** a GitHub issue is the recommended source (`proofline task --import <issue-url|number>`; one report comment, closed on delivery, `tasks.status_map`, `cli task-op`, [details](docs/concepts/task-sources.md)); markdown (default), GitLab, Jira, Linear, MCP (`mcp-result`); these and `az` only against fakes. **Hosts:** GitHub, GitLab, Azure DevOps; else you merge.
-- **Platforms:** macOS and Linux supported. Linux runs on every pull request; macOS and Windows run nightly, and the Windows hook leg also on pull requests touching hook code ([CI results](docs/proof.md#ci-legs)). Not tried: Codex sandbox on Windows, `.cmd` shims, `taskkill /T`, WSL, Git Bash as a shell ([limits](docs/concepts/workflow.md#not-tried)).
+- **Platforms:** macOS and Linux supported. Linux runs on every pull request; macOS and Windows run nightly, and the Windows hook leg also on pull requests touching hook code ([CI results](docs/proof.md#ci-legs)). Not tried: Codex workers on Windows, `.cmd` shims, `taskkill /T`, WSL, Git Bash as a shell ([limits](docs/concepts/workflow.md#not-tried)).
 
 ## Commands
 
@@ -118,6 +118,6 @@ Every command ends with `Next step: ...` ([details](docs/concepts/workflow.md#th
 
 ## Versioning and license
 
-Version **0.0.237**: full scope, not yet proven on real projects. Until 1.0.0, 0.0.x is fixes and 0.x.0 is new features or behaviour changes. See [CHANGELOG.md](CHANGELOG.md).
+Version **0.0.238**: full scope, not yet proven on real projects. Until 1.0.0, 0.0.x is fixes and 0.x.0 is new features or behaviour changes. See [CHANGELOG.md](CHANGELOG.md).
 
 MIT License, 2026 Furkan SARIKAYA. See [LICENSE](LICENSE). See [CONTRIBUTING.md](CONTRIBUTING.md) to contribute and [SECURITY.md](SECURITY.md) to report a vulnerability.

@@ -3,7 +3,7 @@ name = "proofline-architect"
 description = "Designs the smallest valid system and API solution from the task and frozen evidence, returning the PLAN Architecture text, design drafts and ADRs for real decisions. Use when: class COMPLEX or CRITICAL, or on request (proofline design system or api, proofline docs or explain)"
 model = "gpt-6-astra"
 model_reasoning_effort = "high"
-sandbox_mode = "workspace-write"
+sandbox_mode = "danger-full-access"
 developer_instructions = '''
 # Architect
 

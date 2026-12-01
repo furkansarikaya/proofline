@@ -186,7 +186,7 @@ Runtime of a role (one table, `cli exec-policy runtime <role>` of the Node core;
 `dispatch.sh` runs Claude roles as agents: `claude -p --agent proofline-<role with _ as ->` when
 `.claude/agents/proofline-<role>.md` exists (its `tools:` list applies; a list granting `Agent` or `Task`, or
 none at all, is BLOCKED), else `--agents` JSON built from `.agents/roles/<role>.md` and the role's line in
-`.agents/tools.conf` (never `Agent`/`Task`). Codex roles run `codex exec -s workspace-write --add-dir <run>`.
+`.agents/tools.conf` (never `Agent`/`Task`). Codex roles run `codex exec -s danger-full-access` (no OS sandbox, A415; the hooks guard them).
 The implementer, and the designer while handoff is IMPLEMENTING, run inside `window-open`/`window-close`
 (`agent.sh window-open <ID> designer`); any other role that changes the product tree is BLOCKED; any role that
 changes `.git/config` or HEAD during its step is BLOCKED. A designer that writes a design document during PLANNING (hook, no window) is attested by the SubagentStop hook with `window-close <ID> planning 0 designer` (ledger event `planning-attest`; path and content hash, A329); a headless `dispatch.sh` designer is bracketed only while IMPLEMENTING.
