@@ -99,26 +99,27 @@ const ROUND5 = (k) => ({
 /** Record every gate of a round. @param {string} d @param {Record<string, string[]>} round */
 function record(d, round) { buildState(() => { for (const [g, rows] of Object.entries(round)) rec(d, g, 'FAIL', rows); }); }
 
-test('GH-48 replay (issue 410 AC-2): the 13 waivers carry every reworded row of gates 023-025 that keeps its rule code, with no new request; a row without a code, another line, gate or code, or one more finding of a code on a line is asked', () => {
+test('GH-48 replay (issue 410 AC-2): the 13 waivers carry the 5 reworded rows of gates 023-025 that keep a stable code, with no new request; a row without one, another line, gate or code, or one more finding of a code on a line is asked', () => {
   const d = implemented();
   record(d, ROUND1(0));
   waiveByUser(d, ['REVIEW_PLAN-1', 'REVIEW_PLAN-2', 'REVIEW_PLAN-3', 'REVIEW_RULES-1', 'REVIEW_RULES-2', 'REVIEW_RULES-3', 'REVIEW_RULES-4', 'REVIEW_TESTS-1']);
   shiftDown(d);
   record(d, ROUND4(1));
   // the eight earlier decisions carry over the new wording and the new line numbers: asking for one of them again is refused, a new finding is asked as before
-  refused(A(d, ['request-approval', 'LC', 'waive:REVIEW_RULES-3']), 'a second request for a reworded, already waived finding', 'is already waived');
+  refused(A(d, ['request-approval', 'LC', 'waive:REVIEW_RULES-2']), 'a second request for a reworded, already waived finding', 'is already waived');
   waiveByUser(d, ['REVIEW_PLAN-5', 'REVIEW_PLAN-6', 'REVIEW_RULES-7', 'REVIEW_TESTS-2', 'REVIEW_TESTS-3']);
   assert.equal(waivers(d).length, 13);
   const asked = requests(d);
   record(d, ROUND5(1));
-  // the eight rows that keep their leading code (R002, R007, F001, F003, N3, F004, F008, F009) are carried; the five REVIEW_PLAN rows of gate 023 lost their code (C003/C004)
-  // in the rewording, so their tie cannot be shown and each is asked as now (text only narrows a match)
-  for (const g of ['REVIEW_RULES', 'REVIEW_TESTS']) assert.equal(gateStatus(d, g), 'waived', `${g}: the reworded rows of the last round are not covered by the earlier waivers`);
-  for (const f of ['REVIEW_RULES-7', 'REVIEW_TESTS-1']) refused(A(d, ['request-approval', 'LC', `waive:${f}`]), `a third request for ${f}`, /is already waived|no open blocking finding/);
+  // 5 of the 13 rows keep a stable code and are carried: the rule codes R002 and R007, and the sequential ids F004, F008 and F009 with their category over_budget.
+  // The other 8 are asked as now (text only narrows a match): the five REVIEW_PLAN rows of gate 023 lost their C003/C004 code in the rewording, and F001, F003 (no category
+  // after the sequential id) and N3 are a review's own numbers, not rules
+  assert.equal(gateStatus(d, 'REVIEW_TESTS'), 'waived', 'REVIEW_TESTS: the reworded rows of the last round are not covered by the earlier waivers');
+  for (const f of ['REVIEW_RULES-1', 'REVIEW_RULES-2']) refused(A(d, ['request-approval', 'LC', `waive:${f}`]), `a third request for ${f}`, 'is already waived');
   assert.equal(requests(d), asked, 'an approval request was created for a finding the user already waived');
   assert.equal(waivers(d).length, 13, 'no waiver was written for the carried rows: the earlier records are the waiver');
-  assert.equal(gateStatus(d, 'REVIEW_PLAN'), 'fail', 'a reworded finding without a leading code was carried');
-  accepted(A(d, ['request-approval', 'LC', 'waive:REVIEW_PLAN-1']), 'a reworded row with no code is asked as now');
+  for (const g of ['REVIEW_PLAN', 'REVIEW_RULES']) assert.equal(gateStatus(d, g), 'fail', `${g}: a reworded finding without a stable code was carried`);
+  for (const f of ['REVIEW_PLAN-1', 'REVIEW_RULES-3', 'REVIEW_RULES-7']) accepted(A(d, ['request-approval', 'LC', `waive:${f}`]), `${f}: a reworded row with no stable code is asked as now`);
 
   // AC-2 edges, each on top of the waived round: the same code on ANOTHER line, the same line in ANOTHER gate, a DIFFERENT problem (another code) on a waived line, one more
   // finding of a decided code on a line than were decided there
@@ -195,17 +196,18 @@ test('GH-48 question 001 (issue 409 AC-1): one answer accepts the deviations; th
   record(d, ROUND2);
   const before = requests(d);
   refused(A(d, ['request-approval', 'LC', 'waive:REVIEW_RULES-1']), 'an approval request for a finding of an accepted deviation', 'rests on a deviation the user accepted');
-  for (const f of ['REVIEW_PLAN-1', 'REVIEW_PLAN-2', 'REVIEW_RULES-1', 'REVIEW_RULES-2', 'REVIEW_RULES-3']) {
+  for (const f of ['REVIEW_PLAN-1', 'REVIEW_PLAN-2', 'REVIEW_RULES-1', 'REVIEW_RULES-2']) {
     const r = accepted(A(d, ['waive', 'LC', f]), `waive ${f} by the accepted deviation`);
     assert.match(r.out, /no approval was asked/);
   }
-  const w = readFileSync(`${d}/${RUN}/waivers/${waivers(d).find((n) => n.endsWith('-REVIEW_RULES-3.yaml'))}`, 'utf8');
+  const w = readFileSync(`${d}/${RUN}/waivers/${waivers(d).find((n) => n.endsWith('-REVIEW_RULES-2.yaml'))}`, 'utf8');
   assert.match(w, /^approval: "questions\/001\.answer\.md"$/m);
   assert.match(w, /^deviation: "questions\/001\.md"$/m);
   assert.ok(w.includes(REASON), 'the waiver does not carry the question\'s reason');
   assert.equal(requests(d), before, 'an approval request was created for a finding the user accepted with one answer');
-  // AC-2: PLAN-3 and RULES-4 (the "Search failed" announcement) rest on no accepted deviation: each needs its own approval, as now
-  for (const f of ['REVIEW_PLAN-3', 'REVIEW_RULES-4']) {
+  // AC-2: PLAN-3 and RULES-4 (the "Search failed" announcement) rest on no accepted deviation, and RULES-3 (F001: a sequential id, no stable code) cannot be tied
+  // to the listed finding after its rewording: each needs its own approval, as now
+  for (const f of ['REVIEW_PLAN-3', 'REVIEW_RULES-4', 'REVIEW_RULES-3']) {
     refused(A(d, ['waive', 'LC', f]), `${f} without an approval`, 'waive requires a specific --reason');
     refused(A(d, ['waive', 'LC', f, '--reason', 'the lead says it rests on the same deviation']), `${f} by the lead's word`, "needs the user's approval naming it");
     accepted(A(d, ['request-approval', 'LC', `waive:${f}`]), `${f} is asked as now`);
@@ -273,4 +275,14 @@ test('a cited range is keyed by every line of it: a change inside the range asks
   rewrite(d, IMPL.map((l, i) => (i === 3 ? '<pagefind-results show-sub-results></pagefind-results>' : l)));
   buildState(() => rec(d, 'REVIEW_RULES', 'FAIL', [`REVIEW_RULES-2|blocking|impl.txt:3-4|R002: no polite no-result line (reworded)|${SCAN}`]));
   assert.equal(gateStatus(d, 'REVIEW_RULES'), 'fail', 'a range whose second line changed kept the waiver of its first line');
+});
+
+test('review round 2 probe: a sequential finding id is no rule code, so a waiver of "F004 over_budget" does not carry to "F004 real_wait" on the same line', () => {
+  const d = implemented();
+  record(d, { REVIEW_TESTS: ['REVIEW_TESTS-1|blocking|impl_test.txt:2|F004 over_budget, confirmed: 2377.392 ms over the 2000 ms budget|e'] });
+  waiveByUser(d, ['REVIEW_TESTS-1']);
+  buildState(() => rec(d, 'REVIEW_TESTS', 'FAIL', ['REVIEW_TESTS-1|blocking|impl_test.txt:2|F004 real_wait, confirmed: the test waits 50 ms on a timer|e']));
+  assert.equal(gateStatus(d, 'REVIEW_TESTS'), 'fail', 'another category under the same sequential id took the waiver');
+  buildState(() => rec(d, 'REVIEW_TESTS', 'FAIL', ['REVIEW_TESTS-1|blocking|impl_test.txt:2|F004 over_budget, confirmed (waived by the user): 2377.392 ms|e']));
+  assert.equal(gateStatus(d, 'REVIEW_TESTS'), 'waived', 'the same id and category, reworded, lost the waiver');
 });
