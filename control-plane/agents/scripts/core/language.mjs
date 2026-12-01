@@ -185,8 +185,10 @@ export function languageHit(ctx, file, text, hint, history) {
     if (run === '' || !isFile(`${ctx.root}/.agents/runs/${run}/PLAN.md`)) return diff;
     const mark = ctx.chunks.length;
     /** @type {string[]} */ let owned = [];
-    try { owned = taskOwnedPaths(ctx, `${ctx.root}/.agents/runs/${run}`).map(([q]) => q); } catch { owned = []; }
+    let why = '';
+    try { owned = taskOwnedPaths(ctx, `${ctx.root}/.agents/runs/${run}`).map(([q]) => q); } catch (e) { owned = []; why = e instanceof Error ? e.message.split('\n')[0] : 'unknown error'; }
     ctx.chunks.length = mark;
+    if (why !== '') ctx.err(`note: the changed files of ${run}'s task diff could not be listed for quotes (${why}); only TASK.md, the prompts and committed files count\n`);
     for (const q of owned) {
       if (q.startsWith('.agents/')) continue;
       const t = isFile(`${ctx.root}/${q}`) ? readBytes(`${ctx.root}/${q}`) : null;

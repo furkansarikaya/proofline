@@ -92,7 +92,7 @@ with ONE question to the user. It applies to a CODE_DONE run only. A FAILED or B
    - Delivered by hand (A409): the user committed and merged the task after CODE_DONE, so there is no delivery summary and
      `handoff DONE` refuses with `stale plan`. Take the pull request number from the platform (`gh pr list --head <task branch> --state merged`) and run
      `A deliver-merged <ID> <PR>`: it proves the merge from the platform (MERGED, head = the run's HEAD, the task branch into the
-     canonical branch, a merge commit), records `handoff DONE` and the merge, and cleans up the run and its worktree. Without a number
+     canonical branch, a merge commit on origin's canonical branch), records `handoff DONE` and the merge, and cleans up the run and its worktree. Without a number
      it proves from git that HEAD is on origin's canonical branch. Never `cleanup --batch` for this.
    - `merge <PR>`: the printed watch command (`gh pr checks <PR> --watch --fail-fast`, `glab ci status --live`, or
      `az repos pr policy list`; none when the project has no CI), then `proofline merge <PR>`. **Always watch in the background**

@@ -1084,13 +1084,14 @@ function handCommitted() {
 test('A409 GH-46 replay: deliver-merged LC 58 proves the hand merge from the platform, hands the run off DONE, records PR 58, removes the worktree; batch-status shows it merged', { skip: WT_RM }, () => {
   const gh = fakeGh();
   const { d, wt, head } = handCommitted();
-  gOk(d, 'remote', 'set-url', 'origin', 'https://github.com/acme/app.git');
+  // a local origin the merge-commit check can read (no network), named GitHub so the fake gh is asked
+  const lo = bareOrigin(d);
   const bd = `${d}/.agents/local/batch`;
   mkdirSync(bd, { recursive: true });
   wf(`${bd}/SUMMARY.md`, '# Batch\n');
   wf(`${bd}/order.tsv`, 'LC\tCOMPLEX\t-\n');
   wf(`${bd}/merged.tsv`, '');
-  const env = gh.env;
+  const env = { ...gh.env, PROOFLINE_PLATFORM: 'github' };
   const M = '3659f92aa0c1f4b7c2a8e6d5b4f3e2d1c0b9a8f7';
   const merge = (/** @type {string} */ oid) => wf(path.join(gh.state, 'gh.merge'), JSON.stringify({ mergeCommit: oid === '' ? null : { oid } }));
   const untouched = (/** @type {string} */ what) => {
@@ -1113,11 +1114,22 @@ test('A409 GH-46 replay: deliver-merged LC 58 proves the hand merge from the pla
   gh.says('MERGED', head); merge('');
   refused(A(wt, ['deliver-merged', 'LC', '58'], { env }), 'no merge commit', 'names no merge commit');
   untouched('no merge commit');
-  // the GH-46 case: PR 58 merged into main as 3659f92
+  // merged, but the merge commit the platform names (GH-46's 3659f92) is not on origin's main: refused
   merge(M);
+  refused(A(wt, ['deliver-merged', 'LC', '58'], { env }), 'a merge commit not on main', 'is not on origin/main');
+  untouched('merge commit not on main');
+  // the GH-46 case: PR 58 merged into main with a merge commit that origin's main holds
+  gOk(wt, '-c', 'core.hooksPath=/dev/null', 'push', '-q', lo, 'HEAD:refs/heads/proofline/LC-lookup');
+  const c0 = `${d}-c0`;
+  gOk(d, 'clone', '-q', lo, c0);
+  gOk(c0, 'checkout', '-q', 'main');
+  gOk(c0, '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'merge', '-q', '--no-ff', '-m', 'Merge pull request #58', 'origin/proofline/LC-lookup');
+  gOk(c0, 'push', '-q', 'origin', 'main');
+  const mc = g(c0, 'rev-parse', 'HEAD');
+  merge(mc);
   const out = accepted(A(wt, ['deliver-merged', 'LC', '58'], { env }), 'deliver-merged LC 58').out;
   assert.match(out, /^handoff recorded: LC DONE/m);
-  assert.match(out, /^merge recorded for LC: pull request 58 of proofline\/LC-lookup is merged into main as 3659f92/m);
+  assert.ok(out.includes(`merge recorded for LC: pull request 58 of proofline/LC-lookup is merged into main as ${mc.slice(0, 7)} (read from the platform, the commit is on origin/main)`), out);
   assert.match(out, /^worktree removed: LC/m);
   assert.ok(wtGone(d, wt), 'the worktree survived');
   assert.match(read(d, '.agents/local/batch/merged.tsv'), /^LC\t58\t[0-9]+$/m);
@@ -1136,6 +1148,14 @@ test('A409: without a PR number the hand merge is proven from git (the commit on
   wf(`${wt}/unrelated.txt`, 'x\n'); gOk(wt, 'add', 'unrelated.txt'); gOk(wt, '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'unrelated');
   gOk(wt, '-c', 'core.hooksPath=/dev/null', 'push', '-q', '-f', lo, 'HEAD:refs/heads/main');
   refused(A(wt, ['deliver-merged', 'LC']), 'an out-of-scope path', 'outside the task\'s plan scope: unrelated.txt');
+  gOk(wt, 'reset', '-q', '--hard', head);
+  // SECURITY: an ungated change to a path of the scope, committed after CODE_DONE and undone only in the working tree, is refused (the merge carries the commit)
+  const impl = readFileSync(`${wt}/impl.txt`, 'utf8');
+  wf(`${wt}/impl.txt`, `${impl}ungated line\n`); gOk(wt, '-c', 'core.hooksPath=/dev/null', 'commit', '-qam', 'ungated');
+  wf(`${wt}/impl.txt`, impl);
+  gOk(wt, '-c', 'core.hooksPath=/dev/null', 'push', '-q', '-f', lo, 'HEAD:refs/heads/main');
+  refused(A(wt, ['deliver-merged', 'LC']), 'a commit undone only in the working tree', 'the working tree differs from the commits');
+  assert.ok(existsSync(`${wt}/.agents/runs/LC`), 'the refused hand merge removed the run');
   gOk(wt, 'reset', '-q', '--hard', head);
   gOk(wt, '-c', 'core.hooksPath=/dev/null', 'push', '-q', '-f', lo, 'HEAD:refs/heads/main');
   mkdirSync(`${d}/.agents/local/batch`, { recursive: true });

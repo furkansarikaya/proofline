@@ -842,6 +842,13 @@ function handMerged(ctx, id, arg, gitBin) {
   // the task is measured from base_sha, as a delivered run (cleanup does the same)
   ctx.forget('');
   ctx.ctpBase = base;
+  // the fingerprint reads the working tree: every path the commits changed must be in the working tree exactly as committed, or a committed change
+  // undone only on disk would pass as the gated content while the merge carries it
+  const range = git(ctx, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', base, 'HEAD']);
+  if (range.status !== 0) no('the commits since the run\'s base cannot be listed');
+  const committed = range.out.split('\n').filter((p) => p !== '' && !p.startsWith('.agents/runs/') && !p.startsWith('.agents/local/'));
+  const drift = committed.length === 0 ? '' : sub(git(ctx, ['status', '--porcelain', '--untracked-files=all', '--', ...committed]).out);
+  if (drift !== '') no(`the working tree differs from the commits on paths they changed (what is merged is the commit, not the working tree): ${drift.split('\n').slice(0, 3).join(' ')}`);
   if (taskPatchFingerprint(ctx, dir) !== sectionValue(ctx, dir, 'handoff', 'code_done_patch_sha256')) no('the task\'s content measured from the run\'s base is not the content the gates passed at CODE_DONE (a change after CODE_DONE needs a fix round of the run, not a delivery by hand)');
   const owned = taskOwnedPaths(ctx, dir).map(([p]) => p);
   const dirty = owned.length === 0 ? '' : sub(git(ctx, ['status', '--porcelain', '--untracked-files=all', '--', ...owned]).out);
@@ -860,7 +867,18 @@ function handMerged(ctx, id, arg, gitBin) {
     if (bb !== canonical) no(`pull request ${pr} was merged into ${bb}, not into the canonical branch ${canonical}`);
     const mc = /** @type {string} */ (ctx.memo.get('deliver_mc') ?? prMergeCommit(ctx, pr));
     if (mc === '') no(`the platform names no merge commit of pull request ${pr}`);
-    how = `pull request ${pr} of ${hb} is merged into ${canonical} as ${mc.slice(0, 7)} (read from the platform)`;
+    // the merge commit must be on origin's canonical branch (the hermetic fetch of the git proof); an origin that cannot be read leaves the platform's word alone, said in one line
+    const ou = originUrl(ctx);
+    const hf = ou === null ? null : hermeticFetch(ctx, gitBin, ou, canonical);
+    if (hf === null) {
+      ctx.out(`note: origin/${canonical} could not be read, so the merge commit ${mc.slice(0, 7)} rests on the platform's answer alone\n`);
+      how = `pull request ${pr} of ${hb} is merged into ${canonical} as ${mc.slice(0, 7)} (read from the platform)`;
+    } else {
+      let on = false;
+      try { on = (mc === hf.tip || hf.reaches(mc, base)) && hf.intact(); } catch (e) { no(`the merge cannot be trusted (${e instanceof Error ? e.message : 'the repository it was read into changed'})`); } finally { hf.done(); }
+      if (!on) no(`the merge commit ${mc.slice(0, 7)} the platform names for pull request ${pr} is not on origin/${canonical}`);
+      how = `pull request ${pr} of ${hb} is merged into ${canonical} as ${mc.slice(0, 7)} (read from the platform, the commit is on origin/${canonical})`;
+    }
   } else {
     const ou = originUrl(ctx);
     if (ou === null) no('the project has no origin to prove the merge from');
