@@ -63,7 +63,7 @@ seq=62 event=record:qa:FAIL role=qa from=- to=- detail=-
 seq=63 event=record:reviewer:BLOCKED role=reviewer from=- to=- detail=-
 seq=64 event=ask role=lead from=- to=- detail=-
 seq=65 event=answer role=lead from=- to=- detail=answered_by=lead
-seq=66 event=handoff:IMPLEMENTING role=lead from=IMPLEMENTED to=IMPLEMENTING detail=-
+seq=66 event=handoff:IMPLEMENTING role=lead from=IMPLEMENTED to=IMPLEMENTING detail=fix_round=1
 seq=67 event=decide role=lead from=- to=- detail=-
 seq=68 event=record:implementer:DONE role=implementer from=- to=- detail=-
 seq=69 event=handoff:IMPLEMENTED role=lead from=IMPLEMENTING to=IMPLEMENTED detail=-
@@ -99,7 +99,7 @@ seq=98 event=gate:VERIFY:fail role=verifier from=IMPLEMENTED to=IMPLEMENTED deta
 seq=99 event=record:verifier:FAIL role=verifier from=- to=- detail=-
 seq=100 event=ask role=lead from=- to=- detail=-
 seq=101 event=answer role=lead from=- to=- detail=answered_by=lead
-seq=102 event=handoff:IMPLEMENTING role=lead from=IMPLEMENTED to=IMPLEMENTING detail=-
+seq=102 event=handoff:IMPLEMENTING role=lead from=IMPLEMENTED to=IMPLEMENTING detail=fix_round=2
 seq=103 event=decide role=lead from=- to=- detail=-
 seq=104 event=record:implementer:DONE role=implementer from=- to=- detail=-
 seq=105 event=handoff:IMPLEMENTED role=lead from=IMPLEMENTING to=IMPLEMENTED detail=-

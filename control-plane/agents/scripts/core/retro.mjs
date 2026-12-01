@@ -289,7 +289,7 @@ export function parseApproveLog(text) {
     } else if (/^approval step stopped after [0-9]+s \(prompt hook budget\)$/.test(rest)) stopped.push(e);
     else if ((m = /^approval step of worktree run ([^ ]+) stopped after [0-9]+s \(prompt hook budget\)$/.exec(rest)) !== null && isId(m[1])) push(stoppedByRun, m[1], e);
     else if (/^multi: [0-9]+ of [0-9]+ segments read as approvals, [0-9]+ approval record\(s\) written$/.test(rest)) multi.push(e);
-    else if (rest.startsWith('multi: not recorded: ')) continuations++;
+    else if (rest.startsWith('multi: not recorded: ') || rest.startsWith('runs: not recorded: ')) continuations++;   // A410: a segment refused while several runs wait
     else other++;
   }
   return { lines, skipped: ll.skipped, byRun, stoppedByRun, stopped, multi, noRunSteps, continuations, other };

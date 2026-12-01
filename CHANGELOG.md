@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.231 — 2026-12-01
+
+- Fix (A410, part of issue 402): a combined reply is recorded segment by segment while several runs wait ("approve review_tests-1, approve review_tests-2, approve scope GH-47" records all three; "approve scope GH-47, GH-46: b" records the scope and the answer of GH-46); a plain "approve scope" while two runs wait is still refused and named back with the phrase to type ("approve scope GH-46" or "approve scope GH-47"), and `request-approval` and `next-user deliver` print the phrase with the run id then. An answer typed to a closed question of the lead or of the control plane (also an option letter, `GH-46: b`, or the first line or sentence of a longer message) is recorded as the user's (`answered_by: user`), for worktree runs too. The friction report's `fix rounds used` counts the `fix_round` handoffs of the ledger.
+
 ## 0.0.230 — 2026-12-01
 
 - Fix (A409, part of issue 402): a task the user committed and merged by hand after CODE_DONE is closed by `agent.sh deliver-merged <ID> <PR-NUMBER>`: the platform proves the pull request is merged into the canonical branch with the run's HEAD (or, without a number, git proves HEAD is on origin), the commits stay in the plan scope and equal the gated content, and then `handoff DONE`, the merge with its PR number in `batch/merged.tsv` and the cleanup of the run and its worktree follow; `batch-status` shows the task merged, no `cleanup --batch`. The stale-plan refusal names the command. The language check now accepts a quote of text in a changed file of the task's own diff (its plan scope, committed or not); text of any other uncommitted file is still refused with the path and line.

@@ -13,7 +13,7 @@ import { A, accepted, refused, say } from './legacy-lib.mjs';
 import { repo } from './helpers.mjs';
 
 const FIX = path.join(repo, 'tests/fixtures/friction');
-/** A project with the recorded run RUN-001 (a failed one: 6 questions, 1 approval request, 4 QA failures, 3 fix rounds). */
+/** A project with the recorded run RUN-001 (a failed one: 6 questions, 1 approval request, 4 QA failures, 2 fix rounds in the ledger; its run record says 3, A410 counts the ledger). */
 function withRun() {
   const d = newProject();
   mkdirSync(`${d}/.agents/runs/RUN-001`, { recursive: true });
@@ -59,7 +59,7 @@ classification: COMPLEX
 
 ## Repeated rounds
 
-- fix rounds used: 3
+- fix rounds used: 2
 - delegated steps: 39
 
 ## Cost

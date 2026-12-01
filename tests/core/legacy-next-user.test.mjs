@@ -184,6 +184,22 @@ test('A200: a CODE_DONE task of an approved batch ends in "continue the batch", 
   assert.match(A(d, ['next', 'LC']).out, /^note=BATCH \(A200\): LC belongs to the approved batch\. Do NOT stop/m);
 });
 
+test('A410: while another run waits for an approval, next-user deliver names the run in the phrase ("approve delivery <ID>"); alone it does not', () => {
+  const d = stateRun('codedone');
+  assert.equal(line(d, 'deliver', 'LC'), 'Next step: reply "approve delivery" in this session to deliver LC');
+  for (const id of ['GH-46', 'GH-47']) {
+    mkdirSync(`${d}/.agents/runs/${id}/approvals`, { recursive: true });
+    writeFileSync(`${d}/.agents/runs/${id}/RUN.yaml`, `task:\n  id: ${id}\n`);
+  }
+  writeFileSync(`${d}/.agents/runs/GH-46/approvals/001-request-scope.yaml`, 'kind: "scope"\nbound: "x"\nrequested_at: 1000\n');
+  assert.equal(line(d, 'deliver', 'LC'), 'Next step: reply "approve delivery LC" in this session to deliver LC');
+  // the same for a run named like the batch's tasks: GH-47 delivers while GH-46 waits
+  cpSync(`${d}/.agents/runs/LC`, `${d}/.agents/runs/GH-47`, { recursive: true });
+  const y = `${d}/.agents/runs/GH-47/RUN.yaml`;
+  writeFileSync(y, readFileSync(y, 'utf8').replace(/^ {2}id: LC$/m, '  id: GH-47'));
+  assert.match(line(d, 'deliver', 'GH-47'), /reply "approve delivery GH-47" in this session/);
+});
+
 test('the batch commands end in a user command with a planned batch and a parked task', () => {
   const d = stateRun('none'); rmSync(`${d}/.agents/tasks`, { recursive: true, force: true });
   batchPlan(d); batchApprove(d);
