@@ -5,9 +5,10 @@
 // with their own texts on a fixture file whose lines stand for the cited lines. What stays asked: another line, another gate, more findings on a line than were decided, a
 // SECRETS or SECURITY finding, an answer the user did not give, a question the control plane did not write or that was edited.
 import assert from 'node:assert/strict';
-import { appendFileSync, cpSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { A, accepted, approveAsUser, buildState, cached, cleanEnv, codeKey, copyOf, gateStatus, must, rec, refused, say, scaffold, useCoreRun, wclose, wev, wopen } from '../lib/harness.mjs';
+import { frozen, implement, rrun } from './risk-s2-lib.mjs';
 import { run as runCore } from '../../control-plane/agents/scripts/proofline-core.mjs';
 
 useCoreRun(runCore);
@@ -285,4 +286,163 @@ test('review round 2 probe: a sequential finding id is no rule code, so a waiver
   assert.equal(gateStatus(d, 'REVIEW_TESTS'), 'fail', 'another category under the same sequential id took the waiver');
   buildState(() => rec(d, 'REVIEW_TESTS', 'FAIL', ['REVIEW_TESTS-1|blocking|impl_test.txt:2|F004 over_budget, confirmed (waived by the user): 2377.392 ms|e']));
   assert.equal(gateStatus(d, 'REVIEW_TESTS'), 'waived', 'the same id and category, reworded, lost the waiver');
+});
+
+// ---- issue 410 AC-3: a visual-proof entry waived at the QA gate is carried to the VERIFY gate (A417) -----------------------------------------------------------------
+
+/** A report.json of the visual-proof skill with one cell per viewport; FAILS focus_order items fail on the phone cell. @param {number} fails */
+function vpReport(fails) {
+  const vps = [{ name: 'phone', width: 375, height: 740 }, { name: 'desktop', width: 1280, height: 800 }];
+  const cells = vps.map((v) => ({ screen: 'en', state: 'partial-light', viewport: v.name, screenshot: { path: `screenshots/en-partial-light-${v.name}.png`, sha256: v.name === 'phone' ? 'a'.repeat(64) : 'b'.repeat(64) } }));
+  /** @type {object[]} */ const measured = [];
+  for (const c of cells) {
+    const n = c.viewport === 'phone' ? fails : 0;
+    for (let i = 0; i < n; i++) measured.push({ id: `M-${measured.length + 1}`, check: 'focus_order', screen: 'en', state: 'partial-light', viewport: c.viewport, selector: `#search li:nth-of-type(${i + 1}) a`, value: 1, threshold: '== 0', status: 'fail', note: 'not reached by Tab', evidence: c.screenshot, criteria: ['AC-3'] });
+    // an entry of another check and criterion that no QA finding named (the QA record lists findings, not every failing item)
+    if (c.viewport === 'desktop') measured.push({ id: `M-${measured.length + 1}`, check: 'contrast', screen: 'en', state: 'partial-light', viewport: c.viewport, selector: 'p.sb-note', value: 3.1, threshold: '>= 4.5', status: 'fail', evidence: c.screenshot, criteria: ['AC-4'] });
+    if (n === 0) measured.push({ id: `M-${measured.length + 1}`, check: 'focus_order', screen: 'en', state: 'partial-light', viewport: c.viewport, selector: 'body', value: 0, threshold: '== 0', status: 'pass', note: '20 tab stops in document order', evidence: c.screenshot });
+  }
+  return { schema: 'visual-proof/1', class: 'COMPLEX', result: 'FAIL', viewports: vps, screens: [{ id: 'en', path: 'docs/', states: ['partial-light'] }], cells, measured, not_measured: [] };
+}
+/** Write the run's report.json. @param {string} d @param {object} r */
+const putReport = (d, r) => { mkdirSync(`${d}/${RUN}/reviews/visual-proof`, { recursive: true }); writeFileSync(`${d}/${RUN}/reviews/visual-proof/report.json`, `${JSON.stringify(r)}\n`); };
+const QA17 = 'QA-17|blocking|reviews/visual-proof/report.json|M-1 and 69 more focus_order items fail ("not reached by Tab") on the EN long-list cells|scratch/v2-tab2.out';
+const VERIFY1 = 'VERIFY-1|blocking|.agents/runs/LC/reviews/visual-proof/report.json:1|AC-3 MISSING: PLAN visual_proof line lists AC-3 but its visual-proof entry is failed, not proven|report.json criteria AC-3 status failed';
+/** A COMPLEX UI run at IMPLEMENTED (the QA visual focus is required), built once per code and copied. */
+function uiRun() {
+  return copyOf(cached(`a417-ui-${codeKey()}`, (work) => {
+    const d = rrun('COMPLEX', 'web/index.html', '\n## UI\n\none search dialog\nvisual_writes: DB_PATH=:memory:');
+    buildState(() => { frozen(d); implement(d, 'web/index.html', '<main><dialog id="search"></dialog></main>'); });
+    cpSync(d, work, { recursive: true });
+    rmSync(d, { recursive: true, force: true });
+  }));
+}
+
+test('GH-48 QA-17 and VERIFY-1 (issue 410 AC-3): the visual-proof entry the user waived at QA is not asked again at VERIFY; another report, another file, a second QA finding or SECURITY is asked', () => {
+  const d = uiRun();
+  putReport(d, vpReport(3));
+  buildState(() => rec(d, 'QA', 'FAIL', [QA17], { focus: 'visual' }));
+  waiveByUser(d, ['QA-17']);
+  const asked = requests(d);
+  buildState(() => rec(d, 'VERIFY', 'FAIL', [VERIFY1]));
+  assert.equal(gateStatus(d, 'VERIFY'), 'waived', 'VERIFY-1 about the same unchanged report was not carried by the QA waiver');
+  refused(A(d, ['request-approval', 'LC', 'waive:VERIFY-1']), 'a second request for the same visual-proof entry', 'no open blocking finding VERIFY-1');
+  assert.equal(requests(d), asked, 'an approval request was created for the entry the user already waived');
+
+  /** @type {Array<[string, (e: string) => void, string[]]>} */
+  const cases = [
+    ['a re-measured report (one more failing item)', (e) => putReport(e, vpReport(4)), [VERIFY1]],
+    ['a finding about another file', () => {}, ['VERIFY-1|blocking|web/index.html:1|AC-3 MISSING: the no-result line is not met|grep']],
+    ['more findings at the report than QA had', () => {}, [VERIFY1, 'VERIFY-2|blocking|reviews/visual-proof/report.json|AC-4 MISSING: its visual-proof entry is failed|report.json']],
+    ['another criterion and check of the same report', () => {}, ['VERIFY-1|blocking|reviews/visual-proof/report.json:1|AC-4 MISSING: its visual-proof entry is failed (contrast)|report.json']],
+    ['a finding that names no entry of the report', () => {}, ['VERIFY-1|blocking|reviews/visual-proof/report.json:1|the visual-proof entry is failed|report.json']],
+  ];
+  for (const [what, prepare, rows] of cases) {
+    const e = copyOf(d);
+    prepare(e);
+    buildState(() => rec(e, 'VERIFY', 'FAIL', rows));
+    assert.equal(gateStatus(e, 'VERIFY'), 'fail', `${what}: carried by the QA waiver`);
+    accepted(A(e, ['request-approval', 'LC', `waive:${rows[0].split('|')[0]}`]), `${what}: asked as now`);
+  }
+  // SECURITY is never carried (Core invariant 2), whatever it names
+  buildState(() => rec(d, 'SECURITY', 'FAIL', ['SECURITY-1|blocking|.agents/runs/LC/reviews/visual-proof/report.json:1|the report embeds a token|traced']));
+  assert.equal(gateStatus(d, 'SECURITY'), 'fail');
+});
+
+// ---- issue 410 AC-6: the design lines the plan cannot meet are asked with the plan approval (A417) ----------------------------------------------------------------
+
+// The GH-48 rows in the result format of results/003-architect.result.md and 004-designer.result.md, with the DESIGN GAP text the roles now write. The design document of the
+// fixture holds the two GH-48 design lines (DESIGN-docs.md:94 the no-result line, :75 the focus return after the / shortcut) at lines 2 and 3. A DESIGN GAP row located at a
+// product file (impl.txt:3) is listed for the user but keys nothing: a finding there is asked as now (review: only a design line may tie a later finding).
+const DOC = 'docs/design/DESIGN-docs.md';
+const DOC_LINES = ['# Search', 'No page matches.', 'Esc returns the focus to the visible trigger after the / shortcut.', 'The panel is a native modal dialog.'];
+const HEAD = (/** @type {string} */ role) => `ROLE: ${role}\nTASK: LC\nRESULT: DONE\nCONFIDENCE: medium\n\n| id | severity | path:line | finding | evidence |\n|---|---|---|---|---|\n`;
+const ARCH = `${HEAD('architect')}| architect-4 | info | vercel.json:1 | style-src branch only: how the host merges two rules is unverified | E-7 |
+| architect-5 | info | ${DOC}:3 | DESIGN GAP: Esc returns the focus to the visible trigger after the / shortcut; reason: docs.js is out of scope | TASK Out of scope (docs.js is TASK-053) |
+| architect-6 | info | impl.txt:3 | DESIGN GAP: the summary element announces politely; reason: needs a script | product code, not a design line |\n`;
+const DESIGNER = `${HEAD('designer')}| designer-3 | info | ${DOC}:2 | DESIGN GAP: a polite no-result line "No page matches."; reason: needs a script | AC-2 allows two scripts only |
+| designer-4 | info | design/UI.md:S2 | DESIGN GAP: the shortcut opens the panel below 820px; reason: needs a script | DESIGN.md rule 8 |
+| designer-5 | blocking | ${DOC}:2 | DESIGN GAP: not an info row; reason: never listed | - |\n`;
+/** A CRITICAL run at IMPLEMENTED whose scope holds the design document (written in the implementation window) next to impl.txt, built once per code and copied. */
+function designRun() {
+  return copyOf(cached(`a417-doc-${codeKey()}`, (work) => {
+    const d = scaffold({ cls: 'CRITICAL', scopeNamed: DOC });
+    buildState(() => {
+      let w = wopen(d); appendFileSync(`${d}/impl_test.txt`, 'test: lookup returns the stored value\n'); wev(d, 'RED', 'fail'); wclose(d, w);
+      w = wopen(d); appendFileSync(`${d}/impl.txt`, `${IMPL.join('\n')}\n`); writeFileSync(`${d}/${DOC}`, `${DOC_LINES.join('\n')}\n`); wev(d, 'GREEN', 'pass'); wclose(d, w);
+      must(d, ['handoff', 'LC', 'IMPLEMENTED']);
+    });
+    cpSync(d, work, { recursive: true });
+    rmSync(d, { recursive: true, force: true });
+  }));
+}
+/** The run with the two results written (they stand in the results folder as the record step writes them). */
+function gapRun() {
+  const d = designRun();
+  mkdirSync(`${d}/${RUN}/results`, { recursive: true });
+  writeFileSync(`${d}/${RUN}/results/091-architect.result.md`, ARCH);
+  writeFileSync(`${d}/${RUN}/results/092-designer.result.md`, DESIGNER);
+  return d;
+}
+const planRequest = (/** @type {string} */ d) => accepted(A(d, ['request-approval', 'LC', 'plan'], { env: { CLAUDE_CODE_SESSION_ID: 's1' } }), 'request-approval plan');
+
+test('GH-48 plan approval (issue 410 AC-6): the design lines the plan cannot meet are listed as numbered lines with accept, widen or stop; the user\'s accepting answer covers later findings at those lines', () => {
+  const d = gapRun();
+  const out = planRequest(d).out;
+  assert.match(out, /^1\. Approve plan for LC\?$/m, 'the plan approval itself is unchanged');
+  assert.match(out, /^2\. Design lines the plan cannot meet inside its scope \(question 001: answer it apart from the plan approval, with one of its options\):$/m);
+  assert.match(out, /^ {3}1\. docs\/design\/DESIGN-docs\.md:3: Esc returns the focus to the visible trigger after the \/ shortcut \(reason: docs\.js is out of scope\) \[architect-5, results\/091-architect\.result\.md\]$/m);
+  assert.match(out, /^ {3}2\. impl\.txt:3: the summary element announces politely \(reason: needs a script\) \[architect-6, /m);
+  assert.match(out, /^ {3}3\. docs\/design\/DESIGN-docs\.md:2: a polite no-result line "No page matches\." \(reason: needs a script\) \[designer-3, results\/092-designer\.result\.md\]$/m);
+  assert.match(out, /^ {3}4\. design\/UI\.md:S2: the shortcut opens the panel below 820px \(reason: needs a script\)/m);
+  assert.doesNotMatch(out, /architect-4|designer-5/, 'a row without DESIGN GAP or not info is not listed');
+  assert.match(out, /^ {3}options: "accept deviations" \| "widen the task" \| "stop"$/m);
+  const q = readFileSync(`${d}/${RUN}/questions/001.md`, 'utf8');
+  assert.match(q, /^kind: deviations$/m);
+  assert.equal((q.match(/^ {3}DEVIATION: [a-z]+-[0-9] kind=design source=results\/09[12]-(architect|designer)\.result\.md key=[0-9a-f]{40} at=docs\/design\/DESIGN-docs\.md:[23] /gm) ?? []).length, 2);
+  assert.match(q, /^ {3}NOTE: architect-6 source=results\/091-architect\.result\.md at=impl\.txt:3 \| not a line of a design document \(a product file, a run file or a section name\): listed for the user's decision only; a later finding there is asked as now$/m);
+  assert.match(q, /^ {3}NOTE: designer-4 .* not a line of a design document/m);
+  assert.match(readFileSync(`${d}/${RUN}/LEDGER.log`, 'utf8'), /event=ask .*questions\/001\.md@[0-9a-f]{64} deviations=2/);
+  planRequest(d);
+  assert.ok(!existsSync(`${d}/${RUN}/questions/002.md`), 'the same design lines were asked a second time');
+  userAnswers(d, 'accept deviations');
+  // round 1 of GH-48: findings that cite the design lines; REVIEW_PLAN-3 (another design line) and REVIEW_RULES-2 (the product line of the NOTE) are asked as now
+  record(d, { REVIEW_PLAN: [`REVIEW_PLAN-1|blocking|${DOC}:2|C003: frozen UI S3 no-result line and polite announcement are absent|traced`, `REVIEW_PLAN-2|blocking|${DOC}:3|C003: Esc after the slash shortcut does not return focus to the visible trigger|traced`,
+    `REVIEW_PLAN-3|blocking|${DOC}:4|C003: the panel is not a native modal dialog|traced`], REVIEW_RULES: [`REVIEW_RULES-1|blocking|${DOC}:2|R002: the no-result line is absent|${SCAN}`, `REVIEW_RULES-2|blocking|${at(3, 0)}|R002: the summary announces assertively|${SCAN}`] });
+  const before = requests(d);
+  refused(A(d, ['request-approval', 'LC', 'waive:REVIEW_PLAN-1']), 'a request for a finding at an accepted design line', 'rests on a deviation the user accepted');
+  for (const f of ['REVIEW_PLAN-1', 'REVIEW_PLAN-2', 'REVIEW_RULES-1']) assert.match(accepted(A(d, ['waive', 'LC', f]), `waive ${f}`).out, /no approval was asked/);
+  const w = readFileSync(`${d}/${RUN}/waivers/${waivers(d).find((n) => n.endsWith('-REVIEW_PLAN-2.yaml'))}`, 'utf8');
+  assert.match(w, /^approval: "questions\/001\.answer\.md"$/m);
+  assert.match(w, /^deviation: "questions\/001\.md"$/m);
+  assert.match(w, /docs\.js is out of scope/);
+  assert.equal(requests(d), before);
+  for (const f of ['REVIEW_PLAN-3', 'REVIEW_RULES-2']) {
+    refused(A(d, ['waive', 'LC', f]), `${f}: a finding at a line no keyed design gap names`, 'waive requires a specific --reason');
+    accepted(A(d, ['request-approval', 'LC', `waive:${f}`]), `${f} is asked as now`);
+  }
+});
+
+test('issue 410 AC-6: "widen the task", a lead-typed answer and a SECURITY finding at an accepted design line are not covered; no gap rows leave the plan request as it was', () => {
+  /** @type {Array<[string, (d: string) => void]>} */
+  const cases = [
+    ['the user chose to widen the task', (d) => userAnswers(d, 'widen the task')],
+    ['the lead typed the accepting answer', (d) => { accepted(A(d, ['answer', 'LC', '1'], { input: 'accept deviations\n' }), 'typed answer'); }],
+  ];
+  for (const [what, answer] of cases) {
+    const d = gapRun();
+    planRequest(d);
+    answer(d);
+    record(d, { REVIEW_PLAN: [`REVIEW_PLAN-1|blocking|${DOC}:2|C003: the no-result line is absent|traced`] });
+    refused(A(d, ['waive', 'LC', 'REVIEW_PLAN-1']), what, 'waive requires a specific --reason');
+  }
+  const d = gapRun();
+  planRequest(d); userAnswers(d, 'accept deviations');
+  buildState(() => rec(d, 'SECURITY', 'FAIL', [`SECURITY-1|blocking|${DOC}:2|the summary renders unescaped query text|traced`]));
+  refused(A(d, ['waive', 'LC', 'SECURITY-1']), 'a SECURITY finding at an accepted design line', 'waive requires a specific --reason');
+  refused(A(d, ['request-approval', 'LC', 'waive:SECURITY-1']), 'a SECURITY waiver', 'never waivable');
+  const plain = implemented();
+  const out = planRequest(plain).out;
+  assert.doesNotMatch(out, /Design lines|DESIGN GAP/);
+  assert.ok(!existsSync(`${plain}/${RUN}/questions`), 'a plan request without gap rows wrote a question');
 });

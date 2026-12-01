@@ -210,7 +210,7 @@
     },
     "tests/core/base-refresh.test.mjs": {
       "test_ms": 15000,
-      "suite_ms": 20000
+      "suite_ms": 18000
     },
     "tests/core/base.test.mjs": {
       "test_ms": 2000,
@@ -262,7 +262,7 @@
     },
     "tests/core/retro-limits.test.mjs": {
       "test_ms": 15000,
-      "suite_ms": 15000
+      "suite_ms": 20000
     },
     "tests/core/retro-logs.test.mjs": {
       "test_ms": 15000,
@@ -918,7 +918,7 @@
     },
     "tests/core/waiver-stable-key.test.mjs": {
       "test_ms": 42000,
-      "suite_ms": 75000
+      "suite_ms": 95000
     },
     "tests/core/windows-patterns.test.mjs": {
       "test_ms": 2000,

@@ -243,6 +243,15 @@ the approval of every later finding with the same gate and key: the lead records
 waiver names your answer and carries the question's reason, and the completion report lists it under `## Waivers`. A finding of another line or gate, a
 `SECRETS-*` or `SECURITY-*` finding, a question the lead wrote by hand or edited, and an answer the lead typed are never read as that acceptance.
 
+**Design lines a plan cannot meet (A417).** The architect and the designer write a design line the plan cannot meet inside the task's scope as one `info` row
+`DESIGN GAP: <the design line>; reason: <why>` located at that design line (a line of a design document such as `docs/design/`; a row at a product file is listed but ties no finding). The plan approval request lists every such row as a numbered line and the control plane
+writes them as one deviations question with the options "accept deviations", "widen the task" or "stop". Your "accept deviations" covers a later finding of any gate
+but SECRETS and SECURITY that is located at one of those design lines (the same file, line content and place); a finding elsewhere is asked as now.
+
+**A visual-proof entry waived at QA (A417).** A VERIFY finding about `reviews/visual-proof/report.json` is covered by your waiver of the QA visual finding of that
+report when every blocking QA row at the report was waived, the report's measured cells are byte-identical to the cells the QA record kept (A413), and the content
+fingerprint is the same, and the VERIFY finding names only entries (measured ids, checks, criteria) the waived QA findings named; a re-measured report, another check or criterion, another file or more VERIFY findings at the report than QA had are asked as now.
+
 ## Approvals
 
 Kinds: `plan`, `destructive`, `scope`, `budget`, `tree`, `commit`, `push`, `waive:<FINDING-ID>`. The lead requests an

@@ -9,6 +9,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync
 import path from 'node:path';
 import { now } from './clock.mjs';
 import { byCodePoint, inside, posixForm, realpathPosix, samePath } from './pathin.mjs';
+import { archiveSkips } from './tarlite.mjs';
 import { ecosystemRows } from './ecodata.mjs';
 import { fail } from './errors.mjs';
 import { fixRoundsUsed, maxFixRounds, taskOwnedPaths } from './gates.mjs';
@@ -144,6 +145,30 @@ export function tarSpec(file, cwd, platform = process.platform) {
 }
 
 /**
+ * A417 (issue 410 AC-1): the entries of the archive of a run folder, relative to its parent (`<ID>`, `<ID>/LEDGER.log`, ...): every folder and file except what ARCHIVE_LIST
+ * (tarlite.mjs, the list the retro reader agrees on) leaves out (`scratch/`, images and videos under `reviews/`). A link is listed as itself and never followed.
+ * @param {string} runPath @returns {string[]}
+ */
+export function archiveEntries(runPath) {
+  const base = path.basename(runPath);
+  /** @type {string[]} */ const out = [base];
+  const walk = (/** @type {string} */ abs, /** @type {string} */ rel) => {
+    let names = [];
+    try { names = readdirSync(abs).sort(byCodePoint); } catch { return; }
+    for (const n of names) {
+      const r = rel === '' ? n : `${rel}/${n}`;
+      if (archiveSkips(r)) continue;
+      out.push(`${base}/${r}`);
+      let st = null;
+      try { st = lstatSync(`${abs}/${n}`); } catch { continue; }
+      if (st.isDirectory()) walk(`${abs}/${n}`, r);
+    }
+  };
+  walk(runPath, '');
+  return out;
+}
+
+/**
  * `archive_run ID RUNDIR` (A200): a compressed copy of the run's records under <main tree>/.agents/local/archive/<ID>/, the newest archive.keep runs kept.
  * @param {Context} ctx @param {string} id @param {string} runPath
  */
@@ -162,7 +187,10 @@ export function archiveRun(ctx, id, runPath) {
   let ok = false;
   try {
     const spec = tarSpec(file, ctx.cwd);
-    const a = proc.run('tar', ['-czf', spec.file, '-C', path.dirname(runPath), '--', path.basename(runPath)], { cwd: spec.cwd, env: ctx.childEnv(), stdio: ['ignore', 'ignore', 'ignore'] });
+    // A417: the names come on stdin, NUL-separated, without recursion: the list leaves out what ARCHIVE_LIST skips (build copies and screenshots), never the ledger; no macOS
+    // AppleDouble (._) copies of extended attributes either
+    const list = Buffer.from(`${archiveEntries(runPath).join('\0')}\0`, 'utf8');
+    const a = proc.run('tar', ['-czf', spec.file, '-C', path.dirname(runPath), '--null', '--no-recursion', '-T', '-'], { cwd: spec.cwd, env: { ...ctx.childEnv(), COPYFILE_DISABLE: '1' }, input: list, stdio: ['pipe', 'ignore', 'ignore'] });
     ok = a.status === 0 && proc.run('tar', ['-tzf', spec.file], { cwd: spec.cwd, env: ctx.childEnv(), stdio: ['ignore', 'ignore', 'ignore'] }).status === 0;
   } finally { process.umask(old); }
   if (!ok) { rmSync(file, { force: true }); fail(`could not archive the records of ${id} into ${root}/${id}; the run is kept (set archive.keep: 0 to skip the archive)`); }

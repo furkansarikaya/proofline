@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.237 — 2026-12-01
+
+- Fix (A417, issue 410 AC-1, AC-3, AC-6): `proofline retro` streams a run archive in a worker thread (the GH-48 archive of 143,917,070 bytes was `archive-too-large` and every ledger number `n/r`; now it reads 356.5 min, its fix rounds, approvals and waits in under a second), and the archive no longer copies `scratch/` or the screenshots under `reviews/` (one list the writer and the reader share, the ledger always kept); the visual-proof focus-order probe starts its Tab run at an open modal dialog (70 false "not reached by Tab" rows on a search dialog), a control Tab really cannot reach still fails; a visual-proof entry the user waived at QA is not asked again at VERIFY while the report is unchanged; the plan approval request lists the architect's and the designer's `DESIGN GAP:` rows as numbered lines with accept deviations, widen the task or stop, and the user's "accept deviations" covers later findings at those design lines. SECRETS and SECURITY are never carried or covered.
+
 ## 0.0.236 — 2026-12-01
 
 - Fix (A416, part of issues 408 and 410): the batch document question gets option c, a standing preference for prose documents (`.md`, `.rst`, `.adoc`) only your typed answer can set and `revoke tdd-exempt-docs` removes; `batch-plan` names a task that declares a new dependency before the questions, leaves it out and recommends `/proofline run N` (your typed answer b to its `deprun` question takes it back in at the next plan); `proofline upgrade` filtered or followed by read-only commands on one line is no longer refused as naming proofline and config (each command is judged by its own words; `proofline config KEY VALUE` and a specialist's upgrade stay refused); `tools.jsonl` keeps the first 120 characters of refused shell commands (credentials masked) for replay; the lead writes PLAN.md with one Write on its literal path and hook hints name the run's scratch folder; an untracked `.playwright-mcp/` snapshot no longer stops `handoff IMPLEMENTED`.
