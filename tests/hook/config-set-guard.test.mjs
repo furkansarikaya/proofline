@@ -162,6 +162,18 @@ const OWN_WORDS_REFUSED = [
   './gh api config; ls proofline',
   'ssh h proofline config commands.test x', 'watch proofline config commands.test x', 'git -C proofline config commands.test x', 'find proofline -name config -exec sh {} \\;',
 ];
+/** A418 (item 1): replayed review commands (proofline-site GH-42 to GH-48, shortened): a `[` in a program inside a quoted here-document or a single-quoted program text is no
+ * glob the shell expands, so `rows=[]` and `s[max(..)]` are no words that could become proofline or config */
+const QUOTED_GLOBS = ["python3 - <<'PY'\nrows=[]\ncols=[]\nPY",
+  "python3 - <<'PY'\nfrom pathlib import Path\ns=Path('dist/x.js').read_text()\nfor needle in ['No results for', 'closedby']:\n p=s.find(needle)\n if p>=0: print(s[max(0,p-160):p+550])\nPY",
+  "python3 -c 'from pathlib import Path\ns=Path(\"a.js\").read_text()\nfor q in [\"x(\", \"y:\"]:\n i=s.find(q)\n print(s[max(0,i-180):i+500])\n'",
+  "python3 - <<'PY'\nrows=[]\nprint('config defaults', rows)\nPY\nAGENT_ROLE=reviewer sh .agents/scripts/agent.sh build-record GH-1 show"];
+/** A418: the same words where a shell expands them (an unquoted word, a shell that reads the quoted text again, a substitution, an unquoted body), and literal words: refused */
+const QUOTED_GLOBS_REFUSED = ['prooflin? conf[i]g commands.test x', "python3 -c \"import os; os.system(' '.join(['proofline','config','k','1']))\"",
+  "sh -c 'prooflin? conf[i]g commands.test x'", "/bin/sh -c 'prooflin? conf[i]g commands.test x'", "/bin/bash -c 'prooflin? conf[i]g commands.test x'", "./sh -c 'prooflin? conf[i]g commands.test x'",
+  "\"s\"h -c 'prooflin? conf[i]g commands.test x'", "'sh' -c 'prooflin? conf[i]g commands.test x'", "bash <<'EOF'\nprooflin? conf[i]g commands.test x\nEOF", "eval 'prooflin? conf[i]g commands.test x'",
+  "python3 - <<PY\n$(prooflin? conf[i]g commands.test x)\nPY", "python3 - <<'PY'\nrows=[]\nPY\nprooflin? conf[i]g commands.test x", "echo \"$(ls 'prooflin?')\" conf[i]g x",
+  "ls x # don't\nprooflin? conf[i]g commands.test x\necho '", "cat <<EOF\nit's\nEOF\nprooflin? conf[i]g commands.test x\necho '"];
 /** text a program runs or that names both as words: still refused (the strict text verdict) */
 const RUNS_TEXT = ['python3 -c "import os; os.system(\'proofline config commands.test x\')"', 'bash -c "echo; proofline config commands.test x"', 'x=$(proofline config commands.test x)',
   '`echo proofline` config commands.test x', 'cat <<EOF | sh\nproofline config commands.test x\nEOF', 'eval "proofline config commands.test x"', 'git commit -m "$(proofline config commands.test x)"'];
@@ -193,6 +205,9 @@ test('configCommandVerdict: every set spelling is refused for a specialist and f
   // A416 (issue 408 AC-5, issue 410 AC-4): each simple command judged by its own words; the mutants of that allowance stay refused
   for (const c of OWN_WORDS) { assert.equal(configCommandVerdict(c, true), '', c); assert.equal(configCommandVerdict(c, false), '', c); }
   for (const c of OWN_WORDS_REFUSED) { assert.notEqual(configCommandVerdict(c, true), '', c); assert.notEqual(configCommandVerdict(c, false), '', c); }
+  // A418 (item 1): a glob counts only where a shell expands it; literal words count everywhere
+  for (const c of QUOTED_GLOBS) { assert.equal(configCommandVerdict(c, true), '', c); assert.equal(configCommandVerdict(c, false), '', c); }
+  for (const c of QUOTED_GLOBS_REFUSED) { assert.notEqual(configCommandVerdict(c, true), '', c); assert.notEqual(configCommandVerdict(c, false), '', c); }
   // a terminal wrapper or a cleared environment with either word: refused for everyone, an agent key and a read included
   for (const [k, v] of [['commands.test', 'true'], ['output_cap_bytes', '8000']]) for (const c of WRAPPED(k, v)) { assert.equal(configCommandVerdict(c, true), 'wrapper', c); assert.equal(configCommandVerdict(c, false), 'wrapper', c); }
 });
@@ -205,8 +220,8 @@ for (const [name, who, env] of SPECIALISTS) {
         assert.ok(r !== null, `${c} was allowed`);   // refused by this rule, or earlier by another (node on .agents/scripts)
       }
     }
-    for (const c of [...READS, ...OTHERS, ...BODY_MENTIONS, ...READ_NAMING]) { const r = await pre(c, who, env); assert.ok(r === null || !DENIED.test(r), `${c}: ${r}`); }
-    for (const c of [...BODY_RUNS, ...READ_LIKE_WRITES]) assert.ok(await pre(c, who, env) !== null, `${c} was allowed`);
+    for (const c of [...READS, ...OTHERS, ...BODY_MENTIONS, ...READ_NAMING, ...QUOTED_GLOBS]) { const r = await pre(c, who, env); assert.ok(r === null || !DENIED.test(r), `${c}: ${r}`); }
+    for (const c of [...BODY_RUNS, ...READ_LIKE_WRITES, ...QUOTED_GLOBS_REFUSED]) assert.ok(await pre(c, who, env) !== null, `${c} was allowed`);
   });
 }
 

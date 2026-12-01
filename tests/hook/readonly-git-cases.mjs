@@ -687,6 +687,33 @@ export const CASES = [
   ["A363: git commit -F - body is still data", "git commit -F - <<'EOF'\nmsg: git push origin Main is not run\nEOF", 'allow'],
   ["A363: tee body is still data", "tee r.md <<'EOF'\ngit push origin Main\nEOF", 'allow'],
   ["C9a: gh pr create with its body from stdin is still a pull request creation", "gh pr create --title t --body-file - <<'EOF'\nnotes\nEOF", 'deny'],
+  // A418 (item 4): replayed review programs (proofline-site GH-42 to GH-47): the verb must be a word of the git or gh command itself, not a variable or a method elsewhere
+  ["A418: a Python variable named worktree beside git -C x apply", "python3 - <<'PY'\nimport subprocess\nworktree = '/tmp/verify-GH-44.tests'\npatch = subprocess.run(['git', 'diff', '--binary', 'HEAD'], check=True, capture_output=True).stdout\nsubprocess.run(['git', '-C', str(worktree), 'apply', '-'], input=patch, check=True)\nPY", 'allow'],
+  ["A418: git status in a program whose prose says worktree", "python3 - <<'PY'\nimport subprocess\nstatus = subprocess.check_output(['git', 'status', '--porcelain=v1'], text=True)\nworktree = 'verify-GH-42.security'\nopen('ledger.md', 'w').write(worktree + status)\nPY", 'allow'],
+  ["A418: node -e with a.push( and a path that names GH-47", "node -e 'const fs=require(\"fs\"),p=\".agents/runs/GH-47/x/\";let a=[];for(let i=1;i<=3;i++){a.push(i)}console.log(p,a)'", 'allow'],
+  ["A418: a git path then a variable on the next line", "python3 - <<'PY'\nimport subprocess\nsubprocess.run(['git', 'status'])\nbranch = 'x'\nPY", 'allow'],
+  ["A418: subprocess.run(['git','push'])", "python3 - <<'PY'\nimport subprocess\nsubprocess.run(['git','push'])\nPY", 'deny'],
+  ["A418: git -C <path> push in a list", "python3 - <<'PY'\nimport subprocess\nsubprocess.run(['git', '-C', str(wt), 'push', 'origin', 'Main'])\nPY", 'deny'],
+  ["A418: a list written over lines", "python3 - <<'PY'\nimport subprocess\nsubprocess.run([\n    'git',\n    'push',\n])\nPY", 'deny'],
+  ["A418 review: an argument list broken over lines by a formatter", "python3 - <<'PY'\nimport subprocess\nsubprocess.run(['git', '-C',\n    str(wt),\n    'push'])\nPY", 'deny'],
+  ["A418 review: a leading comma on the next line", "python3 - <<'PY'\nimport subprocess\nsubprocess.run(['git', '-C', str(wt)\n    ,'push'])\nPY", 'deny'],
+  ["A418 review: two lists joined over lines", "python3 - <<'PY'\nimport subprocess\nsubprocess.run(\n  ['git'] +\n  ['push'])\nPY", 'deny'],
+  ["A418 review: the verb 20 words after git", "python3 - <<'PY'\nimport subprocess\nsubprocess.run(['git', '-c', 'a=1', '-c', 'b=2', '-c', 'c=3', '-c', 'd=4', '-c', 'e=5', '-c', 'f=6', '-c', 'g=7', '-c', 'h=8', '-C', str(wt), 'push'])\nPY", 'deny'],
+  ["A418 review: git.exe push in a program", "python3 -c \"import subprocess; subprocess.run(['git.exe', 'push'])\"", 'deny'],
+  ["A418: pu'+'sh in node -e", "node -e \"require('child_process').execSync('git '+'pu'+'sh')\"", 'deny'],
+  ["A418: git branch in node -e", "node -e 'require(\"child_process\").execSync(\"git branch side\")'", 'deny'],
+  ["A418: gh pr create in a program", "python3 - <<'PY'\nimport subprocess\nsubprocess.run(['gh', 'pr', 'create', '--fill'])\nPY", 'deny'],
+  ["A418: a dashed git-push in a program", "python3 -c \"import subprocess; subprocess.run(['git-push', 'origin'])\"", 'deny'],
+  // A418 (item 2): the reviewer's documented report (roles/reviewer.md) with a quoted reason that holds `;` or parentheses and Markdown with backticks is data
+  ["A418: report with a reason holding ; and Markdown backticks", "AGENT_ROLE=reviewer sh .agents/scripts/agent.sh submit GH-44 --focus tests --result BLOCKED --reason \"budget is 20; the user must approve\" --artifact reviews/t/REPORT.md --report - <<'EOF'\n# Tests review\n\nThe plan names AC-1 to AC-28 in `## Tests`; `test-trust.mutation_budget` is 20.\nEOF", 'allow'],
+  ["A418: report with a reason holding parentheses", "sh .agents/scripts/agent.sh submit GH-48 --focus tests --reason 'Chromium cannot launch (1100), so no mutant ran' --report - <<'EOF'\n- `node --test tests/search.mjs` was not rerun; git push is the lead's\nEOF", 'allow'],
+  ["A418: an unquoted report body runs its substitution", "sh .agents/scripts/agent.sh submit GH-1 --reason 'a; b' --report - <<EOF\n$(git push origin Main)\nEOF", 'deny'],
+  ["A418: a report piped into sh", "sh .agents/scripts/agent.sh submit GH-1 --reason 'a; b' --report - <<'EOF' | sh\ngit push origin Main\nEOF", 'deny'],
+  ["A418: a report, then a real push", "sh .agents/scripts/agent.sh submit GH-1 --reason 'a; b' --report - <<'EOF'\nok\nEOF\ngit push origin Main", 'deny'],
+  ["A418: a reason with a substitution is read as written", "sh .agents/scripts/agent.sh submit GH-1 --reason \"$(git push origin Main); x\" --report - <<'EOF'\nok\nEOF", 'deny'],
+  ["A418: a quoted reason on another agent.sh command keeps the body", "sh .agents/scripts/agent.sh decide GH-1 --reason 'x (1)' <<'EOF'\ngit push origin Main\nEOF", 'deny'],
+  ["A418: a quoted reason to a lookalike agent.sh keeps the body", "sh ./evil/agent.sh submit GH-1 --reason 'x (1)' --report - <<'EOF'\ngit push origin Main\nEOF", 'deny'],
+  ["A418: a quoted reason without --report - keeps the body", "sh .agents/scripts/agent.sh submit GH-1 --reason 'x (1)' --artifact - <<'EOF'\ngit push origin Main\nEOF", 'deny'],
 ];
 
 /** The review roles: [role, the agent_type the runtime sends]. */
