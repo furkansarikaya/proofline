@@ -21,7 +21,8 @@ import { EXECUTABLE_CODE_DEFAULT } from './pathkind.mjs';
 import { parseReviewBudget, reviewLoopClock, reviewMinutesUsed } from './testreviewbudget.mjs';
 import { now } from './clock.mjs';
 import { recordCellLines, visualCellLines } from './rerunscope.mjs';
-import { designSurfacePaths, strictTestPath, uiPathHit, ecosystemSets, pipelineClassValid, pipelineClass, pipelineDeclared, pipelineNeeds, riskGateFocuses, riskNames, riskPaths, tierEffective } from './signals.mjs';
+import { designSurfacePaths, strictTestPath, uiPathHit, ecosystemSets, pipelineClassValid, pipelineClass, pipelineDeclared, pipelineNeeds, riskGateFocuses, riskNames, riskPaths, riskSignals, tierEffective } from './signals.mjs';
+import { probePerformance, probeVisual } from './probes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -743,6 +744,41 @@ function gateAmendCarry(ctx, dir, id, gate, mode, now) {
   return validGateFile(ctx, dir, id, last) && gateInputsUnchanged(ctx, dir, last, gate, mode, now) ? last : '';
 }
 
+/**
+ * A419 item 1: an UNSUPPORTED record of a risk focus is carried over a later round like a pass, so `next` does not dispatch the same focus again only to learn that the tool is still
+ * missing. Such a record is always a missing tool, parser or file: an INCONCLUSIVE measurement and `risk.unsupported: block` make the record a FAIL (record.mjs), and those are never
+ * carried. It stays reported (UNSUPPORTED, unproven, in the completion report). Only the visual and performance focuses are carried (their capability has a probe, the one `record`
+ * uses to refuse an UNSUPPORTED); contract, migration and the others always run again. The focus runs again when its capability appears, when `risk.unsupported` is `block` now,
+ * when a risk of the focus has a `content` pattern, when a path the round changed matches the focus's paths or is a diff signal of it, when the record has no manifest, or when it
+ * holds a blocking or INCONCLUSIVE row (in doubt it runs, Core invariant 6). Never for SECRETS or SECURITY (Core invariant 2).
+ * @param {Context} ctx @param {string} dir @param {string} rec @param {string} gate @param {string} focus
+ */
+function unsupportedCarried(ctx, dir, rec, gate, focus) {
+  // review round 1: only a focus whose missing capability the control plane can probe again (visual: a browser, performance: a benchmark setup); every other focus runs again
+  const probe = UNSUPPORTED_PROBES[focus];
+  if (probe === undefined || gate === 'SECRETS' || gate === 'SECURITY') return false;
+  if (gateField(ctx, rec, 'result') !== 'unsupported') return false;
+  const cfg = ctx.config();
+  if (cfg.get('risk.unsupported', 'report') === 'block') return false;   // re-read at carry time: `block` makes an UNSUPPORTED blocking, never carried
+  if (fileLines(ctx, rec).some((l) => /^finding: [^|]*\|blocking\|/.test(l) || /INCONCLUSIVE/.test(l))) return false;
+  if (probe(ctx) !== '') return false;
+  // the same read-set rule as the pass carry (focusUntouched): a content signal of the focus is never carried; a changed path under the focus's paths runs it again
+  let pats = '';
+  for (const n of riskNames(ctx)) {
+    if (cfg.get(`risk.${n}.check`, '') !== focus) continue;
+    if (cfg.get(`risk.${n}.content`, '') !== '') return false;
+    pats += ` ${riskPaths(ctx, dir, n)}`;
+  }
+  const delta = manifestDelta(ctx, dir, rec);
+  if (delta === null) return false;
+  if (pats.trim() !== '' && delta.some((p) => pathMatches(p, pats))) return false;
+  const sig = new Set(riskSignals(ctx, dir).filter((s) => s.source === 'diff' && cfg.get(`risk.${s.name}.check`, '') === focus).map((s) => s.path));
+  return !delta.some((p) => sig.has(p));
+}
+
+/** A419 review round 1: the focuses whose missing capability has a probe (A102); an UNSUPPORTED of any other focus is not carried. @type {Record<string, (ctx: Context) => string>} */
+const UNSUPPORTED_PROBES = { visual: probeVisual, performance: probePerformance };
+
 /** `status_rank` @param {string} s */
 export function statusRank(s) { return s === 'pass' || s === 'unsupported' ? 0 : s === 'waived' ? 1 : s === 'pass_low' ? 2 : s === 'missing' ? 3 : s === 'stale' ? 4 : 5; }
 
@@ -757,8 +793,9 @@ export function gateFocusStatus(ctx, dir, id, gate, focus, mode, now) {
   if (last === '') return 'missing';
   if (!validGateFile(ctx, dir, id, last)) return 'stale';
   if (gateField(ctx, last, key) !== now) {
-    const carried = mode !== 'strict' && gateField(ctx, last, 'result') === 'pass'
-      && (focusUntouched(ctx, dir, last, focus, mode, now) || (focus === '-' && gateInputsUnchanged(ctx, dir, last, gate, mode, now)));
+    const carried = mode !== 'strict' && ((gateField(ctx, last, 'result') === 'pass'
+      && (focusUntouched(ctx, dir, last, focus, mode, now) || (focus === '-' && gateInputsUnchanged(ctx, dir, last, gate, mode, now))))
+      || unsupportedCarried(ctx, dir, last, gate, focus));
     if (!carried) return 'stale';
   }
   switch (gateField(ctx, last, 'result')) {

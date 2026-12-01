@@ -16,7 +16,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, statSyn
 import os from 'node:os';
 import path from 'node:path';
 import { approvedBatchTask, batchApproval, pendingRequest, sharedDirOf } from './approvals.mjs';
-import { approvalBound, mutantNeedFor, nextNum, requireLead, requireOpenRun, rationaleLine } from './approve.mjs';
+import { approvalBound, mutantNeedFor, nextNum, requireLead, requireOpenRun, rationaleLine, rationaleSource } from './approve.mjs';
 import { bytes } from './config.mjs';
 import { prView, deliverDir } from './deliver.mjs';
 import { ProoflineError, fail } from './errors.mjs';
@@ -41,7 +41,8 @@ import { ASK_USE, codexAsk, sameUiAsk, text as utf8Text, uiPick } from './answer
 import { safeSession } from './capture.mjs';
 import { now } from './clock.mjs';
 import { limitRows } from './outputshape.mjs';
-import { DOC_PREF_FP, DOC_PREF_RULE, addStanding, preferenceMessageId } from './standing.mjs';
+import { DOC_PREF_FP, DOC_PREF_RULE, SPLIT_PREF_RULE, addStanding, preferenceMessageId, splitPrefFp, splitPrefSurface } from './standing.mjs';
+import { sha256 } from './hash.mjs';
 import { afterFrontMatter, scopeEntryCovers } from './taskfile.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -683,7 +684,7 @@ export function batchAnswer(ctx) {
     const [qn, qid, qkind, , , , qparam] = row;
     const l = answerLetter(low, all, row);
     if (l === '') continue;
-    const param = qkind === 'split' && l === 'b' ? qparam : '-';
+    const param = qkind === 'split' && (l === 'b' || l === 'c') ? qparam : '-';
     appendFileSync(`${bd}/answers.tsv`, `${b}\t${qid}\t${qn}\t${qkind}\t${l}\t${param}\t${pick}\n`);
     count++;
     ctx.out(`batch: ${qn} (${qid}, ${qkind}): option ${l} recorded from the user's message ${pick}\n`);
@@ -693,6 +694,27 @@ export function batchAnswer(ctx) {
       const added = message !== '' && addStanding(ctx, { scope: 'preference', rule: DOC_PREF_RULE, surface: 'project', fp: DOC_PREF_FP, message, origin: `batch:${b}:${qn}`, named: asciiLower(qn) });
       ctx.out(added ? `batch: ${qn}: your standing preference ${DOC_PREF_RULE} is recorded: later batches ask no document question for document and content paths (never a file that holds code); remove it with the message "revoke ${DOC_PREF_RULE}"\n`
         : `batch: ${qn}: the standing preference ${DOC_PREF_RULE} is already in force or the message could not be bound; this batch takes the answer as option a\n`);
+    }
+    // A419 item 5: option c of a split question: proceed without splitting (as b) and keep it for later tasks up to the bound this question stated
+    if (qkind === 'split' && l === 'c' && /^[1-9][0-9]{0,5}$/.test(qparam ?? '')) {
+      const message = preferenceMessageId(ctx, Buffer.from(pick, 'latin1').toString('utf8'));
+      const cls = /the (TRIVIAL|STANDARD|COMPLEX) limit is /.exec(row[3] ?? '')?.[1] ?? '';
+      const surface = splitPrefSurface(cls, Number(qparam));
+      const added = message !== '' && cls !== '' && addStanding(ctx, { scope: 'preference', rule: SPLIT_PREF_RULE, surface, fp: splitPrefFp(surface), message, origin: `batch:${b}:${qn}`, named: asciiLower(qn) });
+      ctx.out(added ? `batch: ${qn}: your standing preference ${SPLIT_PREF_RULE} is recorded: later ${cls} tasks up to ${qparam} code paths are not split and not asked; remove it with the message "revoke ${SPLIT_PREF_RULE}"\n`
+        : `batch: ${qn}: the standing preference ${SPLIT_PREF_RULE} up to ${qparam} is already in force or the message could not be bound; this batch takes the answer as option b\n`);
+    }
+    // A419 item 4: option c of the accept question: accepted for this batch (as b), and each listed DESIGN.md rationale is kept for the project while its exact line stays
+    if (qkind === 'accept' && qid === 'batch' && l === 'c') {
+      const message = preferenceMessageId(ctx, Buffer.from(pick, 'latin1').toString('utf8'));
+      for (const a of textLines(rd(`${bd}/accept.tsv`)).map((x) => x.split('\t'))) {
+        if (a[0] !== 'R' || !a[1]) continue;
+        const rs = rationaleSource(ctx, a[1]);
+        const ok = message !== '' && rs.file !== '' && rs.line === `${a[1]}: ${a.slice(3).join('\t')}`
+          && addStanding(ctx, { scope: 'rationale', rule: a[1], surface: rs.file, fp: sha256(rs.line), message, origin: `batch:${b}:${qn}`, named: asciiLower(qn) });
+        ctx.out(ok ? `batch: ${qn}: the DESIGN.md rationale ${a[1]} is kept for this project while its exact line stays (a changed line is asked again; revoke: "revoke ${a[1]}")\n`
+          : `batch: ${qn}: the rationale ${a[1]} is accepted for this batch only (its line changed since the plan, it is already kept, or the message could not be bound)\n`);
+      }
     }
   }
   if (count === 0) fail(`batch: the user's message ${pick} answers no question in a form this script understands (letters after the question number, or 'all recommended'); the unanswered questions are asked again at freeze`);
@@ -778,7 +800,7 @@ export function batchAnswerUi(ctx) {
   const opt = hit.spec.questions[0].options.find((o) => o.label === picked);
   const l = opt !== undefined ? opt.label.charAt(0) : answerLetter(asciiLower(`${qn} ${bytes(picked)}`).replace(/\n/g, ' ').replace(/ +/g, ' '), false, hit.row);
   if (l === '') fail(`batch: the answer to ${qn} is not one of its options in a form this script understands (nothing is recorded; it is asked again at freeze)`);
-  const param = qkind === 'split' && l === 'b' ? qparam : '-';
+  const param = qkind === 'split' && (l === 'b' || l === 'c') ? qparam : '-';
   appendFileSync(`${bd}/answers.tsv`, `${b}\t${qid}\t${qn}\t${qkind}\t${l}\t${param}\t${used}\tsource=ui\tanswered_by=user\n`);
   mkdirSync(pd, { recursive: true });
   appendFileSync(`${pd}/consumed`, `${used}\n`);
@@ -858,7 +880,7 @@ export function batchPark(ctx, args) {
 function acceptGiven(ctx) {
   if (batchApproval(ctx) === null) return false;
   const row = batchAnswerRow(ctx, 'batch', 'accept');
-  if (row === null || row[0] !== 'b') return false;
+  if (row === null || (row[0] !== 'b' && row[0] !== 'c')) return false;   // A419: c accepts for this batch as b does (and keeps the rationales)
   const b = bid(ctx);
   let m = '';
   for (const f of rows(`${bdOf(ctx)}/answers.tsv`)) if (f[0] === b && f[1] === 'batch' && f[3] === 'accept') m = f[6] ?? '';

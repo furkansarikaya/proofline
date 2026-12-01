@@ -26,7 +26,7 @@ import { latin1Buf } from './wirebytes.mjs';
 import { lintState } from './configset.mjs';
 import { lintWarning } from './commandsprop.mjs';
 import { codexRoles, permissionLine, sandboxPermission } from './codexsandbox.mjs';
-import { DOC_PREF_RULE, describeStanding, docPreference, docPreferenceCovers, readStanding } from './standing.mjs';
+import { DOC_PREF_RULE, SPLIT_PREF_RULE, describeStanding, docPreference, docPreferenceCovers, readStanding, splitPreferenceBound } from './standing.mjs';
 import { BATCH_SIBLING_COVER } from './siblingscope.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -258,10 +258,11 @@ function lintTask(ctx, pk, id, file, cls) {
   const cont = kinds.filter((k) => k[0] === 'content').length;
   let max = Number(ctx.config().get(`pipelines.${cls}.max_scope_paths`, '15'));
   if (!Number.isInteger(max) || max < 1) max = 15;
-  if (code > max) {
+  // A419 item 5: the user's standing split preference (option c of an earlier split question, typed) covers a task up to its bound; never a CRITICAL task
+  if (code > max && !(code <= splitPreferenceBound(ctx, cls))) {
     const ceil = code + Math.floor((code + 1) / 2);
     out.push([id, 'split', `The task names ${code} code paths (${cont} content or document paths are not counted); the ${cls} limit is ${max}. Split it? Otherwise the freeze would stop and ask.`,
-      `a) split it into at least ${Math.floor((code + max - 1) / max)} tasks (task-author) [recommended]|b) proceed without splitting, up to ${ceil} code paths (more than that asks again at freeze)`, 'a', String(ceil)]);
+      `a) split it into at least ${Math.floor((code + max - 1) / max)} tasks (task-author) [recommended]|b) proceed without splitting, up to ${ceil} code paths (more than that asks again at freeze)${cls === 'CRITICAL' ? '' : `|c) as b, and keep it as my standing preference: a later ${cls} task up to ${ceil} code paths is not split and not asked; typed answer only, undone with: revoke ${SPLIT_PREF_RULE}`}`, 'a', String(ceil)]);
   }
   // A416 (issue 408 AC-3): with the user's standing preference the document and content paths it covers are not asked (the plan carries a tdd_exemption with a specific reason
   // per path, as with option a); a path it does not cover (an .mdx page can hold code) is still asked. Without the preference the question is the one it always was.
@@ -669,7 +670,7 @@ function plan(ctx, argv, stage) {
   for (const r of tabRows(agentCall(ctx, ['design-rationales', '-']).out)) { const [rp, rs] = r; const rl = r.slice(2).join('\t'); if (rp && rs === 'unapproved' && rl) accept.push(['R', rp, '-', rl]); }
   if (accept.length > 0) {
     raw.push(['batch', 'accept', `Accept for THIS batch only the ${accept.length} expected finding(s) and DESIGN.md rationale(s) listed under "Expected known issues and rationales"? A listed finding then stops no task of the batch that does not touch its file, and a listed rationale is approved when its run asks for it. SECRETS and SECURITY findings are never accepted this way, and anything not listed still asks. One decision for the whole list.`,
-      'a) no: each stays blocking and is asked when it appears [recommended]|b) yes: accept the whole list for this batch', 'a', '-']);
+      `a) no: each stays blocking and is asked when it appears [recommended]|b) yes: accept the whole list for this batch${accept.some((a) => a[0] === 'R') ? `|c) as b, and keep each listed DESIGN.md rationale for this project while its exact line stays (a changed line is asked again; findings stay for this batch only); typed answer only, undone with: revoke <pattern>` : ''}`, 'a', '-']);
   }
   // A200: the code paths each task names (content and document paths are left out): a task that shares one with an earlier task that is not merged waits for it
   /** @type {string[]} */ const pathRows = [];

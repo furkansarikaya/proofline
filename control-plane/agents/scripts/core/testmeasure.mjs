@@ -10,9 +10,9 @@ import path from 'node:path';
 import { monoMs } from './clock.mjs';
 import { ecosystemRows } from './ecodata.mjs';
 import { createHash } from 'node:crypto';
-import { taskPatchFingerprint } from './gates.mjs';
+import { patchManifest, taskPatchFingerprint } from './gates.mjs';
 import { git, headSha } from './git.mjs';
-import { listNames } from './ledger.mjs';
+import { listNames, verifySeal } from './ledger.mjs';
 import * as proc from './proc.mjs';
 import { fieldOf, fileLines, fileText, ledgerLines, ledgerRows, sectionValue, textLines } from './records.mjs';
 import { planVerificationCommands, reproduceAllowed } from './resultutil.mjs';
@@ -558,6 +558,61 @@ export function controlGreenFor(ctx, id, patch) {
   return rows.some((r) => new RegExp(`(^| )token=${tok}( |$)`).test(r.detail));
 }
 
+// ---- A419 item 2: the double run of a later handoff ---------------------------------------------------------------------------------------
+
+/** A419 review round 1: a prose document (`.md`, `.rst`, `.adoc`, any case), the only kind of task-owned path whose change does not bring the double run back. */
+const PROSE_DOC = /\.(md|rst|adoc)$/i;
+
+/**
+ * The inputs of the double run (review round 1): EVERY task-owned path of the patch but prose documents and run files, each as a key (sha256 of `path|hash`, 16 hex): tests, helpers, fixtures,
+ * manifests, configuration AND product code (a race added in product code, a Go testdata file or a Rust inline test is a change the double run must see). So a later handoff skips the double run
+ * only when nothing but prose documents changed since the clean double run, or nothing at all (a re-handoff on the same content).
+ * @param {Context} ctx @param {string} dir @returns {string[]}
+ */
+export function testInputKeys(ctx, dir) {
+  /** @type {string[]} */ const out = [];
+  for (const line of patchManifest(ctx, dir)) {
+    const p = line.slice(0, line.indexOf('|'));
+    if (p === '' || p.startsWith('.agents/') || PROSE_DOC.test(p)) continue;
+    out.push(createHash('sha256').update(Buffer.from(line, 'utf8')).digest('hex').slice(0, 16));
+  }
+  return out.sort();
+}
+
+/** The runtime the clean row is bound to: the Node version that runs the control plane (a project tool version is not known to it; its manifests and locks are keys). */
+const RUNTIME_TAG = () => `node-${process.versions.node}`;
+
+/**
+ * The commands a later handoff does not run twice again, with the longest of the two durations the clean double run measured. Read from the last `test-measure-clean` or `test-measure-block` row of the
+ * sealed ledger, only when the ledger chain verifies, that row is a clean row written by the lead or the implementer (the roles whose handoff runs the measurement), it was written on the same Node
+ * version, and the set of keys is exactly the current one (no path but a prose document added, removed or changed). A command is kept when that row measured it and its current recorded durations
+ * still fit the wall time measured then (the A275 check of made-up numbers; otherwise it runs twice and is judged on that run). Any doubt: everything runs twice.
+ * @param {Context} ctx @param {string} id @param {string} dir @param {string[]} keys
+ * @param {Array<{ command: string, durations: Array<{ name: string, ms: number }> }>} greens @param {string[]} todo @param {{ ratio: number, floorMs: number }} tol
+ * @returns {Map<string, number>}
+ */
+function cleanReuse(ctx, id, dir, keys, greens, todo, tol) {
+  /** @type {Map<string, number>} */ const out = new Map();
+  try { verifySeal(ctx, id, dir); } catch { return out; }
+  const last = ledgerRows(ctx, dir, /^test-measure-(clean|block)$/).at(-1);
+  if (last === undefined || last.event !== 'test-measure-clean' || !['lead', 'implementer'].includes(last.role)) return out;
+  const m = /^files=([0-9a-f,-]*) runs=([0-9a-f:,]*) runtime=(\S+)$/.exec(last.detail);
+  if (!m || m[3] !== RUNTIME_TAG()) return out;
+  if (m[1] !== (keys.join(',') || '-')) return out;
+  /** @type {Map<string, number>} */ const walls = new Map();
+  for (const r of m[2].split(',')) { const [h, ms] = r.split(':'); if (h !== undefined && /^[0-9]+$/.test(ms ?? '')) walls.set(h, Number(ms)); }
+  for (const c of todo) {
+    const wall = walls.get(cmdHash(c));
+    if (wall === undefined) continue;
+    /** @type {Map<string, number>} */ const latest = new Map();
+    for (const g of greens) if (g.command === c) for (const d of g.durations) latest.set(d.name, d.ms);
+    const sum = [...latest.values()].reduce((a, ms) => a + ms, 0);
+    if (durationsExceedWall(sum, wall, tol)) continue;
+    out.set(c, wall);
+  }
+  return out;
+}
+
 // ---- the run: one report ----------------------------------------------------------------------------------------------------------------
 
 /** Does this run carry the measurement stamp (`measure=1` on the start row of its sealed ledger)? A run started before the stamp existed does not. @param {Context} ctx @param {string} id */
@@ -569,7 +624,7 @@ export function measureRequired(ctx, id) {
 /**
  * The measurement of a run: the durations and budget findings (needs no process), and the double run when `stability` is given.
  * @param {Context} ctx @param {string} id
- * @param {{ runner?: (command: string) => RunResult, controlGreen?: boolean }} [opt] runner: when given, the allowed GREEN commands run twice through it; controlGreen: the control plane ran the plan-listed commands itself for this content (A358)
+ * @param {{ runner?: (command: string) => RunResult, controlGreen?: boolean, reuseClean?: boolean }} [opt] runner: when given, the allowed GREEN commands run twice through it; controlGreen: the control plane ran the plan-listed commands itself for this content (A358); reuseClean: a command the last clean double run of this run measured and whose test inputs did not change is not run twice again (A419), and `clean` is the ledger detail of a clean result
  */
 export function measureRun(ctx, id, opt = {}) {
   const dir = runDir(ctx, id);
@@ -586,6 +641,9 @@ export function measureRun(ctx, id, opt = {}) {
   /** @type {Array<{ command: string, by: string[] }>} */ const supersededBy = [];
   /** @type {string[]} */ let ran = [];
   /** @type {string[]} */ const blockers = [];
+  /** @type {string[]} */ const stableKept = [];
+  /** @type {Map<string, number>} */ const runsKept = new Map();
+  let clean = '';
   if (opt.runner) {
     const rule = greenCommandRule(ctx, id);
     const stamped = rule.stamped;
@@ -609,10 +667,15 @@ export function measureRun(ctx, id, opt = {}) {
         blockers.push(rule.refusal(c, ', so it cannot be run twice', why));
       } else notRun.push(c);
     }
-    if (todo.length > 0) {
+    const tol = toleranceOf(cfg);
+    // A419 item 2: on a later handoff of the same run a command whose test inputs did not change since the last clean double run is not run twice again
+    const keys = testInputKeys(ctx, dir);
+    const reuse = opt.reuseClean === true ? cleanReuse(ctx, id, dir, keys, greens, todo, tol) : new Map();
+    for (const c of todo) if (reuse.has(c)) { stableKept.push(c); runsKept.set(c, /** @type {number} */ (reuse.get(c))); }
+    const fresh = todo.filter((c) => !reuse.has(c));
+    if (fresh.length > 0) {
       const before = headSha(ctx);
-      const tol = toleranceOf(cfg);
-      const dr = doubleRun(todo, opt.runner, tol);
+      const dr = doubleRun(fresh, opt.runner, tol);
       stability.push(...dr.findings);
       ran = dr.runs.map((r) => r.command);
       for (const r of dr.runs) {
@@ -623,11 +686,15 @@ export function measureRun(ctx, id, opt = {}) {
         const sum = [...latest.values()].reduce((a, ms) => a + ms, 0);
         const wall = Math.max(r.results[0].ms, r.results[1].ms);
         if (durationsExceedWall(sum, wall, tol)) durationBlocks.push(`DURATIONS the recorded test durations of \`${r.command}\` add up to ${fmtMs(sum)}, but the whole command took at most ${fmtMs(wall)} when the control plane ran it: the recorded numbers are not from a real run`);
+        runsKept.set(r.command, wall);
       }
       const after = headSha(ctx);
       if (before !== after) stability.push('STABILITY the commit changed during the double run; both runs must see the same commit');
     }
-    if (stamped && greens.length > 0 && ran.length === 0 && blockers.length === 0) blockers.push('no GREEN command of this run could be run twice: record GREEN with the project test command or a command the plan lists under ## Verification commands');
+    if (opt.reuseClean === true && stability.length === 0 && durationBlocks.length === 0 && blockers.length === 0 && runsKept.size > 0) {
+      clean = `files=${keys.join(',') || '-'} runs=${[...runsKept].map(([c, ms]) => `${cmdHash(c)}:${Math.round(ms)}`).sort().join(',')} runtime=${RUNTIME_TAG()}`;
+    }
+    if (stamped && greens.length > 0 && ran.length === 0 && stableKept.length === 0 && blockers.length === 0) blockers.push('no GREEN command of this run could be run twice: record GREEN with the project test command or a command the plan lists under ## Verification commands');
   }
-  return { tests: bc.tests, budgetFindings: bc.findings, budgetInfo: bc.info, stability, durationBlocks, blockers, notRun, superseded, supersededBy, greenCount: greens.length, ran, retries: opt.runner ? retriesInProject(ctx) : [], table: bc.table, limit: verifyCommandTimeout(cfg) };
+  return { tests: bc.tests, budgetFindings: bc.findings, budgetInfo: bc.info, stability, durationBlocks, blockers, notRun, superseded, supersededBy, greenCount: greens.length, ran, stableKept, clean, retries: opt.runner ? retriesInProject(ctx) : [], table: bc.table, limit: verifyCommandTimeout(cfg) };
 }

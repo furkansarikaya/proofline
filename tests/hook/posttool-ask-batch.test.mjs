@@ -54,7 +54,7 @@ test('batch-plan prints an ask= and an ask-codex= block per offered question aft
   assert.match(q.question, /^Q1 \(W-1, split\): The task names 18 code paths/);
   assert.equal(q.header, 'Batch Q1');
   assert.equal(q.multiSelect, false);
-  assert.deepEqual(q.options.map((/** @type {any} */ o) => o.label), ['a (recommended)', 'b']);
+  assert.deepEqual(q.options.map((/** @type {any} */ o) => o.label), ['a (recommended)', 'b', 'c']);   // A419: c (standing) is kept only from a typed answer; a click records it for this batch, as b
   assert.match(q.options[1].description, /^proceed without splitting, up to 27 code paths/);
   assert.equal(ofKind(codex, 'split').questions[0].id, 'batch_q1');
   assert.deepEqual(Object.keys(codex[0].questions[0]), ['id', 'header', 'question', 'options']);

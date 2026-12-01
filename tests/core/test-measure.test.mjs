@@ -13,7 +13,7 @@ import { Context } from '../../control-plane/agents/scripts/core/context.mjs';
 import { Config, configLines } from '../../control-plane/agents/scripts/core/config.mjs';
 import { ledgerAppend } from '../../control-plane/agents/scripts/core/lock.mjs';
 import { DEFAULTS, KINDS, budgetCheck, budgetTable, doubleRun, durationsExceedWall, greenRecords, kindOf, parseDurations, planKinds, realRunner, testCmdPin, toleranceOf, withinTolerance } from '../../control-plane/agents/scripts/core/testmeasure.mjs';
-import { A, accepted, cached, codeKey, copyOf, plantGreen, project, refused, sha256, tmp, wclose, wev, wopen } from '../lib/harness.mjs';
+import { A, accepted, cached, codeKey, copyOf, gfail, must, plantGreen, project, refused, sha256, tmp, wclose, wev, wopen, worker } from '../lib/harness.mjs';
 import { supersededGreens } from '../../control-plane/agents/scripts/core/testmeasure.mjs';
 import { missingFindings } from '../../control-plane/agents/scripts/core/testreview.mjs';
 import { posix } from '../lib/winpath.mjs';
@@ -325,7 +325,7 @@ function counterProject(second, extraScaffold = {}) {
 // The cold build of a seed (a code change makes every seed new) is paid here, once, outside any test: the first test that used a variant was 4 times slower than its second run (A311 pattern).
 before(() => {
   for (const o of [
-    {}, { stamped: false }, { scaffold: { planExtra: PLAN } }, { scaffold: { planExtra: verif(COUNTER) } }, { scaffold: { planExtra: verif(COUNTER), scopeNamed: '.gitlab-ci.yml' } },
+    {}, { stamped: false }, { scaffold: { planExtra: PLAN } }, { scaffold: { planExtra: verif(COUNTER) } }, { scaffold: { planExtra: verif(COUNTER), scopeNamed: '.gitlab-ci.yml' } }, { scaffold: { planExtra: verif(COUNTER), scopeNamed: 'docs/notes.md' } }, { scaffold: { planExtra: verif(COUNTER), scopeNamed: 'package.json' } },
     { scaffold: { planExtra: '\n## Verification commands\n\n- `node -e 0`\n' } }, { scaffold: { planExtra: verif('node --version') } },
     { testCmd: COUNTER, scaffold: { planExtra: verif('node --version') } }, { testCmd: 'node --version' },
   ]) rmSync(seeded(o).d, { recursive: true, force: true });
@@ -359,6 +359,49 @@ test('IMPLEMENTED with a stable test passes, records one ledger row, and runs th
   accepted(A(d, ['handoff', 'LC', 'IMPLEMENTED']), 'a stable test');
   assert.equal(c.runs(), 3, 'the double run (2) and the build record that IMPLEMENTED makes (1)');
   assert.match(readFileSync(path.join(d, '.agents/runs/LC/LEDGER.log'), 'utf8'), /event=test-measure .* detail=tests=1 double_run=1 not_run=0 budget_findings=0 stability_findings=0 blockers=0 retries=0 greens=1$/m);
+});
+
+/**
+ * A419 item 2: a stable first IMPLEMENTED, a failing review, then a fix round that appends LINE to FILE and IMPLEMENTED again. NAMED is one more scope path (a document or a manifest);
+ * MID runs on the project before the fix round. @returns {{ d: string, c: ReturnType<typeof counterIn>, before: number, r: ReturnType<typeof A> }}
+ */
+function fixRoundAfterClean(/** @type {string} */ named, /** @type {string} */ file, /** @type {string} */ line, mid = (/** @type {string} */ _d) => {}) {
+  const { d, w, c } = counterProject('0', { scopeNamed: named });
+  setCmd(d, 'test', c.buildCommand);
+  accepted(green(d, c.command, 'test_durations: lookup=1\n'), 'GREEN');
+  wclose(d, w);
+  accepted(A(d, ['handoff', 'LC', 'IMPLEMENTED']), 'the first handoff');
+  assert.match(readFileSync(path.join(d, '.agents/runs/LC/LEDGER.log'), 'utf8'), /event=test-measure-clean role=lead .* detail=files=[0-9a-f,]+ runs=[0-9a-f]{64}:[0-9]+ runtime=node-\S+$/m, 'the clean double run is not recorded');
+  must(d, ['secret-scan', 'LC']); gfail(d, 'REVIEW_SMALL', 'impl.txt');
+  must(d, ['handoff', 'LC', 'IMPLEMENTING']);
+  mid(d);
+  worker(d, 'FIX', 'pass', file, line);
+  const before = c.runs();
+  return { d, c, before, r: A(d, ['handoff', 'LC', 'IMPLEMENTED']) };
+}
+const DOC = 'docs/notes.md';
+
+test('A419: a fix round that changes only a prose document is not run twice again: the second IMPLEMENTED runs only the build record', () => {
+  const { d, c, before, r } = fixRoundAfterClean(DOC, DOC, 'a note on the empty key');
+  accepted(r, 'the second handoff');
+  // the row the tests review reads still counts the command as measured (its double run holds for these inputs)
+  assert.match(readFileSync(path.join(d, '.agents/runs/LC/LEDGER.log'), 'utf8'), /event=test-measure .* detail=tests=1 double_run=1 .* kept_stable=1$/m);
+  assert.match(r.text, /note: not run twice again: `node \.git\/tm-run\.mjs` was run twice cleanly earlier in this run/);
+  assert.equal(c.runs() - before, 1, 'the unchanged tests ran twice again (only the build record run is expected)');
+});
+
+for (const [what, named, file, line] of [['product code', DOC, 'impl.txt', 'impl: empty key default'], ['a test file', DOC, 'impl_test.txt', 'test: lookup handles the empty key'], ['a manifest', 'package.json', 'package.json', '']]) {
+  test(`A419: a fix round that changes ${what} runs the tests twice again`, () => {
+    const { c, before, r } = fixRoundAfterClean(named, file, line);
+    accepted(r, `the second handoff after a change of ${file}`);
+    assert.equal(c.runs() - before, 3, `a change of ${file} did not bring back the double run (2) and the build record (1)`);
+  });
+}
+
+test('A419: a stability block after the clean row wins: the document-only round runs twice again', () => {
+  const { c, before, r } = fixRoundAfterClean(DOC, DOC, 'a note', (d) => ledgerAppend(path.join(d, '.agents/runs/LC'), 'lead', 'test-measure-block', '-', '-', 'patch=0'));
+  accepted(r, 'the second handoff');
+  assert.equal(c.runs() - before, 3, 'a clean row older than a block row was used');
 });
 
 test('a measured run blocks on a GREEN command that is neither configured nor in the plan; listed in the plan it is run twice; an older run only gets a note', () => {
