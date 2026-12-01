@@ -110,7 +110,7 @@ const BODY_RUNS = [`cat > x.sh <<'EOF'\nproofline config commands.test x\nEOF\ns
 /** A412 (issue 402 finding 10): read-only commands that name the project and a `config` word: nothing of them runs or changes proofline config, so they are not refused */
 const READ_NAMING = ['gh issue view 47 -R owner/proofline --json body | grep config', 'cat proofline config', 'ls -la proofline config', 'grep -rn proofline config docs 2>/dev/null',
   'head -n 20 proofline/README.md config', 'tail -5 config proofline', 'git -C ../proofline log --oneline -- config', 'git status proofline config', 'git --no-pager diff -- proofline config',
-  'gh pr list -R owner/proofline --search config', 'find proofline -name config', 'rg -n proofline config', 'cat config | grep -c proofline', 'sudo cat proofline config'];
+  'gh pr list -R owner/proofline --search config', 'find proofline -name config', 'rg -n proofline config', 'cat config | grep -c proofline', 'sudo cat proofline config', 'rg -l proofline src | xargs wc -l'];
 /** A412: commands that look like those reads but write a file, run a program or a shell, or run proofline: still refused (the deny of a write stays) */
 const READ_LIKE_WRITES = ['grep proofline config > .agents/config.yaml', 'cat proofline config | tee .agents/config.yaml', 'find . -name proofline -exec proofline config commands.test x \\;',
   'rg --pre proofline config', 'git -C ../proofline config commands.test x', 'git diff --output=.agents/config.yaml proofline config',
@@ -122,7 +122,11 @@ const READ_LIKE_WRITES = ['grep proofline config > .agents/config.yaml', 'cat pr
   'git grep -e proofline config', 'rg --hostname-bin=x proofline config', 'rg --hostname-bin x proofline config', 'rg --pre=x proofline config', 'rg -z proofline config',
   'tree -o .agents/config.yaml proofline config', 'tree proofline config', 'file -C -m x proofline config', 'file proofline config', 'grep -rnf proofline config',
   "git -c core.pager='proofline config commands.test x' log", 'git log --output=x proofline config', 'git log --ext-diff -p proofline config', 'head -n5x proofline config',
-  'ls --hyperlink proofline config'];
+  'ls --hyperlink proofline config',
+  // review round 2 of A412: a word split by quotes or a backslash inside an option value, and xargs running proofline with words from stdin
+  `git grep -O'proofline con""fig commands.test evil #' -e x`, "git grep -O'proofline con\\fig commands.test evil #' -e x", `git grep -O'pro""ofline config commands.test evil #' -e x`,
+  `git grep --open-files-in-pager='proofline con""fig commands.test evil #' -e x`, `git grep --open='proofline con""fig x #' -e x`, `git grep -iO'proofline con""fig x #' -e x`,
+  'echo "config commands.test evil" | xargs proofline', "printf 'config commands.test evil' | xargs bin/proofline", 'echo config commands.test evil | xargs -n 9 proofline'];
 /** text a program runs or that names both as words: still refused (the strict text verdict) */
 const RUNS_TEXT = ['python3 -c "import os; os.system(\'proofline config commands.test x\')"', 'bash -c "echo; proofline config commands.test x"', 'x=$(proofline config commands.test x)',
   '`echo proofline` config commands.test x', 'cat <<EOF | sh\nproofline config commands.test x\nEOF', 'eval "proofline config commands.test x"', 'git commit -m "$(proofline config commands.test x)"'];

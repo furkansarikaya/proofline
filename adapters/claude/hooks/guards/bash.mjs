@@ -222,18 +222,25 @@ function configMentionOnly(cmd) {
   if (scan.commands.some((c) => CFG_RUNNERS.test(c.word.replace(/^.*\//, '')))) return false;
   // a glob or brace word, as the scanner returned it or as written (the scanner reads a leading `{` as a group): the strict verdict judges it
   if ([...tokens, ...cmd.split(/[\s;&|()<>`]+/)].some((t) => /[*?[\]{}]/.test(t) && globNames(t).some((g) => g.pl || g.cfg))) return false;
+  if (scan.records.some((r) => r.kind === 'V' && r.value.startsWith('xargs'))) return false; // A412 review round 2: xargs runs a command with words read from stdin
   if (!scan.commands.every(mentionsAsData)) return false;
-  const pl = tokens.some((t) => /^proofline(\.mjs)?$/i.test(t.replace(/^.*\//, '')));
-  const cf = tokens.some((t) => /^config$/i.test(t));
+  const pl = tokens.some((t) => /^proofline(\.mjs)?$/i.test(unquoted(t).replace(/^.*\//, '')));
+  const cf = tokens.some((t) => /^config$/i.test(unquoted(t)));
   return !(pl && cf);
 }
+/** A412 review round 2: a git grep that opens its hits in a "pager" (`-O<cmd>`, `--open-files-in-pager[=<cmd>]`, abbreviations from `--op`), which runs through a shell. @param {{ word: string, args: string[] }} c */
+const gitGrepPager = (c) => c.word === 'git' && c.args.includes('grep') && c.args.some((a) => /^-[A-Za-z]*O/.test(a) || (a.length >= 4 && '--open-files-in-pager'.startsWith(a.split('=')[0])));
+/** A412 review round 2: a token as configEvidence normalises it: quotes and backslashes inside it removed (`con""fig`, `con\fig`). @param {string} t */
+const unquoted = (t) => t.replace(/['"\\]/g, '');
 /**
  * A412 (review round 1): an argument that names both words is a mention only where the program reads it as data: an echo or printf argument, a git commit or tag message, a gh
  * title, body or notes, or the pattern of a grep or rg with allowlisted options only (READ_OPTS). Anywhere else it may be a program text the command runs
  * (`git grep -O'<cmd>'`, `git -c core.pager='<cmd>' log`), so the strict verdict judges it. @param {{ word: string, args: string[] }} c
  */
 function mentionsAsData(c) {
-  const both = (/** @type {string} */ t) => PL_WORD.test(t) && CONFIG_WORD.test(t);
+  // review round 2: a git grep that opens its hits in a "pager" runs that text through a shell (`-O<cmd>`, `--open-files-in-pager[=<cmd>]` and its abbreviations from `--op`)
+  if (gitGrepPager(c)) return false;
+  const both = (/** @type {string} */ t) => PL_WORD.test(unquoted(t)) && CONFIG_WORD.test(unquoted(t));
   if (!c.args.some(both)) return true;
   if (c.word === 'echo' || c.word === 'printf') return true;
   const at = c.args.map((t, i) => (both(t) ? i : -1)).filter((i) => i >= 0);
@@ -376,6 +383,8 @@ function bodyLinesNamingBoth(cmd) {
  */
 export function configCommandVerdict(cmd, specialist) {
   if (configMentionOnly(cmd) || readOnlyNaming(cmd)) return '';
+  // A412 review round 2: a git grep pager text runs through a shell and its words may be glued to the option (`-O'pro""ofline config ...'`): either word anywhere refuses it
+  if (scanCommand(cmd).commands.some(gitGrepPager) && /proofline|config/i.test(unquoted(cmd))) return specialist ? 'read-only' : 'user-key';
   const { pls, cfgs, wrapper } = configEvidence(bodyLinesNamingBoth(cmd));
   if ((pls.length > 0 || cfgs.length > 0) && wrapper) return 'wrapper';
   if (pls.length === 0 || cfgs.length === 0) return '';
