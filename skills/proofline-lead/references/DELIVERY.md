@@ -89,6 +89,11 @@ with ONE question to the user. It applies to a CODE_DONE run only. A FAILED or B
      proofline does not merge there and the USER opens and merges it; there is no `merge` or `cleanup` step, and after the user
      merged `A deliver-merged <ID>` proves the merge from git, closes the tracker issue of a tracker task and cleans up (A395: a plain
      `A cleanup <ID>` proves no merge and leaves the issue open).
+   - Delivered by hand (A409): the user committed and merged the task after CODE_DONE, so there is no delivery summary and
+     `handoff DONE` refuses with `stale plan`. Take the pull request number from the platform (`gh pr list --head <task branch> --state merged`) and run
+     `A deliver-merged <ID> <PR>`: it proves the merge from the platform (MERGED, head = the run's HEAD, the task branch into the
+     canonical branch, a merge commit on origin's canonical branch), records `handoff DONE` and the merge, and cleans up the run and its worktree. Without a number
+     it proves from git that HEAD is on origin's canonical branch. Never `cleanup --batch` for this.
    - `merge <PR>`: the printed watch command (`gh pr checks <PR> --watch --fail-fast`, `glab ci status --live`, or
      `az repos pr policy list`; none when the project has no CI), then `proofline merge <PR>`. **Always watch in the background**
      (A203): whenever the lead opens a pull request it starts that watch command with `run_in_background` right after the `pr` step,

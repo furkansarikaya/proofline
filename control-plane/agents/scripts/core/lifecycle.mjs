@@ -247,6 +247,23 @@ export function baseMovedOffenders(ctx, dir, base) {
   return lines.map((l) => `${l};`).join('').replace(/;$/, '').replace(/;/g, '; ');
 }
 
+/**
+ * A409: the paths changed between BASE and HEAD that a delivery by hand may not carry: neither authorized by the plan scope, nor control plane only, nor this run's own
+ * task file (its status block and completion report) or a recorded knowledge document. Up to five, [] when none.
+ * @param {Context} ctx @param {string} dir @param {string} base @returns {string[]}
+ */
+export function handDeliveryOffenders(ctx, dir, base) {
+  const maps = mapsOf(ctx, dir);
+  const list = rangeNames(ctx, base);
+  if (list === null) return ['(git diff of the range failed)'];
+  const tasks = ctx.config().get('tasks.dir', '.agents/tasks');
+  const src = sectionValue(ctx, dir, 'task_source', 'path');
+  const id = dir.slice(dir.lastIndexOf('/') + 1);
+  // the task file (moved to done/ or not) and the published report beside it (A369: <tasks.dir>/<ID>/COMPLETION_REPORT.md)
+  const own = (/** @type {string} */ p) => p === `${tasks}/${id}/COMPLETION_REPORT.md` || (src !== '' && p.startsWith(`${tasks}/`) && p.split('/').pop() === src.split('/').pop());
+  return list.filter((p) => !authorizedPath(maps, p) && !own(p) && !controlPlaneRangeOnly(ctx, dir, base, p, maps, true)).slice(0, 5);
+}
+
 /** `base_moved_lines ID` anchored to the line structure ledger_append writes. @param {Context} ctx @param {string} dir */
 export function baseMovedLines(ctx, dir) {
   const re = /^seq=[0-9]+ prev=[^ ]+ event=base-moved role=[^ ]* from=[^ ]* to=[^ ]* digest=[^ ]* ts=[^ ]* epoch=[^ ]* detail=base_sha moved \(/;

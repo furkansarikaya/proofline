@@ -21,11 +21,11 @@ import { lessonText } from './lessons.mjs';
 import { deliveryCheck } from './commands/runcmds.mjs';
 import { freshness, knowledgeOwnedPaths, verifyHandoff } from './commands/verify.mjs';
 import { fullFingerprint, hashFile } from './fingerprint.mjs';
-import { git } from './git.mjs';
+import { git, headSha, isAncestor } from './git.mjs';
 import { asciiUpper } from './shellglob.mjs';
 import { verifySeal } from './ledger.mjs';
 import { completionAudit } from './complreport.mjs';
-import { enforceTaskBranch, ledgerIf, localTaskSource, localTaskSourceRun, setRunValue, taskSourceContractHash } from './lifecycle.mjs';
+import { enforceTaskBranch, handDeliveryOffenders, ledgerIf, localTaskSource, localTaskSourceRun, setRunValue, taskSourceContractHash } from './lifecycle.mjs';
 import { must, quietly } from './lifeutil.mjs';
 import { nextStep } from './next.mjs';
 import { cleanToolEnv, detectPlatform, linkText, resolveGit, parseJson, resolveTool, runTool, ciFailed } from './platform.mjs';
@@ -37,6 +37,8 @@ import { amendRun } from './reopen.mjs';
 import { hooksOff } from './hooksoff.mjs';
 import { MAX_TREES, hgit, populatedGitlinks, repoDrivers } from './hgit.mjs';
 import { cleanupRun, sbBlockOnly } from './runend.mjs';
+import { recordHandoff } from './handoff.mjs';
+import { taskOwnedPaths, taskPatchFingerprint } from './gates.mjs';
 import { ciChainOk, ciFixRecs, commitMessageIsApproved, lifecycleFolderStatus, requireRun, runDir } from './runs.mjs';
 import { statusBlockBody, statusBlockUpdate } from './statusblock.mjs';
 import { trackerSync } from './trackersync.mjs';
@@ -648,6 +650,8 @@ export function deliverMerged(ctx, id, flag) {
   const gs = (/** @type {string[]} */ a, tree = ctx.root) => sub(g(a, tree).stdout.toString('latin1'));
   const mergeHead = `${ddir}/MERGE_HEAD`;
   const mh = fileText(ctx, mergeHead);
+  // A409: no delivery of the control plane at all (no summary, no hand-off) and the gates passed: the task was committed and merged by hand
+  if ((mh === null || mh === '') && !existsSync(`${ddir}/SUMMARY.md`) && ['CODE_DONE', 'DONE'].includes(sectionValue(ctx, dir, 'handoff', 'state'))) return handMerged(ctx, id, flag, gitBin);
   if (mh === null || mh === '') {
     // round 5: the hand-off is written by the pr step; when the push was done but the pr step was not run (or the file is lost) it is rebuilt from the summary
     const sl = fileLines(ctx, `${ddir}/SUMMARY.md`);
@@ -805,6 +809,129 @@ export function deliverMerged(ctx, id, flag) {
   sbFinalPut(ctx, id, fin);
   rmSync(ddir, { recursive: true, force: true });
   return 0;
+}
+
+/**
+ * A409: the merge of a task the user committed, pushed and merged by hand after CODE_DONE (`repository.base_sha` moved, so `handoff DONE` reads the plan as stale and
+ * no delivery summary exists). `deliver-merged ID PR` proves it from the platform: the pull request is MERGED, its head is the HEAD of this run's checkout, its branch the
+ * run's task branch and its base the canonical branch, and the platform names its merge commit. `deliver-merged ID` (no number) proves it from git: HEAD is on origin's
+ * canonical branch (the hermetic fetch of deliver-merged). Before any proof: HEAD descends from base_sha with the task's commits, those commits touch only the plan scope,
+ * the run's task file and control-plane files, and the task's content measured from base_sha is exactly the one the gates passed at CODE_DONE (nothing uncommitted).
+ * Then the run is handed off DONE (measured from base_sha, as a delivered run), the merge is recorded (ledger, batch/merged.tsv with the PR) and the run and its
+ * worktree are cleaned up in this process. `--check` only answers. Anything else fails closed and records nothing.
+ * @param {Context} ctx @param {string} id @param {string} arg PR number, '--check' or '' @param {string} gitBin
+ */
+function handMerged(ctx, id, arg, gitBin) {
+  const chk = arg === '--check';
+  const pr = /^[0-9]+$/.test(arg) ? arg : '';
+  if (arg !== '' && !chk && pr === '') fail(`usage: agent.sh deliver-merged ${id} [<PR-NUMBER>|--check]`);
+  const dir = runDir(ctx, id);
+  /** @returns {never} */
+  const no = (/** @type {string} */ why) => fail(`deliver-merged: ${why}; nothing is recorded`);
+  const hs = sectionValue(ctx, dir, 'handoff', 'state');
+  const base = sectionValue(ctx, dir, 'repository', 'base_sha');
+  const tb = sectionValue(ctx, dir, 'repository', 'task_branch');
+  const cb = sectionValue(ctx, dir, 'repository', 'canonical_branch');
+  const canonical = cb === '' || cb === 'PENDING' ? ctx.config().get('canonical_branch', 'main') : cb;
+  const head = headSha(ctx);
+  if (head === '' || base === '' || head === base || !isAncestor(ctx, base, 'HEAD')) no(`${id} has no delivery summary and HEAD holds no commit of the task on top of the run's base ${base.slice(0, 7)} (a task delivered by hand is committed on its task branch first; otherwise agent.sh deliver-plan ${id})`);
+  const cur = sub(git(ctx, ['branch', '--show-current']).out);
+  if (tb !== '' && tb !== 'PENDING' && cur !== tb) no(`the checkout is on ${cur === '' ? 'a detached HEAD' : `branch ${cur}`}, not on the task branch ${tb}`);
+  const off = handDeliveryOffenders(ctx, dir, base);
+  if (off.length > 0) no(`the commits since the run's base change paths outside the task's plan scope: ${off.join(' ')}`);
+  // the task is measured from base_sha, as a delivered run (cleanup does the same)
+  ctx.forget('');
+  ctx.ctpBase = base;
+  // the fingerprint reads the working tree: every path the commits changed must be in the working tree exactly as committed, or a committed change
+  // undone only on disk would pass as the gated content while the merge carries it
+  const range = git(ctx, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', base, 'HEAD']);
+  if (range.status !== 0) no('the commits since the run\'s base cannot be listed');
+  const committed = range.out.split('\n').filter((p) => p !== '' && !p.startsWith('.agents/runs/') && !p.startsWith('.agents/local/'));
+  const drift = committed.length === 0 ? '' : sub(git(ctx, ['status', '--porcelain', '--untracked-files=all', '--', ...committed]).out);
+  if (drift !== '') no(`the working tree differs from the commits on paths they changed (what is merged is the commit, not the working tree): ${drift.split('\n').slice(0, 3).join(' ')}`);
+  if (taskPatchFingerprint(ctx, dir) !== sectionValue(ctx, dir, 'handoff', 'code_done_patch_sha256')) no('the task\'s content measured from the run\'s base is not the content the gates passed at CODE_DONE (a change after CODE_DONE needs a fix round of the run, not a delivery by hand)');
+  const owned = taskOwnedPaths(ctx, dir).map(([p]) => p);
+  const dirty = owned.length === 0 ? '' : sub(git(ctx, ['status', '--porcelain', '--untracked-files=all', '--', ...owned]).out);
+  if (dirty !== '') no(`task-owned changes are not committed: ${dirty.split('\n').slice(0, 3).join(' ')}`);
+  let how = '';
+  if (pr !== '') {
+    const pv = /** @type {string} */ (ctx.memo.get('deliver_pv') ?? prView(ctx, pr)).split('\n')[0];
+    const [st = '', , h = '', hb = '', bb = ''] = pv.split(' ');
+    if (pv === 'unreadable' || st === '') no(`pull request ${pr} cannot be read from the platform (gh or glab, logged in, on a GitHub or GitLab origin); without a number, deliver-merged ${id} proves the merge from git`);
+    if (st !== 'MERGED') {
+      if (chk) { ctx.out(`open: pull request ${pr} is ${st}, not merged\n`); return 1; }
+      no(`pull request ${pr} is not merged (the platform says ${st})`);
+    }
+    if (h !== head) no(`pull request ${pr} is not this task's commit: its head is ${h.slice(0, 12)}, HEAD of the run's checkout is ${head.slice(0, 12)}`);
+    if (tb !== '' && tb !== 'PENDING' && hb !== tb) no(`pull request ${pr} comes from branch ${hb}, not from the task branch ${tb}`);
+    if (bb !== canonical) no(`pull request ${pr} was merged into ${bb}, not into the canonical branch ${canonical}`);
+    const mc = /** @type {string} */ (ctx.memo.get('deliver_mc') ?? prMergeCommit(ctx, pr));
+    if (mc === '') no(`the platform names no merge commit of pull request ${pr}`);
+    // the merge commit must be on origin's canonical branch (the hermetic fetch of the git proof); an origin that cannot be read leaves the platform's word alone, said in one line
+    const ou = originUrl(ctx);
+    const hf = ou === null ? null : hermeticFetch(ctx, gitBin, ou, canonical);
+    if (hf === null) {
+      ctx.out(`note: origin/${canonical} could not be read, so the merge commit ${mc.slice(0, 7)} rests on the platform's answer alone\n`);
+      how = `pull request ${pr} of ${hb} is merged into ${canonical} as ${mc.slice(0, 7)} (read from the platform)`;
+    } else {
+      let on = false;
+      try { on = (mc === hf.tip || hf.reaches(mc, base)) && hf.intact(); } catch (e) { no(`the merge cannot be trusted (${e instanceof Error ? e.message : 'the repository it was read into changed'})`); } finally { hf.done(); }
+      if (!on) no(`the merge commit ${mc.slice(0, 7)} the platform names for pull request ${pr} is not on origin/${canonical}`);
+      how = `pull request ${pr} of ${hb} is merged into ${canonical} as ${mc.slice(0, 7)} (read from the platform, the commit is on origin/${canonical})`;
+    }
+  } else {
+    const ou = originUrl(ctx);
+    if (ou === null) no('the project has no origin to prove the merge from');
+    const hf = hermeticFetch(ctx, gitBin, ou, canonical);
+    if (hf === null) no(`cannot read origin/${canonical} (git fetch origin ${canonical} failed)`);
+    let on = false;
+    try { on = hf.reaches(head, base) && hf.intact(); } catch (e) { no(`the merge cannot be trusted (${e instanceof Error ? e.message : 'the repository it was read into changed'})`); } finally { hf.done(); }
+    if (!on) {
+      if (chk) { ctx.out(`open: ${head.slice(0, 7)} is not on origin/${canonical}\n`); return 1; }
+      no(`not merged: the task's commit ${head.slice(0, 7)} is not on origin/${canonical} (a squash merge is proven with the pull request number: agent.sh deliver-merged ${id} <PR-NUMBER>)`);
+    }
+    how = `the task's commit ${head.slice(0, 7)} is on origin/${canonical}`;
+  }
+  if (chk) { ctx.out(`merged: ${how}\n`); return 0; }
+  if (hs === 'CODE_DONE') recordHandoff(ctx, id, 'DONE');
+  ledgerIf(ctx, id, 'merge-proved', '-', '-', `delivered by hand: ${how}`);
+  // written BEFORE the cleanup (as deliver-step cleanup): a crash in between leaves the task merged, never run again
+  const bd = batchDir(ctx);
+  if (existsSync(bd) && !textLines(fileText(ctx, `${bd}/merged.tsv`) ?? '').some((l) => l.startsWith(`${id}\t`))) appendFileSync(`${bd}/merged.tsv`, `${id}\t${pr === '' ? '-' : pr}\t${now().epoch}\n`);
+  ctx.out(`merge recorded for ${id}: ${how}\n`);
+  statusBlockUpdate(ctx, id, 'merged', pr);
+  trackerSync(ctx, id, 'done');
+  const fin = sbFinalPrepare(ctx, id, pr);
+  inProcessCleanup(ctx, id);
+  sbFinalPut(ctx, id, fin);
+  return 0;
+}
+
+/**
+ * A409: the merge commit of a merged pull request as the platform names it (gh `mergeCommit.oid`; glab `merge_commit_sha`, else `squash_commit_sha`), '' when it cannot be read.
+ * @param {Context} ctx @param {string} pr
+ */
+export function prMergeCommit(ctx, pr) {
+  const info = detectPlatform(ctx);
+  const cli = info.cli;
+  if (cli !== 'gh' && cli !== 'glab') return '';
+  const door = ctx.io?.tools?.[cli];
+  const t = door ? { path: cli } : resolveTool(ctx, cli);
+  if ('unreadable' in t) return '';
+  const args = cli === 'gh' ? ['pr', 'view', pr, '--json', 'mergeCommit'] : ['mr', 'view', pr, '-F', 'json'];
+  const r = door ? door(args) : runTool(ctx, info, t.path, args);
+  const j = r.status === 0 ? parseJson(r.out) : undefined;
+  if (!j || typeof j !== 'object') return '';
+  const oid = cli === 'gh' ? j.mergeCommit?.oid : (j.merge_commit_sha || j.squash_commit_sha);
+  return typeof oid === 'string' && /^[0-9a-f]{7,64}$/.test(oid) ? oid : '';
+}
+
+/** A409: what `deliver-merged ID PR` reads from the platform before any lock is taken. @param {Context} ctx @param {string[]} args */
+export function preLockReadMerged(ctx, args) {
+  const pr = args[1] ?? '';
+  if (!/^[0-9]+$/.test(pr)) return;
+  ctx.memo.set('deliver_pv', prView(ctx, pr));
+  ctx.memo.set('deliver_mc', prMergeCommit(ctx, pr));
 }
 
 /** The cleanup that follows a merge this process proved: in process, with the proof as a parameter (A215). @param {Context} ctx @param {string} id */

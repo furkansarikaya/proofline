@@ -401,7 +401,7 @@ jobs:
           - name: legacy-language
             mode: files
             pattern: 'none'
-            files: tests/core/legacy-identity.test.mjs tests/core/legacy-language.test.mjs tests/core/language-evidence-exempt.test.mjs
+            files: tests/core/legacy-identity.test.mjs tests/core/legacy-language.test.mjs tests/core/language-evidence-exempt.test.mjs tests/core/language-task-diff.test.mjs
           - name: dispatch
             mode: files
             pattern: 'none'

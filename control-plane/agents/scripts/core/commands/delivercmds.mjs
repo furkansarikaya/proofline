@@ -1,7 +1,7 @@
 // @ts-check
 // Stage 6: deliver-plan, deliver-step, deliver-merged, pr-state, task-source-done, platform, platform-warn, batch-ci (A215).
 import { bytes } from '../config.mjs';
-import { batchCi, deliverMerged, deliverPlan, deliverStep, prState, preLockRead, taskSourceDone } from '../deliver.mjs';
+import { batchCi, deliverMerged, deliverPlan, deliverStep, prState, preLockRead, preLockReadMerged, taskSourceDone } from '../deliver.mjs';
 import { requireLead } from '../approve.mjs';
 import { need } from '../lifeutil.mjs';
 import { detectPlatform, detectText, warnText } from '../platform.mjs';
@@ -21,4 +21,4 @@ export const DELIVERCMD_HANDLERS = {
 };
 
 /** What a command reads from the platform before its locks are taken (a slow tool never holds them). @type {Record<string, (ctx: Context, args: string[]) => void>} */
-export const PRELOCK = { 'deliver-step': (ctx, args) => preLockRead(ctx, args.map((a) => bytes(a))) };
+export const PRELOCK = { 'deliver-step': (ctx, args) => preLockRead(ctx, args.map((a) => bytes(a))), 'deliver-merged': (ctx, args) => preLockReadMerged(ctx, args.map((a) => bytes(a))) };

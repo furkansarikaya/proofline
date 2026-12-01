@@ -238,7 +238,7 @@ export function freshness(ctx, id) {
       ctx.out(`${line}\n`);
       if (!ledgerRows(ctx, dir, 'base-moved').some((r) => r.detail === line)) ledgerIf(ctx, id, 'base-moved', '-', '-', line);
     } else {
-      fail(`stale plan: repository.base_sha changed (${base} -> ${head}); amendment and refreeze required. Changed outside the control plane: ${baseMovedOffenders(ctx, dir, base)}. Amend and refreeze the plan to include them, or revert them; text in AGENTS.md or CLAUDE.md besides the proofline block is project rules every agent reads, so it counts as a product change (A161)`);
+      fail(`stale plan: repository.base_sha changed (${base} -> ${head}); amendment and refreeze required. Changed outside the control plane: ${baseMovedOffenders(ctx, dir, base)}. Amend and refreeze the plan to include them, or revert them; text in AGENTS.md or CLAUDE.md besides the proofline block is project rules every agent reads, so it counts as a product change (A161)${['CODE_DONE', 'DONE'].includes(sectionValue(ctx, dir, 'handoff', 'state')) ? `. If the user committed this task by hand and its pull request is merged: agent.sh deliver-merged ${id} <PR-NUMBER> proves the merge, closes the run and removes its worktree (A409)` : ''}`);
     }
   }
   const type = sectionValue(ctx, dir, 'task_source', 'type');

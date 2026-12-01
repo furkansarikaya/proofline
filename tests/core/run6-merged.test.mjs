@@ -8,7 +8,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { A, DONE, TASKS_IN_TASKS, accepted, approveDelivery, existsSync, fakeGh, fakeTool, g, gOk, hooks, readFileSync, refused, run, verbs, joinPath } from './run6-lib.mjs';
 import { project, scripts } from './legacy-lib.mjs';
-import { tmp } from '../lib/harness.mjs';
+import { tmp, writeReport } from '../lib/harness.mjs';
 import { posix, shellMakes } from '../lib/winpath.mjs';
 
 const RECIPE = `SC_BRANCH=1 scaffold orchestrated; ${TASKS_IN_TASKS}; to_code_done orchestrated; finish_done`;
@@ -1061,4 +1061,106 @@ test('A248 round 5 (S1, wiring): the content fingerprint (git add -A) in a tree 
   const mark = plantOwnFilter(d, wt);
   A(wt, ['fingerprint', 'LC', 'full']);
   assert.ok(!existsSync(mark), 'the content fingerprint (git add -A) ran the tree\'s own clean filter');
+});
+
+// ---- A409 (issue 402 AC-3): a task the user committed, pushed and merged by hand after CODE_DONE ------------------------------------------------------------------
+
+/** A CODE_DONE run in its own worktree, its knowledge and completion report done, then committed by the user from a terminal (no hook, no delivery of the control plane). @returns {{ d: string, wt: string, head: string }} */
+function handCommitted() {
+  const d = project(`SC_BRANCH=1 scaffold orchestrated; ${TASKS_IN_TASKS}; to_code_done orchestrated`);
+  const wt = wtDoneRun(d);
+  accepted(A(wt, ['knowledge-done', 'LC', 'not_applicable', 'nothing durable changed in this synthetic test run']), 'knowledge-done');
+  writeReport(wt);
+  accepted(A(wt, ['publish-completion-report', 'LC', 'markdown']), 'publish-completion-report');
+  gOk(wt, 'add', '-A');
+  gOk(wt, '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'feat: the agents page (by hand)');
+  // what made GH-46 stick: the plan reads stale now, and handoff DONE says so (with the way out)
+  const stale = A(wt, ['handoff', 'LC', 'DONE']);
+  refused(stale, 'handoff DONE after a commit by hand', 'stale plan: repository.base_sha changed');
+  assert.match(stale.text, /deliver-merged LC <PR-NUMBER>/, 'the stale-plan refusal does not name the way out');
+  return { d, wt, head: g(wt, 'rev-parse', 'HEAD') };
+}
+
+test('A409 GH-46 replay: deliver-merged LC 58 proves the hand merge from the platform, hands the run off DONE, records PR 58, removes the worktree; batch-status shows it merged', { skip: WT_RM }, () => {
+  const gh = fakeGh();
+  const { d, wt, head } = handCommitted();
+  // a local origin the merge-commit check can read (no network), named GitHub so the fake gh is asked
+  const lo = bareOrigin(d);
+  const bd = `${d}/.agents/local/batch`;
+  mkdirSync(bd, { recursive: true });
+  wf(`${bd}/SUMMARY.md`, '# Batch\n');
+  wf(`${bd}/order.tsv`, 'LC\tCOMPLEX\t-\n');
+  wf(`${bd}/merged.tsv`, '');
+  const env = { ...gh.env, PROOFLINE_PLATFORM: 'github' };
+  const M = '3659f92aa0c1f4b7c2a8e6d5b4f3e2d1c0b9a8f7';
+  const merge = (/** @type {string} */ oid) => wf(path.join(gh.state, 'gh.merge'), JSON.stringify({ mergeCommit: oid === '' ? null : { oid } }));
+  const untouched = (/** @type {string} */ what) => {
+    assert.ok(existsSync(`${wt}/.agents/runs/LC`), `${what}: the run went`);
+    assert.ok(!/^LC\t/m.test(read(d, '.agents/local/batch/merged.tsv')), `${what}: a merged row was written`);
+  };
+  // a branch that is not merged is refused
+  gh.says('OPEN', head); merge('');
+  refused(A(wt, ['deliver-merged', 'LC', '58'], { env }), 'an open pull request', 'pull request 58 is not merged');
+  untouched('open');
+  // merged, but into another branch than the canonical one: refused
+  gh.says('MERGED', `${head} proofline/LC-lookup release`); merge(M);
+  refused(A(wt, ['deliver-merged', 'LC', '58'], { env }), 'a merge into another branch', 'not into the canonical branch main');
+  untouched('another base');
+  // merged, but not this task's commit
+  gh.says('MERGED', `${'1'.repeat(40)} proofline/LC-lookup main`);
+  refused(A(wt, ['deliver-merged', 'LC', '58'], { env }), 'another head', "is not this task's commit");
+  untouched('another head');
+  // merged, the platform names no merge commit
+  gh.says('MERGED', head); merge('');
+  refused(A(wt, ['deliver-merged', 'LC', '58'], { env }), 'no merge commit', 'names no merge commit');
+  untouched('no merge commit');
+  // merged, but the merge commit the platform names (GH-46's 3659f92) is not on origin's main: refused
+  merge(M);
+  refused(A(wt, ['deliver-merged', 'LC', '58'], { env }), 'a merge commit not on main', 'is not on origin/main');
+  untouched('merge commit not on main');
+  // the GH-46 case: PR 58 merged into main with a merge commit that origin's main holds
+  gOk(wt, '-c', 'core.hooksPath=/dev/null', 'push', '-q', lo, 'HEAD:refs/heads/proofline/LC-lookup');
+  const c0 = `${d}-c0`;
+  gOk(d, 'clone', '-q', lo, c0);
+  gOk(c0, 'checkout', '-q', 'main');
+  gOk(c0, '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'merge', '-q', '--no-ff', '-m', 'Merge pull request #58', 'origin/proofline/LC-lookup');
+  gOk(c0, 'push', '-q', 'origin', 'main');
+  const mc = g(c0, 'rev-parse', 'HEAD');
+  merge(mc);
+  const out = accepted(A(wt, ['deliver-merged', 'LC', '58'], { env }), 'deliver-merged LC 58').out;
+  assert.match(out, /^handoff recorded: LC DONE/m);
+  assert.ok(out.includes(`merge recorded for LC: pull request 58 of proofline/LC-lookup is merged into main as ${mc.slice(0, 7)} (read from the platform, the commit is on origin/main)`), out);
+  assert.match(out, /^worktree removed: LC/m);
+  assert.ok(wtGone(d, wt), 'the worktree survived');
+  assert.match(read(d, '.agents/local/batch/merged.tsv'), /^LC\t58\t[0-9]+$/m);
+  const st = accepted(A(d, ['batch-status']), 'batch-status').out;
+  const row = st.split('\n').find((l) => l.startsWith('LC |')) ?? '';
+  assert.match(row, /^LC \| merged \| 58 \|/, `batch-status row: ${row}`);
+  assert.ok(!/pending/.test(row), 'the task still reads pending');
+});
+
+test('A409: without a PR number the hand merge is proven from git (the commit on origin/main); unmerged is refused; a commit outside the plan scope is refused', { skip: WT_RM }, () => {
+  const { d, wt, head } = handCommitted();
+  const lo = bareOrigin(d);
+  refused(A(wt, ['deliver-merged', 'LC']), 'not on origin', 'not merged');
+  assert.equal(A(wt, ['deliver-merged', 'LC', '--check']).status, 1);
+  // a commit by hand that carries a path outside the plan scope is not this task's delivery
+  wf(`${wt}/unrelated.txt`, 'x\n'); gOk(wt, 'add', 'unrelated.txt'); gOk(wt, '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'unrelated');
+  gOk(wt, '-c', 'core.hooksPath=/dev/null', 'push', '-q', '-f', lo, 'HEAD:refs/heads/main');
+  refused(A(wt, ['deliver-merged', 'LC']), 'an out-of-scope path', 'outside the task\'s plan scope: unrelated.txt');
+  gOk(wt, 'reset', '-q', '--hard', head);
+  // SECURITY: an ungated change to a path of the scope, committed after CODE_DONE and undone only in the working tree, is refused (the merge carries the commit)
+  const impl = readFileSync(`${wt}/impl.txt`, 'utf8');
+  wf(`${wt}/impl.txt`, `${impl}ungated line\n`); gOk(wt, '-c', 'core.hooksPath=/dev/null', 'commit', '-qam', 'ungated');
+  wf(`${wt}/impl.txt`, impl);
+  gOk(wt, '-c', 'core.hooksPath=/dev/null', 'push', '-q', '-f', lo, 'HEAD:refs/heads/main');
+  refused(A(wt, ['deliver-merged', 'LC']), 'a commit undone only in the working tree', 'the working tree differs from the commits');
+  assert.ok(existsSync(`${wt}/.agents/runs/LC`), 'the refused hand merge removed the run');
+  gOk(wt, 'reset', '-q', '--hard', head);
+  gOk(wt, '-c', 'core.hooksPath=/dev/null', 'push', '-q', '-f', lo, 'HEAD:refs/heads/main');
+  mkdirSync(`${d}/.agents/local/batch`, { recursive: true });
+  const out = accepted(A(wt, ['deliver-merged', 'LC']), 'deliver-merged from git').out;
+  assert.match(out, /^merge recorded for LC: the task's commit [0-9a-f]{7} is on origin\/main/m);
+  assert.ok(wtGone(d, wt), 'the worktree survived');
+  assert.match(read(d, '.agents/local/batch/merged.tsv'), /^LC\t-\t/m);
 });

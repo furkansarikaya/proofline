@@ -182,8 +182,9 @@ test('AC-1 wiring: every recorded merge (deliver-merged and the cleanup step) cl
   const src = (/** @type {string} */ f) => readFileSync(path.join(repo, 'control-plane/agents/scripts/core', f), 'utf8');
   const deliver = src('deliver.mjs');
   const merged = deliver.split('\n').filter((l) => /statusBlockUpdate\(ctx, id, 'merged'/.test(l)).length;
-  assert.equal(merged, 2);
-  assert.equal((deliver.match(/statusBlockUpdate\(ctx, id, 'merged'(, prArg)?\);\n\s*trackerSync\(ctx, id, 'done'\);/g) ?? []).length, 2, 'a merge record without the close');
+  // deliver-merged, the cleanup step and the merge of a task delivered by hand (A409)
+  assert.equal(merged, 3);
+  assert.equal((deliver.match(/statusBlockUpdate\(ctx, id, 'merged'(, prArg|, pr)?\);\n\s*trackerSync\(ctx, id, 'done'\);/g) ?? []).length, 3, 'a merge record without the close');
   assert.match(deliver, /statusBlockUpdate\(ctx, id, 'pr-opened'\);\n\s*trackerSync\(ctx, id, 'review'\);/);
   assert.match(src('runstart.mjs'), /trackerSync\(ctx, id, 'start'\)/);
   assert.match(src('runend.mjs'), /trackerSync\(ctx, id, 'parked'\)/);

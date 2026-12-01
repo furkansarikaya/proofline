@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.230 — 2026-12-01
+
+- Fix (A409, part of issue 402): a task the user committed and merged by hand after CODE_DONE is closed by `agent.sh deliver-merged <ID> <PR-NUMBER>`: the platform proves the pull request is merged into the canonical branch with the run's HEAD (or, without a number, git proves HEAD is on origin), the commits stay in the plan scope and equal the gated content, and then `handoff DONE`, the merge with its PR number in `batch/merged.tsv` and the cleanup of the run and its worktree follow; `batch-status` shows the task merged, no `cleanup --batch`. The stale-plan refusal names the command. The language check now accepts a quote of text in a changed file of the task's own diff (its plan scope, committed or not); text of any other uncommitted file is still refused with the path and line.
+
 ## 0.0.229 — 2026-12-01
 
 - Fix (A408, part of issue 402): a tests review that reaches its round cap with surviving mutants is closed by ONE named waiver. The gate record lists the mutants the review ran (`mutants:`, `mutant:`) and its survivors (`survivor:`, finding id, `F00n` and the one sentence of the mutant), read from `findings.json` of the same fingerprint; the cap question lists each survivor; the waiver request of one survivor lists them all and `waive <ID> <id> --group` records exactly those survivors with one approval (GH-46 needed two). SECURITY and SECRETS stay unwaivable; an id that is no survivor is not covered.

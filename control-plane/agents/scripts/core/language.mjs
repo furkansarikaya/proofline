@@ -2,15 +2,20 @@
 // The write-time language check (agent.sh `language_check`, A171, A172): run artifacts are English. A text with three or more non-English letters
 // outside the exempt lines is refused, unless the foreign text is a QUOTATION of product text: an inline code span, a double-quoted span, a `> `
 // quote line or a fenced line whose whole inner text (white space normalised, at least 4 characters, at most 1000) occurs on word boundaries in the
-// run's TASK.md, in a captured user prompt (prompts/history) or in a file COMMITTED to git (HEAD, outside .agents/; never a staged, modified or
-// untracked file). The lookup of a piece in the committed text is a `git grep` on HEAD for each piece the other sources do not hold, so a cache
-// file that something forged can vouch for nothing. An English write costs no process.
+// run's TASK.md, in a captured user prompt (prompts/history), in a changed file of the run's own task diff (a path its plan scope authorizes, committed
+// or not, A409) or in a file COMMITTED to git (HEAD, outside .agents/; any other staged, modified or untracked file is no source). The lookup of a piece
+// in the committed text is a `git grep` on HEAD for each piece the other sources do not hold, so a cache file that something forged can vouch for
+// nothing. An English write costs no process.
 import { readFileSync } from 'node:fs';
 import { sharedDirOf, sortedNames } from './approvals.mjs';
 import { patternBytes } from './grepfile.mjs';
 import { isFile } from './paths.mjs';
 import { hgit } from './hgit.mjs';
 import { readBytes, textLines } from './records.mjs';
+import { taskOwnedPaths } from './gates.mjs';
+
+/** A409: a changed file of the task diff larger than this is not read for quotes (a generated bundle). */
+const DIFF_FILE_MAX = 4 * 1024 * 1024;
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -128,7 +133,7 @@ function inCorpus(corpus, piece) {
   return new RegExp(`${startsNonWord ? '' : `(?:^|${NONWORD})`}${esc}${endsNonWord ? '' : `(?:$|${NONWORD})`}`).test(corpus);
 }
 
-const FAIL_TEXT = (/** @type {string} */ where) => `language: run artifacts are English, but ${where} holds non-English text. Do NOT transliterate it to ASCII (never turn the Turkish letters into plain c, s, g, i, u, o: product text and quotes stay as the project writes them) and do NOT ask the user: quote the text that exists in the project instead. A quote is exempt when it is inline code (\`...\`), a double-quoted span ("..."), a '> ' quote line or a JSON string value and its exact text (whitespace normalized, at least 4 characters) occurs in this run's TASK.md or in a product file COMMITTED to git (HEAD; never a staged, modified or untracked file) outside .agents/, on word boundaries; the user's own messages are quoted verbatim in a '> ' block. Text that this task writes into new or changed files cannot be quoted until it is committed, except through TASK.md: put the text in TASK.md to quote it (A171, A172). Write everything else in English`;
+const FAIL_TEXT = (/** @type {string} */ where) => `language: run artifacts are English, but ${where} holds non-English text. Do NOT transliterate it to ASCII (never turn the Turkish letters into plain c, s, g, i, u, o: product text and quotes stay as the project writes them) and do NOT ask the user: quote the text that exists in the project instead. A quote is exempt when it is inline code (\`...\`), a double-quoted span ("..."), a '> ' quote line or a JSON string value and its exact text (whitespace normalized, at least 4 characters) occurs in this run's TASK.md, in a changed file of this task's own diff (a path its plan scope authorizes, committed or not) or in a product file COMMITTED to git (HEAD; any other staged, modified or untracked file is no source) outside .agents/, on word boundaries; the user's own messages are quoted verbatim in a '> ' block. Text of a file outside the task's plan scope cannot be quoted until it is committed, except through TASK.md: put the text in TASK.md to quote it (A171, A172, A409). Write everything else in English`;
 
 /**
  * The role that owns a run file and must rewrite it (A352), from the path of a hit (`.agents/runs/ID/<path>`): who reports where is `artifactPaths` of `resultutil.mjs`.
@@ -171,8 +176,29 @@ export function languageHit(ctx, file, text, hint, history) {
   const squeeze = (/** @type {string} */ t) => t.replace(new RegExp(`${WSP}+`, 'g'), ' ');
   const corpora = [task, ...history].map(squeeze); // the task and each message on its own: a piece never spans two of them
   const ok = new Set();
+  /** @type {string[] | null} */ let diff = null;
+  // A409: the text of the files of the run's own task diff (the changed paths its plan scope authorizes, committed or not; `taskOwnedPaths`), read only when a piece
+  // is in neither TASK.md nor a prompt. A changed file outside the scope, a file the user had changed before the run and anything under .agents/ vouch for nothing
+  const diffCorpora = () => {
+    if (diff !== null) return diff;
+    diff = [];
+    if (run === '' || !isFile(`${ctx.root}/.agents/runs/${run}/PLAN.md`)) return diff;
+    const mark = ctx.chunks.length;
+    /** @type {string[]} */ let owned = [];
+    let why = '';
+    try { owned = taskOwnedPaths(ctx, `${ctx.root}/.agents/runs/${run}`).map(([q]) => q); } catch (e) { owned = []; why = e instanceof Error ? e.message.split('\n')[0] : 'unknown error'; }
+    ctx.chunks.length = mark;
+    if (why !== '') ctx.err(`note: the changed files of ${run}'s task diff could not be listed for quotes (${why}); only TASK.md, the prompts and committed files count\n`);
+    for (const q of owned) {
+      if (q.startsWith('.agents/')) continue;
+      const t = isFile(`${ctx.root}/${q}`) ? readBytes(`${ctx.root}/${q}`) : null;
+      if (t !== null && t.length <= DIFF_FILE_MAX) diff.push(squeeze(t));
+    }
+    return diff;
+  };
   for (const piece of pieces) {
     if (corpora.some((c) => inCorpus(c, piece))) { ok.add(piece); continue; }
+    if (diffCorpora().some((c) => inCorpus(c, piece))) { ok.add(piece); continue; }
     const r = hgit(ctx, ctx.root, ['grep', '-q', '-I', '-E', '-f', '-', 'HEAD', '--', '.', ':(exclude).agents'], { input: patternBytes(confirmPattern(piece)), stdio: ['pipe', 'ignore', 'ignore'] }); // the pattern goes in on stdin, never as an argument (A250)
     if (r.status === 0) ok.add(piece);
   }

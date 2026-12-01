@@ -196,6 +196,8 @@ export function knownControlArtifact(ctx, id, p) {
       const src = sectionValue(ctx, dir, 'task_source', 'path');
       if (src !== '' && p === src) return true;
       const td = ctx.config().get('tasks.dir', '.agents/tasks');
+      // A409: the published report beside the task file (A369), committed with the task by hand, is the control plane's own publication
+      if (sectionValue(ctx, dir, 'completion_report', 'published') === 'true' && p === `${td}/${id}/COMPLETION_REPORT.md`) return true;
       if (p.startsWith(`${td}/`) && src !== '' && p.split('/').pop() === src.split('/').pop() && lifecycleFolderStatus(src) === 'done' && !isFile(`${ctx.root}/${p}`) && !isDirectory(`${ctx.root}/${p}`)) return true;
     }
     return false;
