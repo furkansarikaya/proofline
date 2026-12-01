@@ -6,8 +6,6 @@ import { listNames } from './ledger.mjs';
 import { fileLines, fileText, gateField, planDestructive, readBytes, scopeMappings, scopePaths, siblingTestPaths, textLines, WS } from './records.mjs';
 import { ecosystemSets, pipelineClass, pipelineNeeds } from './signals.mjs';
 import { git } from './git.mjs';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { sharedDirOf } from './approvals.mjs';
 import { PathKinds } from './pathkind.mjs';
 import { pathMatches } from './shellglob.mjs';
 
@@ -258,8 +256,7 @@ export function scopeTestReaders(ctx, dir) {
 const namedPathRe = (p) => new RegExp(`(?:^|[^A-Za-z0-9_./-]|[^A-Za-z0-9_./-]/)(?:\\.\\.?/)*${p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_/-]|\\.[A-Za-z0-9])`, 'm');
 
 /**
- * The scan itself. Its result is kept per plan hash and the blob ids of the tracked test files (`git ls-files -s`, one process), in `.agents/local/scope-readers/` (a lint cache: a hand-edited
- * file can only hide or add a lint line, it decides nothing). @param {Context} ctx @param {string} plan @returns {Array<{ path: string, names: string }>}
+ * The scan itself, once per process and plan hash (`scopeTestReaders`). Nothing is written: `next` stays read-only (the recorded `next` outputs check that no file changes). @param {Context} ctx @param {string} plan @returns {Array<{ path: string, names: string }>}
  */
 function scopeTestReadersOf(ctx, plan) {
   const rows = scopePaths(scopeMappings(plan).rows);
@@ -275,10 +272,6 @@ function scopeTestReadersOf(ctx, plan) {
   if (targets.length === 0) return [];
   const known = new Set([...rows, ...siblingTestPaths(plan)]);
   const tests = tracked.filter((p) => !known.has(p) && pk.testCodePath(p));
-  const key = sha256(`${plan}\0${tests.map((p) => `${blob.get(p)} ${p}`).join('\n')}`);
-  const cacheDir = sharedDirOf(ctx, 'scope-readers');
-  const cacheFile = `${cacheDir}/${key.slice(0, 32)}.json`;
-  try { const c = JSON.parse(readFileSync(cacheFile, 'utf8')); if (Array.isArray(c) && c.every((x) => typeof x?.path === 'string' && typeof x?.names === 'string' && tests.includes(x.path))) return c; } catch { /* not cached */ }
   const res = targets.map((x) => [x, namedPathRe(x)]);
   /** @type {Array<{ path: string, names: string }>} */ const out = [];
   for (const p of tests) {
@@ -288,7 +281,6 @@ function scopeTestReadersOf(ctx, plan) {
     const hit = res.filter(([x, re]) => t.includes(/** @type {string} */ (x)) && /** @type {RegExp} */ (re).test(t)).map(([x]) => x);
     if (hit.length > 0) out.push({ path: p, names: hit.join(',') });
   }
-  try { mkdirSync(cacheDir, { recursive: true }); writeFileSync(cacheFile, JSON.stringify(out)); } catch { /* a cache that cannot be written is only slower */ }
   return out;
 }
 

@@ -26,7 +26,7 @@ test('A419: an existing test that names a scope path is listed before the freeze
   assert.match(nx, /^lint=scope_test_readers tests\/reader\.test\.mjs\(impl\.txt\): /m, `next does not list the existing test that reads a scope file: ${nx}`);
   assert.ok(!nx.includes('tests/manifest.test.mjs'), `a test that names only a manifest is listed: ${nx}`);
   assert.ok(!nx.includes('tests/near.test.mjs'), `a test that names only longer paths containing the scope path is listed: ${nx}`);
-  assert.equal(A(d, ['next', 'LC']).out.match(/^lint=scope_test_readers .*$/m)?.[0], nx.match(/^lint=scope_test_readers .*$/m)?.[0], 'the cached scan differs from the first one');
+  assert.equal(A(d, ['next', 'LC']).out.match(/^lint=scope_test_readers .*$/m)?.[0], nx.match(/^lint=scope_test_readers .*$/m)?.[0], 'a second next lists other readers');
 });
 
 test('A419: a reader listed under ## Sibling tests is not listed again', () => {
