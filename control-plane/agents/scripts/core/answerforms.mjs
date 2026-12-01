@@ -4,6 +4,7 @@
 import { existsSync } from 'node:fs';
 import { approvalNormSpace, projectRuns, sharedDirOf, sortedNames, textHasApproval, validApprovalKind } from './approvals.mjs';
 import { fileLines, gateField } from './records.mjs';
+import { asciiLower } from './shellglob.mjs';
 import { runDir } from './runs.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -312,9 +313,9 @@ export function closedQuestion(lines) {
 export function runPrefix(ctx, piece, runId) {
   const m = /^[ \t]*([A-Za-z0-9_-]+)[ \t]*:[ \t]*/.exec(piece);
   if (!m) return { rest: piece, named: false };
-  const id = m[1].toLowerCase();
-  if (id === runId.toLowerCase()) return { rest: piece.slice(m[0].length), named: true };
-  if (projectRuns(ctx).some((r) => r.id.toLowerCase() === id)) return null;
+  const id = asciiLower(m[1]);
+  if (id === asciiLower(runId)) return { rest: piece.slice(m[0].length), named: true };
+  if (projectRuns(ctx).some((r) => asciiLower(r.id) === id)) return null;
   return { rest: piece, named: false };
 }
 
