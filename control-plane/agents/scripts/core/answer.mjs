@@ -16,6 +16,7 @@ import { requireRun, runDir } from './runs.mjs';
 import { sharedDirOf } from './approvals.mjs';
 import { isFile } from './paths.mjs';
 import { latin1Buf } from './wirebytes.mjs';
+import { ACCEPT_CHOICE, ACCEPT_FORM, isDeviationsQuestion } from './deviations.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -205,8 +206,14 @@ export function answer(ctx, args) {
   if (!left && sectionKeyPresent(ctx, dir, 'execution', 'awaiting_input')) setRunValue(ctx, id, 'execution', 'awaiting_input', 'false');
   const as = tokLine ? ` assumption=${tokLine[1]}` : '';
   const qbase = q.slice(q.lastIndexOf('/') + 1, -3);
+  // A414: the user's acceptance of a deviations question is sealed on the answer row (the one answer every later finding of those deviations reads); the lead's typed answer never is
+  let choice = '';
+  if (by === 'user' && isDeviationsQuestion(qtext)) {
+    const pick = approvalNormSpace(resolved !== '' ? resolved : text);
+    if (matchesAcceptedForm(pick, qtext) && matchesAcceptedForm(pick, [`   options: "${ACCEPT_FORM}" | "-"`])) choice = ` ${ACCEPT_CHOICE}`;
+  }
   if (gatesEnforced(ctx, dir)) {
-    ledgerAppend(dir, ctx.role, amend ? 'answer-amend' : 'answer', '-', '-', `${qbase}.md answered_by=${by}${src !== '' ? ` source=${src}` : ''}${uiTool !== '' ? ` source=ui:${uiTool}` : ''}${amends !== '' ? ` amends=${amends}` : ''}${as}`);
+    ledgerAppend(dir, ctx.role, amend ? 'answer-amend' : 'answer', '-', '-', `${qbase}.md answered_by=${by}${src !== '' ? ` source=${src}` : ''}${uiTool !== '' ? ` source=ui:${uiTool}` : ''}${amends !== '' ? ` amends=${amends}` : ''}${as}${choice}`);
     ctx.forget('file:');
   }
   statusBlock(ctx, id);

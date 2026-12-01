@@ -156,8 +156,15 @@ export function checkFast(doc) {
     } else if (f.kind === "over_budget") {
       if (o.outcome === "over" && !(o.measured_ms > o.budget_ms)) errors.push(`${f.id}: over_budget with measured_ms ${o.measured_ms} not above budget_ms ${o.budget_ms}`);
       // A285: no verdict but confirmed (blocking) or cleared (plan_justified, with its plan line) exists for this kind: needs_validation and any other verdict do not block, so they never stand for a clearing
-      if (!((o.outcome === "over" && f.verdict === "confirmed") || (o.outcome === "plan_justified" && f.verdict === "cleared"))) errors.push(`${f.id}: outcome ${o.outcome} does not match verdict ${f.verdict} (over is confirmed, plan_justified is cleared; nothing else is accepted)`);
+      if (!((o.outcome === "over" && f.verdict === "confirmed") || ((o.outcome === "plan_justified" || o.outcome === "base_over") && f.verdict === "cleared"))) errors.push(`${f.id}: outcome ${o.outcome} does not match verdict ${f.verdict} (over is confirmed, plan_justified and base_over are cleared; nothing else is accepted)`);
       if (o.outcome === "plan_justified" && !o.plan_exception) errors.push(`${f.id}: plan_justified needs "plan_exception", the exact PLAN ## Test exceptions line`);
+      // A414 (issue 409 AC-3, AC-4): over the budget on the base commit too, under the same command, and not slower than the base by more than 20% AND 200 ms. In a run the
+      // control plane only accepts it for a BASE-OVER line of its own measurement (agent.sh build-record <ID> scan); the numbers must say the same here
+      if (o.outcome === "base_over") {
+        const m = Number(o.measured_ms); const b = Number(o.base_ms); const bud = Number(o.budget_ms);
+        if (!(typeof o.base_ms === "number" && b >= bud && m > bud)) errors.push(`${f.id}: base_over needs "base_ms" at or over budget_ms ${o.budget_ms} and measured_ms over it`);
+        else if (Math.round(m * 1000) * 5 > Math.round(b * 1000) * 6 && Math.round(m * 1000) - Math.round(b * 1000) >= 200000) errors.push(`${f.id}: base_over does not apply: the change (${m} ms) is more than 20% and at least 200 ms slower than the base (${b} ms); it is a confirmed over_budget finding`);
+      }
     } else if (f.kind === "not_measured") {
       if (f.verdict === "cleared" && !o.plan_exception) errors.push(`${f.id}: a not_measured finding is never cleared by the reviewer; only a "- measure: ..." line of PLAN ## Test exceptions that quotes it clears it (give "plan_exception"). A plan test with no recorded duration is cured by re-recording GREEN with a plan-listed command and the duration of every plan-named test (the implementer; in a fix round with an unchanged tree: agent.sh worker-evidence <ID> GREEN rerun), then you judge it again. A GREEN command that is neither plan-listed nor the project test command (command_not_double_run) is cured by re-recording ALL its tests with a plan-listed or project test command: the earlier narrow record is then superseded and needs no finding (A336)`);
       if (f.verdict !== "confirmed" && f.verdict !== "cleared") errors.push(`${f.id}: a not_measured finding is confirmed, or cleared by the plan, never ${f.verdict}`);

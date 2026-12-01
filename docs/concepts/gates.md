@@ -228,11 +228,20 @@ Security and secret findings can never be waived. Another blocking finding is wa
 message, finding by finding, with a specific reason (at least 20 characters). The waiver is ledgered and listed
 in the completion report; `review.waiver_followup: task` also creates a follow-up task per waiver.
 
-A waiver follows the **finding**, not the gate record: it carries the finding's persistent key (gate and focus, the cited line's text, how many identical lines
-precede it, and the finding text). When the gate runs again and finds the same finding, even on changed content, it is still waived and nothing is asked again;
-the same rule at a new place, or a changed finding, is another finding and asks again. Findings of one rule (for example 93 lines of one visual rule) are one
+A waiver follows the **finding**, not the gate record: its key is mechanical (gate and focus, the file, the cited line's or range's text and how many identical lines
+precede it, and the finding's leading rule code such as `R002`; a review's own sequential id such as `F004` counts only with the category word after it, `F004 over_budget`), computed from the waiver's own gate record; the finding's id is not part of it, and its wording only when it has no code (A414: reviewers reword and renumber the same finding
+in every round, and in one run 13 waivers were asked twice). When the gate runs again and finds the same finding, even on changed content, even reworded, it
+is still waived as long as it keeps its code, `request-approval` refuses to ask for it again and the completion report names it with its new text; the same text at a new line,
+in another gate, under another code, without a code, or more findings on one line than you waived there, is another decision and asks again. Findings of one rule (for example 93 lines of one visual rule) are one
 decision: the request names the count and the first ids, and `agent.sh waive <ID> <FINDING-ID> --group --reason TEXT` records the waiver of every open blocking
 finding of the same record and rule on your one approval. The detail stays in the gate record and the report.
+
+**Known deviations (A414).** When findings rest on a design line the task cannot meet, the lead asks once with
+`agent.sh ask <ID> --deviations <FINDING-ID>,... --reason TEXT`: the control plane writes the question, one `DEVIATION:` line per finding with its key, and
+the options "accept deviations", "widen the task" or "stop". Your own reply "accept deviations" (recorded by the prompt hook, sealed on the answer row) is
+the approval of every later finding with the same gate and key: the lead records it with `agent.sh waive <ID> <FINDING-ID>` and no new request; the
+waiver names your answer and carries the question's reason, and the completion report lists it under `## Waivers`. A finding of another line or gate, a
+`SECRETS-*` or `SECURITY-*` finding, a question the lead wrote by hand or edited, and an answer the lead typed are never read as that acceptance.
 
 ## Approvals
 

@@ -4,7 +4,7 @@
 // recorder stored (read from the runner's own output, never an estimate), the budgets come from config.yaml and the plan, and the double run takes its
 // runner as a parameter (it returns the exit status and the milliseconds), so the tolerance maths is tested with no real test and no real clock.
 // Shared rule 3: no ecosystem name is read here. The only ecosystem facts are the `test_retry` rules of ecosystems.json (file glob, line pattern, text).
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs';
+import { closeSync, lstatSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { monoMs } from './clock.mjs';
@@ -14,11 +14,13 @@ import { taskPatchFingerprint } from './gates.mjs';
 import { git, headSha } from './git.mjs';
 import { listNames } from './ledger.mjs';
 import * as proc from './proc.mjs';
-import { fieldOf, fileLines, fileText, ledgerLines, ledgerRows, textLines } from './records.mjs';
+import { fieldOf, fileLines, fileText, ledgerLines, ledgerRows, sectionValue, textLines } from './records.mjs';
 import { planVerificationCommands, reproduceAllowed } from './resultutil.mjs';
 import { runDir } from './runs.mjs';
 import { acceptedPlanHashes } from './siblingscope.mjs';
 import { asciiLower, pathMatches } from './shellglob.mjs';
+import { importedModules } from './greenrun.mjs';
+import { claimedBy, scanRules } from './waitscan.mjs';
 import { tmScaleMilli, verifyCommandTimeout } from './timeouts.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -200,11 +202,114 @@ export function planKinds(plan) {
 
 /** The kind of a recorded test: the plan bullet that quotes its name (equal, or one contains the other), else the configured default kind. @param {string} name @param {Array<{ name: string, kind: string }>} names @param {string} fallback */
 export function kindOf(name, names, fallback) {
+  return planKindOf(name, names) ?? fallback;
+}
+
+/** The plan's kind of a recorded test, or null when no `## Tests` bullet quotes it. @param {string} name @param {Array<{ name: string, kind: string }>} names */
+export function planKindOf(name, names) {
   const n = asciiLower(name.trim());
   const exact = names.find((x) => x.name === n);
   if (exact) return exact.kind;
   const part = names.find((x) => x.name !== '' && (n.includes(x.name) || x.name.includes(n)));
-  return part ? part.kind : fallback;
+  return part ? part.kind : null;
+}
+
+// ---- A414 (issue 409 AC-5): the kind of a test no plan line names -------------------------------------------------------------------------
+
+/** The key of a test name in a kind record: sha256 of the trimmed, lower-case name. @param {string} name */
+export const kindNameKey = (name) => createHash('sha256').update(Buffer.from(asciiLower(name.trim()), 'latin1')).digest('hex');
+
+/**
+ * The lead's kind records of a run (`agent.sh build-record <ID> kind <kind> "<test name>"`): sealed `test-kind` rows `kind=<kind> name_sha=<sha256> name=<name>`, the last one per
+ * name winning. They change neither the plan nor its approval; the lead writes them, never the implementer whose test it is (`build-record kind` is lead-only).
+ * @param {Context} ctx @param {string} id @returns {Map<string, string>} name key -> kind
+ */
+export function kindRecords(ctx, id) {
+  /** @type {Map<string, string>} */ const out = new Map();
+  for (const r of ledgerRows(ctx, runDir(ctx, id), 'test-kind')) {
+    const m = /^kind=([a-z0-9]+) name_sha=([0-9a-f]{64})( |$)/.exec(r.detail);
+    if (m && KINDS.includes(m[1])) out.set(m[2], m[1]);
+  }
+  return out;
+}
+
+/** A file named literally in a command: a relative path inside the project, no `..` segment, no shell character. @param {string} w */
+const literalPath = (w) => /^[A-Za-z0-9_./@+-]+$/.test(w) && !w.startsWith('/') && !w.split('/').includes('..');
+
+/**
+ * The kind a GREEN command gives its tests from the files it names (A414): `e2e` when the command names at least one test file of the project literally and EVERY file it names
+ * imports a browser-test library of its ecosystem (`browser_test.names` of ecosystems.json; the exact module or a subpath of it, read from code tokens, never a word in a string or
+ * a comment); '' otherwise (an npm script or another command that names no file infers nothing: the lead's kind record or the default kind applies).
+ * @param {Context} ctx @param {string} command
+ */
+export function commandKind(ctx, command) {
+  return ctx.once(`cmd-kind:${command}`, () => {
+    const rows = ecosystemRows(ctx) ?? [];
+    const rules = scanRules(rows);
+    const files = [...new Set(command.split(/[ \t]+/).map((w) => w.replace(/^(['"])(.*)\1$/, '$2')).filter((w) => literalPath(w) && /\.[A-Za-z0-9]+$/.test(w) && isRegular(`${ctx.root}/${w}`)))];
+    if (files.length === 0) return '';
+    for (const f of files) {
+      const ecos = claimedBy(f, rules).map((r) => r.id);
+      const libs = rows.filter((r) => ecos.includes(r[0]) && r[1] === 'browser_test.names').map((r) => r[2]).filter((x) => x !== '');
+      if (libs.length === 0) return '';
+      let text; try { const b = readFileSync(`${ctx.root}/${f}`); if (b.length > 2 * 1024 * 1024) return ''; text = b.toString('utf8'); } catch { return ''; }
+      const mods = importedModules(text);
+      if (mods === null || ![...mods].some((m) => libs.some((l) => m === l || m.startsWith(`${l}/`)))) return '';
+    }
+    return 'e2e';
+  });
+}
+
+/** @param {string} p */
+function isRegular(p) { try { return lstatSync(p).isFile(); } catch { return false; } }
+
+// ---- A414 (issue 409 AC-3, AC-4): a budget the base commit is over too ---------------------------------------------------------------------
+
+/** The margin of AC-3 and AC-4 (the user's decision): a change slower than the base by MORE than 20% AND by at least 200 ms blocks. */
+export const BASE_MARGIN = { ratio: 1.2, ms: 200 };
+
+/**
+ * The verdict of a test over its budget in the change, given its time on the base commit under the same command: `info` when the base is at or over the budget too and the change
+ * is not both more than 20% and at least 200 ms slower than the base; `blocking` otherwise (under budget on the base, a real slow-down, or no base time). Several runs are paired
+ * by index and every pair must be `info` (the safe side). @param {number} budget @param {number[]} change @param {number[]} base @returns {'info' | 'blocking'}
+ */
+export function baseVerdict(budget, change, base) {
+  if (change.length === 0 || change.length !== base.length) return 'blocking';
+  for (let i = 0; i < change.length; i++) {
+    const c = change[i]; const b = base[i];
+    if (!(Number.isFinite(c) && Number.isFinite(b)) || !(b >= budget)) return 'blocking';
+    // integer microseconds, so 20% is compared exactly (c * 5 > b * 6), not through a binary 1.2
+    const cu = Math.round(c * 1000); const bu = Math.round(b * 1000);
+    if (cu * 5 > bu * 6 && cu - bu >= BASE_MARGIN.ms * 1000) return 'blocking';
+  }
+  return 'info';
+}
+
+/**
+ * The base measurement of a run (`agent.sh build-record <ID> base`): the per-test durations of the configured test command(s) run on `repository.base_sha` in a separate
+ * export, kept as `base-measure.tsv` (`<command>\t<lower-case test name>\t<ms>`) and bound by the sealed `base-measure` row (`file=base-measure.tsv@<sha256> base=<sha>`). A name
+ * reported twice under one command is ambiguous and dropped. Empty when there is no row or the file does not hash to it. @param {Context} ctx @param {string} id
+ * @returns {{ base: string, times: Map<string, number> }} key `<command>\0<lower-case name>`
+ */
+export function baseDurations(ctx, id) {
+  const dir = runDir(ctx, id);
+  /** @type {Map<string, number>} */ const times = new Map();
+  const row = ledgerRows(ctx, dir, 'base-measure').pop();
+  const m = row === undefined ? null : /^file=base-measure\.tsv@([0-9a-f]{64}) base=([0-9a-f]{7,64})( |$)/.exec(row.detail);
+  if (m === null) return { base: '', times };
+  // a base measured for another base commit than the run's current one is stale: no base time, the finding stays blocking
+  if (sectionValue(ctx, dir, 'repository', 'base_sha') !== m[2]) return { base: '', times };
+  let raw; try { raw = readFileSync(`${dir}/base-measure.tsv`); } catch { return { base: '', times }; }
+  if (createHash('sha256').update(raw).digest('hex') !== m[1]) return { base: '', times };
+  /** @type {Set<string>} */ const dup = new Set();
+  for (const l of raw.toString('latin1').split('\n')) {
+    const p = l.split('\t');
+    if (p.length !== 3 || !/^[0-9]+(\.[0-9]+)?$/.test(p[2])) continue;
+    const k = `${p[0]}\0${asciiLower(p[1].trim())}`;
+    if (times.has(k)) dup.add(k); else times.set(k, Number(p[2]));
+  }
+  for (const k of dup) times.delete(k);
+  return { base: m[2], times };
 }
 
 // ---- budgets (AC-4) -----------------------------------------------------------------------------------------------------------------
@@ -240,29 +345,42 @@ export const fmtMs = (ms) => `${Number(ms.toFixed(2))} ms`;
 /**
  * The tests with their kind and the budget findings. A test over its test budget is a finding that names the test and its measured duration; the sum of the
  * durations of one kind over its suite budget is a finding of the suite.
- * @param {Array<{ name: string, ms: number }>} durations @param {Array<{ name: string, kind: string }>} names @param {Config} cfg
+ * A414: a test no plan line names takes the kind of the lead's record, else of the files its command names (`commandKind`), else the default kind (`opt.kinds`, `opt.commandKind`);
+ * a test over its budget that the base commit runs at or over the budget under the same command, and not slower by the margin, is an `info` line (`BASE-OVER`), not a finding (`opt.base`).
+ * @param {Array<{ name: string, ms: number, command?: string }>} durations @param {Array<{ name: string, kind: string }>} names @param {Config} cfg
  * @param {Map<string, { test: number, suite: number } | 'default'>} planBudgets
- * @returns {{ tests: Array<{ name: string, kind: string, ms: number }>, findings: string[], table: ReturnType<typeof budgetTable> }}
+ * @param {{ kinds?: Map<string, string>, commandKind?: (command: string) => string, base?: { base: string, times: Map<string, number> } }} [opt]
+ * @returns {{ tests: Array<{ name: string, kind: string, ms: number, kindSource: string }>, findings: string[], info: string[], table: ReturnType<typeof budgetTable> }}
  */
-export function budgetCheck(durations, names, cfg, planBudgets) {
+export function budgetCheck(durations, names, cfg, planBudgets, opt = {}) {
   const table = budgetTable(cfg, planBudgets);
   const fb = defaultKind(cfg);
-  /** @type {Map<string, { name: string, kind: string, ms: number }>} */ const byName = new Map();
-  for (const d of durations) byName.set(d.name, { name: d.name, kind: kindOf(d.name, names, fb), ms: d.ms });
-  const tests = [...byName.values()];
+  /** @type {Map<string, { name: string, kind: string, ms: number, kindSource: string, command: string }>} */ const byName = new Map();
+  for (const d of durations) {
+    const pk = planKindOf(d.name, names);
+    const rk = pk === null ? opt.kinds?.get(kindNameKey(d.name)) : undefined;
+    const ck = pk === null && rk === undefined && d.command !== undefined && opt.commandKind ? opt.commandKind(d.command) : '';
+    const [kind, kindSource] = pk !== null ? [pk, 'plan'] : rk !== undefined ? [rk, 'lead record'] : ck !== '' ? [ck, 'command files'] : [fb, 'default'];
+    byName.set(d.name, { name: d.name, kind, ms: d.ms, kindSource, command: d.command ?? '' });
+  }
+  const tests = [...byName.values()].map((t) => ({ name: t.name, kind: t.kind, ms: t.ms, kindSource: t.kindSource }));
   /** @type {string[]} */ const findings = [];
+  /** @type {string[]} */ const info = [];
   /** @type {Record<string, { sum: number, n: number }>} */ const suites = {};
-  for (const t of tests) {
+  for (const t of byName.values()) {
     const b = table[t.kind];
     (suites[t.kind] ??= { sum: 0, n: 0 }).sum += t.ms;
     suites[t.kind].n++;
-    if (t.ms > b.test) findings.push(`BUDGET test "${t.name}" (${t.kind}) took ${fmtMs(t.ms)}, over its ${b.test} ms test budget (${b.source})`);
+    if (!(t.ms > b.test)) continue;
+    const bt = t.command === '' ? undefined : opt.base?.times.get(`${t.command}\0${asciiLower(t.name.trim())}`);
+    if (bt !== undefined && baseVerdict(b.test, [t.ms], [bt]) === 'info') info.push(`BASE-OVER test "${t.name}" (${t.kind}) took ${fmtMs(t.ms)}, over its ${b.test} ms test budget (${b.source}), and ${fmtMs(bt)} on the base commit ${(opt.base?.base ?? '').slice(0, 12)} under the same command \`${t.command}\`: not slower than the base by more than 20% and 200 ms (info, does not block)`);
+    else findings.push(`BUDGET test "${t.name}" (${t.kind}) took ${fmtMs(t.ms)}, over its ${b.test} ms test budget (${b.source})`);
   }
   for (const k of KINDS) {
     const s = suites[k];
     if (s && s.sum > table[k].suite) findings.push(`BUDGET suite ${k} took ${fmtMs(s.sum)} for ${s.n} test(s), over its ${table[k].suite} ms suite budget (${table[k].source})`);
   }
-  return { tests, findings, table };
+  return { tests, findings, info, table };
 }
 
 // ---- stability: the double run (AC-5) -----------------------------------------------------------------------------------------------
@@ -459,8 +577,8 @@ export function measureRun(ctx, id, opt = {}) {
   const plan = fileText(ctx, `${dir}/PLAN.md`) ?? '';
   const pk = planKinds(plan);
   const greens = greenRecords(ctx, id);
-  const durations = greens.flatMap((g) => g.durations);
-  const bc = budgetCheck(durations, pk.names, cfg, pk.budgets);
+  const durations = greens.flatMap((g) => g.durations.map((d) => ({ ...d, command: g.command })));
+  const bc = budgetCheck(durations, pk.names, cfg, pk.budgets, { kinds: kindRecords(ctx, id), commandKind: (c) => commandKind(ctx, c), base: baseDurations(ctx, id) });
   /** @type {string[]} */ const stability = [];
   /** @type {string[]} */ const durationBlocks = [];
   /** @type {string[]} */ const notRun = [];
@@ -511,5 +629,5 @@ export function measureRun(ctx, id, opt = {}) {
     }
     if (stamped && greens.length > 0 && ran.length === 0 && blockers.length === 0) blockers.push('no GREEN command of this run could be run twice: record GREEN with the project test command or a command the plan lists under ## Verification commands');
   }
-  return { tests: bc.tests, budgetFindings: bc.findings, stability, durationBlocks, blockers, notRun, superseded, supersededBy, greenCount: greens.length, ran, retries: opt.runner ? retriesInProject(ctx) : [], table: bc.table, limit: verifyCommandTimeout(cfg) };
+  return { tests: bc.tests, budgetFindings: bc.findings, budgetInfo: bc.info, stability, durationBlocks, blockers, notRun, superseded, supersededBy, greenCount: greens.length, ran, retries: opt.runner ? retriesInProject(ctx) : [], table: bc.table, limit: verifyCommandTimeout(cfg) };
 }

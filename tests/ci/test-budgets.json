@@ -860,6 +860,10 @@
       "test_ms": 15000,
       "suite_ms": 45000
     },
+    "tests/core/test-budget-base.test.mjs": {
+      "test_ms": 10000,
+      "suite_ms": 15000
+    },
     "tests/core/test-measure.test.mjs": {
       "test_ms": 9500,
       "suite_ms": 75000
@@ -907,6 +911,10 @@
     "tests/core/verify-fixes.test.mjs": {
       "test_ms": 10000,
       "suite_ms": 55000
+    },
+    "tests/core/waiver-stable-key.test.mjs": {
+      "test_ms": 42000,
+      "suite_ms": 75000
     },
     "tests/core/windows-patterns.test.mjs": {
       "test_ms": 2000,

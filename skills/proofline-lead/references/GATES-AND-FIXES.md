@@ -109,6 +109,13 @@ re-run it on a weaker model (D7).
    that they skip them): tell the reviewer and QA so in the dispatch, from that output, never from
    your own judgement. Every gate stays. The plan approval request prints a forecast from earlier runs of the class and the test review
    budget: relay both verbatim. `max_scope_paths` does not count tests and fixtures.
+9. **Test time budgets (A414).** Before the tests review, when `build-record <ID> scan` lists a `BUDGET test` finding for a
+   test the configured test command ran, run `A build-record <ID> base` once (the same command on the run's base commit):
+   a test over its budget there too, and not more than 20% and 200 ms slower with the change, becomes an `info: BASE-OVER`
+   line (no blocking finding, no waiver); name each one under `## Known Limitations / Follow-up` of the completion report.
+   A test no `## Tests` line names (added after the freeze) gets its kind from an exact import of a browser-test library in
+   the file its command names; otherwise, when you can tell its kind from its file, record it with
+   `A build-record <ID> kind <unit|integration|e2e> "<test name>"` (yours to write, never the implementer's; the plan is unchanged).
 
 ## 4. Waivers
 
@@ -124,6 +131,17 @@ against the hook-captured user prompt.
 4. A gate counts as `waived` only when every blocking finding of its record is waived; one unwaived
    finding keeps it closed. Every waiver goes into `## Waivers` of the completion report; with
    `review.waiver_followup: task` agent.sh writes a follow-up task.
+5. A waiver follows its finding by a mechanical key (gate, file, the content and place of the cited line, the finding's
+   leading rule code such as `R002`), not by its wording or id (A414): a reworded re-run finding of the same gate, line and code
+   is already waived, and `request-approval` refuses to ask for it again; name each such finding with its new text under
+   `## Waivers`. A finding without a code, or with another one, is asked as above. Never ask the user twice for one decision.
+6. Known deviations (A414): when findings rest on a design line the task cannot meet, ask ONCE with
+   `A ask <ID> --deviations <FINDING-ID>,<FINDING-ID>... --reason "<what and why>"` (the control plane writes the
+   question with each finding's key and the options "accept deviations" | "widen the task" | "stop"); relay it with
+   `A questions <ID>`. After the user's "accept deviations", a later finding with the same gate and key is recorded with
+   `A waive <ID> <FINDING-ID>` (no `--reason`, no request: the answer is the approval and carries the reason);
+   `request-approval` refuses such a finding. Any other finding, and every `SECRETS-*` or `SECURITY-*` one, is asked as above.
+   Never write such a question with plain `ask`: only `--deviations` is read as an acceptance.
 
 ## 5. Reopen a FAILED or BLOCKED run
 

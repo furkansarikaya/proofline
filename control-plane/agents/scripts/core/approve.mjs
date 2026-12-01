@@ -18,7 +18,7 @@ import {
 } from './approvals.mjs';
 import { answersOpenQuestion } from './answerforms.mjs';
 import { recordSurvivors } from './survivors.mjs';
-import { blockingFindingIds, gateFocusStatus, gateLatestFile, notMutatedFinding, requiredGates, taskPatchFingerprint, testReviewConfigCaps } from './gates.mjs';
+import { blockingFindingIds, carriedWaiver, gateFocusStatus, gateLatestFile, notMutatedFinding, requiredGates, taskPatchFingerprint, testReviewConfigCaps } from './gates.mjs';
 import { forecastRows, readTail } from './forecast.mjs';
 import { gateFingerprint } from './fingerprint.mjs';
 import { sha256, sha256File } from './hash.mjs';
@@ -41,6 +41,8 @@ import { addStanding, standingSaid } from './standing.mjs';
 import { standingWaiverKey } from './knownissues.mjs';
 import { measureBinding, measureRows, measureWhere } from './standingmeasure.mjs';
 import { COVERS_MARK, PLAN_SIBLING_COVER, PLAN_SIBLING_COVER_TR } from './siblingscope.mjs';
+import { boundNames, listNames } from './ledger.mjs';
+import { deviationCover } from './deviations.mjs';
 
 
 const bs = (/** @type {string} */ s) => Buffer.from(s, 'utf8').toString('latin1');
@@ -591,12 +593,28 @@ function recordedTestDurations(ctx, id) {
   return out;
 }
 
+/**
+ * A414 (issues 409 AC-1, 410 AC-2): no second approval request for a finding the user already decided: one an earlier waiver of the same gate and stable key carries (a reworded
+ * re-run finding), or one the user accepted as a known deviation (the lead runs `agent.sh waive`, no request). A finding without an open record is left to the usual checks.
+ * @param {Context} ctx @param {string} id @param {string} fid
+ */
+function waiveAlreadyDecided(ctx, id, fid) {
+  let rec;
+  try { rec = waiveTarget(ctx, id, fid); } catch (e) { if (e instanceof ProoflineError) return; throw e; }
+  const dir = runDir(ctx, id);
+  const carried = carriedWaiver(ctx, dir, rec, fid, boundNames(ctx, dir, 'waivers', 'waive$', listNames(`${dir}/waivers`, /^[0-9]{3}-.*\.yaml$/)));
+  if (carried !== '') fail(`${fid} is already waived: the user's earlier waiver waivers/${carried} covers the same finding (same gate, file line and place; the wording or id changed); no new approval is asked`);
+  const dev = deviationCover(ctx, dir, rec, fid);
+  if (dev !== null) fail(`${fid} rests on a deviation the user accepted in ${dev.answer} (${dev.question}): record it without a new approval: agent.sh waive ${id} ${fid}`);
+}
+
 /** `request_approval ID KIND` @param {Context} ctx @param {string} id0 @param {string} kind0 */
 export function requestApproval(ctx, id0, kind0) {
   const id = id0;
   requireLead(ctx);
   approvalTarget(ctx, id, kind0);
   const kind = canonKind(ctx, id, kind0);
+  if (kind.startsWith('waive:') && id !== '-') waiveAlreadyDecided(ctx, id, kind.slice(6));
   const ad = approvalsDirOf(ctx, id);
   mkdirSync(ad, { recursive: true });
   const n = nextNum(ad);

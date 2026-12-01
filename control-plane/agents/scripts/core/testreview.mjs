@@ -241,6 +241,8 @@ export function collect(ctx, id) {
     plan_tests_without_duration: planTestsWithoutDuration,
     durations: m.tests.map((t) => ({ name: t.name, kind: t.kind, ms: Number(t.ms.toFixed(3)) })).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
     budget_findings: m.budgetFindings,
+    budget_info: m.budgetInfo,
+    kinds_not_from_plan: m.tests.filter((t) => t.kindSource === 'lead record' || t.kindSource === 'command files').map((t) => ({ name: t.name, kind: t.kind, source: t.kindSource })),
     unscanned: scan.skipped,
     definition_changed: false,
   };
@@ -257,7 +259,13 @@ export function collect(ctx, id) {
   for (const b of m.budgetFindings) {
     const t = /^BUDGET test "([^"]*)"/.exec(b); const su = /^BUDGET suite (\S+)/.exec(b);
     const name = t ? asciiLower(t[1]) : su ? `suite ${su[1]}` : '';
-    need.push({ text: b, kind: 'over_budget', match: (f) => f.kind === 'over_budget' && asciiLower(String(f.test?.name ?? '').trim()) === name });
+    // A414: a real overrun is never answered by the base clearing: only the control plane's BASE-OVER line below admits it
+    need.push({ text: b, kind: 'over_budget', match: (f) => f.kind === 'over_budget' && asciiLower(String(f.test?.name ?? '').trim()) === name && f.observed?.outcome !== 'base_over' });
+  }
+  // A414 (issue 409 AC-3): a test the base commit runs over its budget too, under the same command, and not slower by the margin: an info finding (cleared, outcome base_over) that names the budget and both times
+  for (const b of m.budgetInfo) {
+    const name = asciiLower(/^BASE-OVER test "([^"]*)"/.exec(b)?.[1] ?? '');
+    need.push({ text: b, kind: 'over_budget', match: (f) => f.kind === 'over_budget' && asciiLower(String(f.test?.name ?? '').trim()) === name && f.verdict === 'cleared' && f.observed?.outcome === 'base_over' && typeof f.observed?.base_ms === 'number' });
   }
   for (const f of scan.skipped) need.push({ text: `the file ${f} that nobody could scan (subject: ${f})`, kind: 'not_measured', match: nm('file_not_scanned', f) });
   if (row === undefined) need.push({ text: 'the missing test-measure ledger row (subject: no_test_measure_row)', kind: 'not_measured', match: nm('no_test_measure_row', 'no_test_measure_row') });
@@ -287,7 +295,7 @@ export function reviewInputs(ctx, id, json) {
   if (json) {
     const base = JSON.parse(reportJson(report));
     const cl = (/** @type {string} */ x) => clean(x);
-    return { status, out: `${JSON.stringify({ ...base, task_test_files: c.testFiles.map(cl), mutation_order: c.mutationOrder.map((u) => ({ file: cl(u.file), security_relevant: u.glob !== '', matched: cl(u.glob) })), plan_exceptions: c.exceptions.map((e) => ({ kind: e.kind, target: cl(e.target), reason: cl(e.reason) })), measurement: { ...m, green_commands: m.green_commands.map((g) => ({ command: cl(g.command), source: g.source, ...(g.source === 'superseded' ? { superseded_by: g.superseded_by } : {}) })), plan_tests_without_duration: m.plan_tests_without_duration.map(cl), durations: m.durations.map((d) => ({ ...d, name: cl(d.name) })), budget_findings: m.budget_findings.map(cl), unscanned: m.unscanned.map(cl), test_measure_row: cl(m.test_measure_row) } }, null, 2)}\n` };
+    return { status, out: `${JSON.stringify({ ...base, task_test_files: c.testFiles.map(cl), mutation_order: c.mutationOrder.map((u) => ({ file: cl(u.file), security_relevant: u.glob !== '', matched: cl(u.glob) })), plan_exceptions: c.exceptions.map((e) => ({ kind: e.kind, target: cl(e.target), reason: cl(e.reason) })), measurement: { ...m, green_commands: m.green_commands.map((g) => ({ command: cl(g.command), source: g.source, ...(g.source === 'superseded' ? { superseded_by: g.superseded_by } : {}) })), plan_tests_without_duration: m.plan_tests_without_duration.map(cl), durations: m.durations.map((d) => ({ ...d, name: cl(d.name) })), budget_findings: m.budget_findings.map(cl), budget_info: m.budget_info.map(cl), kinds_not_from_plan: m.kinds_not_from_plan.map((k) => ({ ...k, name: cl(k.name) })), unscanned: m.unscanned.map(cl), test_measure_row: cl(m.test_measure_row) } }, null, 2)}\n` };
   }
   let t = reportText(report);
   t += `task-test-files: ${c.testFiles.length === 0 ? 'none' : c.testFiles.map(clean).join(' ')}\n`;
@@ -301,6 +309,8 @@ export function reviewInputs(ctx, id, json) {
   for (const n of m.plan_tests_without_duration) t += `  NOT MEASURED: the plan names the test "${clean(n)}" and no recorded duration matches it\n`;
   for (const d of m.durations) t += `  duration: ${clean(d.name)} (${d.kind}) ${d.ms} ms\n`;
   for (const f of m.budget_findings) t += `  finding: ${clean(f)}\n`;
+  for (const f of m.budget_info) t += `  info: ${clean(f)}\n`;
+  for (const k of m.kinds_not_from_plan) t += `  kind: ${clean(k.name)} is ${k.kind} by the ${k.source} (no ## Tests line names it)\n`;
   return { status, out: t };
 }
 

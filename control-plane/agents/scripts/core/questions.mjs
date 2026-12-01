@@ -10,6 +10,7 @@ import { hashFile } from './fingerprint.mjs';
 import { setRunValue } from './lifecycle.mjs';
 import { ledgerAppend } from './ledger.mjs';
 import { assumptionRegister, assumptionShapeErrors, assumptionState } from './plancheck.mjs';
+import { askDeviationsCommand } from './deviations.mjs';
 import { sha256 } from './hash.mjs';
 import { fileText, gatesEnforced, sectionKeyPresent, textLines } from './records.mjs';
 import { requireRun, runDir } from './runs.mjs';
@@ -25,9 +26,11 @@ export function ledgerToken(dir, rel) { return `${rel}@${hashFile(`${dir}/${rel}
  * `ask_question ID SRC`: record the question block. TEXT is the block (the lead's file or stdin); a leading `QUESTIONS:` line is dropped and at
  * least one numbered question is required.
  * @param {Context} ctx @param {string} id @param {string} text a byte string
+ * @param {{ head?: string, mark?: string }} [opt] A414: a header line the control plane writes above the `---` (`kind: deviations`) and a word it adds to the sealed `ask` row
+ * (`deviations=N`); the lead's own `ask` never sets either
  * @returns {string} the number of the question
  */
-export function askQuestion(ctx, id, text) {
+export function askQuestion(ctx, id, text, opt = {}) {
   requireRun(ctx, id);
   requireLead(ctx);
   requireOpenRun(ctx, id);
@@ -39,10 +42,10 @@ export function askQuestion(ctx, id, text) {
   let sess = '';
   for (const v of [ctx.env.CLAUDE_CODE_SESSION_ID, ctx.env.CODEX_SESSION_ID, ctx.env.CODEX_THREAD_ID]) if (v) { sess = v; break; }
   if (/[^A-Za-z0-9_.-]/.test(sess)) sess = '';
-  writeFileSync(`${dir}/questions/${n}.md`, latin1Buf(`from: ${ctx.role}\nasked_at: ${now().epoch}\n${sess !== '' ? `asked_session: ${sess}\n` : ''}---\n${body}`));
+  writeFileSync(`${dir}/questions/${n}.md`, latin1Buf(`from: ${ctx.role}\nasked_at: ${now().epoch}\n${sess !== '' ? `asked_session: ${sess}\n` : ''}${opt.head ?? ''}---\n${body}`));
   ctx.forget('file:');
   if (sectionKeyPresent(ctx, dir, 'execution', 'awaiting_input')) setRunValue(ctx, id, 'execution', 'awaiting_input', 'true');
-  if (gatesEnforced(ctx, dir)) { ledgerAppend(dir, ctx.role, 'ask', '-', '-', ledgerToken(dir, `questions/${n}.md`)); ctx.forget('file:'); }
+  if (gatesEnforced(ctx, dir)) { ledgerAppend(dir, ctx.role, 'ask', '-', '-', `${ledgerToken(dir, `questions/${n}.md`)}${opt.mark ? ` ${opt.mark}` : ''}`); ctx.forget('file:'); }
   statusBlockUpdate(ctx, id, 'ask');
   return n;
 }
@@ -52,6 +55,7 @@ export function askCommand(ctx, args) {
   requireLead(ctx);
   const id = args[0];
   if (id === undefined || id === '') throw unsupported('usage');
+  if (args[1] === '--deviations') return askDeviationsCommand(ctx, id, args.slice(2));   // A414
   let src = '';
   if (args[1] === '--file') { if (args[2] === undefined || args[2] === '') throw unsupported('usage'); src = args[2]; }
   requireRun(ctx, id);
