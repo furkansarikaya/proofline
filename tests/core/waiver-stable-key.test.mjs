@@ -137,6 +137,13 @@ test('GH-48 replay (issue 410 AC-2): the 13 waivers carry the 5 reworded rows of
     assert.equal(gateStatus(e, g), 'fail', `${what}: the new row was carried by an earlier waiver`);
     accepted(A(e, ['request-approval', 'LC', `waive:${row.split('|')[0]}`]), `${what}: the new row is asked as now`);
   }
+  // A420: the row id is the reviewer's row number (in GH-48 REVIEW_TESTS-2 was F004 over_budget at guards.test.mjs:489, an info row and F008 over_budget at search.mjs:392
+  // in three rounds), never an identity: a codeless problem under the SAME id on the SAME waived line replaces the waived row and is asked, not carried
+  const e = copyOf(d);
+  const swapped = ROUND5(1).REVIEW_TESTS.map((r) => (r.startsWith('REVIEW_TESTS-1|') ? 'REVIEW_TESTS-1|blocking|impl_test.txt:2|the test reads the wall clock instead of an injected clock|e' : r));
+  buildState(() => rec(e, 'REVIEW_TESTS', 'FAIL', swapped));
+  assert.equal(gateStatus(e, 'REVIEW_TESTS'), 'fail', 'a different problem under the waived row id and line was carried by the id');
+  accepted(A(e, ['request-approval', 'LC', 'waive:REVIEW_TESTS-1']), 'the same id with another problem is asked as now');
 });
 
 test('a SECURITY finding on a line an earlier review waiver covers is never carried, and SECRETS and SECURITY findings are never waived', () => {
