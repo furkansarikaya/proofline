@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.232 — 2026-12-01
+
 - Fix (A411, part of issue 402): one Codex usage-limit failover per limit window. The first Codex failover at `reason=limit` stores the reset time Codex printed (`try again at 5:36 AM`: the next 5:36 in the system zone; a date, a zone or `try again in ...` are read too; otherwise a 30-minute window; read only from Codex's own usage-limit line, and a 429 or an overload opens no window) in `.agents/local/codex-limit`, shared by every run of the project, and its failover note ends with `codex_limit_until=<time> source=<printed|fallback>`. Until then every dispatch of any role that would go to Codex starts on Claude (failover `auto` only): no Codex attempt, no second failover note, one ledger note `codex limit window ...`. Deleting the file ends the window early. Codex metrics records now say `"tokens_in":"unavailable","tokens_out":"unavailable"` with the reason in `tokens_unavailable` (Codex prints only a total), and so does the failover note.
 
 ## 0.0.231 — 2026-12-01
