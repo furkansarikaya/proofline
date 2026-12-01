@@ -36,6 +36,8 @@ case "\${FAKE_CODEX:-ok}" in
   rejected) printf 'x\\n' > "$o"; mkdir -p "$FAKE_ROOT/.agents/local/submissions"; printf 'status=rejected\\nerror=--confidence must be high, medium or low\\n' > "$FAKE_ROOT/.agents/local/submissions/$PROOFLINE_AGENT.status" ;;
   late) printf 'x\\n' > "$o"; n=$(cat "$loc/attempts" 2>/dev/null || echo 0); echo $((n + 1)) > "$loc/attempts"; [ "$n" -lt 1 ] || sub DONE ;;
   limit) echo "ERROR: You've hit your usage limit. Try again later." >&2; exit 1 ;;
+  overloaded) echo 'stream error: API overloaded, please retry' >&2; exit 1 ;;   # reason=limit, but no usage limit (A411: no window)
+  limitat) echo "ERROR: You've hit your usage limit. Upgrade to Pro or try again at 5:36 AM." >&2; exit 1 ;;   # the GH-47 text (A411): a printed reset time
   network) echo 'workspace routing discovery failed: error sending request' >&2; exit 1 ;;
   flaky) n=$(cat "$loc/attempts" 2>/dev/null || echo 0); echo $((n + 1)) > "$loc/attempts"
       if [ "$n" -lt 2 ]; then echo 'error: SSL_ERROR_SYSCALL: connection reset by peer' >&2; exit 1; fi
@@ -166,6 +168,7 @@ export function fixture(o = {}) {
     reset: () => {
       for (const f of readdirSync(loc)) if (['submissions', 'fake'].includes(f) || /\.(argv|stdin|role|home|codex_home|pid|pids|sig|ready)$/.test(f) || ['attempts', 'release', 'term.log'].includes(f)) rmSync(path.join(loc, f), { recursive: true, force: true });
       rmSync(path.join(a, 'runs/LC/dispatch'), { recursive: true, force: true }); rmSync(path.join(a, 'runs/LC/results'), { recursive: true, force: true });
+      rmSync(path.join(loc, 'codex-limit'), { force: true });   // the project's Codex limit window (A411) is shared by every dispatch: each test starts without one
     },
     start: (args, extraEnv = {}, opts = {}) => {
       /** @type {Buffer[]} */ const out = []; /** @type {Buffer[]} */ const err = [];

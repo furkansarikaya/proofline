@@ -49,7 +49,7 @@ describe('what a dispatch records', () => {
     assert.match(ledger(fx), /event=decide .*detail=001-implementer\.decision runtime=codex model=gpt-6-sol effort=high/);
     const m = metrics(fx);
     assert.equal(m.length, 1);
-    assert.match(m[0], /"task":"LC","role":"implementer","focus":null,"gate":null,"runtime":"codex","model":"gpt-6-sol","duration_s":\d+,"tokens_in":null,"tokens_out":null,"tokens_total":null,"turns":null,"retries":0,.*"result":"submitted"/);
+    assert.match(m[0], /"task":"LC","role":"implementer","focus":null,"gate":null,"runtime":"codex","model":"gpt-6-sol","duration_s":\d+,"tokens_in":"unavailable","tokens_out":"unavailable","tokens_total":null,"turns":null,"retries":0,.*"result":"submitted".*,"tokens_unavailable":"codex_log_reports_no_token_count"}$/);
   });
   fakeTest('a Claude reviewer: no window, the product tree is fingerprinted before and after, the focus reaches the specialist', async () => {
     fx.reset();
@@ -377,8 +377,8 @@ describe('metrics (A80): one record per dispatch, from the runtime\'s own output
   fakeTest('a runtime that reports no usage leaves tokens and turns null', async () => {
     assert.match(await rec(['LC', 'reviewer', '--focus', 'rules'], { FAKE_CLAUDE: 'ok' }), /"tokens_in":null,"tokens_out":null,"tokens_total":null,"turns":null,"retries":0.*"result":"submitted"/);
   });
-  fakeTest('codex: the total comes from the trailer (last occurrence), in/out stay null; a line injected earlier is not read; the local number format (285.242, 96.739) is read', async () => {
-    assert.match(await rec(['LC', 'implementer'], { FAKE_CODEX: 'tokens' }), /"tokens_in":null,"tokens_out":null,"tokens_total":12345,/);
+  fakeTest('codex: the total comes from the trailer (last occurrence), in/out are unavailable with the reason (A411); a line injected earlier is not read; the local number format (285.242, 96.739) is read', async () => {
+    assert.match(await rec(['LC', 'implementer'], { FAKE_CODEX: 'tokens' }), /"tokens_in":"unavailable","tokens_out":"unavailable","tokens_total":12345,.*"tokens_unavailable":"codex_exec_reports_only_a_total"}$/);
     assert.match(await rec(['LC', 'implementer'], { FAKE_CODEX: 'inject' }), /"tokens_total":null,/);
     assert.match(await rec(['LC', 'implementer'], { FAKE_CODEX: 'trailer' }), /"tokens_total":285242,/);
     assert.match(await rec(['LC', 'implementer'], { FAKE_CODEX: 'trailer3' }), /"tokens_total":96739,/);
@@ -390,20 +390,98 @@ describe('metrics (A80): one record per dispatch, from the runtime\'s own output
     await rec(['LC', 'reviewer', '--runtime', 'codex'], { FAKE_CODEX: 'limittok', FAKE_CLAUDE: 'usage' });
     const m = metrics(fx);
     assert.equal(m.length, 2, 'one record for the failed attempt, one for the step');
-    assert.match(m[0], /"role":"reviewer","focus":null,"gate":null,"runtime":"codex","model":"[a-z0-9.-]+","duration_s":\d+,"tokens_in":null,"tokens_out":null,"tokens_total":52623,"turns":null,"retries":0,.*"result":"failover"/);
+    assert.match(m[0], /"role":"reviewer","focus":null,"gate":null,"runtime":"codex","model":"[a-z0-9.-]+","duration_s":\d+,"tokens_in":"unavailable","tokens_out":"unavailable","tokens_total":52623,"turns":null,"retries":0,.*"result":"failover".*"tokens_unavailable":"codex_exec_reports_only_a_total"}$/);
     assert.match(m[1], /"runtime":"claude".*"tokens_total":150,.*"result":"submitted"/);
-    assert.match(ledger(fx), /failover from=codex to=claude reason=limit worker=reviewer failed_duration_s=\d+ failed_tokens_in=null failed_tokens_out=null failed_tokens_total=52623 failed_turns=null/);
+    assert.match(ledger(fx), /failover from=codex to=claude reason=limit worker=reviewer failed_duration_s=\d+ failed_tokens_in=unavailable failed_tokens_out=unavailable failed_tokens_unavailable=codex_exec_reports_only_a_total failed_tokens_total=52623 failed_turns=null/);
     // the retries are split, not repeated (0 on the failover record, 1 on the step's own), and insights counts ONE dispatch whose cost holds both attempts
     assert.match(m[1], /"retries":1,/);
     const totals = JSON.parse(insightsReport(insightsStream(fx.dir, ''), { json: true, only: '', off: false })).totals;
     assert.deepEqual([totals.dispatches, totals.retries, totals.tokens_total], [1, 1, 52623 + 150]);
     // a failed runtime that reported nothing has null numbers, never an estimate
     await rec(['LC', 'reviewer', '--runtime', 'codex'], { FAKE_CODEX: 'limit', FAKE_CLAUDE: 'usage' });
-    assert.match(metrics(fx)[0], /"runtime":"codex",.*"tokens_total":null,"turns":null,.*"result":"failover"/);
+    assert.match(metrics(fx)[0], /"runtime":"codex",.*"tokens_in":"unavailable","tokens_out":"unavailable","tokens_total":null,"turns":null,.*"result":"failover".*"tokens_unavailable":"codex_log_reports_no_token_count"}$/);
   });
   fakeTest('a resubmitted dispatch counts one retry; a failed one is recorded with result failed', async () => {
     assert.match(await rec(['LC', 'reviewer', '--runtime', 'codex'], { FAKE_CODEX: 'late' }), /"retries":1,.*"result":"submitted"/);
     assert.match(await rec(['LC', 'implementer'], { FAKE_CODEX: 'fail' }), /"result":"failed"/);
+  });
+});
+
+describe('A411 (issue 402 AC-6): one Codex usage-limit failover per limit window, shared by every role and run of the project', () => {
+  const fx = fixture();
+  /** @param {RegExp} re */
+  const count = (re) => (ledger(fx).match(new RegExp(re.source, 'g')) ?? []).length;
+  const state = () => readLoc(fx, 'codex-limit');
+  /** @param {string} k */
+  const sv = (k) => { const m = new RegExp(`^${k}=(.*)$`, 'm').exec(state()); return m ? m[1] : ''; };
+  fakeTest('after the first failover at reason=limit with the reset time Codex printed, every later dispatch of any role to Codex starts on Claude: one failover note, no Codex attempt', async () => {
+    fx.reset();
+    const a = await fx.dispatch(['LC', 'reviewer', '--runtime', 'codex', '--focus', 'rules'], { FAKE_CODEX: 'limitat', FAKE_CLAUDE: 'usage' });
+    assert.equal(a.code, 0, a.err);
+    assert.equal(count(/failover from=codex to=claude reason=limit/), 1);
+    assert.match(ledger(fx), /failover from=codex to=claude reason=limit worker=reviewer .* codex_limit_until=\S+Z source=printed/);
+    assert.equal(sv('source'), 'printed');
+    assert.equal(sv('set_task'), 'LC');
+    assert.equal(sv('set_role'), 'reviewer');
+    assert.equal(sv('printed'), 'try again at 5:36 AM.');
+    const left = Number(sv('until_epoch')) - Number(sv('set_epoch'));
+    assert.ok(left > 0 && left <= 86400, `the next 5:36 AM, not later: ${left}s`);
+    // the implementer (Codex by the policy), a reviewer the lead sends to Codex, and the security reviewer: each goes to Claude without a Codex attempt
+    for (const args of [['LC', 'implementer'], ['LC', 'reviewer', '--runtime', 'codex', '--focus', 'tests']]) {
+      rmSync(loc(fx, 'codex.argv'), { force: true });
+      const r = await fx.dispatch(args, { FAKE_CODEX: 'limitat', FAKE_CLAUDE: 'usage' });
+      assert.equal(r.code, 0, r.err);
+      assert.equal(existsSync(loc(fx, 'codex.argv')), false, `${args[1]}: Codex was started inside the limit window`);
+      assert.match(r.err, /Codex usage limit window until \S+Z: .* runs on claude/);
+      const decisions = readdirSync(path.join(fx.dir, '.agents/runs/LC/decisions')).sort();
+      const last = readFileSync(path.join(fx.dir, '.agents/runs/LC/decisions', decisions[decisions.length - 1]), 'utf8');
+      assert.match(last, /^runtime=claude$/m);
+      assert.match(last, /^runtime_reason=AUTOMATIC_FAILOVER$/m);
+    }
+    assert.equal(count(/failover from=codex/), 1, 'the ledger holds one failover note for the limit window');
+    assert.equal(count(/codex limit window worker=\S+ runtime=claude until=\S+Z source=printed set_by=LC\/reviewer/), 2);
+    // a role the policy gives to Claude is not touched
+    const c = await fx.dispatch(['LC', 'reviewer', '--focus', 'plan'], { FAKE_CLAUDE: 'usage' });
+    assert.equal(c.code, 0, c.err);
+    assert.equal(count(/codex limit window/), 2);
+  });
+  fakeTest('the window ends at the stored instant: a later dispatch tries Codex again; a limit text with no readable reset opens a short window, never an open-ended one', async () => {
+    fx.reset();
+    assert.equal((await fx.dispatch(['LC', 'reviewer', '--runtime', 'codex'], { FAKE_CODEX: 'limit', FAKE_CLAUDE: 'usage' })).code, 0);
+    assert.equal(sv('source'), 'fallback');
+    assert.equal(Number(sv('until_epoch')) - Number(sv('set_epoch')), 1800);
+    writeFileSync(loc(fx, 'codex-limit'), state().replace(/^until_epoch=\d+$/m, 'until_epoch=1'));   // the reset instant has passed
+    rmSync(loc(fx, 'codex.argv'), { force: true });
+    const before = count(/codex limit window/);
+    const r = await fx.dispatch(['LC', 'implementer'], { FAKE_CODEX: 'ok' });
+    assert.equal(r.code, 0, r.err);
+    assert.equal(existsSync(loc(fx, 'codex.argv')), true, 'Codex is tried again once the window has ended');
+    assert.equal(count(/codex limit window/), before);
+  });
+  fakeTest('with failover ask or off the window changes nothing: the config decides what a failing Codex step does', async () => {
+    fx.reset();
+    assert.equal((await fx.dispatch(['LC', 'reviewer', '--runtime', 'codex'], { FAKE_CODEX: 'limitat', FAKE_CLAUDE: 'usage' })).code, 0);
+    try {
+      for (const mode of ['off', 'ask']) {
+        fx.setConfig({ failover: mode });
+        rmSync(loc(fx, 'codex.argv'), { force: true });
+        const r = await fx.dispatch(['LC', 'implementer'], { FAKE_CODEX: 'ok' });
+        assert.equal(r.code, 0, `${mode}: ${r.err}`);
+        assert.equal(existsSync(loc(fx, 'codex.argv')), true, `${mode}: Codex runs`);
+      }
+    } finally { fx.setConfig(); }
+  });
+  fakeTest('a 429 or an overload is no usage limit: the failover happens, no window is stored, the next Codex dispatch tries Codex', async () => {
+    fx.reset();
+    const before = count(/failover from=codex/);
+    const r = await fx.dispatch(['LC', 'reviewer', '--runtime', 'codex'], { FAKE_CODEX: 'overloaded', FAKE_CLAUDE: 'usage' });
+    assert.equal(r.code, 0, r.err);
+    assert.equal(count(/failover from=codex to=claude reason=limit/), before + 1);
+    assert.doesNotMatch(ledger(fx).split('\n').filter((l) => l.includes('failover from=codex')).pop() ?? '', /codex_limit_until/);
+    assert.equal(existsSync(loc(fx, 'codex-limit')), false, 'no window file');
+    rmSync(loc(fx, 'codex.argv'), { force: true });
+    assert.equal((await fx.dispatch(['LC', 'implementer'], { FAKE_CODEX: 'ok' })).code, 0);
+    assert.equal(existsSync(loc(fx, 'codex.argv')), true);
   });
 });
 

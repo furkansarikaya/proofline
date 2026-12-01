@@ -19,7 +19,8 @@
 //   PROOFLINE_FOCUS in its environment, so its `agent.sh submit` writes .agents/local/submissions/<token>.status. No valid submission: the step is run once more
 //   with the rejection in its prompt, then BLOCKED. While a step runs, dispatch/<NNN>-<role>-<runtime>.running says so (A124).
 // Failover (D7) on a runtime failure (limit, quota, rate limit, 429, missing binary, auth error), never on a task failure; a transient network error is retried on
-// the same runtime (A200). A timeout (124) writes dispatch/RESUME-<role>[-focus].md, which the next dispatch of the same role and focus carries in its prompt (A171).
+// the same runtime (A200). A Codex usage limit opens the project's limit window (A411, core/codexlimit.mjs): until the reset time Codex printed, a dispatch the policy
+// gives to Codex starts on Claude (failover auto only), so one failover note stands for the window. A timeout (124) writes dispatch/RESUME-<role>[-focus].md, which the next dispatch of the same role and focus carries in its prompt (A171).
 // A dispatch stopped from outside (HUP, INT, TERM): the signal goes to the worker's group, the dispatcher waits for it, ledgers the interruption, writes the RESUME
 // note, CLOSES the implementer's write window with the signal status (128 + signal; a user decision of 2026-11-07, A226: the safe side, the next dispatch continues the
 // step) and exits 143. The window is closed only after the worker's group has exited, so nothing can still write. A SIGKILL of the dispatcher runs no handler: the
@@ -36,6 +37,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ProfileRefused, gitEntries, gitFolderGrants, worktreeGrants } from './codexprofile.mjs';
 import { profileNetworkArgs, sandboxBlockLines, sandboxPermission } from './codexsandbox.mjs';
+import { limitActive, limitFile, limitWindow, isoOf, readLimit, writeLimit } from './codexlimit.mjs';
 import { bytes } from './config.mjs';
 import { Context } from './context.mjs';
 import { dispatcherIo } from './decide.mjs';
@@ -91,6 +93,14 @@ const asArg = (s) => Buffer.from(s, 'latin1').toString('utf8');
 const lastLines = (text) => dt.tailLines(text, 1e9);
 const nowEpoch = () => Math.floor(Date.now() / 1000);
 const nowIso = () => new Date(nowEpoch() * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+/** The system zone at an instant, in minutes east of UTC (a printed Codex reset time is a local clock time). @param {number} epoch */
+const zoneAt = (epoch) => -new Date(epoch * 1000).getTimezoneOffset();
+/**
+ * A411 (issue 402 AC-6): why a Codex record has no input and output tokens. `codex exec` prints only a total (`tokens used`), and nothing when it stopped before
+ * any turn; a command template's output is not read.
+ * @param {boolean} template @param {string} total
+ */
+const codexTokensReason = (template, total) => (template ? 'command_template_output_not_read' : total === '' ? 'codex_log_reports_no_token_count' : 'codex_exec_reports_only_a_total');
 
 export { cksum };
 
@@ -223,7 +233,9 @@ class Dispatcher {
       const res = code === 0 ? 'submitted' : code === 124 ? 'timeout' : code === 5 ? 'needs_input' : code === 6 ? 'blocked' : 'failed';
       let tot = this.mTot;
       if (tot === '' && this.mIn !== '' && this.mOut !== '') tot = String(Number(this.mIn) + Number(this.mOut));
-      this.cmd(['metrics-dispatch', this.id, this.role, this.focus, this.rt, this.model, String(nowEpoch() - this.t0), this.mIn, this.mOut, tot, this.mTurns, String(this.attempts - 1 - this.foRetries), res]);
+      let tin = this.mIn; let tout = this.mOut;
+      if (this.rt === 'codex' && tin === '' && tout === '') { tin = `unavailable:${codexTokensReason(this.tmpl !== '', tot)}`; tout = tin; }
+      this.cmd(['metrics-dispatch', this.id, this.role, this.focus, this.rt, this.model, String(nowEpoch() - this.t0), tin, tout, tot, this.mTurns, String(this.attempts - 1 - this.foRetries), res]);
     }
     if (this.running !== '') rmSync(this.running, { force: true });
     if (this.work !== '') rmSync(this.work, { recursive: true, force: true });
@@ -283,6 +295,7 @@ class Dispatcher {
     this.work = mkdtempSync(path.join(tmpdir(), 'dispatch.'));
 
     this.aRuntime = this.oRuntime; this.aRtReason = '';
+    this.codexLimitRedirect(cfg);
     await this.attempt();
     let netMax = cfg.get('dispatch.network_retries', '');
     netMax = digits(netMax) ? netMax : '3';
@@ -392,12 +405,22 @@ class Dispatcher {
       let ftot = this.mRt === from ? this.mTot : '';
       const fin = this.mRt === from ? this.mIn : ''; const fout = this.mRt === from ? this.mOut : ''; const fturns = this.mRt === from ? this.mTurns : '';
       if (ftot === '' && fin !== '' && fout !== '') ftot = String(Number(fin) + Number(fout));
-      const cost = `failed_duration_s=${fdur} failed_tokens_in=${fin === '' ? 'null' : fin} failed_tokens_out=${fout === '' ? 'null' : fout} failed_tokens_total=${ftot === '' ? 'null' : ftot} failed_turns=${fturns === '' ? 'null' : fturns}`;
+      // A411: a Codex attempt names why it has no input and output tokens instead of null
+      const why = from === 'codex' && fin === '' && fout === '' ? codexTokensReason(this.tmpl !== '', ftot) : '';
+      const tokIo = why === '' ? `failed_tokens_in=${fin === '' ? 'null' : fin} failed_tokens_out=${fout === '' ? 'null' : fout}` : `failed_tokens_in=unavailable failed_tokens_out=unavailable failed_tokens_unavailable=${why}`;
+      let cost = `failed_duration_s=${fdur} ${tokIo} failed_tokens_total=${ftot === '' ? 'null' : ftot} failed_turns=${fturns === '' ? 'null' : fturns}`;
+      // A411: a Codex usage limit opens the project's limit window (the reset Codex printed, else a short fallback); the note names its end
+      if (from === 'codex' && reason === 'limit') {
+        const now = nowEpoch();
+        const w = limitWindow(this.logText(), now, zoneAt(now));   // null: no usage-limit line (a 429, an overload): no window, the next dispatch tries Codex
+        if (w !== null && writeLimit(limitFile(this.ctx().sharedMain()), w, now, this.id, this.role)) cost += ` codex_limit_until=${isoOf(w.until)} source=${w.source}`;
+      }
       if (!this.note(`failover from=${from} to=${other} reason=${reason} worker=${this.role} ${cost}`)) throw this.blocked(`runtime ${this.rt} failed (${reason}); failover could not be ledgered`);
       // retries split between the two records: the failed runtime's own extra attempts here, the rest on the final record, so their sum is the dispatch's attempts - 1 as before
       const fret = this.attempts - 1 - this.foRetries;
       this.foRetries += fret;
-      this.cmd(['metrics-dispatch', this.id, this.role, this.focus, from, this.model, fdur, fin, fout, ftot, fturns, String(fret), 'failover']);
+      const mio = why === '' ? [fin, fout] : [`unavailable:${why}`, `unavailable:${why}`];
+      this.cmd(['metrics-dispatch', this.id, this.role, this.focus, from, this.model, fdur, ...mio, ftot, fturns, String(fret), 'failover']);
       this.t0 = nowEpoch();
       this.oModel = '';   // model ids are runtime-specific; the policy picks the other runtime's model
       this.aRuntime = other; this.aRtReason = 'AUTOMATIC_FAILOVER';
@@ -405,6 +428,30 @@ class Dispatcher {
       if (this.status !== 0 && this.status !== 124 && dt.runtimeFailureReason(this.logText()) !== 'none') throw this.blocked(`runtime ${from} failed (${reason}) and failover runtime ${this.rt} failed too`);
 
     }
+  }
+
+  /**
+   * A411 (issue 402 AC-6): inside the project's Codex limit window a dispatch that the policy (or the lead's --runtime codex) gives to Codex starts on Claude, as the
+   * failover would after a Codex attempt that hits the limit again: same label (AUTOMATIC_FAILOVER), no Codex attempt, no failover note. Only with failover auto
+   * (ask and off keep their meaning) and when Claude is installed; the decision is read with `decide --dry` (nothing recorded).
+   * @param {import('./config.mjs').Config} cfg
+   */
+  codexLimitRedirect(cfg) {
+    if (this.oRuntime !== '' && this.oRuntime !== 'codex') return;
+    if ((cfg.get('failover', '') || 'auto') !== 'auto') return;
+    const now = nowEpoch();
+    const st = readLimit(limitFile(this.ctx().sharedMain()), now);
+    if (st === null || !limitActive(st, now)) return;
+    const dargs = ['decide', this.id, this.role, '--dry'];
+    if (this.focus !== '') dargs.push('--focus', this.focus);
+    if (this.oRuntime !== '') dargs.push('--runtime', this.oRuntime);
+    const d = this.cmd(dargs);
+    if (d.code !== 0 || dt.kv(d.out, 'runtime') !== 'codex') return;
+    if (runtimeDetect(this.ctx(), ['has', 'claude']).status !== 0) return;
+    this.aRuntime = 'claude'; this.aRtReason = 'AUTOMATIC_FAILOVER'; this.oModel = '';
+    const until = isoOf(st.until);
+    this.note(`codex limit window worker=${this.role} runtime=claude until=${until} source=${st.source} set_by=${st.by}: no Codex attempt`);
+    this.stderr(`dispatch: Codex usage limit window until ${until}: ${this.role} runs on claude (set by ${st.by}; .agents/local/codex-limit)\n`);
   }
 
   /** A372: is this Codex implementer's block one that the user allowed to be handed to the Claude implementer (codex.sandbox.failover: claude)? @param {string} log */
