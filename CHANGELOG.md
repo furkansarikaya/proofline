@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix (A412, part of issue 402): a night batch's first `batch-next` offers to keep the computer awake (`batch-awake`) and an ended sleep inhibitor is told once, not on every `batch-next`; the sibling-test scan ignores changed outputs shorter than 4 characters or made only of a file extension (`.md`); a read-only command (`cat`, `grep`, `git log`, `gh issue view` ...) that names proofline and a `config` word is no longer refused by the hook, while writes stay refused; a task that says "No new dependency" is not asked the pre-flight dependency question; docs/concepts/night-mode.md gives the `/goal` text for a batch.
+
 ## 0.0.232 — 2026-12-01
 
 - Fix (A411, part of issue 402): one Codex usage-limit failover per limit window. The first Codex failover at `reason=limit` stores the reset time Codex printed (`try again at 5:36 AM`: the next 5:36 in the system zone; a date, a zone or `try again in ...` are read too; otherwise a 30-minute window; read only from Codex's own usage-limit line, and a 429 or an overload opens no window) in `.agents/local/codex-limit`, shared by every run of the project, and its failover note ends with `codex_limit_until=<time> source=<printed|fallback>`. Until then every dispatch of any role that would go to Codex starts on Claude (failover `auto` only): no Codex attempt, no second failover note, one ledger note `codex limit window ...`. Deleting the file ends the window early. Codex metrics records now say `"tokens_in":"unavailable","tokens_out":"unavailable"` with the reason in `tokens_unavailable` (Codex prints only a total), and so does the failover note.
@@ -9,7 +11,6 @@
 ## 0.0.231 — 2026-12-01
 
 - Fix (A410, part of issue 402): a combined reply is recorded segment by segment while several runs wait ("approve review_tests-1, approve review_tests-2, approve scope GH-47" records all three; "approve scope GH-47, GH-46: b" records the scope and the answer of GH-46); a plain "approve scope" while two runs wait is still refused and named back with the phrase to type ("approve scope GH-46" or "approve scope GH-47"), and `request-approval` and `next-user deliver` print the phrase with the run id then. An answer typed to a closed question of the lead or of the control plane (also an option letter, `GH-46: b`, or the first line or sentence of a longer message) is recorded as the user's (`answered_by: user`), for worktree runs too. The friction report's `fix rounds used` counts the `fix_round` handoffs of the ledger.
-- Fix (A412, part of issue 402): a night batch's first `batch-next` offers to keep the computer awake (`batch-awake`) and an ended sleep inhibitor is told once, not on every `batch-next`; the sibling-test scan ignores changed outputs shorter than 4 characters or made only of a file extension (`.md`); a read-only command (`cat`, `grep`, `git log`, `gh issue view` ...) that names proofline and a `config` word is no longer refused by the hook, while writes stay refused; a task that says "No new dependency" is not asked the pre-flight dependency question; docs/concepts/night-mode.md gives the `/goal` text for a batch.
 
 ## 0.0.230 — 2026-12-01
 
