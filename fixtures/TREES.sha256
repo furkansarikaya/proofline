@@ -12,11 +12,7 @@ a312dba12f6149ce86ad3c8c730a36fe7d3d821a01a7c4836d14539a517ff505  design-sync
 393157f03b3467723bbebaa317410d2c883275fec369fa02e32f475088bd1d65  exploit-proof
 a894a577965e3d5e202ecb2fe7f0d497110efa9529e2c44a64326471541774c9  fast-tests
 60f34ed72ae646092107296a973f9b0e13970a1f49baa884ed3c3dc1446be0db  impact-map
-<<<<<<< HEAD
-bb5d6cbdd13669fafbbf12801ae6c886004c7e8e9608b2d71306fbb2f655e6d2  insights
-=======
-91b7d2dbe7098764bf9f026c98caa095a10e4671051de795181ff9a2ccf2f327  insights
->>>>>>> 3e6a16a7 (feat: tracker and delivery: validated issue-create, tracker-aware PRD checks, CI result on the issue, release tags out of merge (A427, #424, #427, #431, #425))
+fccfd4fef2091abfd33b8753b92932d97c8cb83075695cf605c81cefbedcb3dd  insights
 ec354888f5da6ba973448a54924ac3ca785924e65101a2ed7d7e3b2f910ec097  intent-grill
 beb56004192629464f740f98d0c2437aef8cb3f32081fc9f2e6da6ae0cd57b69  llm-wiki
 5f62137195f74cf0dafa0fc91634bf4a6e941c86ef9d19c68d9d7dbd66e9c52a  migration-validation
@@ -29,25 +25,14 @@ e9b11703a74cad758dec59cb598d065cfc8a362ca202b4cfc65d4f889ef00150  plan-contract
 3fa0e4c34d5031ca9856ac86249edc105eef1bae01282e58f86f88178d719c3b  proof-review/ts
 a213d5dfeccf0cdd4dede21736e9a51c3bb33761011db54f2df9dddde6f2be27  proof-review/ts --working-tree
 564b086c8b7c7e9f89fd02879af96aee473468ddc31e08b8e78616e91da41280  proof-review/ts plan
-<<<<<<< HEAD
-2f99f6f1817f47c21a77463589b90d0753607f675b4e30175895b4ec91ae82ed  proofline-lead
-10bf64c2d2f13d522e11104faacc4900a5e7865a0e3148d9e811062f4d90cc7b  proofline-lead destructive-approval
-43ab42a8268bc9abbd11113787b90f8c761e09249eaadef6c30115ee63bc9a5a  proofline-lead fix-rounds-exhausted
-4a5d5c4812f6a8c770b69d81c9f7935326602dbee520132236f674a85c9fdc85  proofline-lead needs-input
-58261bf3d8fadf06ce8784617804428fe031989463f2a9bf94a5e4331f7149c3  proofline-lead review-rules-fail
-6ae6ee4ddf350d171015015d238f72bfcbe15e0bd1eb091277e4532e1201e163  proofline-lead security-pass-low
+f4903a6d544be2a222cb9d2f02ea90b299f19b67f70bc4bdea503d5731116858  proofline-lead
+8ac62d23321915d2697f7999a597670109ee4a128f4bed1cd0d2ee3c35c8116c  proofline-lead destructive-approval
+723c1d9f757852dbfc0405ee82b4989a7d6c286be3d216d23eb4d43f54761297  proofline-lead fix-rounds-exhausted
+5f94124a28ffef8157610d88ab22bad1118704e3b907bb323b2f58908e6be5ff  proofline-lead needs-input
+cd9ff8ca7935635991d6cdec39fb9d74a0807bbf19b96ef664cacc538bceeecb  proofline-lead review-rules-fail
+8f6cd6855a68b004c8210d291efcf4694571d71130d47a4e9612643f30657e5a  proofline-lead security-pass-low
 91ae1273eefbc869d49ace70c57d81270c8c5c68dc4a25ad735ca61cf260f358  qa-plan
-b809b3dc45814896096a8c681641015a87c657b1eda19301f5ca6e3de0d726b1  risk-signals
-=======
-376cae9b6110fd666854bbb11fe3693ea440c3e8bd8a8185eb9b4ef11cfba814  proofline-lead
-91e1ae6727d83300321eb75dce0051321f71a1bfacdb156d315d912f689d4d76  proofline-lead destructive-approval
-eec151bc3be67fc09ece6c2d2bb9e5e2ab2843636d0cf742899b20131c609f30  proofline-lead fix-rounds-exhausted
-2a3f8309278b87849153d0d1bf9d78fffeac088d6b44439ce32e7422c6df6529  proofline-lead needs-input
-78da6a67c9da79fa631e6481fdcb210d3fd35229e48b1bbe4b4f7f01f807efb3  proofline-lead review-rules-fail
-1de247eec7d0508a566faff7692668b74799521c7c6f6f8e40baa39996f26a30  proofline-lead security-pass-low
-91ae1273eefbc869d49ace70c57d81270c8c5c68dc4a25ad735ca61cf260f358  qa-plan
-53e85ef672e208c63f12b6bc931fc6dd547349bc4443eb947c68e252563150a3  risk-signals
->>>>>>> 3e6a16a7 (feat: tracker and delivery: validated issue-create, tracker-aware PRD checks, CI result on the issue, release tags out of merge (A427, #424, #427, #431, #425))
+cf56123775864c9ebfe781c4394a7e8fd566bb074ddbba2d9324809dac43881d  risk-signals
 c08804777a5f740aeb560a8b9205f3051aec8e480bf66059bcceecb819109b71  system-design
 64691bba31f36142f7b58d87530f476132c99dbc855e4db2be28053164a9fff5  task-author
 06f162b8c083edcccf8819e7ace00817a3bc01af1c7e966d83ebd63b1d992db9  task-planning
