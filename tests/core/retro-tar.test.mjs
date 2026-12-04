@@ -129,7 +129,8 @@ test('A417 review: a reader thread that fails still answers (reader-failed), and
 });
 
 // A422 (issue 434): the Windows form (the kept entries staged in a private folder that tar walks, since the Windows tar cannot open a non-ASCII name of a -T list) is run on
-// every platform too, with the same tree and the same assertions
+// every platform too, with the same tree and the same assertions. Off Windows this form cannot fail for the Windows cause (the local tar reads a -T list of any name):
+// it only shows that staging keeps exactly the list; the proof of the fix is the windows-core leg, where the -T form failed and this form passes.
 for (const platform of [...new Set([process.platform, 'win32'])]) test(`A417: the archive writer and the retro reader agree on one list: scratch/ and screenshots are left out, the ledger and every other record are kept (${platform} form)`, () => {
   for (const n of ARCHIVE_LIST.reads) assert.equal(archiveSkips(n), false, `${n}: retro reads it, the writer must keep it`);
   assert.ok(RETRO_WANT.test('GH-48/LEDGER.log') && !RETRO_WANT.test('GH-48/scratch/LEDGER.log'));

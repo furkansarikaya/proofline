@@ -144,7 +144,9 @@ export function trustInCodex(codexDir, dir) {
   mkdirSync(codexDir, { recursive: true });
   const f = path.join(codexDir, 'config.toml');
   let text = ''; try { text = readFileSync(f, 'utf8'); } catch { /* new file */ }
-  for (const p of new Set([dir, realpathSync(dir)])) if (!text.includes(`[projects.${JSON.stringify(p)}]`)) text += `\n[projects.${JSON.stringify(p)}]\ntrust_level = "trusted"\n`;
+  // A422 (issue 434): the product compares keys as written (fail closed); on Windows the temp folder is an 8.3 short name (RUNNER~1) that realpathSync keeps, while the project
+  // root the product reads is the long one, so the key is written as Codex's trust hint shows it: the long real path (realpathSync.native)
+  for (const p of new Set([dir, realpathSync(dir), ...(process.platform === 'win32' ? [realpathSync.native(dir)] : [])])) if (!text.includes(`[projects.${JSON.stringify(p)}]`)) text += `\n[projects.${JSON.stringify(p)}]\ntrust_level = "trusted"\n`;
   writeFileSync(f, text);
 }
 

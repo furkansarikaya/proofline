@@ -35,7 +35,7 @@ import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { codexConfigDir, codexTrust, folderResolver, sandboxBlockLines, sandboxPermission, trustStep, workerHookArgs, workerSandboxArgs } from './codexsandbox.mjs';
+import { codexConfigDir, codexTrust, sandboxBlockLines, sandboxPermission, trustStep, workerHookArgs, workerSandboxArgs } from './codexsandbox.mjs';
 import { limitActive, limitFile, limitWindow, isoOf, readLimit, writeLimit } from './codexlimit.mjs';
 import { bytes } from './config.mjs';
 import { Context } from './context.mjs';
@@ -582,7 +582,7 @@ class Dispatcher {
         let text = null; try { text = file === '' ? null : readFileSync(file, 'utf8'); } catch { /* missing: untrusted */ }
         const main = this.ctx().sharedMain();
         const real = (/** @type {string} */ p) => { try { return realpathSync(p); } catch { return p; } };
-        const t = codexTrust(text, [this.root, real(this.root), main, real(main)], folderResolver());   // A422: on Windows also by the folder a key names
+        const t = codexTrust(text, [this.root, real(this.root), main, real(main)]);
         if (!t.trusted) {
           this.note(`codex_untrusted worker=${role} config=${file === '' ? 'none' : file} reason=${t.why}`);
           throw this.blocked(`codex worker not started: Codex runs this project's hooks only in a trusted project, and ${real(main)} is not trusted in ${file === '' ? 'the Codex config (no HOME)' : file} (${t.why}); without the hooks a Codex worker would run with no guard at all (A415). ${trustStep(file === '' ? '~/.codex/config.toml' : file, real(main))}; then dispatch again, or run this role with --runtime claude`);
