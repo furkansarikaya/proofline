@@ -222,7 +222,7 @@ test("sc_unsupported_rows: another focus's INCONCLUSIVE prefix is refused; a def
   // FAIL + UNSUPPORTED: a defect in the part that could be checked is a FAIL (the contract-proof shape: defect rows
   // plus blocking UNSUPPORTED rows); it blocks, the implementer fixes the defect, the UNSUPPORTED row is listed
   d = unsRun(); unsReport(d);
-  const rows = scratch('uns.rows', `${lines('blocking|web/index.html:1|the status badge has no text alternative|traced: <main> holds an img without alt', 'blocking|-|UNSUPPORTED visual: no headless browser for the overflow cells|no measurement')}\n`);
+  const rows = scratch('uns.rows', `${lines('blocking|web/index.html:1|the status badge has no text alternative|traced: <main> holds an img without alt; rule: accessibility', 'blocking|-|UNSUPPORTED visual: no headless browser for the overflow cells|no measurement; rule: visual')}\n`);
   expectMsg('UNSUPPORTED with a blocking row', 'UNSUPPORTED cannot carry blocking findings', AS(d, 'qa', ['submit', 'LC', '--focus', 'visual', '--result', 'UNSUPPORTED', '--reason', 'no browser', '--findings', rows, '--confidence', 'high', '--artifact', 'reviews/visual-proof/REPORT.md']));
   const sub = AS(d, 'qa', ['submit', 'LC', '--focus', 'visual', '--findings', rows, '--confidence', 'high', '--artifact', 'reviews/visual-proof/REPORT.md']);
   assert.equal(sub.status, 0, `submit failed: ${sub.text}`);

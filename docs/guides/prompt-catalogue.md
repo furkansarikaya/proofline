@@ -68,7 +68,7 @@ plain words. `proofline help` lists every subcommand. Turkish translation (this 
 | Approve the plan | `I approve the plan` |
 | Answer a relayed question | answer the numbered questions directly, in your own words |
 | A gate failed, let it fix | `continue` (the fix loop runs up to 2 rounds) |
-| Waive one non-security finding | `I approve waiving RULES-3 because the legacy module is replaced next sprint` (finding id and a specific reason; security and secret findings cannot be waived) |
+| Waive one non-security finding | `waive RULES-3: the legacy module is replaced next sprint` (one message: the finding id, a colon and a specific reason is the approval, nothing is asked again; several ids: `waive QA-4, QA-5: <reason>`; security and secret findings cannot be waived) |
 | Allow more fix rounds after exhaustion | `I approve another round` |
 | Answer a high-risk assumption the plan could not verify | start the message with `accept AS-1` (the id from the question; several: `accept AS-1 and AS-2`), with no "not", "if", "unless" or "but" after it; or say what is true instead. Nothing else accepts it |
 | A check came back UNSUPPORTED | nothing by default: it is reported as unproven in the completion report (`## Unsupported Checks`, `not proven: ...`); to prove it, install the missing tool yourself and re-run |

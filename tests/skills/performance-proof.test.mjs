@@ -317,6 +317,15 @@ test("run-bench.mjs: SECURITY a node planted in the project is not run for tool_
 // --- review round: verified thresholds, plan budget, direction of claims, copied data, submission text ------
 const { planBudget } = await import(join(scripts, "compare-bench.mjs"));
 const { submission } = await import(join(scripts, "validate-performance.mjs"));
+import { parseFindingRows } from "../../control-plane/agents/scripts/core/submit.mjs";
+/** A424: the FAIL rows pass the `--findings` check of `agent.sh submit` for ROLE (the same function), and without their `rule:` segment they are refused, naming the row. */
+const submitsRows = (rows, role) => {
+  const text = `${rows.join("\n")}\n`;
+  assert.ok(rows.some((r) => /^\|? *(?:[A-Z_]+-\d+ *\| *)?blocking *\|/.test(r)), "no blocking row to submit");
+  assert.equal(parseFindingRows(text, role).error, "");
+  assert.match(parseFindingRows(text.replace(/; rule: [a-z-]+/g, ""), role).error, /^blocking row \d+ has no rule id from the shipped list/);
+};
+
 const vcli = (...args) => spawnSync(process.execPath, [join(scripts, "validate-performance.mjs"), ...args], { encoding: "utf8" });
 const save = (name, doc) => { const p = join(tmp, name); writeFileSync(p, JSON.stringify(doc)); return p; };
 
@@ -482,4 +491,9 @@ test("a unit without a known direction needs direction= on the plan's flag line,
   assert.equal(v.status, 0, v.stderr);
   const bad = join(tmp, "PLAN-ms-higher.md"); writeFileSync(bad, "## Risk\n\nperformance_critical: yes direction=higher\n");
   assert.match(cli("--base", join(samples, "c1-base.json"), "--change", join(samples, "c1-change.json"), "--plan", bad).stderr, /contradicts unit ms/);
+});
+
+test("A424: the FAIL rows of validate-performance pass the submit check of the reviewer (a rule id on every blocking row)", () => {
+  const f = submission(report("c1")); assert.equal(f.result, "FAIL");
+  submitsRows(f.rows, "reviewer");
 });

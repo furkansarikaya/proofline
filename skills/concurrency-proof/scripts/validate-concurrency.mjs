@@ -447,9 +447,9 @@ export function rows(doc) {
     const ev = f.evidence === "reproduced"
       ? `reproduced: ${f.reproduction.command}; failed ${f.reproduction.failures}/${f.reproduction.runs} runs; ${f.reproduction.observed}; schedule ${sched(f)}`
       : `traced: ${sched(f)}; ${f.trace.outcome}`;
-    out.push(`blocking|${f.location.file}:${f.location.line}|${cell(`${f.id} ${f.category}: ${f.title}`)}|${cell(ev)}`);
+    out.push(`blocking|${f.location.file}:${f.location.line}|${cell(`${f.id} ${f.category}: ${f.title}`)}|${cell(ev)}; rule: concurrency`);   // A424: the finding rule id submit asks of a blocking row
   }
-  for (const j of g.violating) out.push(`blocking|${j.location.file}:${j.location.line}|${cell(`${j.id} judged: ${j.note}`)}|${cell(`violates ${j.violates.file}:${j.violates.line} "${j.violates.quote}"`)}`);
+  for (const j of g.violating) out.push(`blocking|${j.location.file}:${j.location.line}|${cell(`${j.id} judged: ${j.note}`)}|${cell(`violates ${j.violates.file}:${j.violates.line} "${j.violates.quote}"`)}; rule: concurrency`);
   for (const f of doc.findings.filter((x) => x.status === "pre_existing")) out.push(`info|${f.location.file}:${f.location.line}|${cell(`${f.id} pre-existing ${f.category}: ${f.title}`)}|${cell(`${f.evidence}: ${sched(f)}`)}`);
   for (const u of doc.unproven_risks) out.push(`info|${u.location.file}:${u.location.line}|${cell(`${u.id} unproven ${u.category}: ${u.reason}`)}|${cell(`not proven: ${u.why_unproven}`)}`);
   if (doc.reproduction.status === "unsupported") out.push(`info|-|${cell(`reproduction UNSUPPORTED: ${doc.reproduction.reason}`)}|traced evidence only`);

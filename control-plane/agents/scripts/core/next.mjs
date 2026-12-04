@@ -14,7 +14,7 @@ import { approvalWaitO } from './approve.mjs';
 import { gateFingerprint, hashFile } from './fingerprint.mjs';
 import {
   findingWaived, fixRoundsSpent, fixRoundsUsed, gateBlockingRows, gateDeps, gateFocus, gateFocusStatus, gateLatestFile, gateNames, gateOwner, gateSatisfied, gateStatus, gatesDirOf, maxSecretsFixRounds, reReviewRows, reopenedFindings, secretsFixRoundsUsed,
-  requiredGates, riskNotRerun, riskUnsupported, taskPatchFingerprint, unsupportedLabel, gateBoundToContract, validGateFile,
+  requiredGates, reviewBudgetAboveDefaults, riskNotRerun, riskUnsupported, taskPatchFingerprint, unsupportedLabel, gateBoundToContract, validGateFile,
 } from './gates.mjs';
 import { inRanges, readSetDelta, recordCellLines, visualRerunScope } from './rerunscope.mjs';
 import { followupNext } from './edgecases.mjs';
@@ -420,13 +420,16 @@ function preFreeze(ctx, id, d, cls, emit, o, r) {
   if (te !== '') { o("fix TASK.md ## Pre-existing defects (task-author): list each defect the request does not ask for as '- <path:symbol>: <what> -- decision: report'; 'decision: fix' only on the user's own words, then a scope approval"); r(`A105: ${te}`); return; }
   // A419: existing tests outside the scope that name a file the plan changes, listed before the plan approval and the freeze (one scope question instead of a BLOCKED round and an amendment)
   emit(scopeTestReadersLine(ctx, d, id));
-  for (const k of ['plan', 'scope']) {
-    if (k === 'plan' && runAutonomy(ctx, d) !== 'supervised') continue;
-    if (k === 'scope' && taskDefectFixes(fileText(ctx, `${d}/TASK.md`)).length === 0) continue;
-    if (findApproval(ctx, id, k, ph) === '') {
-      requestApproval(ctx, id, k, ph, o);
-      r(`${k} approval required before freeze`); return;
-    }
+  // A424 (issue 428 AC-1): the plan and the scope approval the freeze needs are asked in ONE question turn (`request-approval ID plan scope`), both bound to this PLAN.md
+  /** @type {string[]} */ const want = [];
+  if (runAutonomy(ctx, d) === 'supervised') want.push('plan');
+  if (taskDefectFixes(fileText(ctx, `${d}/TASK.md`)).length > 0 || reviewBudgetAboveDefaults(ctx, plan ?? '') !== '') want.push('scope');
+  const missing = want.filter((k) => findApproval(ctx, id, k, ph) === '');
+  if (missing.length > 0) {
+    const unasked = missing.filter((k) => { const rq = latestRequest(ctx, id, k); return !(rq !== '' && gateField(ctx, rq, 'bound') === ph); });
+    if (unasked.length === 0) approvalWaitO(ctx, latestRequest(ctx, id, missing[0]), missing[0], id, o);
+    else o(`agent.sh request-approval ${id} ${missing.join(' ')} (relay verbatim${missing.length > 1 ? '; one question turn: the user answers both in one message' : ''})`);
+    r(`${missing.join(' and ')} approval required before freeze`); return;
   }
   o(`agent.sh freeze ${id}`); r('artifacts ready');
 }

@@ -25,6 +25,12 @@ import { LockSet, takeCommandLocks } from './lock.mjs';
 import { isDir, isFile } from './paths.mjs';
 import * as proc from './proc.mjs';
 import { latin1Buf } from './wirebytes.mjs';
+import { findApproval } from './approvals.mjs';
+import { hashFile } from './fingerprint.mjs';
+import { resolveTopology, taskPatchFingerprint } from './gates.mjs';
+import { led } from './lifeutil.mjs';
+import { gateField, gatesEnforced, sectionValue } from './records.mjs';
+import { now } from './clock.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -236,6 +242,52 @@ export function withCommandLocks(ctx, command, args, fn) {
   try { takeCommandLocks(locks, ctx, command, args); return fn(); } finally { locks.releaseAll(); }
 }
 
+/**
+ * A424 (issue 429 AC-1, AC-2): a `lessons promote ID CAND` that the frozen PLAN.md names as a lead step (the text `lessons promote <ID> <CAND>`), run with the user's own `rule:CAND`
+ * approval on the last attested tree of an orchestrated run at IMPLEMENTING or IMPLEMENTED, is attested like a worker window: `recordPromote` writes the next WINDOW record (role lead)
+ * from that tree to the tree after the promote, bound by a `lessons-promote` ledger row that names the two files it wrote. The write happens inside this one command, under its locks,
+ * so the two trees differ only by those files. Anything else (no plan step, no approval, a tree that already moved, a hand edit of AGENTS.md) attests nothing: the next window still
+ * needs the user's tree approval. null when the promote is not such a step. @param {Context} ctx @param {string} id @param {string} cand
+ * @returns {{ dir: string, app: string, before: string, n: number } | null}
+ */
+function promoteStep(ctx, id, cand) {
+  if (!isDir(rdir(ctx, id))) return null;
+  const dir = rdir(ctx, id);
+  if (!gatesEnforced(ctx, dir) || resolveTopology(ctx, dir) !== 'orchestrated') return null;
+  if (!['IMPLEMENTING', 'IMPLEMENTED'].includes(sectionValue(ctx, dir, 'handoff', 'state'))) return null;
+  const plan = `${dir}/PLAN.md`;
+  if (!isFile(plan) || sectionValue(ctx, dir, 'freeze', 'plan_sha256') !== hashFile(plan)) return null;
+  if (!readText(plan).split('\n').some((l) => new RegExp(`(^|[^A-Za-z0-9_-])lessons promote ${id.replace(/[^A-Za-z0-9_-]/g, '')} ${cand.replace(/[^A-Za-z0-9_-]/g, '')}([^A-Za-z0-9_-]|$)`).test(l))) return null;
+  const bound = lessonBound(ctx, cand);
+  const app = bound === null ? null : findApproval(ctx, id, `rule:${cand}`, bound);
+  if (app === null || gateField(ctx, app, 'answered_by') !== 'user') return null;
+  const ev = `${dir}/worker-evidence`;
+  let n = 0; let last = sha256('');
+  let names = [];
+  try { names = readdirSync(ev).filter((x) => /^WINDOW-[0-9]+\.yaml$/.test(x)); } catch { names = []; }
+  names.sort((a, b) => Number(a.slice(7, -5)) - Number(b.slice(7, -5)));
+  for (const w of names) { n = Math.max(n, Number(w.slice(7, -5))); last = gateField(ctx, `${ev}/${w}`, 'after_sha256'); }
+  const before = taskPatchFingerprint(ctx, dir);
+  if (before !== last) return null;
+  return { dir, app: path.basename(app), before, n: n + 1 };
+}
+
+/** The ledger row of a promote (and, for the approved plan step, its window record). @param {Context} ctx @param {string} id @param {string} cand @param {string} page @param {{ dir: string, app: string, before: string, n: number } | null} step */
+function recordPromote(ctx, id, cand, page, step) {
+  if (!isDir(rdir(ctx, id)) || !gatesEnforced(ctx, rdir(ctx, id))) return;
+  ctx.forget('file:'); ctx.forget('patch:'); ctx.forget('fp:'); ctx.forget('changed:');
+  const files = [`AGENTS.md@${hashFile(`${ctx.root}/AGENTS.md`)}`, `${path.relative(ctx.root, page)}@${hashFile(page)}`].join(',');
+  if (step === null) { led(ctx, id, 'lessons-promote', '-', '-', `rule=${cand} files=${files} attested=no`); return; }
+  const after = taskPatchFingerprint(ctx, step.dir);
+  const ev = `${step.dir}/worker-evidence`;
+  mkdirSync(ev, { recursive: true });
+  const w = `${ev}/WINDOW-${step.n}.yaml`;
+  writeFileSync(w, latin1Buf(`task_id: "${id}"\nseq: ${step.n}\nrole: "lead"\ntopology: "orchestrated"\nbefore_sha256: "${step.before}"\nafter_sha256: "${after}"\nexit_status: "0"\nlessons_promote: "${cand}"\napproval: "${step.app}"\nfiles: "${files}"\ntimestamp: "${now().iso}"\n`));
+  ctx.forget('file:');
+  led(ctx, id, 'lessons-promote', '-', '-', `worker-evidence/WINDOW-${step.n}.yaml@${hashFile(w)} rule=${cand} approval=${step.app} files=${files} tree=${after}`);
+  ctx.out(`plan step attested: ${id} WINDOW-${step.n} (lessons promote ${cand}, the user's approval ${step.app}); the next worker window opens on this tree\n`);
+}
+
 const USAGE = 'usage: agent.sh lessons <derive ID|write ID SOURCE TEXT|validate|count [KIND]|bound ID CAND|text CAND|promote ID CAND>';
 
 /** @param {Context} ctx @param {string[]} args the arguments after `lessons` */
@@ -310,6 +362,8 @@ export function lessonsCommand(ctx, args) {
       if (!v.ok) throw new Die('the observation page is not valid');
       const agents = `${ctx.root}/AGENTS.md`;
       if (!isFile(agents)) throw new Die('no AGENTS.md at the project root');
+      // A424 (issue 429 AC-1): read before anything is written: is this promote the approved lead step of the frozen plan, on the last attested tree?
+      const step = promoteStep(ctx, id, cand);
       // the new AGENTS.md is built first; the approval is consumed only when it exists, then it replaces the file (the approval is the user's:
       // 'request-approval <ID> rule:<CAND>', relayed, answered in the user's own words)
       const tmp = `${agents}.lessons.${process.pid}`;
@@ -326,6 +380,7 @@ export function lessonsCommand(ctx, args) {
       try { renameSync(tmp, agents); } catch { throw new Die('cannot write AGENTS.md (the approval is consumed: request it again)'); }
       const re = new RegExp(`^(- ${cand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\| .* \\| source=[^|]* \\| )status=candidate`);
       writeFileSync(page, latin1Buf(readText(page).split('\n').map((l) => l.replace(re, '$1status=promoted')).join('\n')));
+      recordPromote(ctx, id, cand, page, step);
       ctx.out(`promoted: ${cand} -> AGENTS.md\n`);
       return 0;
     }

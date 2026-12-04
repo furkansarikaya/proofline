@@ -3,6 +3,7 @@
 // table, evidence lines, reasons), checks what it can before recording, snapshots the artifact and calls `record` IN PROCESS (there is no nested
 // `sh agent.sh record`). Every refusal is the shell's "submit rejected: ..." text, exit 1.
 import { asciiLower } from './shellglob.mjs';
+import { FINDING_RULE_IDS, findingRuleId } from './findingrules.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 import { takeCommandLocks } from './lock.mjs';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -191,6 +192,48 @@ function submitStatus(ctx, a) {
  * `submit ID OPTIONS...`
  * @param {Context} ctx @param {string} id @param {string[]} args
  */
+
+/**
+ * The `--findings` rows of a result as `submit` reads them (A424, review round 1: one function, so a skill test can check the rows its validator prints against exactly this):
+ * each `severity|path:line|finding|evidence` line or markdown table row, and for the reviewer, security reviewer and QA roles a rule id from the shipped list on every blocking row.
+ * @param {string} text the findings text @param {string} role @returns {{ rows: string[], error: string }} error '' when the rows are accepted
+ */
+export function parseFindingRows(text, role) {
+  /** @type {string[]} */ const rows = [];
+  let bad = '';
+  const lines = text.split('\n');
+  if (lines[lines.length - 1] === '') lines.pop();
+  lines.forEach((raw, i) => {
+    const t = (/** @type {string} */ s) => s.replace(new RegExp(`^${WSC}+`), '').replace(new RegExp(`${WSC}+$`), '');
+    if (new RegExp(`^${WSC}*(#|$)`).test(raw)) return;
+    const line = raw.replace(new RegExp(`^${WSC}*\\|`), '').replace(new RegExp(`\\|${WSC}*$`), '');
+    const f = line.split('|');
+    const n = f.length;
+    if (/^[-:| ]+$/.test(line)) return;
+    let k = 0;
+    const f1 = asciiLower(t(f[0]));
+    if (f1 === 'id' || f1 === 'severity') return;
+    if (!/^(blocking|info)$/.test(t(f[0])) && n >= 5) k = 1;
+    const sev = t(f[k] ?? ''); const loc = t(f[k + 1] ?? ''); const fnd = t(f[k + 2] ?? '');
+    let ev = '';
+    for (let j = k + 3; j < n; j++) ev += (ev === '' ? '' : ' / ') + t(f[j]);
+    if (/^agent\.sh([ \t\n\v\f\r]|$)/.test(ev)) { if (bad === '') bad = `BAD ${i + 1}: the evidence of a row may not start with agent.sh (reserved for rows the script adds; name the command you ran after scan:)`; return; }
+    if (!/^(blocking|info)$/.test(sev) || loc === '' || fnd === '' || ev === '') { if (bad === '') bad = `BAD ${i + 1}: want severity|path:line|finding|evidence with severity blocking or info (an answer-only result: --findings none, or the row info|-|answer|<one line>; report text on stdin goes to --report -, never --findings -)`; return; }
+    rows.push(`${sev}|${loc}|${fnd}|${ev}`);
+  });
+  if (bad !== '') return { rows, error: bad };
+  // A424 (issue 421 AC-4): every blocking row of a review, security review or QA result names its rule id from the shipped list (the mechanical part of its waiver key)
+  if (role === 'reviewer' || role === 'security_reviewer' || role === 'qa') {
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (!r.startsWith('blocking|')) continue;
+      const ru = findingRuleId(r.split('|').slice(3).join('|'));
+      if (ru.id === '') return { rows, error: `blocking row ${i + 1} has no rule id from the shipped list: add "; rule: <id>" to its evidence (one of: ${FINDING_RULE_IDS.join(', ')}; .agents/GATES.md "Finding rule ids")${ru.bad !== '' ? `; '${ru.bad}' is not one of them` : ''}: ${r.slice(0, 160)}` };
+    }
+  }
+  return { rows, error: '' };
+}
+
 export function submitResult(ctx, id, args) {
   if (ctx.role === 'lead') fail('the lead never submits a specialist result');
   requireRun(ctx, id);
@@ -284,28 +327,9 @@ export function submitResult(ctx, id, args) {
         if (!isFileFollow(f)) submitFail(`findings file not found: ${findingsSrc}`);
         text = readFileSync(f, 'latin1');
       }
-      let bad = '';
-      const lines = text.split('\n');
-      if (lines[lines.length - 1] === '') lines.pop();
-      lines.forEach((raw, i) => {
-        const t = (/** @type {string} */ s) => s.replace(new RegExp(`^${WSC}+`), '').replace(new RegExp(`${WSC}+$`), '');
-        if (new RegExp(`^${WSC}*(#|$)`).test(raw)) return;
-        const line = raw.replace(new RegExp(`^${WSC}*\\|`), '').replace(new RegExp(`\\|${WSC}*$`), '');
-        const f = line.split('|');
-        const n = f.length;
-        if (/^[-:| ]+$/.test(line)) return;
-        let k = 0;
-        const f1 = asciiLower(t(f[0]));
-        if (f1 === 'id' || f1 === 'severity') return;
-        if (!/^(blocking|info)$/.test(t(f[0])) && n >= 5) k = 1;
-        const sev = t(f[k] ?? ''); const loc = t(f[k + 1] ?? ''); const fnd = t(f[k + 2] ?? '');
-        let ev = '';
-        for (let j = k + 3; j < n; j++) ev += (ev === '' ? '' : ' / ') + t(f[j]);
-        if (/^agent\.sh([ \t\n\v\f\r]|$)/.test(ev)) { if (bad === '') bad = `BAD ${i + 1}: the evidence of a row may not start with agent.sh (reserved for rows the script adds; name the command you ran after scan:)`; return; }
-        if (!/^(blocking|info)$/.test(sev) || loc === '' || fnd === '' || ev === '') { if (bad === '') bad = `BAD ${i + 1}: want severity|path:line|finding|evidence with severity blocking or info (an answer-only result: --findings none, or the row info|-|answer|<one line>; report text on stdin goes to --report -, never --findings -)`; return; }
-        rows.push(`${sev}|${loc}|${fnd}|${ev}`);
-      });
-      if (bad !== '') submitFail(bad);
+      const parsed = parseFindingRows(text, role);
+      if (parsed.error !== '') submitFail(parsed.error);
+      rows = parsed.rows;
     }
     // A402: the not-mutated list of a tests review is one blocking row of the control plane's (before the result is derived from the rows)
     if (role === 'reviewer' && focus === 'tests' && res !== 'BLOCKED' && res !== 'NEEDS_INPUT') {

@@ -187,7 +187,7 @@ the different runs in which a finding of the same kind (gate and risk focus) app
 the runs now on disk. At the first repeat, the second run (`repeats=1`, so `propose=yes`), propose promotion: show the user the
 candidate text and ask with `A request-approval <ID> rule:<CAND>` (relay it; the runtime records the user's own
 reply). Only after that approval run `A lessons promote <ID> <CAND>`: it adds the rule to the "Project rules"
-section of `AGENTS.md` and marks the row promoted; it refuses without the recorded approval. The edit to
+section of `AGENTS.md` and marks the row promoted; it refuses without the recorded approval. When the frozen plan names the step (`lessons promote <ID> <CAND>`) and the run implements on its last attested tree, the promote is attested as a ledger-bound window of role `lead` (A424): the next implementer window opens, no `tree-accept`. The edit to
 `AGENTS.md` is a change like any other (it must be in `knowledge_scope_root` or the plan scope) and is checked by
 proof-review `rules`; there is no other mechanism, no model-written rule, no store besides the wiki page. A
 promotion into `.agents/config.yaml` is an ordinary, user-requested config change, not part of `lessons`.

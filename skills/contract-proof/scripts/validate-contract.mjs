@@ -139,13 +139,13 @@ export function gate(doc, { trustCoverage = false } = {}) {
     const ev = `${c.evidence.class} by ${c.evidence.source}${c.line_in === "base" ? " (base line)" : ""}: ${c.before ?? "absent"} -> ${c.after ?? "absent"}`;
     if (BLOCKING_CLASSES.includes(c.classification)) {
       if (trustCoverage && c.coverage.covered) rows.push(row("info", loc(f, c), `${what}; covered by PLAN.md:${c.coverage.plan_line}`, `${ev}; ${cons}`));
-      else rows.push(row("blocking", loc(f, c), `${what}; not covered by versioning, migration or deprecation in PLAN.md ## Contracts`, `${ev}; ${cons}`));
+      else rows.push(row("blocking", loc(f, c), `${what}; not covered by versioning, migration or deprecation in PLAN.md ## Contracts`, `${ev}; ${cons}; rule: contract-break`));   // A424: the finding rule id submit asks
     } else if (c.rule === "CP-N04" || c.rule === "CP-N07") rows.push(row("info", loc(f, c), what, `${ev}; ${cons}`));
   }
   for (const g of doc.ignored || []) rows.push(row("info", `${g.path}:1`, `not compared: ${g.reason}`, "changed data file on the not-a-contract list"));
-  for (const j of doc.judged) rows.push(row(j.criterion ? "blocking" : "info", j.location, `judged: ${j.text}${j.criterion ? `; violates: ${j.criterion}` : ""}`, "judged"));
+  for (const j of doc.judged) rows.push(row(j.criterion ? "blocking" : "info", j.location, `judged: ${j.text}${j.criterion ? `; violates: ${j.criterion}` : ""}`, j.criterion ? "judged; rule: contract-break" : "judged"));
   const blocking = rows.some((r) => r.startsWith("blocking|"));
-  if (blocking) for (const f of unsupported) rows.push(row("blocking", `${f.path}:1`, `UNSUPPORTED ${f.format}: ${f.reason}`, "no compatibility proof for this file"));
+  if (blocking) for (const f of unsupported) rows.push(row("blocking", `${f.path}:1`, `UNSUPPORTED ${f.format}: ${f.reason}`, "no compatibility proof for this file; rule: contract-break"));
   // nothing recognized while the focus runs (a contract signal or flag selected it) proves nothing
   const empty = doc.files.length === 0;
   const result = blocking ? "FAIL" : unsupported.length || empty ? "UNSUPPORTED" : "PASS";

@@ -226,10 +226,10 @@ test('submit: findings decide the gate; PASS with a blocking row, FAIL without o
   const d = impl();
   const base = ['submit', 'LC', '--confidence', 'high', '--focus', 'rules+tests', '--artifact', REPORT.REVIEW_SMALL, '--report', '-'];
   const rows = out('rows');
-  writeFileSync(rows, `blocking|impl.txt:3|lookup returns the wrong value for an empty key|${SCAN}\n`);
+  writeFileSync(rows, `blocking|impl.txt:3|lookup returns the wrong value for an empty key|${SCAN}; rule: wrong-result\n`);
   const f = accepted(A(d, [...base, '--findings', rows], { role: 'reviewer', input: '# rules review\n' }), 'derived FAIL');
   assert.match(f.out, /^submitted: LC reviewer FAIL gate=REVIEW_SMALL \(results\/001-reviewer\.result\.md\)$/m);
-  assert.match(read(d, '.agents/runs/LC/results/001-reviewer.result.md'), /^\| REVIEW_SMALL-1 \| blocking \| impl\.txt:3 \| lookup returns the wrong value for an empty key \| traced: empty key -> nil; scan: grep -n lookup impl\.txt; instances: single \|$/m);
+  assert.match(read(d, '.agents/runs/LC/results/001-reviewer.result.md'), /^\| REVIEW_SMALL-1 \| blocking \| impl\.txt:3 \| lookup returns the wrong value for an empty key \| traced: empty key -> nil; scan: grep -n lookup impl\.txt; instances: single; rule: wrong-result \|$/m);
   refused(A(d, [...base, '--result', 'PASS', '--findings', rows], { role: 'reviewer', input: '# r\n' }), 'declared PASS', 'submit rejected: --result PASS contradicts 1 blocking finding(s); the result of a gate follows from the findings');
   refused(A(d, [...base, '--result', 'FAIL', '--findings', 'none'], { role: 'reviewer', input: '# r\n' }), 'declared FAIL', 'submit rejected: --result FAIL needs at least one blocking finding');
   refused(A(d, [...base, '--bogus', 'x'], { role: 'reviewer', input: '# r\n' }), 'unknown option', 'submit: unknown option --bogus');

@@ -14,6 +14,15 @@ const DIFF = join(skill, "scripts/diff-contract.mjs");
 const VALIDATE = join(skill, "scripts/validate-contract.mjs");
 const { RULES, parseYaml, parseJson, parseProto, parseGraphql, diffFile, load, kindOf, coverage, planBullets, consumersFrom, run, NOT_A_CONTRACT } = await import(DIFF);
 const { validate, gate } = await import(VALIDATE);
+import { parseFindingRows } from "../../control-plane/agents/scripts/core/submit.mjs";
+/** A424: the FAIL rows pass the `--findings` check of `agent.sh submit` for ROLE (the same function), and without their `rule:` segment they are refused, naming the row. */
+const submitsRows = (rows, role) => {
+  const text = `${rows.join("\n")}\n`;
+  assert.ok(rows.some((r) => /^\|? *(?:[A-Z_]+-\d+ *\| *)?blocking *\|/.test(r)), "no blocking row to submit");
+  assert.equal(parseFindingRows(text, role).error, "");
+  assert.match(parseFindingRows(text.replace(/; rule: [a-z-]+/g, ""), role).error, /^blocking row \d+ has no rule id from the shipped list/);
+};
+
 const EXPECTED = JSON.parse(readFileSync(join(fixture, "EXPECTED.json"), "utf8"));
 const SCHEMA = JSON.parse(readFileSync(join(skill, "schema/contract.schema.json"), "utf8"));
 const RULES_MD = readFileSync(join(skill, "references/RULES.md"), "utf8");
@@ -481,4 +490,11 @@ test("fixture: whole diff FAILs with the planted uncovered breaks only; subsets 
   assert.match(r.stderr, /consumers searched/);
   writeFileSync(join(base, "garbage.json"), "{");
   assert.equal(spawnSync("node", [VALIDATE, join(base, "garbage.json")]).status, 2);
+});
+
+test("A424: the FAIL rows of validate-contract pass the submit check of the reviewer (a rule id on every blocking row)", () => {
+  const un = file([], { path: "l.yaml", format: "yaml", status: "unsupported", reason: "anchor" });
+  const g = gate(doc([file([change()]), un], { judged: [{ id: "J-1", location: "o.yaml:3", text: "naming drifts", criterion: "PLAN: names are camelCase" }] }));
+  assert.equal(g.result, "FAIL");
+  submitsRows(g.rows, "reviewer");
 });

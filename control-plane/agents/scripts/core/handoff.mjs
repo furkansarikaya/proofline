@@ -15,7 +15,7 @@ import { ProoflineError, fail } from './errors.mjs';
 import { findApproval } from './approvals.mjs';
 import { consumeApproval, requireOpenRun } from './approve.mjs';
 import { dbGuardCheck } from './dbguard.mjs';
-import { hashFile } from './fingerprint.mjs';
+import { hashFile, knowledgeBaseNow } from './fingerprint.mjs';
 import { approvedMeasureTargets, evidenceRepairCovers } from './evidencerepair.mjs';
 import { planTestsWithoutDurationOf } from './testreview.mjs';
 import { ensurePlanningWindow } from './planningattest.mjs';
@@ -485,6 +485,8 @@ export function recordHandoff(ctx, id, phase, reReview = false) {
         verifyRequiredGates(ctx, dir, id, 'reuse', 'CODE_DONE blocked');
       }
       setRunValue(ctx, id, 'handoff', 'code_done_patch_sha256', patch);
+      // A424 (issue 429 AC-3): the knowledge documents of the plan scope as the gates passed them; the knowledge step may add to them without making a gate stale
+      if (gatesEnforced(ctx, dir) && current !== 'CODE_DONE') { const kb = knowledgeBaseNow(ctx, dir); const own = new Set(patchManifest(ctx, dir).map((x) => x.slice(0, x.lastIndexOf('|')))); if (kb.length > 0) led(ctx, id, 'knowledge-base', '-', '-', kb.map(([p, n, h]) => `${p}@${n}:${h}${own.has(p) ? ':owned' : ''}`).join(' ')); }
       settleSpecialists(ctx, id, 'clean');   // B2: a window file of a stopped specialist is stale now
       break;
     default: // DONE

@@ -156,8 +156,8 @@ export function submission(doc, artifact = "reviews/performance-proof/REPORT.md"
     return { result: "UNSUPPORTED", reason: `performance INCONCLUSIVE: ${why}; not a FAIL; ${one(doc.next_step)}` };
   }
   const rows = doc.measurements.filter((m) => m.status === "FAIL")
-    .map((m) => `blocking|-|${m.id} ${one(m.metric)}: ${one(m.reason)}|${artifact}`);
-  for (const j of doc.judged) rows.push(`${j.violates_criterion ? "blocking" : "info"}|${one(j.path) || "-"}|${j.id} judged: ${one(j.text)}${j.violates_criterion ? ` (violates: ${one(j.criterion)})` : ""}|${artifact}`);
+    .map((m) => `blocking|-|${m.id} ${one(m.metric)}: ${one(m.reason)}|${artifact}; rule: performance`);   // A424: the finding rule id submit asks of a blocking row
+  for (const j of doc.judged) rows.push(`${j.violates_criterion ? "blocking" : "info"}|${one(j.path) || "-"}|${j.id} judged: ${one(j.text)}${j.violates_criterion ? ` (violates: ${one(j.criterion)})` : ""}|${artifact}${j.violates_criterion ? "; rule: performance" : ""}`);
   if (doc.status === "PASS" && !verified)
     return { result: "UNSUPPORTED", reason: "performance INCONCLUSIVE: thresholds unverified (validated without --config and --plan); not a PASS; re-run validate-performance.mjs with --config .agents/config.yaml --plan <run>/PLAN.md --rows", rows };
   return { result: doc.status, rows };

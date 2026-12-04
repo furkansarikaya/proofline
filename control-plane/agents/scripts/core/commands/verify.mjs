@@ -7,7 +7,8 @@ import { statSync } from 'node:fs';
 import * as proc from '../proc.mjs';
 import { bytes } from '../config.mjs';
 import { fail, unsupported } from '../errors.mjs';
-import { baselineFingerprint, hashFile, pathFingerprint } from '../fingerprint.mjs';
+import { baselineFingerprint, hashFile, knowledgeGatedPrefix, pathFingerprint } from '../fingerprint.mjs';
+import { createHash } from 'node:crypto';
 import { git, isAncestor, sortUnique, trackedPaths, untrackedPaths } from '../git.mjs';
 import { verifyLifecycleGates, taskPatchFingerprint } from '../gates.mjs';
 import { boundNames, listNames } from '../ledger.mjs';
@@ -192,7 +193,12 @@ export function knowledgeOwnedPaths(ctx, id) {
       if (changed === '') continue;
       if (knownControlArtifact(ctx, id, changed)) continue;
       if (!inKnowledgeScope(ctx, changed)) continue;
-      if (authorizedPath(maps, changed)) continue;
+      if (authorizedPath(maps, changed)) {
+        // A424 (issue 429 AC-3): a plan-scope knowledge document the knowledge step only ADDED to (its gated base unchanged at the start) is a page of that step
+        const kp = knowledgeGatedPrefix(ctx, dir, changed);
+        if (kp !== null && createHash('sha256').update(kp).digest('hex') !== pathFingerprint(ctx, changed)) out.push(changed);
+        continue;
+      }
       const prior = baselineFingerprint(ctx, type, changed, dir);
       // a path that cannot be baselined (a symlink, a nested git directory, a submodule) fails the whole command, as the shell's pipeline does under set -e
       const current = pathFingerprint(ctx, changed);

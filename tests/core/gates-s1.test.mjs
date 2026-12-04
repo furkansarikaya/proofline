@@ -117,7 +117,7 @@ test('sc_submit: script-built header, normalized artifact, derived result, assig
   refused(sub(['--focus', 'rules+tests', '--artifact', '../../../impl.txt', '--confidence', 'high']), 'an artifact outside the run was accepted', 'inside the run');
   refused(sub(['--focus', 'plan', '--artifact', 'reviews/proof-review/small/REPORT.md', '--confidence', 'high']), 'an artifact of another focus was accepted', 'outside the paths');
   // the result follows from the findings
-  const rows = scratch('f.rows', 'blocking|impl.txt:1|lookup returns the wrong value for an empty key|traced: empty key -> nil; scan: grep -n lookup impl.txt; instances: single\n');
+  const rows = scratch('f.rows', 'blocking|impl.txt:1|lookup returns the wrong value for an empty key|traced: empty key -> nil; scan: grep -n lookup impl.txt; instances: single; rule: wrong-result\n');
   refused(sub(['--focus', 'rules+tests', '--result', 'PASS', '--findings', rows, '--confidence', 'high']), 'PASS with a blocking finding was accepted', 'contradicts');
   accepted(sub(['--focus', 'rules+tests', '--findings', rows, '--confidence', 'high']), 'submit with a blocking finding');
   assert.equal(gst(d, 'REVIEW_SMALL'), 'fail', 'blocking findings did not fail the gate');
@@ -148,7 +148,7 @@ test('sc_language: non-English report and findings are rejected at submit; block
   wr(d, '.agents/local/prompts/history/1-aaaaaaaa.txt', 'Kullanıcı isteği: sürümü düzelt\nşöyle\n');
   wr(d, `${small}/REPORT.md`, 'The review is complete.\n\n> Kullanıcı isteği: sürümü düzelt\n\n```\nşöyle\n```\nJosé reviewed it.\n');
   accepted(sub([]), 'a quoted request / one accented name was refused');
-  refused(sub(['--findings', scratch('tr.rows', 'blocking|impl.txt:1|değer üretilmiyor şöyle|traced; scan: grep -n lookup impl.txt; instances: single\n')]), 'Turkish findings were accepted', EN);
+  refused(sub(['--findings', scratch('tr.rows', 'blocking|impl.txt:1|değer üretilmiyor şöyle|traced; scan: grep -n lookup impl.txt; instances: single; rule: wrong-result\n')]), 'Turkish findings were accepted', EN);
   refused(sub(['--findings', scratch('ag.rows', 'blocking|impl.txt:1|wrong value|agent.sh pipeline LC\n')]), 'a reviewer opted out of the scan rule with an agent.sh evidence prefix', 'reserved for rows the script adds');
 });
 
@@ -182,7 +182,7 @@ test('sc_stdin_contract: both-stdin refused, separator split, --findings none, i
   assert.notEqual(both.status, 0, 'both-stdin was accepted');
   assert.match(both.text, /only one of --report\/--findings may read stdin[\s\S]*=== FINDINGS ===/, `both-stdin message wrong: ${both.text}`);
   // the documented separator splits one document
-  accepted(sub(['--report', '-', '--findings', '-'], 'review of the tree\n\n=== FINDINGS ===\nblocking|impl.txt:1|wrong value|traced; scan: grep -n lookup impl.txt; instances: single\ninfo|impl.txt:2|a note|seen\n'), 'separator submit');
+  accepted(sub(['--report', '-', '--findings', '-'], 'review of the tree\n\n=== FINDINGS ===\nblocking|impl.txt:1|wrong value|traced; scan: grep -n lookup impl.txt; instances: single; rule: wrong-result\ninfo|impl.txt:2|a note|seen\n'), 'separator submit');
   assert.equal(gst(d, 'REVIEW_SMALL'), 'fail', 'separator findings did not fail the gate');
   const rep = rd(d, rp);
   assert.ok(rep.includes('review of the tree') && !/FINDINGS|wrong value/.test(rep), 'report not split from the findings');

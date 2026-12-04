@@ -9,7 +9,7 @@ import { fail } from './errors.mjs';
 import { approvedBatchTask, findApproval, latestRequest } from './approvals.mjs';
 import { lintWarning } from './commandsprop.mjs';
 import { batchAnswerRow } from './knownissues.mjs';
-import { approvalBound, consumeApproval, mutantNeedFor, mutationBudget, planTestAcs, requestApproval, requireOpenRun, runLanguage } from './approve.mjs';
+import { approvalBound, consumeApproval, mutantNeedFor, mutationBudget, planTestAcs, requestApproval, requestApprovals, requireOpenRun, runLanguage, scopeTriggers } from './approve.mjs';
 import { applyApprovedBudget } from './gatecmd.mjs';
 import { dbGuardCheck } from './dbguard.mjs';
 import { hashFile } from './fingerprint.mjs';
@@ -389,6 +389,27 @@ function exceptionsChanged(ctx, dir) {
   return exceptionsHash(fileText(ctx, `${dir}/PLAN.md`) ?? '') !== last;
 }
 
+/** The scope paths of PLAN.md the frozen scope does not have, each with a leading space ('' when none, or before the first freeze). @param {Context} ctx @param {string} dir */
+function addedScopePaths(ctx, dir) {
+  if (!sectionKeyPresent(ctx, dir, 'freeze', 'scope_paths')) return '';
+  const old = sectionValue(ctx, dir, 'freeze', 'scope_paths').split(',');
+  let added = '';
+  for (const p of scopePaths(planScope(ctx, dir).rows)) if (!old.includes(p)) added += ` ${p}`;
+  return added;
+}
+
+/**
+ * A424 (issue 428): does this freeze (MODE) refuse without the user's scope approval? The same conditions `freezeApprovals` checks one by one below: a `decision: fix` defect, a changed
+ * `## Test exceptions` at a refreeze, a test review budget cap above the defaults, scope paths an amendment adds (not when the sibling-test class covers them).
+ * @param {Context} ctx @param {string} id @param {string} dir @param {string} mode @param {boolean} inClass
+ */
+function scopeRequired(ctx, id, dir, mode, inClass) {
+  if (taskDefectFixes(fileText(ctx, `${dir}/TASK.md`) ?? '').length > 0) return true;
+  if (mode === 'refreeze' && exceptionsChanged(ctx, dir)) return true;
+  if (reviewBudgetAboveDefaults(ctx, fileText(ctx, `${dir}/PLAN.md`) ?? '') !== '') return true;
+  return mode === 'refreeze' && !inClass && addedScopePaths(ctx, dir) !== '';
+}
+
 /**
  * `freeze_approvals ID MODE`: the approval files to consume, after every condition has held.
  * @param {Context} ctx @param {string} id @param {string} mode @param {boolean} [inClass] A403: the refreeze only adds existing test files to `## Sibling tests` and the user's batch or plan
@@ -401,6 +422,16 @@ function freezeApprovals(ctx, id, mode, inClass = false) {
   /** @type {string[]} */ const out = [];
   if (runAutonomy(ctx, dir) === 'supervised' && !inClass) {
     const a = findApproval(ctx, id, 'plan', plan);
+    // A424 (issue 428 AC-1): the scope approval this freeze also needs is named in the same refusal, to be asked in the same question turn as the plan approval
+    if (a === null && scopeRequired(ctx, id, dir, mode, inClass) && findApproval(ctx, id, 'scope', plan) === null) {
+      const why = scopeTriggers(ctx, id).map((x) => x[0]).join('; ');
+      if (mode === 'refreeze' && addedScopePaths(ctx, dir) !== '') {
+        // A403: the refusal writes the requests (once per plan content), so a batch parks on them and the lead relays them; here both, in one question
+        const open = ['plan', 'scope'].filter((k) => { const r = latestRequest(ctx, id, k); return !(r !== null && gateField(ctx, r, 'bound') === approvalBound(ctx, id, k)); });
+        if (open.length > 0) requestApprovals(ctx, id, ['plan', 'scope']);
+      }
+      fail(`supervised freeze requires the plan approval and the scope approval for this PLAN.md (${why}): ask both in one question turn: 'agent.sh request-approval ${id} plan scope', relay it; the user answers both in one message ("approve plan, approve scope")`);
+    }
     if (a === null) fail(`supervised freeze requires a plan approval for this PLAN.md: run 'agent.sh request-approval ${id} plan', relay it, then 'agent.sh approve ${id} plan'`);
     out.push(a);
   }
@@ -410,7 +441,7 @@ function freezeApprovals(ctx, id, mode, inClass = false) {
   }
   if (taskDefectFixes(fileText(ctx, `${dir}/TASK.md`) ?? '').length > 0) {
     const a = findApproval(ctx, id, 'scope', plan);
-    if (a === null) fail(`TASK.md lists a pre-existing defect with 'decision: fix': changing behaviour nobody asked for needs the user's scope approval for this PLAN.md ('agent.sh request-approval ${id} scope'), or list it as 'decision: report' and leave it unchanged`);
+    if (a === null) fail(`TASK.md lists ${taskDefectFixes(fileText(ctx, `${dir}/TASK.md`) ?? '').length} pre-existing defect(s) with 'decision: fix': fixing them widens the scope and needs the user's scope approval for this PLAN.md ('agent.sh request-approval ${id} scope'), or list them as 'decision: report' and leave them unchanged`);
     out.push(a);
   }
   const bad = verifyIntentProvenance(ctx, id).map((x) => `${x} `).join('');
@@ -446,9 +477,7 @@ function freezeApprovals(ctx, id, mode, inClass = false) {
     if (a !== null && !out.includes(a)) out.push(a);
   }
   if (mode === 'refreeze' && sectionKeyPresent(ctx, dir, 'freeze', 'scope_paths')) {
-    const old = sectionValue(ctx, dir, 'freeze', 'scope_paths').split(',');
-    let added = '';
-    for (const p of scopePaths(planScope(ctx, dir).rows)) if (!old.includes(p)) added += ` ${p}`;
+    const added = addedScopePaths(ctx, dir);
     if (added !== '' && !inClass) {
       const a = findApproval(ctx, id, 'scope', plan);
       if (a === null) {

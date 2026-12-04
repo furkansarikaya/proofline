@@ -10,7 +10,7 @@ import { fail } from './errors.mjs';
 import { git, gitPaths } from './git.mjs';
 import { isFile } from './paths.mjs';
 import { scratchRoot } from './pathin.mjs';
-import { fileLines, fileText, planScope, scopePaths } from './records.mjs';
+import { fileLines, fileText, ledgerRows, planScope, scopePaths, sectionValue } from './records.mjs';
 import { blockOnlyText, hasBlockMarkers, inKnowledgeScope, installedControlPath, installedControlPaths, knowledgeScopeEntries, stripProoflineBlock, words } from './scope.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 
@@ -213,6 +213,81 @@ function namedPaths(ctx) {
   return { named, keep, td };
 }
 
+// ---- the knowledge step's additions (A424, issue 429 AC-3, AC-4) ---------------------------------------------------------------------
+
+/** The documents the knowledge step may add to: markdown only (review round 1: an appended JSON, YAML or text line can change what a program reads, e.g. a later duplicate key). */
+const KNOWLEDGE_DOC = /\.md$/i;
+
+/**
+ * The plan scope paths whose content the gates are bound to and the knowledge step may only add to: knowledge-scope documents (`knowledge_scope_root`, KNOWLEDGE_DOC) of the plan
+ * scope that are regular files. `handoff CODE_DONE` records each with its length, sha256 and whether it was a task-owned (changed) path then, in a sealed `knowledge-base` ledger row.
+ * @param {Context} ctx @param {string} dir @returns {Array<[string, number, string]>} path, byte length, sha256
+ */
+export function knowledgeBaseNow(ctx, dir) {
+  /** @type {Array<[string, number, string]>} */ const out = [];
+  for (const p of scopePaths(planScope(ctx, dir).rows)) {
+    if (!KNOWLEDGE_DOC.test(p) || /[\s@=]/.test(p) || !inKnowledgeScope(ctx, p)) continue;
+    let st; try { st = lstatSync(`${ctx.root}/${p}`); } catch { continue; }
+    if (!st.isFile()) continue;
+    out.push([p, st.size, hashFile(`${ctx.root}/${p}`)]);
+  }
+  return out;
+}
+
+/**
+ * The base of each knowledge document of a run at the knowledge step: the latest sealed `knowledge-base` row, only while the handoff is CODE_DONE or DONE (a reopen sends it back
+ * to IMPLEMENTING, and then the whole file counts again). path -> [length, sha256]. @param {Context} ctx @param {string} dir @returns {Map<string, [number, string, boolean]>}
+ */
+function knowledgeBase(ctx, dir) {
+  /** @type {Map<string, [number, string, boolean]>} */ const m = new Map();
+  if (!['CODE_DONE', 'DONE'].includes(sectionValue(ctx, dir, 'handoff', 'state'))) return m;
+  const row = ledgerRows(ctx, dir, 'knowledge-base').pop();
+  if (row === undefined) return m;
+  for (const t of row.detail.split(' ')) {
+    const x = /^([^@=\s]+)@([0-9]+):([0-9a-f]{64})(:owned)?$/.exec(t);
+    if (x) m.set(x[1], [Number(x[2]), x[3], x[4] !== undefined]);
+  }
+  return m;
+}
+
+/**
+ * The gated content of a knowledge document REL of the run DIR: the recorded base when the file now holds it unchanged as its first bytes (the knowledge step only ADDED to it),
+ * else null (the file was changed or shortened, or is not a recorded base: the whole file counts, so a gate that read the old text is stale). Never for code or test files.
+ * @param {Context} ctx @param {string} dir @param {string} rel @returns {Buffer | null}
+ */
+export function knowledgeGatedPrefix(ctx, dir, rel) { return knowledgeGated(ctx, dir, rel)?.pre ?? null; }
+
+/** `knowledgeGatedPrefix` and whether the document was a task-owned (changed) path when CODE_DONE recorded it. @param {Context} ctx @param {string} dir @param {string} rel @returns {{ pre: Buffer, owned: boolean } | null} */
+export function knowledgeGated(ctx, dir, rel) {
+  const b = knowledgeBase(ctx, dir).get(rel);
+  if (b === undefined || !KNOWLEDGE_DOC.test(rel)) return null;
+  let buf; try { if (!lstatSync(`${ctx.root}/${rel}`).isFile()) return null; buf = readFileSync(`${ctx.root}/${rel}`); } catch { return null; }
+  if (buf.length < b[0]) return null;
+  const pre = buf.subarray(0, b[0]);
+  // review round 1: the recorded text ends a line, so an addition starts a new line and cannot extend the last reviewed one
+  if (pre.length > 0 && pre[pre.length - 1] !== 0x0a) return null;
+  return createHash('sha256').update(pre).digest('hex') === b[1] ? { pre, owned: b[2] } : null;
+}
+
+/**
+ * The gated content of the knowledge document REL for the project-wide gate fingerprint (review round 1): only the run that judges REL may exempt its additions, so the prefix counts
+ * when exactly one run recorded a knowledge base for REL and no other open run (not DONE, FAILED or BLOCKED) names REL in its plan scope; else null (the whole file counts).
+ * @param {Context} ctx @param {string} rel @returns {Buffer | null}
+ */
+function judgedKnowledgePrefix(ctx, rel) {
+  let runs = [];
+  try { runs = readdirSync(`${ctx.root}/.agents/runs`).sort(); } catch { return null; }
+  /** @type {string[]} */ const withBase = [];
+  for (const r of runs) {
+    const d = `${ctx.root}/.agents/runs/${r}`;
+    if (!isFile(`${d}/RUN.yaml`) || !isFile(`${d}/PLAN.md`) || !scopePaths(planScope(ctx, d).rows).includes(rel)) continue;
+    if (knowledgeBase(ctx, d).has(rel)) { withBase.push(d); continue; }
+    if (['FAILED', 'BLOCKED'].includes(sectionValue(ctx, d, 'execution', 'state')) || sectionValue(ctx, d, 'handoff', 'state') === 'DONE') continue;
+    return null;
+  }
+  return withBase.length === 1 ? knowledgeGatedPrefix(ctx, withBase[0], rel) : null;
+}
+
 /** A path exists in the working tree (a link counts). @param {Context} ctx @param {string} rel */
 function onDisk(ctx, rel) { try { lstatSync(`${ctx.root}/${rel}`); return true; } catch { return false; } }
 
@@ -274,7 +349,17 @@ export function contentFingerprint(ctx, mode = '') {
           for (const c of chunks(list, 500)) g(['rm', '-q', '--cached', '--ignore-unmatch', '--', ...c]);
         }
         const add = named.filter((n) => inKnowledgeScope(ctx, n) && isFile(`${ctx.root}/${n}`));
-        if (add.length > 0 && g(['add', '-f', '--', ...add]).status !== 0) return '';
+        // A424 (issue 429 AC-3): a knowledge document of a plan scope whose recorded base is unchanged at its start counts with that base only (the knowledge step's additions are
+        // not what the gates checked); a changed or shortened one counts whole
+        /** @type {Array<[string, Buffer]>} */ const pre = [];
+        for (const n of add) { const p = judgedKnowledgePrefix(ctx, n); if (p !== null) pre.push([n, p]); }
+        const whole = add.filter((n) => !pre.some(([x]) => x === n));
+        if (whole.length > 0 && g(['add', '-f', '--', ...whole]).status !== 0) return '';
+        for (const [n, p] of pre) {
+          const h = g(['hash-object', '-w', '--stdin'], p);
+          const blob = h.out.replace(/\n+$/, '');
+          if (h.status !== 0 || blob === '' || g(['update-index', '--add', '--cacheinfo', `100644,${blob},${n}`]).status !== 0) return '';
+        }
       }
       if (keep.length > 0 && g(['add', '-f', '--', ...keep]).status !== 0) return '';
       const inst = installedOnDisk(ctx);

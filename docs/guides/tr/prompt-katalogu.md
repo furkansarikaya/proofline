@@ -1,6 +1,6 @@
 # Prompt kataloğu
 
-<!-- translated-from: docs/guides/prompt-catalogue.md; blob: 7dee8724d13429d97e6da3a819fa9f5036ddc2a6 -->
+<!-- translated-from: docs/guides/prompt-catalogue.md; blob: 79696ade9d6d1dd3e883f1b48966a651c8e1ce03 -->
 
 Bu belge, [prompt-catalogue.md](../prompt-catalogue.md) İngilizce sayfasının Türkçe çevirisidir; çevirinin izlediği İngilizce metnin git blob kimliği dosya başındaki `translated-from` satırındadır. İngilizce sürüm esastır, çeviri geride kalabilir (CI bunu uyarı olarak bildirir).
 
@@ -72,7 +72,7 @@ Ajan oturumuna yapıştırabileceğin prompt'lar. Claude Code'da `/proofline <al
 | Planı onayla | `Planı onaylıyorum` |
 | Aktarılan soruyu cevapla | numaralı soruları kendi cümlenle doğrudan cevapla |
 | Gate FAIL oldu, düzeltsin | `devam et` (fix loop en fazla 2 tur çalışır) |
-| Güvenlik dışı tek bir bulguyu waive et | `RULES-3 waive edilsin, onaylıyorum, çünkü legacy modül gelecek sprint değişiyor` (bulgu id'si ve somut gerekçe; güvenlik ve secret bulguları waive edilemez) |
+| Güvenlik dışı tek bir bulguyu waive et | `waive RULES-3: legacy modül gelecek sprint değişiyor` (tek mesaj: bulgu id'si, iki nokta ve somut gerekçe onayın kendisidir, ikinci kez sorulmaz; birden çok id: `waive QA-4, QA-5: <gerekçe>`; güvenlik ve secret bulguları waive edilemez) |
 | Tur hakkı bittikten sonra ek tur | `Bir round daha onaylıyorum` |
 | Plan'ın doğrulayamadığı yüksek riskli bir varsayımı cevapla | mesajı `accept AS-1` ile başlat (id sorudaki id'dir; birden fazla: `accept AS-1 and AS-2`), devamında "not", "if", "unless", "but" ya da Türkçe karşılıkları olmasın; ya da doğrusunu yaz. Başka hiçbir şey onu kabul etmez |
 | Bir kontrol UNSUPPORTED döndü | varsayılan olarak bir şey gerekmez: completion report'ta kanıtlanmamış olarak listelenir (`## Unsupported Checks`, `not proven: ...`); kanıtlamak için eksik aracı kendin kur ve yeniden çalıştır |

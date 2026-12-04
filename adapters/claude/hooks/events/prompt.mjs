@@ -120,7 +120,9 @@ export async function handle(ctx) {
   const timeoutMsg = (run, tree) => (anyFileHolds([`${tree}/.agents/runs/${run}/approvals`, `${ctx.sharedLocal}/approvals`], `capture_id: "${sess}:${capS}:${h}"`)
     ? "proofline: your approval was recorded (the approval step ran past the hook's time budget but finished writing it)."
     : "proofline: your approval could not be recorded, send it again (the approval step ran out of time).");
-  if (ctx.act !== 'INVALID' && requestOpen) {
+  // A424 (issue 421): a reasoned waiver ("waive QA-1: <reason>") is its own approval, so the step also runs for it when no request is open
+  const waiveLine = /^waive[ \t]+[A-Za-z][A-Za-z0-9_]*-[0-9]+[^\n]*:/im.test(pt);   // column 0 only; the core judges the whole message
+  if (ctx.act !== 'INVALID' && (requestOpen || waiveLine)) {
     ctx.tick(); const a0 = ctx.v;
     try { put(marker, `${h}\n`); } catch { /* ignore */ }
     const r = await ctx.agent(['approve-pending', ctx.act], { budgetMs, promptCapture });
