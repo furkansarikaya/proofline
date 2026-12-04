@@ -245,7 +245,7 @@ jobs:
           - name: legacy-approvals
             mode: files
             pattern: 'none'
-            files: tests/core/answer-forms.test.mjs tests/core/answer-user.test.mjs tests/core/legacy-approval-grammar.test.mjs tests/core/legacy-approval-multi.test.mjs tests/core/legacy-approvals.test.mjs tests/core/legacy-questions.test.mjs tests/core/legacy-waivers.test.mjs tests/core/waiver-stable-key.test.mjs tests/core/reasoned-waive-421.test.mjs tests/core/scope-with-plan-428.test.mjs
+            files: tests/core/answer-forms.test.mjs tests/core/answer-user.test.mjs tests/core/legacy-approval-grammar.test.mjs tests/core/legacy-approval-multi.test.mjs tests/core/legacy-approvals.test.mjs tests/core/legacy-questions.test.mjs tests/core/legacy-waivers.test.mjs tests/core/waiver-stable-key.test.mjs tests/core/reasoned-waive-421.test.mjs tests/core/scope-with-plan-428.test.mjs tests/core/answer-quote.test.mjs
           - name: port-rig-a
             mode: files
             pattern: 'none'
@@ -385,7 +385,7 @@ jobs:
           - name: batch-plan
             mode: files
             pattern: 'none'
-            files: tests/core/batch-plan.test.mjs tests/core/batch-lint.test.mjs tests/core/batch-plan-exception-lines.test.mjs tests/core/batch-golden.test.mjs tests/core/batch-criteria-count.test.mjs tests/core/batch-answers.test.mjs tests/core/batch-docpref-ownrun.test.mjs tests/core/batch-standing-answers.test.mjs tests/core/batch-b5.test.mjs tests/core/batch-cancel.test.mjs tests/core/batch-scope-addresses.test.mjs tests/core/batch-sources.test.mjs tests/core/batch-copy-untracked.test.mjs tests/core/mcp-batch.test.mjs tests/core/mcp-copy-untracked.test.mjs
+            files: tests/core/batch-plan.test.mjs tests/core/batch-lint.test.mjs tests/core/batch-plan-exception-lines.test.mjs tests/core/batch-golden.test.mjs tests/core/batch-criteria-count.test.mjs tests/core/batch-answers.test.mjs tests/core/batch-docpref-ownrun.test.mjs tests/core/batch-standing-answers.test.mjs tests/core/batch-b5.test.mjs tests/core/batch-cancel.test.mjs tests/core/batch-scope-addresses.test.mjs tests/core/batch-sources.test.mjs tests/core/batch-copy-untracked.test.mjs tests/core/mcp-batch.test.mjs tests/core/mcp-copy-untracked.test.mjs tests/core/batch-questions-written.test.mjs
           - name: batch-state
             mode: files
             pattern: 'none'

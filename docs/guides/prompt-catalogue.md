@@ -92,8 +92,8 @@ plain words. `proofline help` lists every subcommand. Turkish translation (this 
 | Goal | Prompt |
 |---|---|
 | Plan the batch: one summary, in dependency order | `/proofline batch TASK-001 TASK-002` or `/proofline batch all` |
-| Approve that whole summary (plan and delivery approvals of its tasks, nothing else) | `approve batch` |
-| Answer the pre-flight questions in the summary | `Q1 a, Q2 b` or `all recommended` (never for the list of expected known issues), or click an option where the lead opens the runtime's option picker for a question (A381; the approval itself is always typed) |
+| Approve that whole summary (plan and delivery approvals of its tasks, nothing else), or reject it (the request is closed and not asked again) | `approve batch` or `reject` |
+| Answer the pre-flight questions in the summary | `Q1 a, Q2 b` or `all recommended` (never for the list of expected known issues); every question is answered by typing (issue 420) |
 | Continue after an interruption | `/proofline batch` |
 | The morning table, from records only | `proofline batch status` |
 | Cancel the batch and clean up its runs, worktrees and batch files (other tasks are not touched; uncommitted work is named and kept until you say to discard it) | `cancel the batch and clean up` |

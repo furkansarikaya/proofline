@@ -59,14 +59,17 @@ function questionFile(p) {
  * `language_awk`: scan mode returns the line where the third foreign letter appears (0 for none); with `collect` it gathers the quoted pieces to look up
  * instead. `ok` is the set of pieces known to be product text.
  * @param {string} text @param {string} file the path the rules look at @param {string} hint @param {string[]} history the captured prompts, one entry per history file (a message)
- * @param {Set<string> | null} ok @param {Set<string> | null} collect
+ * @param {Set<string> | null} ok @param {Set<string> | null} collect @param {number[] | null} [epochs] the send time of each history entry (its file name), for the answer-file rule
  */
-export function scanLine(text, file, hint, history, ok = null, collect = null) {
+export function scanLine(text, file, hint, history, ok = null, collect = null, epochs = null) {
   if (/\/runs\/[^]*\/reviews\/visual-proof\/|\/runs\/[^]*\/reports\/qa-evidence\//.test(file)) return 0; // machine output (A172)
   if (/\/runs\/[^/]+\/reviews\/[^/]+\/[^/]+\/evidence\//.test(file)) return 0; // A388: tool output under reviews/<skill>/<focus>/evidence/ (strings extracted from the project); the reports beside it stay checked
   if (questionFile(file)) return 0;
   const json = /\.jsonl?$/.test(file); // A352: the strings of a JSON file are compared decoded
-  const own = /\/questions\/[^]*\.answer\.md$|\/questions\/[^]*\.answer\.amended-[^]*\.md$|\/approvals\/|\/runs\/[^]*\/TASK\.md$/.test(file);
+  const own = /\/approvals\/|\/runs\/[^]*\/TASK\.md$/.test(file);
+  // issue 420 (AC-4): in an answer file a `> ` line is the user's words, so it is exempt only when it is a captured message of the user (a line of one, or a piece of one on word
+  // boundaries); a quote of any other text, or a non-English line outside a quote, is refused as in any run file
+  const answerFile = /\/questions\/[^/]*\.answer(\.amended-[^/]*)?\.md$/.test(file);
   const lines = textLines(text);
   // one message at a time: the history files carry no line end (capture.mjs), so a line must never join the end of one message to the start of the next (A247)
   const blob = new Set(history.flatMap((m) => textLines(m)));
@@ -77,6 +80,12 @@ export function scanLine(text, file, hint, history, ok = null, collect = null) {
     return ok !== null && ok.has(t);
   };
   const quoted = (/** @type {string} */ t0) => { const t = trim(t0); return t === '' || blob.has(t); };
+  // A425 review: only the messages sent at or after the question was asked (its asked_at; all of them when the question or its time is not on disk)
+  /** @type {Said[] | null} */ let said = null;
+  const inHistory = (/** @type {string} */ t0) => {
+    if (said === null) { const since = answerFile ? askedAtOf(file) : 0; said = history.filter((_, k) => epochs === null || (epochs[k] ?? 0) >= since).map(toSaid); }
+    return userSaid(said, norm(t0));
+  };
   const count = (/** @type {string} */ t) => (t.match(FOREIGN) ?? []).length;
   /** @param {string} t @param {boolean} js whether the text is a line of a JSON file (its quotes may be escaped) @returns {string} */
   const stripSpans = (t, js = json) => {
@@ -106,7 +115,10 @@ export function scanLine(text, file, hint, history, ok = null, collect = null) {
     const line = lines[i];
     if (new RegExp(`^${WSP}*\`\`\``).test(line)) { fence = !fence; continue; }
     let t = line; let skip = false;
-    if (fence || new RegExp(`^${WSP}*>`).test(line)) {
+    if (answerFile && !fence && new RegExp(`^${WSP}*>`).test(line)) {
+      const q = t.replace(new RegExp(`^${WSP}*>${WSP}?`), '');
+      if (trim(q) === '' || inHistory(q)) skip = true;
+    } else if (fence || new RegExp(`^${WSP}*>`).test(line)) {
       if (own) skip = true;
       else { t = t.replace(new RegExp(`^${WSP}*>${WSP}?`), ''); if (quoted(t) || inprod(t)) skip = true; }
     }
@@ -123,6 +135,49 @@ function confirmPattern(piece) {
   const pre = /^[!-/:-@[-`{-~ \t\n\v\f\r\x00-\x1f\x7f]/.test(piece) ? '' : '(^|[[:punct:][:space:]])';
   const post = /[!-/:-@[-`{-~ \t\n\v\f\r\x00-\x1f\x7f]$/.test(piece) ? '' : '($|[[:punct:][:space:]])';
   return `${pre}${pat}${post}`;
+}
+
+const squeezeWs = (/** @type {string} */ t) => t.replace(new RegExp(`${WSP}+`, 'g'), ' ');
+
+/** @typedef {{ corpus: string, lines: Set<string> }} Said one captured message: its text white space squeezed, and each of its lines white space normalised */
+/** @param {string} m a captured message @returns {Said} */
+const toSaid = (m) => ({ corpus: squeezeWs(m), lines: new Set(textLines(m).map(norm).filter((l) => l !== '')) });
+
+/**
+ * Issue 420: is this text (white space normalised) the user's own words: a whole line of one captured message (any length; a trailing space, a CR or an indentation does not count), or a
+ * piece of at most 1000 characters of one on word boundaries? The answer file's quote rule (above) and `answer` (which writes such lines as `> ` quote lines) use this one test.
+ * @param {Said[]} said the captured messages @param {string} piece
+ */
+export function userSaid(said, piece) {
+  if (piece === '') return false;
+  return said.some((s) => s.lines.has(piece)) || (piece.length <= 1000 && said.some((s) => inCorpus(s.corpus, piece)));
+}
+
+/** The send time of a history entry from its name `<epoch>-<sha8>.txt` (0 when the name has none). @param {string} n */
+const epochOf = (n) => { const m = /^([0-9]+)-/.exec(n); return m ? Number(m[1]) : 0; };
+
+/** The `asked_at` of the question an answer file answers (`NNN.answer[.amended-K].md` -> `NNN.md`), 0 when unknown. @param {string} file */
+function askedAtOf(file) {
+  const m = /^(.*\/questions\/[0-9]{3})\.answer(\.amended-[^/]*)?\.md$/.exec(file);
+  const q = m ? readBytes(`${m[1]}.md`) : null;
+  const a = q === null ? null : /^asked_at: ([0-9]+)$/m.exec(q);
+  return a ? Number(a[1]) : 0;
+}
+
+/**
+ * The captured messages of the user (prompts/history, named `<epoch>-<sha8>.txt`), one entry per message, for `userSaid`; with SINCE only those sent at or after that epoch.
+ * @param {Context} ctx @param {number} [since]
+ */
+export function userMessages(ctx, since = 0) {
+  const prompts = `${sharedDirOf(ctx, 'prompts')}/history`;
+  return sortedNames(prompts, /^[0-9]+-[0-9a-f]+\.txt$/).filter((n) => epochOf(n) >= since).map((n) => toSaid(readBytes(`${prompts}/${n}`) ?? ''));
+}
+
+/** The captured messages (prompts/history) and the send time of each. @param {Context} ctx */
+function historyOf(ctx) {
+  const prompts = `${sharedDirOf(ctx, 'prompts')}/history`;
+  const names = sortedNames(prompts, /\.txt$/);
+  return { history: names.map((n) => readBytes(`${prompts}/${n}`) ?? ''), epochs: names.map(epochOf) };
 }
 
 /** Whether the piece occurs on word boundaries in a text (white space squeezed). @param {string} corpus @param {string} piece */
@@ -160,13 +215,14 @@ export function languageOwner(hit) {
 /**
  * The line of the third foreign letter of one text that is not quoted product text, 0 when there is none (the core of `language_scan` for one file).
  * @param {Context} ctx @param {string} file @param {string} text @param {string} hint @param {string[]} history the captured prompts, one entry per message
+ * @param {number[] | null} [epochs] the send time of each entry of HISTORY
  */
-export function languageHit(ctx, file, text, hint, history) {
-  const first = scanLine(text, file, hint, history);
+export function languageHit(ctx, file, text, hint, history, epochs = null) {
+  const first = scanLine(text, file, hint, history, null, null, epochs);
   if (first === 0) return 0;
   // the quoted pieces: product text of the run's TASK.md, of the user's prompts, or of the committed files
   const pieces = new Set();
-  scanLine(text, file, hint, history, null, pieces);
+  scanLine(text, file, hint, history, null, pieces, epochs);
   let run = '';
   const p = hint !== '' ? hint : file;
   if (p.includes('.agents/runs/')) run = p.slice(p.indexOf('.agents/runs/') + '.agents/runs/'.length).split('/')[0];
@@ -202,19 +258,18 @@ export function languageHit(ctx, file, text, hint, history) {
     const r = hgit(ctx, ctx.root, ['grep', '-q', '-I', '-E', '-f', '-', 'HEAD', '--', '.', ':(exclude).agents'], { input: patternBytes(confirmPattern(piece)), stdio: ['pipe', 'ignore', 'ignore'] }); // the pattern goes in on stdin, never as an argument (A250)
     if (r.status === 0) ok.add(piece);
   }
-  return scanLine(text, file, hint, history, ok, null);
+  return scanLine(text, file, hint, history, ok, null, epochs);
 }
 
 /** `language_scan FILE...`: the "relative-path:line" hits of the files that hold non-English text; a missing file is skipped. @param {Context} ctx @param {string[]} files */
 export function languageScanFiles(ctx, files, hint = '') {
-  const prompts = `${sharedDirOf(ctx, 'prompts')}/history`;
-  const history = sortedNames(prompts, /\.txt$/).map((n) => readBytes(`${prompts}/${n}`) ?? '');
+  const { history, epochs } = historyOf(ctx);
   /** @type {string[]} */ const hits = [];
   for (const f of files) {
     if (!isFile(f)) continue;
     const text = readBytes(f);
     if (text === null) continue;
-    const hit = languageHit(ctx, f, text, hint, history);
+    const hit = languageHit(ctx, f, text, hint, history, epochs);
     if (hit !== 0) hits.push(`${f.startsWith(`${ctx.root}/`) ? f.slice(ctx.root.length + 1) : f}:${hit}`);
   }
   return hits;
@@ -238,9 +293,8 @@ export function languageCheck(ctx, args, stdin) {
   const file = stdinMode ? '/proofline-lang.stdin' : f;
   const text = stdinMode ? stdin : (isFile(f) ? readBytes(f) : null);
   if (text === null) return 0; // language_scan: `[ -f FILE ] || continue`
-  const prompts = `${sharedDirOf(ctx, 'prompts')}/history`;
-  const history = sortedNames(prompts, /\.txt$/).map((n) => readBytes(`${prompts}/${n}`) ?? '');
-  const hit = languageHit(ctx, file, text, hint, history);
+  const { history, epochs } = historyOf(ctx);
+  const hit = languageHit(ctx, file, text, hint, history, epochs);
   if (hit === 0) return 0;
   const owner = languageOwner(f);
   ctx.out(`${FAIL_TEXT(`line ${hit}`)}${owner === '' ? '' : `. owner: the ${owner} role must rewrite ${f.startsWith(`${ctx.root}/`) ? f.slice(ctx.root.length + 1) : f}`}\n`);

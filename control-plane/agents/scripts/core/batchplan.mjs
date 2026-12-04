@@ -20,7 +20,7 @@ import { PathKinds } from './pathkind.mjs';
 import { readBytes, textLines } from './records.mjs';
 import { asciiLower } from './shellglob.mjs';
 import { scopeEntries, scopeEntryCovers, taskType } from './taskfile.mjs';
-import { PLUG_LINE, agentCall, answerLetter, batchAskLines, saysAllRecommended, bdOf, bid, deriveState, mdFiles, nextReport, tfile, tid } from './batch.mjs';
+import { PLUG_LINE, agentCall, answerLetter, saysAllRecommended, bdOf, bid, deriveState, mdFiles, nextReport, tfile, tid } from './batch.mjs';
 import { now } from './clock.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 import { lintState } from './configset.mjs';
@@ -262,7 +262,7 @@ function lintTask(ctx, pk, id, file, cls) {
   if (code > max && !(code <= splitPreferenceBound(ctx, cls))) {
     const ceil = code + Math.floor((code + 1) / 2);
     out.push([id, 'split', `The task names ${code} code paths (${cont} content or document paths are not counted); the ${cls} limit is ${max}. Split it? Otherwise the freeze would stop and ask.`,
-      `a) split it into at least ${Math.floor((code + max - 1) / max)} tasks (task-author) [recommended]|b) proceed without splitting, up to ${ceil} code paths (more than that asks again at freeze)${cls === 'CRITICAL' ? '' : `|c) as b, and keep it as my standing preference: a later ${cls} task up to ${ceil} code paths is not split and not asked; typed answer only, undone with: revoke ${SPLIT_PREF_RULE}`}`, 'a', String(ceil)]);
+      `a) split it into at least ${Math.floor((code + max - 1) / max)} tasks (task-author) [recommended]|b) proceed without splitting, up to ${ceil} code paths (more than that asks again at freeze)${cls === 'CRITICAL' ? '' : `|c) as b, and keep it as my standing preference: a later ${cls} task up to ${ceil} code paths is not split and not asked; undone with: revoke ${SPLIT_PREF_RULE}`}`, 'a', String(ceil)]);
   }
   // A416 (issue 408 AC-3): with the user's standing preference the document and content paths it covers are not asked (the plan carries a tdd_exemption with a specific reason
   // per path, as with option a); a path it does not cover (an .mdx page can hold code) is still asked. Without the preference the question is the one it always was.
@@ -271,7 +271,7 @@ function lintTask(ctx, pk, id, file, cls) {
   if (asked.length > 0) {
     const n = asked.length; const shownPaths = asked.slice(0, 4).join(' ');
     out.push([id, 'exempt', `The task names ${n} content or document path(s) (${shownPaths}${n > 4 ? ', ...' : ''}). A document has no RED/GREEN to show, so the plan needs a tdd_exemption for each, or a test. Which?`,
-      `a) tdd_exemption with a specific reason per path, verified by the check the task names [recommended]|b) a test for each path (the plan names it)|c) as a, and keep it as my standing preference for prose documents (.md, .rst, .adoc, ADRs among them; never a file that holds code or data): not asked again; typed answer only, undone with: revoke ${DOC_PREF_RULE}`, 'a', '-']);
+      `a) tdd_exemption with a specific reason per path, verified by the check the task names [recommended]|b) a test for each path (the plan names it)|c) as a, and keep it as my standing preference for prose documents (.md, .rst, .adoc, ADRs among them; never a file that holds code or data): not asked again; undone with: revoke ${DOC_PREF_RULE}`, 'a', '-']);
   }
   // A416 (issue 408 AC-4): a task whose text declares a new dependency is not in the batch (plan(), `needsOwnRun`); its `deprun` question (a new kind: an older batch's `dep` b still parks) is asked there, for the left-out task
   // acceptance criteria
@@ -324,7 +324,7 @@ function lintTask(ctx, pk, id, file, cls) {
 
 const DEP_QUESTION = 'This task is left out of the batch because its text reads as declaring a new dependency, which needs your own approval that a batch does not cover. Is that reading right?';
 /** @param {string} id */
-const depOptions = (id) => `a) yes: leave it out and run it alone with /proofline run ${/^(?:GH|GL)-([0-9]+)$/.exec(id)?.[1] ?? id} [recommended]|b) no, the task adds no dependency: the next batch-plan of these tasks takes it back in (your typed answer only; a dependency it does add is still asked in its run)`;
+const depOptions = (id) => `a) yes: leave it out and run it alone with /proofline run ${/^(?:GH|GL)-([0-9]+)$/.exec(id)?.[1] ?? id} [recommended]|b) no, the task adds no dependency: the next batch-plan of these tasks takes it back in (a dependency it does add is still asked in its run)`;
 /**
  * A416 review round 1: did the user, in the batch in force, answer b to the `deprun` question of task ID by a typed message that is still intact in the prompt history, not older
  * than the summary that asked, and that the `batch-answer` parser still reads as b for THAT question (the checks of carryAnswers)? Returns the message file name, or ''.
@@ -670,7 +670,7 @@ function plan(ctx, argv, stage) {
   for (const r of tabRows(agentCall(ctx, ['design-rationales', '-']).out)) { const [rp, rs] = r; const rl = r.slice(2).join('\t'); if (rp && rs === 'unapproved' && rl) accept.push(['R', rp, '-', rl]); }
   if (accept.length > 0) {
     raw.push(['batch', 'accept', `Accept for THIS batch only the ${accept.length} expected finding(s) and DESIGN.md rationale(s) listed under "Expected known issues and rationales"? A listed finding then stops no task of the batch that does not touch its file, and a listed rationale is approved when its run asks for it. SECRETS and SECURITY findings are never accepted this way, and anything not listed still asks. One decision for the whole list.`,
-      `a) no: each stays blocking and is asked when it appears [recommended]|b) yes: accept the whole list for this batch${accept.some((a) => a[0] === 'R') ? `|c) as b, and keep each listed DESIGN.md rationale for this project while its exact line stays (a changed line is asked again; findings stay for this batch only); typed answer only, undone with: revoke <pattern>` : ''}`, 'a', '-']);
+      `a) no: each stays blocking and is asked when it appears [recommended]|b) yes: accept the whole list for this batch${accept.some((a) => a[0] === 'R') ? `|c) as b, and keep each listed DESIGN.md rationale for this project while its exact line stays (a changed line is asked again; findings stay for this batch only); undone with: revoke <pattern>` : ''}`, 'a', '-']);
   }
   // A200: the code paths each task names (content and document paths are left out): a task that shares one with an earlier task that is not merged waits for it
   /** @type {string[]} */ const pathRows = [];
@@ -814,19 +814,10 @@ function plan(ctx, argv, stage) {
     for (const x of orderList) writeFileSync(`${bd}/tasks/${x.id}.md`, readFileSync(`${stage.dir}/${x.id}.md`));
     put('tasks.tsv', orderList.map((x) => `${x.id}\t${copies.get(x.id)}\t${adapter}\n`).join(''));
   }
-  // A381: the session that plans the batch is the one that asks its pre-flight questions; a selection in the option UI of another session records nothing
-  {
-    let sess = '';
-    for (const v of [ctx.env.CLAUDE_CODE_SESSION_ID, ctx.env.CODEX_SESSION_ID, ctx.env.CODEX_THREAD_ID]) if (v) { sess = v; break; }
-    if (/[^A-Za-z0-9_.-]/.test(sess)) sess = '';
-    if (sess !== '') put('ask-session', `${sess}\n`); else rmSync(`${bd}/ask-session`, { force: true });
-  }
   // A355: the answers carried over are recorded for the new batch id, with the user's original message; they are the user's own answers, not an approval
   for (const [qn, c] of carried) appendFileSync(`${bd}/answers.tsv`, `${bid(ctx)}\t${c.id}\t${qn}\t${c.kind}\t${c.letter}\t${c.param}\t${c.msg}\tcarried:${prev.id}\tanswered_by=user\n`);
   ctx.out(s);
   ctx.out(`\nbatch id: ${bid(ctx)}\n\n`);
-  // A381: the same questions as option-UI blocks, after the summary (never inside it: the approval is bound to the summary's bytes)
-  ctx.out(batchAskLines(lintRows, new Set(carried.keys())));
   return 0;
 }
 

@@ -25,7 +25,8 @@ function hasOpenRequest(dir) {
     if (m[1] > (newest.get(m[2]) ?? '')) newest.set(m[2], m[1]);
   }
   for (const [slug, num] of newest) {
-    const answered = all.some((n) => { const a = /^([0-9]{3})-(.*)\.yaml$/.exec(n); return a !== null && a[2] === slug && a[1] >= num; });
+    // issue 420: a closing record `MMM-closed-<slug>.yaml` (rejected by the user, or superseded) ends it as well
+    const answered = all.some((n) => { const a = /^([0-9]{3})-(.*)\.yaml$/.exec(n); return a !== null && (a[2] === slug || a[2] === `closed-${slug}`) && a[1] >= num; });
     if (!answered) return true;
   }
   return false;
@@ -68,6 +69,9 @@ function approvalMessages(out, prev) {
   const mu = prefixed(out, 'multi: ', 11, 200);
   if (mu.length) msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: several approvals in one message: ${mu.join(';')}`;
   // A410: a segment refused because several runs wait, with the run names to type; each run's step names it alike, so it is said once
+  // issue 420: the user's "reject" closed the open batch request
+  const cl = prefixed(out, 'closed: ', 1, 300);
+  if (cl.length) msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: request ${cl[0]}`;
   const ru = [...new Set(prefixed(out, 'runs: ', 20, 300))].slice(0, 5);
   if (ru.length) msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: ${ru.join('; ')}`;
   return msgs;

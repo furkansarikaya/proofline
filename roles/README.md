@@ -102,10 +102,8 @@ QUESTIONS:
    why: <what depends on the answer>
 ```
 
-A question whose options are short closed answers (two to four, each at most 60 characters, no quote or question
-mark, none asking for the user's own words) is also offered to the user in the runtime's option picker; when every
-question of the result is closed (at most four), one picker call answers them all and the selection is recorded as
-the user's answer (issue 370; A367, A381). Any other question is relayed as written.
+Every question is relayed to the user as written and answered by typing; no option picker is used (issue 420,
+A425). The user's own words in a recorded answer are stored as `> ` quote lines.
 
 One round only: a role gathers every open question first and returns them together, numbered, in one NEEDS_INPUT
 result; `submit` rejects a second NEEDS_INPUT from the same role in the same run. The script rule applies to results

@@ -12,8 +12,8 @@ import { captureField } from './capture.mjs';
 import { ProoflineError, fail, unsupported } from './errors.mjs';
 import { contentFingerprint } from './fingerprint.mjs';
 import {
-  approvalExample, approvalFiles, approvalNorm, approvalPendingPairs, approvalPhrases, approvalSay, approvalSentences, approvalWords, approvalsDirOf, captureFieldOf,
-  findApproval, kindSlug, kindWords, latestCapture, latestRequest, otherWaitingRuns, projectRuns, promptsDir, safeStateFile, seq3, sharedDirOf, sortedNames, textHasApproval, validApprovalKind,
+  approvalExample, approvalFiles, approvalNorm, closedFiles, approvalPendingPairs, approvalPhrases, approvalSay, approvalSentences, approvalWords, approvalsDirOf, captureFieldOf,
+  findApproval, kindSlug, kindWords, latestCapture, latestRequest, otherWaitingRuns, pendingRequest, anyRunWaiting, projectRuns, promptsDir, safeStateFile, seq3, sharedDirOf, sortedNames, textHasApproval, validApprovalKind,
   APPROVAL_FILLERS, HEDGE_WORDS, rationaleLineIn, DESIGN_MD_CANDIDATES,
 } from './approvals.mjs';
 import { answersOpenQuestion } from './answerforms.mjs';
@@ -691,8 +691,11 @@ export function requestApprovals(ctx, id, kinds0) {
 function requestOne(ctx, id, kind, qn, tr, runSfx) {
   const ad = approvalsDirOf(ctx, id);
   mkdirSync(ad, { recursive: true });
-  const n = nextNum(ad);
   const bound = approvalBound(ctx, id, kind);
+  // issue 420 (AC-6): a new batch request supersedes an earlier one the user has not answered (an approved one is not open, so a running batch is never touched); the record comes first, so its
+  // number is below the new request's and it closes only the earlier one
+  if (kind === 'batch') { const open = pendingRequest(ctx, id, kind); if (open !== null) closeRequest(ctx, id, kind, open, { closed: 'superseded', superseded_by: bound.slice(0, 12) }); }
+  const n = nextNum(ad);
   const { epoch } = now();
   writeFileSync(`${ad}/${n}-request-${kindSlug(kind)}.yaml`, latin1Buf(`kind: "${kind}"\nbound: "${bound}"\nrequested_at: ${epoch}\n`));
   forgetFiles(ctx);
@@ -753,6 +756,49 @@ function requestOne(ctx, id, kind, qn, tr, runSfx) {
   // A417 (issue 410 AC-6): the design lines the plan cannot meet inside its scope (the architect's and the designer's DESIGN GAP rows) are asked with the plan, as one deviations question
   if (kind === 'plan' && id !== '-') { const gr = planDesignGapRows(ctx, id); if (gr !== '') out += `${gr}\n`; }
   return out;
+}
+
+/**
+ * Issue 420: close an open request without approving it: `NNN-closed-<slug>.yaml` names the request, how it was closed and the fields given (quoted YAML strings; `reply` as a quote block).
+ * It holds no `answered_by` and no `consumed`, so nothing reads it as an approval. @param {Context} ctx @param {string} id @param {string} kind @param {string} req the request file
+ * @param {Record<string, string>} fields @returns {string} the record's name
+ */
+function closeRequest(ctx, id, kind, req, fields) {
+  const ad = approvalsDirOf(ctx, id);
+  const name = `${nextNum(ad)}-closed-${kindSlug(kind)}.yaml`;
+  let body = `kind: "${kind}"\nrequest: "${req.slice(req.lastIndexOf('/') + 1)}"\nbound: "${gateField(ctx, req, 'bound')}"\n`;
+  for (const [k, v] of Object.entries(fields)) if (k !== 'reply') body += `${k}: "${v}"\n`;
+  body += `closed_at: ${now().epoch}\n`;
+  if (fields.reply !== undefined) { const qb = quoteBlock(fields.reply); body += `reply: |\n${qb}${qb.endsWith('\n') ? '' : '\n'}`; }
+  writeFileSync(`${ad}/${name}`, latin1Buf(body));
+  forgetFiles(ctx);
+  return name;
+}
+
+/**
+ * Issue 420 (AC-5): the user's reply "reject" to the open batch request closes it, with a record that names the reply; it approves nothing and only the user's captured message can do it (the
+ * capture the approvals read, newer than the request, its hash intact). The reply is exactly "reject batch" (alone, or as one segment of a reply split on commas, semicolons and lines), or
+ * exactly "reject" while the batch request is the only open request. Returns the line for the lead and approve.log, or ''. @param {Context} ctx @param {string} run the run approve-pending checks
+ */
+export function closeRejectedBatch(ctx, run) {
+  const req = pendingRequest(ctx, '-', 'batch');
+  if (req === null) return '';
+  const cap = latestCapture(ctx, true);
+  if (cap === null) return '';
+  const buf = readBytes(cap) ?? '';
+  const text = captureField(buf, 'text');
+  const time = captureField(buf, 'time') ?? '';
+  if (text === null || !/^[0-9]+$/.test(time) || sha256(text) !== (captureField(buf, 'sha256') ?? '')) return '';
+  const at = gateField(ctx, req, 'requested_at');
+  if (!(BigInt(time) > BigInt(/^[0-9]+$/.test(at) ? at : '0'))) return '';
+  const norm = (/** @type {string} */ s) => asciiLower(s).replace(/[ \t\v\f\r]+/g, ' ').trim().replace(/[.!]+$/, '').trim();
+  const segs = text.split(/[,;\n]/).map(norm).filter((s) => s !== '');
+  // a bare "reject" is read as the batch's only while nothing else waits: no other request here and no open request of any run of the project (a reply meant for another run's request)
+  const only = approvalPendingPairs(ctx, run).every(([t, k]) => t === '-' && k === 'batch') && !anyRunWaiting(ctx);
+  if (!(segs.includes('reject batch') || (segs.length === 1 && segs[0] === 'reject' && only))) return '';
+  const session = captureField(buf, 'session') ?? 'unknown';
+  const name = closeRequest(ctx, '-', 'batch', req, { closed: 'rejected', closed_by: 'user', source: 'prompt_capture', capture_id: `${session}:${time}:${sha256(text)}`, capture_time: time, reply: text });
+  return `closed: ${req.slice(req.lastIndexOf('/') + 1)} (batch ${gateField(ctx, req, 'bound').slice(0, 12)}) rejected by the user's reply (${name}); nothing is approved and no later question asks for it; a new batch is planned with agent.sh batch-plan`;
 }
 
 const EXC_SHOW_LINE = 1000; const EXC_SHOW_LINES = 50;
@@ -868,6 +914,10 @@ export function approveOne(ctx, id, kind0, st) {
   const ad = approvalsDirOf(ctx, id);
   for (const f of approvalFiles(ctx, id, kind)) {
     if (!(Number(seq3(f) || '0') < Number(seq3(reqn) || '0'))) fail(`request ${req.slice(req.lastIndexOf('/') + 1)} is already approved; request again for a new approval`);
+  }
+  // issue 420: a request the user rejected, or a newer request superseded, is closed: it is never approved afterwards (a new request is asked)
+  for (const f of closedFiles(ctx, id, kind)) {
+    if (!(Number(seq3(f) || '0') < Number(seq3(reqn) || '0'))) fail(`request ${req.slice(req.lastIndexOf('/') + 1)} is closed (${gateField(ctx, f, 'closed') || 'closed'}, ${f.slice(f.lastIndexOf('/') + 1)}); request again for a new approval`);
   }
   const bound = approvalBound(ctx, id, kind, st.fp ?? '');
   if (bound !== gateField(ctx, req, 'bound')) fail('the content changed since the approval request; request again');

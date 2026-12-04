@@ -4,7 +4,7 @@
 // order of the delivery steps, each with its own locks and its own context (nothing is shared between the targets, as when each was a process).
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
 import { now } from '../clock.mjs';
-import { approvalConsume, approvalScanLatest, approvalScanReport, approveInChild, approveKinds, approveReasonedWaive, forgetFiles, reasonedWaiveLines, requestApproval, requestApprovals, requireLead } from '../approve.mjs';
+import { approvalConsume, approvalScanLatest, closeRejectedBatch, approvalScanReport, approveInChild, approveKinds, approveReasonedWaive, forgetFiles, reasonedWaiveLines, requestApproval, requestApprovals, requireLead } from '../approve.mjs';
 import { latestCapture, projectRuns } from '../approvals.mjs';
 import { sectionValue } from '../records.mjs';
 import { captureField } from '../capture.mjs';
@@ -55,6 +55,12 @@ function approvePendingCommand(ctx, args) {
   const log = `${main}/.agents/local/approve.log`;
   try { mkdirSync(`${main}/.agents/local`, { recursive: true }); } catch { /* the log is best effort */ }
   const scan = approvalScanLatest(ctx, run);
+  // issue 420 (AC-5): the user's "reject" closes the open batch request first, so it is not tried as an approval of this message or listed in a later question
+  const rej = closeRejectedBatch(ctx, run);
+  if (rej !== '') {
+    ctx.out(`${rej}\n`);
+    try { appendFileSync(log, `${now().iso} target=- kinds=batch rc=0 output: ${rej}\n`); } catch { /* best effort */ }
+  }
   const pairs = [...new Set(approvalPendingPairs(ctx, run).map(([t, k]) => `${t} ${k}`))].sort().map((p) => /** @type {[string, string]} */ ([p.slice(0, p.indexOf(' ')), p.slice(p.indexOf(' ') + 1)]));
   /** @type {Array<[string, number, string]>} */ const ranked = pairs.map(([t, k]) => [t, RANK[k] ?? 0, k]);
   ranked.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1] || (a[2] < b[2] ? -1 : a[2] > b[2] ? 1 : 0)));
