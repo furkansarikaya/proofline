@@ -243,9 +243,10 @@ function main(argv) {
     const r = e.runtime ?? {};
     const own = new Set(e.prune ?? []);
     const nest = nested.filter((p) => !p.split("/").slice(0, -1).some((s) => own.has(s)));
-    let loc = localVersion(r.local?.commands ?? [], r.local?.extract ?? "", r.local?.group ?? "1");
     const spec = specFor(e.version_files ?? [], nest);
     if (!presentFor(r.present ?? [], nest) && !spec) continue;
+    // A429: the version command of a runtime starts only once the project is known to use it (a `dotnet --version` of a Node project is a process for nothing)
+    let loc = localVersion(r.local?.commands ?? [], r.local?.extract ?? "", r.local?.group ?? "1");
     // A279: no version command answered, but the tool may be installed and unable to run here (a pinned SDK that is not installed):
     // `runtime.local.installed` lists what is installed; local is the highest of them and the status asks whether any one satisfies the spec
     const inst = loc === "" && r.local?.installed ? installedVersions(r.local.installed).sort(byVersion) : [];

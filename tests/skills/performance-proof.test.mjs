@@ -16,6 +16,20 @@ const { validate, loadDoc } = await import(join(scripts, "validate-performance.m
 const tmp = tempDir("perf-proof-");
 process.on("exit", () => rmSync(tmp, { recursive: true, force: true }));
 
+// A429: run-bench records the version of every runtime on PATH (dotnet, java, go, ...) in each run; a CI image has them all and the first start of an SDK under a fresh HOME took 15 s,
+// paid by whichever run-bench test came first. These tests need only node, sh, test, true, false and git, so every run-bench of this file runs with a PATH that holds exactly those
+// (POSIX; elsewhere the PATH is the caller's). The tool_version lines are not asserted by any of them.
+const benchEnv = (() => {
+  if (process.platform === "win32") return process.env;
+  const only = join(tmp, "path-only");
+  mkdirSync(only, { recursive: true });
+  for (const name of ["sh", "test", "true", "false", "git"]) {
+    const found = (process.env.PATH ?? "").split(":").map((d) => join(d, name)).find((f) => existsSync(f));
+    if (found) symlinkSync(found, join(only, name));
+  }
+  return { ...process.env, PATH: only };
+})();
+
 const cli = (...args) => spawnSync(process.execPath, [join(scripts, "compare-bench.mjs"), ...args], { encoding: "utf8" });
 const pair = (c) => {
   const f = (side) => { for (const ext of ["json", "csv"]) { try { return readSamples(join(samples, `${c}-${side}.${ext}`)); } catch (e) { if (e.code !== "ENOENT") throw e; } } };
@@ -160,7 +174,7 @@ test("run-bench.mjs: interleaved samples, environment and exit codes", () => {
   const a = join(tmp, "wt-base"), b = join(tmp, "wt-change"), out = join(tmp, "bench");
   mkdirSync(a); mkdirSync(b);
   writeFileSync(join(b, "marker"), "");
-  const run = (...args) => spawnSync(process.execPath, [join(scripts, "run-bench.mjs"), ...args], { encoding: "utf8", timeout: 60000 });
+  const run = (...args) => spawnSync(process.execPath, [join(scripts, "run-bench.mjs"), ...args], { encoding: "utf8", timeout: 60000, env: benchEnv });
   const r = run("--base", a, "--change", b, "--runs", "2", "--warmup", "1", "--timeout", "30", "--out", out, "--", "sh", "-c", "test -d .");
   assert.equal(r.status, 0, r.stderr);
   for (const side of ["base", "change"]) {
@@ -263,7 +277,7 @@ test("run-bench.mjs: a run over the limit gets its whole process group stopped a
   assert.equal(m.rc, 127); assert.match(readFileSync(log, "utf8"), /== z\nno-such-program-173d: not found/);
 });
 test("run-bench.mjs: usage errors are exit 2 with a run-bench: message; --help is exit 0", () => {
-  const a = join(tmp, "ub1"), run = (...args) => spawnSync(process.execPath, [join(scripts, "run-bench.mjs"), ...args], { encoding: "utf8" });
+  const a = join(tmp, "ub1"), run = (...args) => spawnSync(process.execPath, [join(scripts, "run-bench.mjs"), ...args], { encoding: "utf8", env: benchEnv });
   mkdirSync(a, { recursive: true });
   for (const args of [["--bogus"], ["--base"], ["--base", a, "--change", a, "--out", join(tmp, "o"), "--runs", "0", "--", "true"], ["--base", a, "--change", a, "--out", join(tmp, "o"), "--runs", "1", "--warmup", "x", "--", "true"]]) {
     const r = run(...args); assert.equal(r.status, 2, args.join(" ")); assert.match(r.stderr, /^run-bench: /);
@@ -293,7 +307,7 @@ test("run-bench.mjs: SECURITY a node planted in the project is not run for tool_
   mkdirSync(a); mkdirSync(b);
   writeFileSync(join(a, "node"), `#!/bin/sh\n: > ${marker}\necho v99\n`); chmodSync(join(a, "node"), 0o755);
   const link = join(tmp, "pl-scripts"); symlinkSync(scripts, link);
-  const r = spawnSync(process.execPath, [join(link, "run-bench.mjs"), "--base", a, "--change", b, "--runs", "1", "--warmup", "0", "--out", out, "--", "true"], { cwd: a, encoding: "utf8", env: { ...process.env, PATH: `.::rel:${process.env.PATH}` } });
+  const r = spawnSync(process.execPath, [join(link, "run-bench.mjs"), "--base", a, "--change", b, "--runs", "1", "--warmup", "0", "--out", out, "--", "true"], { cwd: a, encoding: "utf8", env: { ...process.env, PATH: `.::rel:${benchEnv.PATH}` } });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /run-bench: 1 runs per side/);
   assert.equal(existsSync(marker), false, "the planted node ran");
