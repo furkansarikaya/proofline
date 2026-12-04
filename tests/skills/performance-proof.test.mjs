@@ -160,7 +160,18 @@ test("run-bench.mjs: interleaved samples, environment and exit codes", () => {
   const a = join(tmp, "wt-base"), b = join(tmp, "wt-change"), out = join(tmp, "bench");
   mkdirSync(a); mkdirSync(b);
   writeFileSync(join(b, "marker"), "");
-  const run = (...args) => spawnSync(process.execPath, [join(scripts, "run-bench.mjs"), ...args], { encoding: "utf8", timeout: 60000 });
+  // A429: run-bench records the version of every runtime on PATH (dotnet, java, go, ...); a CI image has them all and the first start of an SDK under a fresh HOME took 15 s.
+  // The test needs only node, sh, test, true and git, so it runs with a PATH that holds exactly those (POSIX; elsewhere the PATH is the caller's).
+  const only = join(tmp, "path-only");
+  if (process.platform !== "win32") {
+    mkdirSync(only, { recursive: true });
+    for (const name of ["sh", "test", "true", "git"]) {
+      const found = (process.env.PATH ?? "").split(":").map((d) => join(d, name)).find((f) => existsSync(f));
+      if (found) symlinkSync(found, join(only, name));
+    }
+  }
+  const benchEnv = process.platform === "win32" ? process.env : { ...process.env, PATH: only };
+  const run = (...args) => spawnSync(process.execPath, [join(scripts, "run-bench.mjs"), ...args], { encoding: "utf8", timeout: 60000, env: benchEnv });
   const r = run("--base", a, "--change", b, "--runs", "2", "--warmup", "1", "--timeout", "30", "--out", out, "--", "sh", "-c", "test -d .");
   assert.equal(r.status, 0, r.stderr);
   for (const side of ["base", "change"]) {

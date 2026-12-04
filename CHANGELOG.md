@@ -4,7 +4,7 @@
 
 ## 0.0.245 — 2026-12-04
 
-- Fix (A429): `proofline doctor` no longer starts `dotnet --version`, `java -version`, `go version` and the other runtime version commands of a runtime the project does not use (`runtime-versions.mjs` read every ecosystem's local version before it checked the project uses it); the printed lines are unchanged. The doctor test of `codex-sandbox-permission.test.mjs` that ran three doctors at once took 17 to 40 s on CI and put the file over its 60 s suite budget (64.1 s); with the change the file takes 18.9 and 19.8 s on CI (both Node versions, run 47378893012), so its suite row (60000 ms) stays as it is.
+- Fix (A429): `proofline doctor` no longer starts `dotnet --version`, `java -version`, `go version` and the other runtime version commands of a runtime the project does not use (`runtime-versions.mjs` read every ecosystem's local version before it checked the project uses it); the printed lines are unchanged. The doctor test of `codex-sandbox-permission.test.mjs` that ran three doctors at once took 17 to 40 s on CI and put the file over its 60 s suite budget (64.1 s); with the change the file takes 18.9 and 19.8 s on CI (both Node versions, run 47378893012), so its suite row (60000 ms) stays as it is. The run-bench test of `performance-proof.test.mjs` no longer depends on the SDKs installed on the machine (it runs with a PATH of `sh`, `test`, `true` and `git`); it took 15 to 17 s on two CIs of this change because run-bench starts every runtime's version command.
 
 ## 0.0.244 — 2026-12-04
 
