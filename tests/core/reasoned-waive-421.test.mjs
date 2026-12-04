@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, cpSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { A, AS, accepted, buildState, cached, codeKey, copyOf, gateStatus, must, rec, refused, say, scaffold, tmp, useCoreRun, wclose, wev, wopen } from '../lib/harness.mjs';
 import { run as runCore } from '../../control-plane/agents/scripts/proofline-core.mjs';
 import { parseFindingRows } from '../../control-plane/agents/scripts/core/submit.mjs';
@@ -78,7 +79,7 @@ test('421 AC-1: the GH-50 message "waive QA-1: <reason>" is the approval: one wa
 });
 
 test('421 AC-1 (the real prompt hook): with no request open, the hook runs the approval step for a waive line, and not for another message', () => {
-  const repo = path.resolve(new URL('../..', import.meta.url).pathname);
+  const repo = fileURLToPath(new URL('../..', import.meta.url));
   const hook = (/** @type {string} */ d, /** @type {string} */ prompt) => {
     const ev = JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's1', cwd: d, prompt });
     const r = spawnSync('node', [path.join(repo, 'adapters/claude/hooks/proofline-hook.mjs'), 'prompt', 'claude'], { input: ev, encoding: 'utf8',

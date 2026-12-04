@@ -22,7 +22,7 @@ import { approvalConsume } from './approve.mjs';
 import { ProoflineError } from './errors.mjs';
 import { gitBlobSha, sha256 } from './hash.mjs';
 import { LockSet, takeCommandLocks } from './lock.mjs';
-import { isDir, isFile } from './paths.mjs';
+import { isDir, isFile, toPosix } from './paths.mjs';
 import * as proc from './proc.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 import { findApproval } from './approvals.mjs';
@@ -276,7 +276,7 @@ function promoteStep(ctx, id, cand) {
 function recordPromote(ctx, id, cand, page, step) {
   if (!isDir(rdir(ctx, id)) || !gatesEnforced(ctx, rdir(ctx, id))) return;
   ctx.forget('file:'); ctx.forget('patch:'); ctx.forget('fp:'); ctx.forget('changed:');
-  const files = [`AGENTS.md@${hashFile(`${ctx.root}/AGENTS.md`)}`, `${path.relative(ctx.root, page)}@${hashFile(page)}`].join(',');
+  const files = [`AGENTS.md@${hashFile(`${ctx.root}/AGENTS.md`)}`, `${toPosix(path.relative(ctx.root, page))}@${hashFile(page)}`].join(',');
   if (step === null) { led(ctx, id, 'lessons-promote', '-', '-', `rule=${cand} files=${files} attested=no`); return; }
   const after = taskPatchFingerprint(ctx, step.dir);
   const ev = `${step.dir}/worker-evidence`;
