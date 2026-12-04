@@ -60,6 +60,7 @@ classification: COMPLEX
 ## Repeated rounds
 
 - fix rounds used: 2
+- SECRETS fix rounds used (not counted against max_fix_rounds): 0
 - delegated steps: 39
 
 ## Cost

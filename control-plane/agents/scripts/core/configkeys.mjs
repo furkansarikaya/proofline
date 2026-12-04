@@ -7,7 +7,7 @@
 export const KNOWN_KEYS = Object.freeze(`proofline_version profile runtime runtime.lead runtime.worker runtime.reviewers runtime.roles output_cap_bytes failover codex codex.sandbox
 codex.sandbox.network codex.sandbox.local_server codex.sandbox.failover commands commands.install commands.build commands.test commands.lint commands.secret_scan git
 git.branch_prefix git.commit_format git.protected_branches git.push_requires_approval git.commit_trailer git.platform git.platform_host git.forbidden_identities review
-review.max_fix_rounds review.small_max_files review.small_max_lines review.risky_paths review.code_like_markdown review.waiver_followup test_trust test_trust.repeat
+review.max_fix_rounds review.max_secrets_fix_rounds review.small_max_files review.small_max_lines review.risky_paths review.code_like_markdown review.waiver_followup test_trust test_trust.repeat
 test_trust.mutation_budget test_trust.slow_ratio test_trust.review_rounds test_trust.review_minutes security security.licenses security.licenses.allow security.licenses.deny
 security.audit_command security.advisory_check canonical_branch default_topology autonomy approval approval.phrases tasks tasks.adapter tasks.dir tasks.status_block_seconds
 design_docs design_docs.design design_docs.architecture design_docs.data_model design_docs.api design_docs.adr_dir worktree worktree.copy_files archive archive.keep

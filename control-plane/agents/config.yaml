@@ -2,7 +2,7 @@
 # Indented YAML of scalars; lists are space-separated (approval.phrases is comma-separated because a phrase may contain spaces); the one exception is
 # commands.build|test|lint, which may be a block list of commands (A173). `proofline doctor --config` lists the basics with their values (read-only),
 # `agent.sh config-get <dotted.key>` reads a value, `agent.sh config-check` validates the file. Semantics: .agents/WORKFLOW.md and .agents/GATES.md.
-proofline_version: 0.0.246
+proofline_version: 0.0.247
 
 # ===== BASICS: the few settings a user is expected to change =====
 # Your own project settings. The comment above each key says what it does in plain words; `proofline doctor --config` shows the value now and the default.
@@ -75,6 +75,9 @@ review:
   # max_fix_rounds (A364): 2 is the default of every class; a class key under `pipelines` (COMPLEX and CRITICAL: 3) replaces it for that class, except that a value LOWER than 2 set here is kept (a stricter
   # project setting wins). To keep 2 for a class that has a larger default, set that class key (`pipelines.COMPLEX.max_fix_rounds: 2`).
   max_fix_rounds: 2
+  # max_secrets_fix_rounds (A423): the fix rounds a failing SECRETS gate alone opens are counted apart from max_fix_rounds and bounded here; past it the run ends FAILED
+  # with the SECRETS finding named (SECRETS is never waived).
+  max_secrets_fix_rounds: 2
   small_max_files: 2
   small_max_lines: 30
   # A change touching one of these globs is never tier small. The files of the languages (manifests, locks, package-source

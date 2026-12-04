@@ -17,6 +17,7 @@ import { sharedDirOf } from './approvals.mjs';
 import { isFile } from './paths.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 import { ACCEPT_CHOICE, ACCEPT_FORM, isDeviationsQuestion } from './deviations.mjs';
+import { FOLLOWUP_CHOICES, isFollowupsQuestion } from './edgecases.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -211,6 +212,11 @@ export function answer(ctx, args) {
   if (by === 'user' && isDeviationsQuestion(qtext)) {
     const pick = approvalNormSpace(resolved !== '' ? resolved : text);
     if (matchesAcceptedForm(pick, qtext) && matchesAcceptedForm(pick, [`   options: "${ACCEPT_FORM}" | "-"`])) choice = ` ${ACCEPT_CHOICE}`;
+  }
+  // A423 (issue 426 AC-4): the user's choice in the followups question is sealed the same way (the lead's typed answer never is)
+  if (by === 'user' && isFollowupsQuestion(qtext)) {
+    const pick = approvalNormSpace(resolved !== '' ? resolved : text);
+    for (const [form, tok] of FOLLOWUP_CHOICES) if (matchesAcceptedForm(pick, qtext) && matchesAcceptedForm(pick, [`   options: "${form}" | "-"`])) choice = ` choice=${tok}`;
   }
   if (gatesEnforced(ctx, dir)) {
     ledgerAppend(dir, ctx.role, amend ? 'answer-amend' : 'answer', '-', '-', `${qbase}.md answered_by=${by}${src !== '' ? ` source=${src}` : ''}${uiTool !== '' ? ` source=ui:${uiTool}` : ''}${amends !== '' ? ` amends=${amends}` : ''}${as}${choice}`);

@@ -167,7 +167,7 @@ function fromLedger(led) {
   let first = Infinity; let last = -Infinity;
   for (const e of epochs) { if (e < first) first = e; if (e > last) last = e; }
   const taskS = rows.length === 0 ? null : last - first;
-  const isStart = (/** @type {{ ev: string, detail: string }} */ r) => (r.ev === 'handoff:IMPLEMENTING' && r.detail.startsWith('fix_round=')) || r.ev === 'REOPEN';
+  const isStart = (/** @type {{ ev: string, detail: string }} */ r) => (r.ev === 'handoff:IMPLEMENTING' && (r.detail.startsWith('fix_round=') || r.detail.startsWith('secrets_fix_round='))) || r.ev === 'REOPEN';   // A423: a SECRETS round starts a segment too
   const starts = rows.map((r, i) => (isStart(r) ? i : -1)).filter((i) => i >= 0);
   const fixRounds = rows.filter((r) => r.ev === 'handoff:IMPLEMENTING' && r.detail.startsWith('fix_round=')).length;
   const reopens = rows.filter((r) => r.ev === 'REOPEN').length;
@@ -192,7 +192,7 @@ function fromLedger(led) {
     const upto = k + 1 < starts.length ? starts[k + 1] : rows.length;
     const set = new Set(rows.slice(si + 1, upto).filter((r) => r.ev.startsWith('gate:')).map((r) => only(GATES, r.ev.split(':')[1] ?? '')));
     const r0 = rows[si];
-    return { after: r0.ev === 'REOPEN' ? 'REOPEN' : (/^fix_round=[0-9]{1,4}$/.test(r0.detail.split(/\s/)[0]) ? r0.detail.split(/\s/)[0] : 'other'), gates: [...set].sort(cmp) };
+    return { after: r0.ev === 'REOPEN' ? 'REOPEN' : (/^(secrets_)?fix_round=[0-9]{1,4}$/.test(r0.detail.split(/\s/)[0]) ? r0.detail.split(/\s/)[0] : 'other'), gates: [...set].sort(cmp) };
   });
   // user waits: a question to its answer, an approval request to its approval of the same kind
   const waits = { count: 0, total_s: 0, longest_s: 0, unanswered: 0 };

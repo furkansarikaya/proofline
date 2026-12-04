@@ -14,6 +14,11 @@ describe('a runtime failure (D7) is told from a task failure by the tail of the 
     for (const t of ['error sending request for url', 'workspace routing discovery failed', 'Reconnecting... 5/5']) assert.equal(dt.runtimeFailureReason(`${t}\n`), 'runtime_unavailable:network', t);
     for (const t of ['error: tests failed in src/x', 'build 1429 files', 'port 14290 open', 'status 4010']) assert.equal(dt.runtimeFailureReason(`${t}\n`), 'none', t);
   });
+  test('A423: the provider\'s cybersecurity refusal (the GH-49 Codex log ending) is its own reason, not a limit and not a task failure', () => {
+    const log = `${'exec line\n'.repeat(5149)}ERROR: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. To get authorized for security work, join the program.\n`;
+    assert.equal(dt.runtimeFailureReason(log), 'provider_refusal');
+    assert.equal(dt.runtimeFailureReason('the report says: content was flagged as risky\n'), 'none');
+  });
   test('only the last 60 lines count, and the network class wins over the limit class', () => {
     const old = `usage limit\n${'line\n'.repeat(60)}`;
     assert.equal(dt.runtimeFailureReason(old), 'none');

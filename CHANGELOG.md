@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.247 — 2026-12-04
+
+- Fix (A423, issues 426 and 430): fix rounds that converge. A fix round that only SECRETS opened is no longer a review round: it has its own bound `review.max_secrets_fix_rounds` (default 2), the run then ends FAILED with the SECRETS finding named, and the Facts block and the friction report state it on a line of its own. A test-only fix round records GREEN (no implementation file changed since the last GREEN or FIX), and a removed node:test test's duration leaves the measurement. After `handoff IMPLEMENTED --re-review`, `next` prints the re-reviewed gate's dispatch, not a fix round. A reviewer may mark a finding `edge_of: <ID>` (a narrower case of the previous round's finding, on a line the fix round changed) or `beyond_sufficiency: <name>` (past a new optional plan section `## Sufficiency lines`), each with `data_loss: no`; `record` checks the mark mechanically. When the review rounds are spent and only such findings are open (no SECRETS, SECURITY or data-loss finding), `next` asks the user ONE question (`ask <ID> --followups`): "accept as follow-up notes" waives exactly them (the completion report lists them and the edge-case chain), "one more fix round", or "stop". A Codex cybersecurity refusal fails over to Claude like a limit (`reason=provider_refusal`), without a question, recorded in the ledger, the friction report and the completion report. `next` prints a `mark_rule=` line for a review gate that runs again in a fix round; `pipeline` and the status line show the SECRETS rounds apart.
+
 ## 0.0.246 — 2026-12-04
 
 - Fix (A430): the budget row of `tests/core/insights-front.test.mjs` is re-derived from the CI samples of the `cli-front` leg (6000/20000 -> 25000/55000 ms). The file takes 1.4 s alone and on a quiet runner, but 4.3 to 6.9 s (suite 10 to 17 s) when the doctor files of the same two-core leg run beside it; main push run 47387602825 failed with `OVER BUDGET ... took 6855.4 ms over 6399`. No product change.

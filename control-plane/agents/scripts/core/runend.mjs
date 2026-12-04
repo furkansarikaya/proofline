@@ -12,7 +12,7 @@ import { byCodePoint, inside, posixForm, realpathPosix, samePath } from './pathi
 import { archiveSkips } from './tarlite.mjs';
 import { ecosystemRows } from './ecodata.mjs';
 import { fail } from './errors.mjs';
-import { fixRoundsUsed, maxFixRounds, taskOwnedPaths } from './gates.mjs';
+import { fixRoundsSpent, fixRoundsUsed, maxFixRounds, maxSecretsFixRounds, secretsFixRoundsUsed, taskOwnedPaths } from './gates.mjs';
 import { git, isAncestor, headSha } from './git.mjs';
 import { isTaskCopy, retireCopy } from './taskcopy.mjs';
 import { removeImportFolder } from './importscratch.mjs';
@@ -117,7 +117,8 @@ export function terminateRun(ctx, id, outcome) {
   if (!justificationOk(evidence)) fail('terminate requires the evidence behind it (>=20 chars: the failing gate records, the failing command and its output)');
   if (outcome === 'FAILED') {
     const used = fixRoundsUsed(ctx, dir); const max = maxFixRounds(ctx, dir);
-    if (!(used > max)) fail(`FAILED requires the fix rounds to be exhausted (${used} failing rounds, max_fix_rounds ${max}); use BLOCKED for an environment/tooling/external blocker`);
+    // A423: the SECRETS rounds past their own bound end the run too
+    if (fixRoundsSpent(ctx, dir).kind === '') fail(`FAILED requires the fix rounds to be exhausted (${used} failing rounds, max_fix_rounds ${max}; ${secretsFixRoundsUsed(ctx, dir)} SECRETS rounds, review.max_secrets_fix_rounds ${maxSecretsFixRounds(ctx)}); use BLOCKED for an environment/tooling/external blocker`);
   }
   const prev = sectionValue(ctx, dir, 'execution', 'state');
   setRunValue(ctx, id, 'execution', 'state', outcome);

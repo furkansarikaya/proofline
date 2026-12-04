@@ -1003,8 +1003,27 @@ export function maxFixRounds(ctx, dir) {
     const c = pipelineClassValid(cls) ? ctx.config().get(`pipelines.${cls}.max_fix_rounds`, '') : '';
     // the class default replaces the global value, except a global value LOWER than the built-in default 2: a stricter project setting wins (A364)
     if (/^[0-9]+$/.test(c) && Number(c) >= 1 && Number(c) <= 10) v = /^[0-9]+$/.test(g) && Number(g) < 2 && Number(g) < Number(c) ? g : c;
+    return Number(v) + extraFixRounds(ctx, dir);
   }
   return Number(v);
+}
+
+/**
+ * A423 (issue 426 AC-4): the rounds the user added with "one more fix round" in a followups question since the last reopen: one per question whose LAST answer row is the user's and carries that
+ * choice (the sealed row `answer.mjs` writes only for the user's own reply to the control plane's question). @param {Context} ctx @param {string} dir
+ */
+function extraFixRounds(ctx, dir) {
+  const since = lastRowSeq(ctx, dir, 'REOPEN');
+  const asks = ledgerRows(ctx, dir, 'ask').filter((r) => r.seq > since && /(^| )followups=[0-9]+( |$)/.test(r.detail));
+  if (asks.length === 0) return 0;
+  const answers = ledgerRows(ctx, dir, /^answer(-amend)?$/);
+  let n = 0;
+  for (const a of asks) {
+    const q = /^questions\/([0-9]{3})\.md@/.exec(a.detail)?.[1];
+    const last = q === undefined ? undefined : answers.filter((r) => r.detail.startsWith(`${q}.md `)).pop();
+    if (last !== undefined && /(^| )answered_by=user( |$)/.test(last.detail) && /(^| )choice=followups-more-round( |$)/.test(last.detail)) n++;
+  }
+  return n;
 }
 
 /** The sequence number of the last ledger row of an event, or 0. @param {Context} ctx @param {string} dir @param {string | RegExp} event */
@@ -1076,10 +1095,14 @@ export function fixRoundsLedger(ctx, dir) {
   return ledgerRows(ctx, dir, 'handoff:IMPLEMENTING').filter((r) => r.detail.startsWith('fix_round=')).length;
 }
 
-/** `fix_rounds_used ID`: one round per distinct content that collected an unwaived blocking FAIL under the current contract since the last reopen (a verifier's own retry on the same content excepted, A326), plus one per evidence-only repair (A325). @param {Context} ctx @param {string} dir */
-export function fixRoundsUsed(ctx, dir) {
+/**
+ * The failing contents since the last reopen, split by what failed on them (A423, issue 430 AC-4): a content on which only SECRETS failed is a SECRETS round, any other a review round. One content per distinct
+ * fingerprint that collected an unwaived blocking FAIL under the current contract (a verifier's own retry on the same content excepted, A326). @param {Context} ctx @param {string} dir
+ * @returns {{ review: Set<string>, secrets: Set<string> }}
+ */
+function failingContents(ctx, dir) {
   const reopen = lastReopenSeq(ctx, dir, 'any');
-  const set = new Set();
+  /** @type {Map<string, boolean>} */ const onlySecrets = new Map();
   for (const n of gateNames(ctx, dir)) {
     const f = gf(ctx, dir, n);
     if (gateField(ctx, f, 'result') !== 'fail') continue;
@@ -1088,10 +1111,58 @@ export function fixRoundsUsed(ctx, dir) {
     if (failFullyWaived(ctx, dir, f)) continue;
     if (gateCarryoverFree(ctx, dir, f)) continue;
     if (verifierRetry(ctx, dir, f)) continue;
-    set.add(gateField(ctx, f, 'fingerprint'));
+    const fp = gateField(ctx, f, 'fingerprint');
+    onlySecrets.set(fp, (onlySecrets.get(fp) ?? true) && gateField(ctx, f, 'gate') === 'SECRETS');
   }
-  return set.size + evidenceRepairRows(ctx, dir).length + reReviewRows(ctx, dir).length;
+  const review = new Set(); const secrets = new Set();
+  for (const [fp, only] of onlySecrets) (only ? secrets : review).add(fp);
+  return { review, secrets };
 }
+
+/**
+ * `fix_rounds_used ID`: the review fix rounds, the ones `max_fix_rounds` bounds: one round per distinct failing content (`failingContents`) on which a gate other than SECRETS failed, plus one per
+ * evidence-only repair (A325) and per `--re-review` (A353). A content on which only SECRETS failed is a SECRETS fix round (A423, issue 430 AC-4): it has its own bound (`secretsFixRoundsUsed`).
+ * @param {Context} ctx @param {string} dir
+ */
+export function fixRoundsUsed(ctx, dir) {
+  return failingContents(ctx, dir).review.size + evidenceRepairRows(ctx, dir).length + reReviewRows(ctx, dir).length;
+}
+
+/** A423 (issue 430 AC-4, AC-6): the SECRETS fix rounds since the last reopen: one per distinct failing content on which only SECRETS failed. @param {Context} ctx @param {string} dir */
+export function secretsFixRoundsUsed(ctx, dir) { return failingContents(ctx, dir).secrets.size; }
+
+/**
+ * A423 (issue 430 AC-6): the most SECRETS fix rounds before the run stops: `review.max_secrets_fix_rounds`, default 2 (a secret in the tree is usually one constant; a scan that keeps failing after two
+ * fixes needs the user, not a third guess). Read like `review.max_fix_rounds`; SECRETS is never waived, so a run past this bound ends FAILED with the SECRETS finding named. @param {Context} ctx
+ */
+export function maxSecretsFixRounds(ctx) {
+  const v = ctx.config().get('review.max_secrets_fix_rounds', '');
+  return /^[0-9]+$/.test(v) ? Number(v) : 2;
+}
+
+/** A423: the `handoff:IMPLEMENTING` rows whose detail is `secrets_fix_round=N` (a fix round opened by SECRETS alone), as `fixRoundsLedger` counts the review rounds. @param {Context} ctx @param {string} dir */
+export function secretsFixRoundsLedger(ctx, dir) {
+  return ledgerRows(ctx, dir, 'handoff:IMPLEMENTING').filter((r) => r.detail.startsWith('secrets_fix_round=')).length;
+}
+
+/**
+ * A423: why the fix rounds of the run are spent, '' when they are not: the review rounds past `max_fix_rounds`, or the SECRETS rounds past `review.max_secrets_fix_rounds` (the SECRETS loop ends at its own
+ * bound, naming the open SECRETS finding). @param {Context} ctx @param {string} dir @returns {{ kind: '' | 'review' | 'secrets', text: string }}
+ */
+export function fixRoundsSpent(ctx, dir) {
+  const used = fixRoundsUsed(ctx, dir); const max = maxFixRounds(ctx, dir);
+  if (used > max) return { kind: 'review', text: `fix rounds exhausted (${used} failing rounds, max_fix_rounds ${max})` };
+  const su = secretsFixRoundsUsed(ctx, dir); const sm = maxSecretsFixRounds(ctx);
+  if (su > sm) {
+    const last = gateLatestFile(ctx, dir, 'SECRETS', '-');
+    const ids = last === '' || gateField(ctx, last, 'result') !== 'fail' ? '' : blockingFindingIds(ctx, last).map((x) => `${x} ${findingLoc(ctx, last, x)}`).join(', ');
+    return { kind: 'secrets', text: `SECRETS fix rounds exhausted (${su} SECRETS rounds, review.max_secrets_fix_rounds ${sm})${ids === '' ? '' : `; open SECRETS finding: ${ids}`}` };
+  }
+  return { kind: '', text: '' };
+}
+
+/** The location column of a finding row of a record. @param {Context} ctx @param {string} rec @param {string} fid */
+function findingLoc(ctx, rec, fid) { return ((findingRows(ctx, rec).find((r) => r.split('|')[0] === fid) ?? '').split('|')[2] ?? '').replace(/ /g, ''); }
 
 /**
  * The most REVIEW_TESTS rounds before the loop stops (A359, issue 338 C1): the plan's `## Test review budget` `rounds:`, else `test_trust.review_rounds`. The plan is the user's

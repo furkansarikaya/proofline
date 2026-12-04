@@ -21,6 +21,7 @@ The split changes no key and no default. A key keeps its name and place in the d
 | `security.advisory_check` | your consent (`on`) to send the package names and versions of your npm lock file to the public npm registry for an advisory check; off by default |
 | `output_cap_bytes` | most bytes the lead sees from a status command before the rest is cut |
 | `review.max_fix_rounds` | failing review rounds a task may have before it asks you |
+| `review.max_secrets_fix_rounds` | fix rounds opened only by a failing SECRETS gate (default 2, A423); they do not count against `review.max_fix_rounds` |
 | `test_trust.mutation_budget`, `test_trust.review_rounds` | mutants and rounds of the test review |
 
 ## Show or set a value from the terminal

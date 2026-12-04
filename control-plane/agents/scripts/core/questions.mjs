@@ -11,6 +11,7 @@ import { setRunValue } from './lifecycle.mjs';
 import { ledgerAppend } from './ledger.mjs';
 import { assumptionRegister, assumptionShapeErrors, assumptionState } from './plancheck.mjs';
 import { askDeviationsCommand } from './deviations.mjs';
+import { askFollowupsCommand } from './edgecases.mjs';
 import { sha256 } from './hash.mjs';
 import { fileText, gatesEnforced, sectionKeyPresent, textLines } from './records.mjs';
 import { requireRun, runDir } from './runs.mjs';
@@ -56,6 +57,7 @@ export function askCommand(ctx, args) {
   const id = args[0];
   if (id === undefined || id === '') throw unsupported('usage');
   if (args[1] === '--deviations') return askDeviationsCommand(ctx, id, args.slice(2));   // A414
+  if (args[1] === '--followups' && args.length === 2) return askFollowupsCommand(ctx, id);   // A423
   let src = '';
   if (args[1] === '--file') { if (args[2] === undefined || args[2] === '') throw unsupported('usage'); src = args[2]; }
   requireRun(ctx, id);

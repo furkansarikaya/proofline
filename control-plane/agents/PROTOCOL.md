@@ -163,4 +163,9 @@ without a new approval. `request-approval <ID> plan` (A417) writes the same kind
 `DESIGN GAP: <design line>; reason: <why>` of the latest architect and designer results (`DEVIATION: <row> kind=design
 ... key=<design line key>`); after "accept deviations" a later finding located at one of those design lines (same
 file, line content and place; any gate but SECRETS and SECURITY) is waived the same way.
+`agent.sh ask <ID> --followups` (A423, only when `next` prints it: the review rounds are spent and every open finding is
+a checked `edge_of` or `beyond_sufficiency` mark with `data_loss: no`, no SECRETS or SECURITY gate failing) has the
+control plane write ONE question (`kind: followups`, a `FOLLOWUP:` line per finding, options "accept as follow-up notes"
+| "one more fix round" | "stop"); after the user's own "accept as follow-up notes" `agent.sh waive <ID> <FINDING-ID>`
+records exactly those findings without a new approval.
 While a question is pending, `CODE_DONE` FAILS and `next` points to it.

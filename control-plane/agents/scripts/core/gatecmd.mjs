@@ -36,6 +36,7 @@ import { notRunRelative } from './pathin.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 import { bytes } from './config.mjs';
 import { deviationCover } from './deviations.mjs';
+import { followupCover } from './edgecases.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -98,6 +99,24 @@ function greenAfterChange(old, snapshot) {
     if (!oldLines.has(e)) { changed = true; if (!t) changedImpl = true; }
   }
   return impl ? changedImpl : changed;
+}
+
+/**
+ * A423 (issue 430 AC-1): a GREEN that follows a test-only change. The snapshot holds an implementation file, and every implementation file has the content an earlier GREEN or FIX record of the path
+ * already saw: no implementation changed since a GREEN, so this GREEN claims nothing about an implementation without a RED (a test split or a test fix of a fix round). A scope of test files only is
+ * not relaxed (there the tests are the implementation). @param {string} prev the scope_snapshot of that GREEN or FIX record @param {string} snapshot
+ */
+function implUnchangedSince(prev, snapshot) {
+  if (prev === '') return false;
+  const prevLines = new Set(prev.split(';'));
+  let impl = false;
+  for (const e of snapshot.split(';')) {
+    if (e === '') continue;
+    if (testLikePath(e.slice(0, e.lastIndexOf('=')))) continue;
+    impl = true;
+    if (!prevLines.has(e)) return false;
+  }
+  return impl;
 }
 
 /** `latest_evidence EVDIR PHASE PATH`: the highest numbered PHASE record covering PATH. @param {Context} ctx @param {string} evdir @param {string} phase @param {string} p */
@@ -219,7 +238,8 @@ function recordEvidence(ctx, id, dir, topology, phase, result, stdin, quiet = fa
       if (red === '') fail(`${phase} evidence rejected: no RED evidence for ${p} yet; record RED (the failing test, before the fix) first`);
       if (phase === 'GREEN') {
         const old = fieldOf(fileLines(ctx, red), 'scope_snapshot');
-        if (old !== '' && !greenAfterChange(old, snapshot)) {
+        const sinceGreen = (/** @type {string} */ ph) => { const f = latestEvidence(ctx, evdir, ph, p); return f !== '' && implUnchangedSince(fieldOf(fileLines(ctx, f), 'scope_snapshot'), snapshot); };
+        if (old !== '' && !greenAfterChange(old, snapshot) && !sinceGreen('GREEN') && !sinceGreen('FIX')) {
           fail(`GREEN evidence rejected: no implementation file changed since the RED record for ${p}; make the fix, then record GREEN. Your own work: record RED before the fix next time. A change that someone else left in the tree before you started: save the file to scratch, put it back to the base content (git show <base>:<path>, or a failing stub for a new file; never delete a file), record RED, restore it, record GREEN, all in one turn (A198)`);
         }
       } else if (latestEvidence(ctx, evdir, 'GREEN', p) === '' && latestEvidence(ctx, evdir, 'FIX', p) === '') fail(`REFACTOR evidence rejected: no GREEN evidence for ${p} yet`);
@@ -370,21 +390,31 @@ function deviationTarget(ctx, id, fid0) {
   return dev === null ? null : { fid, rec, dev };
 }
 
+/** A423: the open finding FID and the accepted followups question that lists it, or null. @param {Context} ctx @param {string} id @param {string} fid0 */
+function followupTarget(ctx, id, fid0) {
+  const fid = waiveCanon(ctx, id, fid0);
+  let rec;
+  try { rec = waiveTarget(ctx, id, fid); } catch (e) { if (e instanceof Error && e.name === 'ProoflineError') return null; throw e; }
+  const cover = followupCover(ctx, runDir(ctx, id), rec, fid);
+  return cover === null ? null : { fid, rec, cover };
+}
+
 /**
  * A414: the waiver of a finding the user accepted as a known deviation. The record names the user's answer as its approval and the question's reason; `deviation` names the
  * question. No approval is consumed (the answer is the user's one decision for every finding of those deviations). @param {Context} ctx @param {string} id @param {string} dir
- * @param {string} rec @param {string} fid @param {{ question: string, answer: string, reason: string }} dev
+ * @param {string} rec @param {string} fid @param {{ question: string, answer: string, reason: string }} dev @param {boolean} [followup] A423: a follow-up note of the followups question
  */
-function waiveByDeviation(ctx, id, dir, rec, fid, dev) {
+function waiveByDeviation(ctx, id, dir, rec, fid, dev, followup = false) {
   const gate = gateField(ctx, rec, 'gate');
   mkdirSync(`${dir}/waivers`, { recursive: true });
   const n = nextNum(`${dir}/waivers`);
-  const reason = `Known deviation accepted by the user (${dev.question}): ${dev.reason}`;
-  const t = `finding: "${fid}"\ngate: "${gate}"\ngate_record: "${path.basename(rec)}"\ngate_record_sha256: "${hashFile(rec)}"\nfinding_key: "${findingWaiverKey(ctx, rec, fid)}"\nfingerprint: "${gateFingerprint(ctx)}"\nreason: ${oneLine(reason)}\napproval: "${dev.answer}"\ndeviation: "${dev.question}"\nanswered_by: "user"\nfollowup: "none"\ntimestamp: "${now().iso}"\n`;
+  // A423 (issue 426 AC-4): a follow-up note the user accepted in the followups question is the same kind of record, named as such
+  const reason = followup ? `Accepted by the user as a follow-up note (${dev.question}): a narrower edge case or a case beyond the plan's sufficiency line, left for a later task` : `Known deviation accepted by the user (${dev.question}): ${dev.reason}`;
+  const t = `finding: "${fid}"\ngate: "${gate}"\ngate_record: "${path.basename(rec)}"\ngate_record_sha256: "${hashFile(rec)}"\nfinding_key: "${findingWaiverKey(ctx, rec, fid)}"\nfingerprint: "${gateFingerprint(ctx)}"\nreason: ${oneLine(reason)}\napproval: "${dev.answer}"\n${followup ? `followup_question: "${dev.question}"\n` : `deviation: "${dev.question}"\n`}answered_by: "user"\nfollowup: "${followup ? 'note' : 'none'}"\ntimestamp: "${now().iso}"\n`;
   writeFileSync(`${dir}/waivers/${n}-${fid}.yaml`, latin1Buf(t));
   ctx.forget('file:');
-  if (gatesEnforced(ctx, dir)) led(ctx, id, 'waive', '-', '-', `${ledgerToken(dir, `waivers/${n}-${fid}.yaml`)} ${fid} gate=${gate} deviation=${dev.question} reason=${oneLine(reason)}`);
-  ctx.out(`waiver recorded: ${id} ${fid} (${gate}), a known deviation the user accepted in ${dev.answer}; no approval was asked\n`);
+  if (gatesEnforced(ctx, dir)) led(ctx, id, 'waive', '-', '-', `${ledgerToken(dir, `waivers/${n}-${fid}.yaml`)} ${fid} gate=${gate} ${followup ? 'followup' : 'deviation'}=${dev.question} reason=${oneLine(reason)}`);
+  ctx.out(followup ? `waiver recorded: ${id} ${fid} (${gate}), a follow-up note the user accepted in ${dev.answer}; no approval was asked\n` : `waiver recorded: ${id} ${fid} (${gate}), a known deviation the user accepted in ${dev.answer}; no approval was asked\n`);
   return 0;
 }
 
@@ -403,6 +433,9 @@ export function waiveCommand(ctx, args) {
   if (!group) {
     const d = deviationTarget(ctx, id, fid);
     if (d !== null && findApproval(ctx, id, `waive:${d.fid}`, `${path.basename(d.rec)}@${hashFile(d.rec)}#${d.fid}`) === null) return waiveByDeviation(ctx, id, dir, d.rec, d.fid, d.dev);
+    // A423 (issue 426 AC-4): exactly a finding the followups question listed, after the user's own "accept as follow-up notes" (never SECRETS or SECURITY: waiveTarget and followupCover refuse them)
+    const fu = followupTarget(ctx, id, fid);
+    if (fu !== null) return waiveByDeviation(ctx, id, dir, fu.rec, fu.fid, { ...fu.cover, reason: '' }, true);
   }
   if (!justificationOk(reason)) fail('waive requires a specific --reason (>=20 chars)');
   fid = waiveCanon(ctx, id, fid);

@@ -456,6 +456,14 @@
       "test_ms": 8500,
       "suite_ms": 25000
     },
+    "tests/core/fix-rounds-426.test.mjs": {
+      "test_ms": 22000,
+      "suite_ms": 115000
+    },
+    "tests/core/fix-rounds-430.test.mjs": {
+      "test_ms": 30000,
+      "suite_ms": 75000
+    },
     "tests/core/friction.test.mjs": {
       "test_ms": 7000,
       "suite_ms": 35000

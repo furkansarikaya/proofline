@@ -89,6 +89,10 @@ Rules:
   diff, file contents, or an opinion about the expected verdict. Artifacts are named, not pasted.
 - `FINDINGS` carries only table rows (never a reviewer's prose). A re-run gate role gets its own previous
   rows; the implementer gets the union of the failing gates' rows.
+- **Reviewer re-run in a fix round: marks (A423).** For a review gate that failed before, `next` prints a `mark_rule=<GATE>`
+  line next to its `changed_since=` line: paste its text into that reviewer's OBJECTIVE, as you paste `changed_since=` into
+  `FILES_CHANGED`. `record` checks each mark against the previous round's ids, the fix round's diff and the plan, and refuses
+  the result naming the row; SECRETS and SECURITY rows are never marked.
 - Never override the template's WRITE line or invent another evidence place: the implementer's RED and GREEN evidence goes through `agent.sh worker-evidence` only (not scratch/, not a tdd.json), and `submit` DONE is refused without it (A332).
 - An assignment is English throughout and carries no user language: a specialist writes every file, report and
   question in English (A33); only the lead talks to the user, in the user's language.

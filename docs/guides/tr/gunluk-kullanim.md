@@ -1,6 +1,6 @@
 # Günlük kullanım
 
-<!-- translated-from: docs/guides/daily-use.md; blob: 135ee0b56e205d1fce34fd22a22c9e49c37f42a2 -->
+<!-- translated-from: docs/guides/daily-use.md; blob: aa0f5e17385b197855a49aff145de58688f513c8 -->
 
 Bu belge, [daily-use.md](../daily-use.md) İngilizce sayfasının Türkçe çevirisidir; çevirinin izlediği İngilizce metnin git blob kimliği dosya başındaki `translated-from` satırındadır. İngilizce sürüm esastır, çeviri geride kalabilir (CI bunu uyarı olarak bildirir).
 
@@ -76,7 +76,7 @@ Ayrıntılar ve sınırlar: [night mode](../../concepts/night-mode.md).
 - Merge'i yalnızca `proofline merge <PR>` ile yap. Pull request'in güncel head'indeki check'leri okur ve biri yeşil değilse reddeder; hiç check'i olmayan bir pull request yalnızca commit'inin temiz bir kopyasında build ve test geçtikten sonra birleştirilir. Merge'den sonra teslimin cleanup adımı temiz bir ana çalışma ağacını task branch'inden `origin`'in ucundaki temel branch'e geri geçirir ve run'ın artıklarını kaldırır (bir tracker task'ının yerel kopyası, `.agents/local/scratch/` altındaki içe aktarma klasörü); geçiremediğinde (commit edilmemiş bir değişiklik, temel branch'in izlediği yok sayılmış bir dosya) nedenini ve `git switch` komutunu tek satırda söyler (A426).
 - Kırmızı bir CI job'ı geçer umuduyla asla yeniden çalıştırılmaz (A406). Lead önce log'dan nedeni sınıflandırır (kod, kararsız (flaky) test, altyapı) ve CI-fix turunda düzeltir; kararsız bir test, analiz edilip düzeltilene kadar merge'i durdurur. Yalnızca kanıtlanmış bir altyapı nedeni (örneğin sınırının dışında kalan bir runner kalibrasyonu) tek bir yeniden çalıştırmaya izin verir; gerekçesi kayda (`agent.sh ledger-note`) ve lead'in sonunda sana verdiği tamamlanma raporuna yazılır (CI turu çalıştığında COMPLETION_REPORT.md zaten yayımlanmıştır).
 - COMPLEX bir görevi otonom yürütmek için "bunu sormadan bitir" de; soru, yıkıcı işlem, kapsam değişikliği ve teslim durakları yine geçerlidir.
-- Bir gate FAIL olursa fix loop çalışsın (`review.max_fix_rounds`, varsayılan 2). Waiver için bulgu başına açık mesajın gerekir; güvenlik ve secret bulguları waive edilemez.
+- Bir gate FAIL olursa fix loop çalışsın (`review.max_fix_rounds`, varsayılan 2). Waiver için bulgu başına açık mesajın gerekir; güvenlik ve secret bulguları waive edilemez. Yalnızca bir secret bulgusunun açtığı tur, review turlarından sayılmaz; kendi sınırı vardır (`review.max_secrets_fix_rounds`, varsayılan 2). Turlar bittiğinde açık bulguların hepsi önceki turun bulgusunun daha dar bir kenar durumuysa (ya da planın `## Sufficiency lines` satırının ötesindeyse) ve güvenlik, secret veya veri kaybı bulgusu yoksa TEK bir soru alırsın: follow-up notu olarak kabul et, bir fix turu daha, ya da dur (A423).
 - Bir test gerçek zamanı beklemek zorundaysa veya yavaş bir ölçüm kaçınılmazsa, plan bunu `## Test exceptions` içinde belirtir; bir satır bir bulguyu yalnızca tam o satırı onayladıysan temizler (A284, A285), plan onayında ya da batch özetinde.
 - Runtime limiti dolunca diğer runtime'ı aç ve `proofline resume` çalıştır. Bkz. [failover](../../concepts/failover.md).
 - Config değiştirdikten veya yükselttikten sonra `proofline doctor` çalıştır.
