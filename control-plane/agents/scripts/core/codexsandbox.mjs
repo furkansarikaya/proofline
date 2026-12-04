@@ -12,7 +12,9 @@
 //                                          has no sandbox of its own; a refusal can still come from a sandbox the dispatcher itself runs in (a Codex lead session started in
 //                                          `workspace-write`, whose Seatbelt sandbox its child processes are expected to inherit on macOS; not tested), so the key keeps that narrower meaning.
 // Its default is off, and ANYTHING but the exact word `claude` reads as off. Nothing in this module writes the config (the file is the user's, invariant 3).
+import { realpathSync } from 'node:fs';
 import { roleGroup } from './execpolicy.mjs';
+import { asciiUpper } from './shellglob.mjs';
 
 /** @typedef {{ failover: boolean, invalid: string[], retired: string[] }} SandboxPermission */
 
@@ -110,16 +112,41 @@ export function trustedProjects(text) {
 /**
  * A415: does Codex run the project's hooks for a worker in one of DIRS? Codex 0.172 runs no project hook in a project it does not trust, and it trusts a folder whose own path
  * or whose main repository's path is marked trusted (probe of 2026-12-01: for a linked worktree the trusted main tree counts; a trusted parent folder does not). DIRS are the
- * worker's folder, its main tree and their real paths. @param {string} configText the config.toml text, null when it cannot be read @param {string[]} dirs
+ * worker's folder, its main tree and their real paths. A422 (issue 434): with RESOLVE (`folderResolver`, Windows only) a trusted key and a folder that both resolve to the same
+ * folder match too (an 8.3 short name such as `RUNNER~1`, `/` or `\`, the drive letter's case); a key that does not resolve matches only as written (fail closed).
+ * @param {string | null} configText the config.toml text, null when it cannot be read @param {string[]} dirs @param {((p: string) => string | null) | null} [resolve]
  * @returns {{ trusted: boolean, why: 'trusted' | 'missing' | 'unparsable' | 'untrusted' }}
  */
-export function codexTrust(configText, dirs) {
+export function codexTrust(configText, dirs, resolve = null) {
   if (configText === null) return { trusted: false, why: 'missing' };
   const t = trustedProjects(configText);
   if (!t.ok) return { trusted: false, why: 'unparsable' };
   const norm = (/** @type {string} */ p) => (p.length > 1 ? p.replace(/\/+$/, '') : p);
   const set = new Set(t.trusted.map(norm));
-  return dirs.some((d) => d !== '' && set.has(norm(d))) ? { trusted: true, why: 'trusted' } : { trusted: false, why: 'untrusted' };
+  const ds = dirs.filter((d) => d !== '');
+  if (ds.some((d) => set.has(norm(d)))) return { trusted: true, why: 'trusted' };
+  if (resolve !== null) {
+    const keys = new Set(t.trusted.map(resolve).filter((k) => k !== null && k !== ''));
+    if (ds.some((d) => { const k = resolve(d); return k !== null && keys.has(k); })) return { trusted: true, why: 'trusted' };
+  }
+  return { trusted: false, why: 'untrusted' };
+}
+
+/**
+ * A422 (issue 434): on Windows the same folder has several spellings (`C:\Users\RUNNER~1\...` and `C:/Users/runneradmin/...`); `codexTrust` compares them by the folder they
+ * name: the operating system's own real path (`realpathSync.native` expands an 8.3 short name, which `realpathSync` keeps), with `\` separators, an upper-case drive letter and no
+ * trailing separator. null when PATH does not resolve (a key for a folder that does not exist then matches only as written). Off Windows there is no resolver (null): the keys
+ * are compared as written, with the real paths the caller passes. @param {string} [platform] @param {(p: string) => string} [native] @returns {((p: string) => string | null) | null}
+ */
+export function folderResolver(platform = process.platform, native = realpathSync.native) {
+  if (platform !== 'win32') return null;
+  return (p) => {
+    let r = '';
+    try { r = native(p); } catch { return null; }
+    if (typeof r !== 'string' || r === '') return null;
+    r = r.replace(/\//g, '\\').replace(/^\\\\\?\\/, '').replace(/^[a-z]:/, asciiUpper);
+    return /^[A-Z]:\\$/.test(r) ? r : r.replace(/\\+$/, '');
+  };
 }
 
 /** The one-time step that makes Codex trust the project MAIN, for a message. @param {string} file the config.toml path @param {string} main */

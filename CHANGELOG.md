@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.243 — 2026-12-04
+
+- Fix (A422, issue 434): two Windows failures of the nightly CI are fixed at their cause, and the third is analysed. (1) On Windows the Codex trust check of the dispatcher and `proofline doctor` also matches a `config.toml` key that names the same existing folder in another spelling (an 8.3 short name such as `RUNNER~1`, `/` for `\`, the drive letter's case), compared by the operating system's real path; a key that does not resolve still matches only as written (fail closed); off Windows nothing changes. (2) The run archive on Windows copies the kept entries into a private folder that `tar` walks, because the Windows `tar` (bsdtar 3.8.9) cannot open a non-ASCII name given in a `-T` list (`tar: : Couldn't visit directory`), whatever `LC_ALL` says; a failed archive now names what `tar` said. (3) The one over-budget sample of `implementer-launch.test.mjs` (19.7 s) came with a 33 s stall of a test of the other file running beside it in the same leg, calibration normal before and after: a stall of the runner, not of the test; no budget changed.
+
 ## 0.0.242 — 2026-12-02
 
 - Docs (A421): the end-to-end runtime matrix follows A415: Codex roles run with `-s danger-full-access` and the project's hooks guard both runtimes, a Codex worker starts only while the hook is wired and the project is trusted (else BLOCKED, `codex_untrusted`); a Codex lead's hook is named; dated end-to-end results get a note that they predate A415.

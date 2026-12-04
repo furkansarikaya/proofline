@@ -25,7 +25,7 @@ import { strayRunFolders } from './runs.mjs';
 import { eolText, nullDevice, realpathPosix, samePath } from './pathin.mjs';
 import { detectPlatform, droppedNetVars, warnText } from './platform.mjs';
 import * as proc from './proc.mjs';
-import { codexConfigDir, codexTrust, permissionLine, sandboxPermission, trustStep } from './codexsandbox.mjs';
+import { codexConfigDir, codexTrust, folderResolver, permissionLine, sandboxPermission, trustStep } from './codexsandbox.mjs';
 import { binOf, commandV } from './runtimedetect.mjs';
 import { applyScale, proposeScale } from './scale.mjs';
 
@@ -788,7 +788,7 @@ class Doctor {
       const dir = codexConfigDir(this.ctx.env); const file = dir === '' ? '' : `${dir}/config.toml`;
       let text = null; try { text = file === '' ? null : readFileSync(file, 'utf8'); } catch { /* missing */ }
       let real = this.root; try { real = realpathSync(this.root); } catch { /* as given */ }
-      const t = codexTrust(text, [this.root, real]);
+      const t = codexTrust(text, [this.root, real], folderResolver());   // A422: on Windows also by the folder a key names (8.3 short name, separators)
       if (t.trusted) this.pass(`codex trust: ${file} trusts ${real}, so Codex runs the project's hooks (a dispatched worker passes --dangerously-bypass-hook-trust; in your own codex session approve them once with /hooks)`);
       else this.warn(`codex trust: Codex loads project hooks only once the project is trusted, and ${real} is not trusted in ${file === '' ? 'the Codex config (no HOME)' : file} (${t.why}); a Codex worker is refused until then. ${trustStep(file === '' ? '~/.codex/config.toml' : file, real)} (A415)`);
     }

@@ -11,7 +11,7 @@ import { describe, test } from 'node:test';
 import { repo } from './helpers.mjs';
 import { cfgMergeNew } from '../../control-plane/agents/scripts/core/cfgcli.mjs';
 import { checkConfigLines } from '../../control-plane/agents/scripts/core/commands/config-check.mjs';
-import { codexConfigDir, codexRoles, codexSessionsDir, codexTrust, permissionLine, sandboxBlockLines, sandboxPermission, workerSandboxArgs } from '../../control-plane/agents/scripts/core/codexsandbox.mjs';
+import { codexConfigDir, codexRoles, codexSessionsDir, codexTrust, folderResolver, permissionLine, sandboxBlockLines, sandboxPermission, workerSandboxArgs } from '../../control-plane/agents/scripts/core/codexsandbox.mjs';
 import { cfgSet } from '../../control-plane/agents/scripts/core/configset.mjs';
 import { skipOnWin32 } from '../lib/winpath.mjs';
 import { AB, bnew, binstall, fakes, mktask, summaryOf } from './batch-lib.mjs';
@@ -38,6 +38,34 @@ describe('the permission value', () => {
     assert.equal(old.failover, false);
     assert.match(permissionLine(d), /^codex workers: no OS sandbox \(danger-full-access, as a Claude worker; the hooks guard both\), failover to the Claude implementer on a sandbox block: off$/);
     assert.match(permissionLine(on), /sandbox block: ON$/);
+  });
+  test('A422 (issue 434): on Windows a trusted key names the same folder in another spelling (8.3 short name, separators, drive case); a key that does not resolve matches only as written', () => {
+    // the operating system's resolver, injected: the two spellings of the runner's temp folder name one folder; anything else does not exist
+    const long = 'C:\\Users\\runneradmin\\AppData\\Local\\Temp\\p\\cs-trust';
+    const native = (/** @type {string} */ p) => {
+      const k = p.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+      if (k === 'c:\\users\\runner~1\\appdata\\local\\temp\\p\\cs-trust' || k === long.toLowerCase()) return `${k[0]}${long.slice(1)}`;   // the drive letter as given
+      throw Object.assign(new Error(`ENOENT: ${p}`), { code: 'ENOENT' });
+    };
+    const win = folderResolver('win32', native);
+    const table = (/** @type {string} */ p) => `[projects.${JSON.stringify(p)}]\ntrust_level = "trusted"\n`;
+    const dirs = ['C:/Users/runneradmin/AppData/Local/Temp/p/cs-trust', long];   // as doctor passes them: git's root and its real path
+    const short = 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\p\\cs-trust';
+    assert.deepEqual(codexTrust(table(short), dirs), { trusted: false, why: 'untrusted' }, 'issue 434: compared as strings, the 8.3 key is another folder');
+    assert.deepEqual(codexTrust(table(short), dirs, win), { trusted: true, why: 'trusted' }, 'the 8.3 short name names the same folder');
+    assert.deepEqual(codexTrust(table('c:/Users/RUNNER~1/AppData/Local/Temp/p/cs-trust/'), dirs, win), { trusted: true, why: 'trusted' }, 'forward slashes, a lower-case drive, a trailing slash');
+    assert.deepEqual(codexTrust(table(long), [short], win), { trusted: true, why: 'trusted' }, 'and the other way round: a long key, a short folder');
+    // fail closed: a key that does not resolve is compared as written; a folder never matches it by another spelling
+    assert.deepEqual(codexTrust(table('C:\\Users\\RUNNER~1\\gone\\cs-trust'), ['C:/Users/RUNNER~1/gone/cs-trust'], win), { trusted: false, why: 'untrusted' }, 'an unresolvable key: another spelling is untrusted');
+    assert.deepEqual(codexTrust(table('C:\\Users\\RUNNER~1\\gone\\cs-trust'), ['C:\\Users\\RUNNER~1\\gone\\cs-trust'], win), { trusted: true, why: 'trusted' }, 'an unresolvable key: the exact string still counts');
+    assert.deepEqual(codexTrust(table('C:\\Users\\runneradmin\\AppData\\Local\\Temp\\p'), dirs, win), { trusted: false, why: 'untrusted' }, 'a trusted parent folder still does not count');
+    assert.deepEqual(codexTrust(`x = """\n${table(short)}"""\n`, dirs, win), { trusted: false, why: 'unparsable' }, 'an unreadable file stays untrusted');
+    // the resolver itself: the native real path with `\`, an upper-case drive, no `\\?\` prefix, no trailing separator; nothing off Windows
+    assert.equal(win?.(short), long);
+    assert.equal(folderResolver('win32', () => '\\\\?\\c:\\x\\')?.('x'), 'C:\\x');
+    assert.equal(folderResolver('win32', () => 'c:\\')?.('x'), 'C:\\');
+    assert.equal(folderResolver('linux', native), null);
+    assert.equal(folderResolver('darwin', native), null);
   });
   test('A415: the sandbox arguments of a Codex worker are danger-full-access and name no permission profile', () => {
     assert.deepEqual(workerSandboxArgs(), ['-s', 'danger-full-access']);
