@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.252 — 2026-12-05
+
+- Fix (A431): the first full run after the A424 to A428 merges failed five tests of the Windows `core` legs. `lessons promote` now writes the promoted page into its ledger row with `/` on every host (it wrote `\` on Windows); the tests of the reasoned waive, the tracker coverage and the discard-stray refusal no longer assume a `/` host (repository root from `fileURLToPath`, printed paths compared with `/`, the Windows text for an absolute path).
+
 ## 0.0.251 — 2026-12-04
 
 - Fix (A425, issue 420): run and batch questions are asked in writing again. The option picker of A367, A381 and issue 370 is removed: `agent.sh questions` and `batch-plan` print no `ask=` block, the PostToolUse hook records no click, the lead instructions name no option tool, and no pre-flight option says "typed answer only"; a typed reply ("Q1 c, Q2 c") is recorded as before. The user's own words in an answer the lead records with `agent.sh answer` are written as `> ` quote lines, in any language, so `handoff DONE` passes them with no hand edit; in an answer file a quote line that no captured message of the user holds, or a non-English line outside a quote, is still refused with its path and line. The user's reply "reject" (or "reject batch") closes the open batch approval request with a record naming the reply, a new `batch-plan` closes an unanswered earlier request as superseded by the new batch id, a closed request is not listed or tried again and cannot be approved.

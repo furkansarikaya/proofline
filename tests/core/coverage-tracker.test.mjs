@@ -123,7 +123,7 @@ test('AC-4: trace FR-2 prints the issue and criterion that cover it; validate-ta
   const t = project();
   try {
     const r = t.trace('FR-2');
-    assert.match(r.out, /^FR-2 \(docs\/product\/site\/PRD\.md:\d+\): The product page shows the price\.$/m);
+    assert.match(r.out.replaceAll('\\', '/'), /^FR-2 \(docs\/product\/site\/PRD\.md:\d+\): The product page shows the price\.$/m);
     assert.match(r.out, /^ {2}task GH-32 \(GH-32\)$/m);
     assert.match(r.out, /^ {4}AC-4: the product page shows the price Covers: FR-2$/m);
     assert.doesNotMatch(r.out, /task: none linked/);
@@ -195,7 +195,7 @@ test('AC-5: --tasks-dir, or tasks.adapter markdown, reads only the directory and
   try {
     const r = m.coverage();
     assert.equal(r.status, 1);
-    assert.match(r.out, /no task in \.agents\/tasks has front matter prd: site/);
+    assert.match(r.out.replaceAll('\\', '/'), /no task in \.agents\/tasks has front matter prd: site/);
     const f = path.join(m.dir, 'T-3.md');
     writeFileSync(f, '# Task: T-3 — x\n\n---\ndepends_on: GH-49\n---\n\n## Goal\n\ng\n');
     assert.match(m.validate(f).err, /depends_on id "GH-49" matches no task in /);
