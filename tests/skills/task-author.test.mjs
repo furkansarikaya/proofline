@@ -432,3 +432,28 @@ test("--check-deps: every depends_on id exists and there is no cycle; the words 
   const good = spawnSync("node", [SCRIPT, "--check-deps", d], { encoding: "utf8" });
   assert.equal(good.status, 0, good.stderr); assert.match(good.stdout, /^T-2 -> T-1$/m);
 });
+
+test("A427 (#427 AC-6): requirement ids come only from a criterion's own marker line; a sentence that mentions the marker is prose, a malformed own marker line is still refused", () => {
+  const prd = (t) => t.replace("# Task: T-1 — Rate limit login\n", "# Task: T-1 — Rate limit login\n\n---\nprd: login-guard\n---\n");
+  const t = prd(withAcs([
+    "- AC-1: validate-task reads the ids after the marker Covers: on the criterion's own line and returns them",
+    "  Covers: FR-1, NFR-2",
+    "- AC-2: a sentence that names the marker Covers: inside its text returns no ids",
+    "- AC-3: A failed login for an unknown email returns HTTP 401.",
+  ]));
+  const r = validate(t);
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.task.covers, { "AC-1": ["FR-1", "NFR-2"] });
+  // the first draft of issue #427 failed here: a continuation line of prose that mentions the marker
+  const prose = validate(prd(withAcs([
+    "- AC-1: the issues whose Covers lines (the requirement-id lines under the criteria) together cover every FR and NFR return exit 0",
+    "  Covers: FR-1",
+    "- AC-2: the run with the marker Covers: in its text and the issue's own Covers: lines rejects nothing",
+    "- AC-3: A failed login for an unknown email returns HTTP 401.",
+  ])));
+  assert.deepEqual(prose.errors, []);
+  assert.deepEqual(prose.task.covers, { "AC-1": ["FR-1"] });
+  const bad = validate(t.replace("  Covers: FR-1, NFR-2", "  Covers: lines together cover every FR"));
+  assert.match(bad.errors.join("\n"), /AC-1 Covers must list requirement ids such as `Covers: FR-1, NFR-2` \(not an id: lines together cover every FR\)/);
+  assert.equal(bad.task.covers, undefined);
+});

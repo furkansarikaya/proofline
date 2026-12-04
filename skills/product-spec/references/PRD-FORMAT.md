@@ -108,6 +108,10 @@ size: M
 
 `check-coverage.mjs <slug>` reads every task with `prd: <slug>` under `tasks.dir` and its lifecycle folders. It exits 0 when each `FR-<n>` and `NFR-<n>` is covered by a criterion or listed under `## Deferred` with a reason. A `Covers:` id the PRD does not define is a finding too. A task without `Covers:` stays a valid task.
 
+The ids are read only from a criterion's own marker line: a line of the criterion that ends with `Covers: <id>, <id>` (the indented line above, or the end of the criterion's first line). A sentence that only mentions the word `Covers:` is prose and gives no id; `validate-task.mjs` refuses an indented `Covers:` line whose list is not ids (A427).
+
+**Tasks in a tracker (A427).** When config `tasks.adapter` is `github`, `gitlab`, `jira`, `linear` or `mcp` and no `--tasks-dir` is given, `check-coverage.mjs` and `trace.mjs` read the tasks from the tracker's issues, through the project's control plane (`node .agents/scripts/proofline-core.mjs cli task-adapter <adapter> list`, read only; today the github adapter implements `list`, the others refuse it). An issue belongs to the PRD when one of its lines is `PRD: <slug>` or `prd: <slug>`, or a `Source:` line names `PRD <slug>` (`` Source: the product owner's split of the PRD `site` ``); fenced code and HTML comments are not read. A tracker that cannot be read (gh fails, unreadable data, more than 2000 issues) is exit 2 with the cause on stderr, and no requirement is reported `NOT COVERED`. Nothing is written in the project. With `--tasks-dir`, or `tasks.adapter: markdown`, only the directory is read and the tracker is never called.
+
 ## 6. Trace
 
 `trace.mjs <FR-n|NFR-n|TASK-ID>` prints the chain from these records only, never from model text. Git is only read (`git log`, `git show`); the script writes nothing.

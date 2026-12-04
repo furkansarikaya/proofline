@@ -196,6 +196,14 @@ Every fix round that reaches users raises the patch version (0.0.3 to 0.0.4, and
 - changes the version everywhere it appears, and nothing else: `control-plane/agents/scripts/core/proflinecli.mjs` (`PROOFLINE_VERSION`), `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `control-plane/agents/config.yaml`, `playground/package.json`, every `skills/*/SKILL.md` (`metadata.version`), the `SKILL_VERSION` constants in `skills/exploit-proof/scripts/diff-manifests.mjs` and `skills/proof-review/scripts/check-config.mjs`, the README status lines, the heading in `adapters/README.md`, `docs/reference/skills.md` (regenerate: `node docs/reference/generate-skills.mjs`), the version example in `skills/proof-review/references/REPORTING.md`, the fixtures `fixtures/concurrency-proof/selfcheck.mjs` and `fixtures/insights/setup.mjs`, and the pinned versions in `tests/skills` (concurrency-proof, proof-review, data-design, proofline-lead). It never touches comments, prose or code that say when something was introduced;
 - moves the `Unreleased` entries of `CHANGELOG.md` under a new `## <version> — <date>` heading.
 
+The release tag is this repository's own step (A427; `proofline merge` never reads or changes a version or a tag of any project). After each pull request that changes the version is merged (`bin/proofline merge <PR>`), run in this checkout:
+
+```bash
+node tests/ci/release-tag.mjs            # add --base <branch> when the base is not main
+```
+
+It reads the tip of the base branch on origin, finds each first-parent commit that changed the `.claude-plugin/plugin.json` version since the last release whose tag `v<version>` is on origin at its commit, and tags each one (oldest first, a lightweight tag) and pushes it without force. It is safe to run again: a tag already on origin at that commit is left alone. A tag at another commit is refused and never moved; after 20 version changes without a tagged one it tags nothing and says so; a failed tag or push prints the commands that finish the job. Exit 0 means every release is tagged.
+
 Check with `git grep -n "<old version>"`: only history (`CHANGELOG.md`, `docs/decisions.md`, `docs/skills/`, dated results in `tests/e2e/README.md`) may still name it.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).

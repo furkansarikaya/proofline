@@ -2,6 +2,8 @@
 // Read-only trace for `/proofline trace <FR-n|NFR-n|TASK-ID>`: requirement -> task -> acceptance criterion -> test
 // -> run evidence -> pull request, built only from records on disk (references/PRD-FORMAT.md#trace). Writes nothing.
 //   node trace.mjs <FR-n|NFR-n|TASK-ID> [--prd <slug|PRD.md>] [--tasks-dir DIR] [--root DIR] [--json]
+// A427: with config tasks.adapter github, gitlab, jira, linear or mcp and no --tasks-dir, the tasks are the tracker's issues (check-coverage.mjs trackerTasks); an
+// unreadable tracker is exit 2 with the cause.
 // Records read, live run (.agents/runs/<ID>/ exists): the run's PLAN.md `## Tests` and worker-evidence/*.yaml.
 // No run folder (delivered; cleanup deleted the run): the task file's `## Completion Report` block (TDD Evidence and
 // Verification lines that name a test file), the delivery commit (`git log --grep "(<ID>)"`, the test files its diff
@@ -20,7 +22,7 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { effectiveDecision, idKey, parsePrd, productDir, resolvePrd, tasksDir } from "./check-prd.mjs";
 import { MARKER, parseMarker, resolveRef } from "./validate-product-claims.mjs";
-import { parseTaskFile, taskFiles } from "./check-coverage.mjs";
+import { belongs, parseTaskFile, taskFiles, trackerAdapter, trackerTasks } from "./check-coverage.mjs";
 
 const read = (f) => { try { return readFileSync(f, "utf8"); } catch { return null; } };
 const ls = (d) => { try { return readdirSync(d).sort(); } catch { return []; } };
@@ -31,11 +33,13 @@ function prds(root, only) {
   return ls(dir).map((n) => join(dir, n, "PRD.md")).filter(existsSync);
 }
 
-function tasks(root, dir) {
+// A427: with a tracker as the task source and no --tasks-dir, the tasks are the tracker's issues (check-coverage.mjs trackerTasks; an unreadable tracker throws).
+function tasks(root, dir, tracker) {
   const byId = new Map();
   const runs = join(root, ".agents", "runs");
-  for (const f of [...taskFiles(dir), ...ls(runs).map((n) => join(runs, n, "TASK.md")).filter(existsSync)]) {
-    const t = parseTaskFile(f);
+  const listed = tracker ? trackerTasks(root, tracker) : taskFiles(dir).map(parseTaskFile);
+  for (const t0 of [...listed, ...ls(runs).map((n) => join(runs, n, "TASK.md")).filter(existsSync)]) {
+    const t = typeof t0 === "string" ? parseTaskFile(t0) : t0;
     if (!byId.has(t.id)) byId.set(t.id, t);
     else if (!byId.get(t.id).prd && t.prd) byId.set(t.id, t);
   }
@@ -151,7 +155,7 @@ function criterion(root, t, a, missing) {
 }
 
 function taskNode(root, t, acs, missing) {
-  const node = { id: t.id, file: relative(root, t.file), prd: t.prd, run: isLive(root, t.id), criteria: acs.map((a) => criterion(root, t, a, missing)), pr: prFor(root, t) };
+  const node = { id: t.id, file: t.file ? relative(root, t.file) : t.source, prd: t.prd, run: isLive(root, t.id), criteria: acs.map((a) => criterion(root, t, a, missing)), pr: prFor(root, t) };
   if (!node.pr) missing.push(`${t.id}: no PR recorded (merge commit, .agents/local/deliver/${t.id}/PR, .agents/local/batch/merged.tsv)`);
   return node;
 }
@@ -195,7 +199,7 @@ function evidenceChain(root, slug, req, missing) {
 
 export function trace(query, opts = {}) {
   const root = resolve(opts.root || ".");
-  const all = tasks(root, resolve(root, opts.tasksDir || tasksDir(root)));
+  const all = tasks(root, resolve(root, opts.tasksDir || tasksDir(root)), opts.tasksDir ? null : trackerAdapter(root));
   const missing = [];
   if (/^N?FR-\d+$/i.test(query)) {
     const qk = idKey(query);   // A172: by key, so fr-1, FR-1 and FR-01 are one requirement
@@ -206,7 +210,7 @@ export function trace(query, opts = {}) {
       if (!r) continue;
       const slug = basename(dirname(f));
       const deferred = p.deferred.find((d) => d.id && idKey(d.id) === qk)?.reason || null;
-      const linked = [...all.values()].filter((t) => t.prd === slug && t.acs.some((a) => a.covers.some((c) => idKey(c) === qk)));
+      const linked = [...all.values()].filter((t) => belongs(t, slug) && t.acs.some((a) => a.covers.some((c) => idKey(c) === qk)));
       if (!linked.length) missing.push(deferred ? `${query} (${slug}): deferred, no task: ${deferred}` : `${query} (${slug}): no task linked (no task with prd: ${slug} has an acceptance criterion that Covers ${query})`);
       chains.push({ requirement: { id: query, prd: relative(root, f), line: r.line, text: r.text }, deferred, evidence: evidenceChain(root, slug, { id: query, rawText: r.text }, missing),
         tasks: linked.map((t) => taskNode(root, t, t.acs.filter((a) => a.covers.some((c) => idKey(c) === qk)), missing)) });
@@ -275,7 +279,8 @@ function main(argv) {
   const opt = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
   const query = argv.find((a, i) => !a.startsWith("--") && !["--root", "--prd", "--tasks-dir"].includes(argv[i - 1]));
   if (!query) { console.error("usage: trace.mjs <FR-n|NFR-n|TASK-ID> [--prd <slug>] [--tasks-dir DIR] [--root DIR] [--json]"); return 2; }
-  const r = trace(query, { root: opt("--root"), prd: opt("--prd"), tasksDir: opt("--tasks-dir") });
+  let r;
+  try { r = trace(query, { root: opt("--root"), prd: opt("--prd"), tasksDir: opt("--tasks-dir") }); } catch (e) { console.error(`trace: ${e.message}; nothing was traced`); return 2; }
   if (!r.found) { console.error(r.error); return 2; }
   console.log(argv.includes("--json") ? JSON.stringify(r, null, 2) : render(r));
   return r.complete ? 0 : 1;

@@ -34,6 +34,7 @@ import { DECIDE_HANDLERS } from '../decide.mjs';
 import { DIFFDIGEST_HANDLERS } from '../diffdigest.mjs';
 import { ADVANCE_HANDLERS } from '../advance.mjs';
 import { MCP_HANDLERS } from '../mcpsource.mjs';
+import { ISSUE_HANDLERS } from '../issuecreate.mjs';
 import { ereTypo, forbiddenTokens, globShaped } from '../grepfile.mjs';
 import { detectPlatform, warnText } from '../platform.mjs';
 import { DB_CLIENTS_DEFAULT, DB_MIGRATE_DEFAULT, DB_PATHS_DEFAULT, USAGE_LINES } from './data.mjs';
@@ -221,6 +222,7 @@ export const HANDLERS = {
   ...DIFFDIGEST_HANDLERS,
   ...ADVANCE_HANDLERS,
   ...MCP_HANDLERS, // A394: the lead returns the result of an MCP request
+  ...ISSUE_HANDLERS, // A427: a new tracker issue, through the task validator first
   // --- stage 7, package 173-A (A229): the last commands that ran as shell code ---
   ...HELPER_HANDLERS,
 };

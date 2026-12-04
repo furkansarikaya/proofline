@@ -46,6 +46,12 @@ function neutralise(line) {
     .replace(/^( {0,3})\[([^\]\n]+)\]:/, '$1\\[$2]:'); // a reference definition (`[b]: http://...`) is text, an ordinary inline link stays
 }
 
+/** A427: a short comment of ours (the CI result) made safe the same way, line by line; its first line, our marker, is kept as it is. @param {string} text a byte string */
+export function safeLines(text) {
+  const l = text.replace(/\r\n/g, '\n').split('\n');
+  return [l[0], ...l.slice(1).map(neutralise)].join('\n');
+}
+
 /**
  * The comment for a report.
  * @param {string} id the task id (GH-<n>) @param {string} hash sha256 of the report as published @param {string} report the report text (a byte string)
