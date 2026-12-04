@@ -196,3 +196,14 @@ test("a run through a symbolic link to the script folder still runs (the main gu
   const r = spawnSync(process.execPath, [join(link, "runtime-versions.mjs"), dir], { encoding: "utf8", env: { ...process.env, PATH: `${fakeBin({ node: "v20.1.0" })}:${process.env.PATH}` } });
   assert.match(r.stdout, /^runtime: node local=20\.1\.0 ci=v20 /);
 });
+
+test("A429: a runtime the project does not use is never started (a doctor run is not slowed by every SDK on the machine)", () => {
+  const dir = project({ "package.json": "{}" });
+  const bin = fakeBin({ node: "v22.1.0" });
+  const log = join(bin, "started.log");
+  for (const t of ["dotnet", "java", "go", "ruby", "swift"]) { writeFileSync(join(bin, t), `#!/bin/sh\necho ${t} >> '${log}'\necho 'v1.0.0'\n`); chmodSync(join(bin, t), 0o755); }
+  const r = spawnSync(process.execPath, [SCRIPT, dir], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^runtime: node local=22\.1\.0 /m);
+  assert.equal(existsSync(log), false, `started a runtime the project does not use: ${existsSync(log) ? readFileSync(log, "utf8") : ""}`);
+});

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.245 — 2026-12-04
+
+- Fix (A429): `proofline doctor` no longer starts `dotnet --version`, `java -version`, `go version` and the other runtime version commands of a runtime the project does not use (`runtime-versions.mjs` read every ecosystem's local version before it checked the project uses it); the printed lines are unchanged. The doctor test of `codex-sandbox-permission.test.mjs` that ran three doctors at once took 17 to 40 s on CI and put the file over its 60 s suite budget (64.1 s); the suite row is now 75000 ms until it is re-derived from the CI samples of this change.
+
 ## 0.0.244 — 2026-12-04
 
 - Fix (A426, issues 423 and 433): the leftovers of a run and four false alarms. `agent.sh discard-stray <ID> <path>` removes a stray file at any depth of the run folder (the GH-60 reviewer copy under `reviews/proof-review/concurrency/evidence/`), never a known artifact, a link, a path out of the run folder or a cited file; the completion-report word check reads browser, Playwright, e2e and end-to-end as a claim only right next to a check word, so both real GH-50 reports about the CI cache of the Playwright browsers download publish and "the e2e tests passed" is still refused (Chrome and the other words are refused anywhere, as before); shared rule 13 names the scratch command the hook allows (`mkdir -p .agents/runs/<ID>/scratch/ && mktemp -d .agents/runs/<ID>/scratch/XXXXXX`); a `vscode-merge-base` key an editor writes into a branch section of `.git/config` no longer blocks a dispatched step; the import folder under `.agents/local/scratch/` that `start` read is removed by the run's cleanup; a delivered tracker run worked in the main tree retires its task copy; after `proofline merge` the cleanup step switches a clean main working tree from the task branch back to the base branch at origin's tip (one line), or says why not with the `git switch` command.

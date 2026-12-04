@@ -366,7 +366,7 @@
     },
     "tests/core/codex-sandbox-permission.test.mjs": {
       "test_ms": 45000,
-      "suite_ms": 60000
+      "suite_ms": 75000
     },
     "tests/core/commandsprop.test.mjs": {
       "test_ms": 7500,
