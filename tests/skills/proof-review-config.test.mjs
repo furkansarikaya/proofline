@@ -8,6 +8,15 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { destructuredEnv, envUsages, envDefaultOn, scanLine, flagFromLine, planMentions, bucket, buildDocument } from "../../skills/proof-review/scripts/check-config.mjs";
 import { validate, gate, tableRows } from "../../skills/proof-review/scripts/validate-config.mjs";
 import { FORBIDDEN_BY_FOCUS, FOCUSES, RUN_DIR } from "../../skills/proof-review/scripts/gate.mjs";
+import { parseFindingRows } from "../../control-plane/agents/scripts/core/submit.mjs";
+/** A424: the FAIL rows pass the `--findings` check of `agent.sh submit` for ROLE (the same function), and without their `rule:` segment they are refused, naming the row. */
+const submitsRows = (rows, role) => {
+  const text = `${rows.join("\n")}\n`;
+  assert.ok(rows.some((r) => /^\|? *(?:[A-Z_]+-\d+ *\| *)?blocking *\|/.test(r)), "no blocking row to submit");
+  assert.equal(parseFindingRows(text, role).error, "");
+  assert.match(parseFindingRows(text.replace(/; rule: [a-z-]+/g, ""), role).error, /^blocking row \d+ has no rule id from the shipped list/);
+};
+
 
 const dirs = [];
 const mktmp = () => { const d = tempDir("cfg-test-"); dirs.push(d); return d; };
@@ -221,4 +230,11 @@ test("validate-config --repo/--base re-runs the scan and refuses a dropped block
   assert.equal(o.status, 1);
   assert.match(o.stderr, /dropped it/);
   assert.equal(spawnSync("node", [V, f, "--gate", "REVIEW_PLAN"], { encoding: "utf8" }).status, 2);
+});
+
+test("A424: the FAIL rows of validate-config pass the submit check of the reviewer (a rule id on every blocking row)", () => {
+  const r = repoWith({ "a.txt": "x" }, { "src/a.js": "process.env.UNDOC_X;\n" });
+  const d = buildDocument({ repo: r, base: "HEAD", planText: "## Behavior\n" });
+  assert.equal(gate(d).result, "FAIL");
+  submitsRows(tableRows(d).split("\n"), "reviewer");
 });

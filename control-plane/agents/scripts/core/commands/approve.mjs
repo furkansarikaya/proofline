@@ -4,7 +4,17 @@
 // order of the delivery steps, each with its own locks and its own context (nothing is shared between the targets, as when each was a process).
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
 import { now } from '../clock.mjs';
-import { approvalConsume, approvalScanLatest, approvalScanReport, approveInChild, approveKinds, forgetFiles, requestApproval, requireLead } from '../approve.mjs';
+import { approvalConsume, approvalScanLatest, approvalScanReport, approveInChild, approveKinds, approveReasonedWaive, forgetFiles, reasonedWaiveLines, requestApproval, requestApprovals, requireLead } from '../approve.mjs';
+import { latestCapture, projectRuns } from '../approvals.mjs';
+import { sectionValue } from '../records.mjs';
+import { captureField } from '../capture.mjs';
+import { Context } from '../context.mjs';
+import { ProoflineError } from '../errors.mjs';
+import { waiveCommand } from '../gatecmd.mjs';
+import { LockSet, takeCommandLocks } from '../lock.mjs';
+import { readBytes } from '../records.mjs';
+import { isDir } from '../paths.mjs';
+import { runDir } from '../runs.mjs';
 import { approvalPendingPairs } from '../approvals.mjs';
 import { fail } from '../errors.mjs';
 import { latin1Buf } from '../wirebytes.mjs';
@@ -12,7 +22,11 @@ import { latin1Buf } from '../wirebytes.mjs';
 /** @typedef {import('../context.mjs').Context} Ctx */
 
 /** @param {Ctx} ctx @param {string[]} args */
-function requestApprovalCommand(ctx, args) { ctx.fpMode = 'refresh'; return requestApproval(ctx, args[0] ?? '', args[1] ?? ''); }
+function requestApprovalCommand(ctx, args) {
+  ctx.fpMode = 'refresh';
+  // A424 (issue 428): several kinds of one run are asked in one question turn (`request-approval ID plan scope`)
+  return args.length > 2 ? requestApprovals(ctx, args[0] ?? '', args.slice(1)) : requestApproval(ctx, args[0] ?? '', args[1] ?? '');
+}
 
 /** @param {Ctx} ctx @param {string[]} args */
 function approveCommand(ctx, args) {
@@ -58,6 +72,7 @@ function approvePendingCommand(ctx, args) {
     else if (!output.includes('contain no approval phrase') && !output.includes('none of the open requests')) lines += `not recorded: ${shown} ${ks.join(' ')}: ${l}\n`;
   }
   ctx.out(lines);
+  if (run !== '' && run !== '-') { const rw = reasonedWaives(ctx, run); ctx.out(rw); try { if (rw !== '') appendFileSync(log, rw.split('\n').filter((x) => x !== '').map((x) => `${now().iso} ${x}\n`).join('')); } catch { /* best effort */ } }
   const rep = approvalScanReport(scan, nrec);
   if (rep !== '') {
     ctx.out(rep);
@@ -80,6 +95,42 @@ function approvePendingCommand(ctx, args) {
   } catch { /* no log */ }
   forgetFiles(ctx);
   return 0;
+}
+
+/**
+ * A424 (issue 421 AC-1 to AC-3): each "waive <FINDING-ID>: <reason>" line of the user's captured message is the approval of that waiver, and the waiver is recorded at once: one
+ * approval record whose source is that message (no request, no second reply), then `waive` with the user's reason, each in its own context and locks as `approve` is. A finding id the
+ * run does not have, a line without a specific reason, or a SECRETS or SECURITY finding records nothing (the line says why; the finding is asked or refused as before). Only this hook
+ * step reads the message: text the lead pipes into `waive` is no approval. @param {Ctx} parent @param {string} run
+ */
+function reasonedWaives(parent, run) {
+  if (!isDir(runDir(parent, run))) return '';
+  const cap = latestCapture(parent, true);
+  const text = cap === null ? null : captureField(readBytes(cap) ?? '', 'text');
+  if (text === null) return '';
+  let out = '';
+  // review round 1: a line that names no run waives only when no other open run could be meant (one line never waives in two runs); a line for another run is that run's
+  const others = projectRuns(parent).filter((r) => r.id !== run && !['FAILED', 'BLOCKED'].includes(sectionValue(parent, r.dir, 'execution', 'state')) && sectionValue(parent, r.dir, 'handoff', 'state') !== 'DONE').map((r) => r.id);
+  for (const w of reasonedWaiveLines(text)) {
+    if (w.run !== '' && w.run !== run) continue;
+    if (w.run === '' && others.length > 0) { out += `not recorded: ${run} waive:${w.fid}: other runs are open (${others.join(' ')}): name the run, for example "waive ${w.fid} for ${run}: ${w.reason}"\n`; continue; }
+    /** @type {Buffer[]} */ const sink = [];
+    const io = { env: parent.env, cwd: parent.cwd, stdout: { write: (/** @type {Buffer} */ b) => sink.push(b) }, stderr: { write: (/** @type {Buffer} */ b) => sink.push(b) }, scriptPath: parent.scriptPath, isProcess: false, promptCapture: /** @type {{ promptCapture?: unknown }} */ (parent.io).promptCapture, cancel: /** @type {{ cancel?: Int32Array }} */ (parent.io).cancel };
+    const child = new Context(io, parent.scriptPath);
+    const locks = new LockSet(child);
+    try {
+      child.fpMode = 'refresh';
+      takeCommandLocks(locks, child, 'waive', [run, w.fid]);
+      const fid = approveReasonedWaive(child, run, w.fid, w.reason);
+      waiveCommand(child, [run, fid, '--reason', w.reason]);
+      child.flush();
+      out += `approved: ${run} waive:${fid}: the user's reasoned waiver, recorded: ${Buffer.concat(sink).toString('latin1').replace(/\n+$/, '').replace(/\n/g, ' ')}\n`;
+    } catch (e) {
+      if (!(e instanceof ProoflineError)) throw e;
+      out += `not recorded: ${run} waive:${w.fid}: ${e.message.replace(/\n/g, ' ')}\n`;
+    } finally { locks.releaseAll(); }
+  }
+  return out;
 }
 
 /** `find DIR -type f -mtime +2 -exec rm -f` @param {string} dir */

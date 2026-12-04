@@ -1419,6 +1419,18 @@
     "tests/hook/prompt-approval-multi.test.mjs": {
       "test_ms": 15000,
       "suite_ms": 40000
+    },
+    "tests/core/reasoned-waive-421.test.mjs": {
+      "test_ms": 59000,
+      "suite_ms": 110000
+    },
+    "tests/core/scope-with-plan-428.test.mjs": {
+      "test_ms": 6000,
+      "suite_ms": 20000
+    },
+    "tests/core/knowledge-writes-429.test.mjs": {
+      "test_ms": 32000,
+      "suite_ms": 125000
     }
   }
 }

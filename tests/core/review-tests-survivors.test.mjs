@@ -41,10 +41,10 @@ function dispatched(edit = () => {}) {
   edit(doc);
   writeFileSync(path.join(t, 'findings.json'), `${JSON.stringify(doc, null, 1)}\n`);
   const rows = [
-    'blocking|impl_test.txt:1|F001: the claim mutant of AC-1 survived: slow one does not observe the stored value (hollow)|ran: node --test impl_test.txt against the mutant, it passed',
-    'blocking|impl_test.txt:2|F002: the claim mutant of AC-2 survived: fast one does not observe the refresh (hollow)|ran: node --test impl_test.txt against the mutant, it passed',
-    'blocking|impl_test.txt:3|the plan test fast one has no recorded duration|NOT MEASURED',
-    'blocking|impl_test.txt:2|F003: a unit mutant of locate survived: fast one does not observe the last segment (hollow)|ran: node --test impl_test.txt against the mutant, it passed',
+    'blocking|impl_test.txt:1|F001: the claim mutant of AC-1 survived: slow one does not observe the stored value (hollow)|ran: node --test impl_test.txt against the mutant, it passed; rule: test-weak',
+    'blocking|impl_test.txt:2|F002: the claim mutant of AC-2 survived: fast one does not observe the refresh (hollow)|ran: node --test impl_test.txt against the mutant, it passed; rule: test-weak',
+    'blocking|impl_test.txt:3|the plan test fast one has no recorded duration|NOT MEASURED; rule: test-slow',
+    'blocking|impl_test.txt:2|F003: a unit mutant of locate survived: fast one does not observe the last segment (hollow)|ran: node --test impl_test.txt against the mutant, it passed; rule: test-weak',
   ];
   mkdirSync(path.join(d, RUN, 'scratch'), { recursive: true });
   writeFileSync(path.join(d, RUN, 'scratch/rows'), `${rows.join('\n')}\n`);

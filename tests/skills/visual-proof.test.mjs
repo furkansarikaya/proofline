@@ -12,6 +12,15 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { validateReport, thresholdHolds, planVisualProof, requiredCells, CORE } from "../../skills/visual-proof/scripts/validate-visual.mjs";
 import { detect, checkConfig, assemble, pageUrl, PROBE } from "../../skills/visual-proof/scripts/measure.mjs";
+import { parseFindingRows } from "../../control-plane/agents/scripts/core/submit.mjs";
+/** A424: the FAIL rows pass the `--findings` check of `agent.sh submit` for ROLE (the same function), and without their `rule:` segment they are refused, naming the row. */
+const submitsRows = (rows, role) => {
+  const text = `${rows.join("\n")}\n`;
+  assert.ok(rows.some((r) => /^\|? *(?:[A-Z_]+-\d+ *\| *)?blocking *\|/.test(r)), "no blocking row to submit");
+  assert.equal(parseFindingRows(text, role).error, "");
+  assert.match(parseFindingRows(text.replace(/; rule: [a-z-]+/g, ""), role).error, /^blocking row \d+ has no rule id from the shipped list/);
+};
+
 
 const VALIDATE = fileURLToPath(new URL("../../skills/visual-proof/scripts/validate-visual.mjs", import.meta.url));
 const MEASURE = fileURLToPath(new URL("../../skills/visual-proof/scripts/measure.mjs", import.meta.url));
@@ -115,7 +124,7 @@ test("status must agree with value and threshold; the result is recomputed", () 
   b.result = "FAIL";
   const v = check(b, dir);
   assert.equal(v.valid, true, v.errors.join("\n"));
-  assert.match(v.rows[0], /^blocking\|index\.html:p\.hint\|M-\d+ contrast: 2\.32 fails >= 4\.5 at orders\/success\/phone\|measured; screenshots\/success-phone\.png sha256:[0-9a-f]{12}$/);
+  assert.match(v.rows[0], /^blocking\|index\.html:p\.hint\|M-\d+ contrast: 2\.32 fails >= 4\.5 at orders\/success\/phone\|measured; screenshots\/success-phone\.png sha256:[0-9a-f]{12}; rule: visual$/);
 });
 
 test("depth: TRIVIAL has no visual focus; STANDARD is 2 viewports and measured only; COMPLEX needs 3 viewports, all states, all judged aspects", () => {
@@ -508,4 +517,12 @@ test("browser: focus_order in a modal dialog starts at the dialog; a control Tab
   const of = (/** @type {string} */ screen) => rows.filter((m) => m.screen === screen);
   assert.deepEqual(of("dialog").map((m) => [m.viewport, m.status, m.note]), [["phone", "pass", "11 tab stops in document order"], ["desktop", "pass", "11 tab stops in document order"]]);
   assert.deepEqual(of("trap").map((m) => [m.viewport, m.status, m.selector, m.note]), [["phone", "fail", "#skipped", "not reached by Tab"], ["desktop", "fail", "#skipped", "not reached by Tab"]]);
+});
+
+test("A424: the FAIL rows of validate-visual pass the submit check of QA (a rule id on every blocking row)", () => {
+  const { r, dir } = report();
+  const b = clone(r); failOne(b); b.result = "FAIL";
+  const v = check(b, dir);
+  assert.equal(v.valid, true, v.errors.join("\n"));
+  submitsRows(v.rows, "qa");
 });

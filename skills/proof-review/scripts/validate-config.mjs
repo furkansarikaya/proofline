@@ -74,7 +74,7 @@ const cell = (s) => String(s).replace(/\|/g, "\\|").replace(/\s+/g, " ");
 export function tableRows(doc, gateName = "REVIEW_RULES") {
   const rows = ["| id | severity | path:line | finding | evidence |", "|---|---|---|---|---|"];
   let n = 0;
-  const row = (it, sev) => rows.push(`| ${gateName}-${++n} | ${sev} | ${it.location.file}:${it.location.line} | ${cell(`${it.id} ${it.check}: ${it.detail}`)} | measured |`);
+  const row = (it, sev) => rows.push(`| ${gateName}-${++n} | ${sev} | ${it.location.file}:${it.location.line} | ${cell(`${it.id} ${it.check}: ${it.detail}`)} | ${sev === "blocking" ? "measured; rule: config" : "measured"} |`);   // A424: the finding rule id submit asks of a blocking row
   for (const it of doc.items) if (it.class === "blocking") row(it, "blocking");
   for (const it of doc.items) if (it.class === "note") row(it, "info");
   return rows.join("\n");

@@ -453,3 +453,12 @@ test('issue 410 AC-6: "widen the task", a lead-typed answer and a SECURITY findi
   assert.doesNotMatch(out, /Design lines|DESIGN GAP/);
   assert.ok(!existsSync(`${plain}/${RUN}/questions`), 'a plan request without gap rows wrote a question');
 });
+
+test('A424 review round 2: a row filed as rule: security is never covered by an accepted design line and never asked as a deviation', () => {
+  const d = gapRun();
+  planRequest(d); userAnswers(d, 'accept deviations');
+  record(d, { REVIEW_PLAN: [`REVIEW_PLAN-1|blocking|${DOC}:2|the no-result line renders unescaped query text|traced; rule: security`, `REVIEW_PLAN-2|blocking|${DOC}:3|C003: Esc does not return focus|traced; rule: design-mismatch`] });
+  refused(A(d, ['waive', 'LC', 'REVIEW_PLAN-1']), 'a rule: security row at an accepted design line', 'waive requires a specific --reason');
+  assert.match(accepted(A(d, ['waive', 'LC', 'REVIEW_PLAN-2']), 'the design-mismatch row at the accepted line').out, /no approval was asked/);
+  refused(A(d, ['ask', 'LC', '--deviations', 'REVIEW_PLAN-1', '--reason', REASON], { env: { CLAUDE_CODE_SESSION_ID: 's1' } }), 'a rule: security row asked as a deviation', 'is filed as rule: security: it is never a known deviation');
+});

@@ -8,6 +8,15 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { validate, checkRepo, checkReport, gate, rows, safetyClaim, CATEGORIES } from "../../skills/concurrency-proof/scripts/validate-concurrency.mjs";
 import { scan, scanText } from "../../skills/concurrency-proof/scripts/find-shared-state.mjs";
+import { parseFindingRows } from "../../control-plane/agents/scripts/core/submit.mjs";
+/** A424: the FAIL rows pass the `--findings` check of `agent.sh submit` for ROLE (the same function), and without their `rule:` segment they are refused, naming the row. */
+const submitsRows = (rows, role) => {
+  const text = `${rows.join("\n")}\n`;
+  assert.ok(rows.some((r) => /^\|? *(?:[A-Z_]+-\d+ *\| *)?blocking *\|/.test(r)), "no blocking row to submit");
+  assert.equal(parseFindingRows(text, role).error, "");
+  assert.match(parseFindingRows(text.replace(/; rule: [a-z-]+/g, ""), role).error, /^blocking row \d+ has no rule id from the shipped list/);
+};
+
 
 const SKILL = new URL("../../skills/concurrency-proof/", import.meta.url).pathname;
 const VALIDATE = join(SKILL, "scripts/validate-concurrency.mjs");
@@ -77,7 +86,7 @@ const doubleCharge = () => ({
 });
 const CHANGED = ["src/inventory.js", "src/orders.js", "src/payments.js", "src/rates.js", "src/refunds.js", "src/retry.js", "src/wallet.js", "test/features.test.js"];
 const doc = (findings = [lostUpdate(), doubleShip(), doubleCharge()], over = {}) => ({
-  schema_version: 1, skill_version: "0.0.249",
+  schema_version: 1, skill_version: "0.0.245",
   target: { type: "branch", name: "main", base: "base", head: "HEAD" },
   scope: { changed_files: CHANGED, candidates: 40, not_reviewed: [] },
   reproduction: { status: "unsupported", reason: "test only" },
@@ -457,4 +466,8 @@ test("L7: scope.candidates must equal a fresh find-shared-state count with --rep
   const f = writeDoc(d);
   const r = runCli(VALIDATE, [f, "--repo", repo, "--base", "base"]);
   assert.equal(r.status, 1); assert.match(r.stderr, /scope\.candidates/);
+});
+
+test("A424: the FAIL rows of validate-concurrency pass the submit check of the reviewer (a rule id on every blocking row)", () => {
+  submitsRows(rows(doc()).split("\n").filter((l) => l !== ""), "reviewer");
 });

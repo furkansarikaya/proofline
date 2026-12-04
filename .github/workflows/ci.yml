@@ -245,7 +245,7 @@ jobs:
           - name: legacy-approvals
             mode: files
             pattern: 'none'
-            files: tests/core/answer-forms.test.mjs tests/core/answer-user.test.mjs tests/core/legacy-approval-grammar.test.mjs tests/core/legacy-approval-multi.test.mjs tests/core/legacy-approvals.test.mjs tests/core/legacy-questions.test.mjs tests/core/legacy-waivers.test.mjs tests/core/waiver-stable-key.test.mjs
+            files: tests/core/answer-forms.test.mjs tests/core/answer-user.test.mjs tests/core/legacy-approval-grammar.test.mjs tests/core/legacy-approval-multi.test.mjs tests/core/legacy-approvals.test.mjs tests/core/legacy-questions.test.mjs tests/core/legacy-waivers.test.mjs tests/core/waiver-stable-key.test.mjs tests/core/reasoned-waive-421.test.mjs tests/core/scope-with-plan-428.test.mjs
           - name: port-rig-a
             mode: files
             pattern: 'none'
@@ -321,7 +321,7 @@ jobs:
           - name: fix-rounds
             mode: files
             pattern: 'none'
-            files: tests/core/fix-rounds-426.test.mjs tests/core/fix-rounds-430.test.mjs
+            files: tests/core/fix-rounds-426.test.mjs tests/core/fix-rounds-430.test.mjs tests/core/knowledge-writes-429.test.mjs
           - name: gates-s5
             mode: files
             pattern: 'none'

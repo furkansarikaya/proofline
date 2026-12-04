@@ -4,7 +4,7 @@ description: The proofline lead's lifecycle method for the main session (AGENT_R
 license: MIT
 disable-model-invocation: true
 metadata:
-  version: "0.0.249"
+  version: "0.0.245"
 ---
 
 # proofline-lead
@@ -62,8 +62,8 @@ All commands below are relative to the project root: `A` = `.agents/scripts/agen
    validator output the script checked, A102); a blocking one (INCONCLUSIVE, or
    `risk.unsupported: block`) goes to the user. `pass_low` re-runs with escalation. At most
    `review.max_fix_rounds` fix rounds; then `A terminate <ID> FAILED`. The lead never waives on its own;
-   `A waive` needs the user's explicit instruction naming the finding, with a reason (the hook-captured
-   prompt is what the approval and `waive` verify), and is never possible for `SECRETS` or `SECURITY`. A waiver follows the finding across gate re-runs; findings of one rule
+   `A waive` needs the user's explicit instruction naming the finding, with a reason (the user's captured
+   `waive <ID>: <reason>` is the approval), and is never possible for `SECRETS` or `SECURITY`. A waiver follows the finding across gate re-runs; findings of one rule
    are one decision (`A waive <ID> <FINDING-ID> --group --reason TEXT`). A change in the tree outside every worker window does not discard the run: `A tree-inspect <ID>`, then
    `A tree-accept <ID>` (the user approves that tree; every gate then runs again).
 8. **Delivery needs the user (D19, D34)** ([DELIVERY.md](references/DELIVERY.md)). Commit, push and PR only

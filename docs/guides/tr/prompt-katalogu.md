@@ -72,7 +72,7 @@ Ajan oturumuna yapıştırabileceğin prompt'lar. Claude Code'da `/proofline <al
 | Planı onayla | `Planı onaylıyorum` |
 | Aktarılan soruyu cevapla | numaralı soruları kendi cümlenle doğrudan cevapla |
 | Gate FAIL oldu, düzeltsin | `devam et` (fix loop en fazla 2 tur çalışır) |
-| Güvenlik dışı tek bir bulguyu waive et | `RULES-3 waive edilsin, onaylıyorum, çünkü legacy modül gelecek sprint değişiyor` (bulgu id'si ve somut gerekçe; güvenlik ve secret bulguları waive edilemez) |
+| Güvenlik dışı tek bir bulguyu waive et | `waive RULES-3: legacy modül gelecek sprint değişiyor` (tek mesaj: bulgu id'si, iki nokta ve somut gerekçe onayın kendisidir, ikinci kez sorulmaz; birden çok id: `waive QA-4, QA-5: <gerekçe>`; güvenlik ve secret bulguları waive edilemez) |
 | Tur hakkı bittikten sonra ek tur | `Bir round daha onaylıyorum` |
 | Plan'ın doğrulayamadığı yüksek riskli bir varsayımı cevapla | mesajı `accept AS-1` ile başlat (id sorudaki id'dir; birden fazla: `accept AS-1 and AS-2`), devamında "not", "if", "unless", "but" ya da Türkçe karşılıkları olmasın; ya da doğrusunu yaz. Başka hiçbir şey onu kabul etmez |
 | Bir kontrol UNSUPPORTED döndü | varsayılan olarak bir şey gerekmez: completion report'ta kanıtlanmamış olarak listelenir (`## Unsupported Checks`, `not proven: ...`); kanıtlamak için eksik aracı kendin kur ve yeniden çalıştır |

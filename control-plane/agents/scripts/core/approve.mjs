@@ -18,11 +18,13 @@ import {
 } from './approvals.mjs';
 import { answersOpenQuestion } from './answerforms.mjs';
 import { recordSurvivors } from './survivors.mjs';
-import { blockingFindingIds, carriedWaiver, gateFocusStatus, gateLatestFile, notMutatedFinding, requiredGates, taskPatchFingerprint, testReviewConfigCaps } from './gates.mjs';
+import { blockingFindingIds, carriedWaiver, gateFocusStatus, gateLatestFile, notMutatedFinding, requiredGates, reviewBudgetAboveDefaults, taskPatchFingerprint, testReviewConfigCaps } from './gates.mjs';
 import { forecastRows, readTail } from './forecast.mjs';
 import { gateFingerprint } from './fingerprint.mjs';
 import { sha256, sha256File } from './hash.mjs';
 import { ledgerIf } from './lifecycle.mjs';
+import { justificationOk } from './lifeutil.mjs';
+import { findingRuleId } from './findingrules.mjs';
 import { lessonBound, lessonText as candidateText } from './lessons.mjs';
 import * as proc from './proc.mjs';
 import { Context } from './context.mjs';
@@ -31,7 +33,8 @@ import { isDir, isFile } from './paths.mjs';
 import { mutantNeed, parseReviewBudget, reviewEstimateLine } from './testreviewbudget.mjs';
 import { greenRecords } from './testmeasure.mjs';
 import path from 'node:path';
-import { WS, fileLines, gateField, ledgerRows, readBytes, sectionValue, textLines, validTaskId } from './records.mjs';
+import { WS, fileLines, gateField, ledgerRows, planScope, readBytes, scopePaths, sectionValue, textLines, validTaskId } from './records.mjs';
+import { taskDefectFixes } from './plancheck.mjs';
 import { requireRun, runDir } from './runs.mjs';
 import { pipelineClass, pipelineClassValid, riskGateFocuses } from './signals.mjs';
 import { weightProfile } from './weight.mjs';
@@ -425,14 +428,51 @@ function lessonText(ctx, rule) {
   return t.replace(/\n+$/, '');
 }
 
-/** `approval_why KIND BOUND [tr]` @param {Context} ctx @param {string} kind @param {string} bound @param {boolean} turkish */
-function approvalWhy(ctx, kind, bound, turkish) {
+/**
+ * A424 (issue 428 AC-3, AC-4): the triggers of a `scope` approval that hold for the run's current TASK.md and PLAN.md, each as [English, Turkish bytes]; the reason line of a scope
+ * question names exactly these (never a trigger that does not hold). @param {Context} ctx @param {string} id @returns {Array<[string, string]>}
+ */
+export function scopeTriggers(ctx, id) {
+  const dir = runDir(ctx, id);
+  /** @type {Array<[string, string]>} */ const out = [];
+  const fixes = taskDefectFixes(readBytes(`${dir}/TASK.md`) ?? '');
+  if (fixes.length > 0) {
+    const names = fixes.map(defectSubject).join(', ');
+    out.push([`the task's ## Pre-existing defects lists ${fixes.length} defect(s) with decision: fix that widen the scope: ${names}`, `${bs(`görevin ## Pre-existing defects bölümü kapsamı genişleten ${fixes.length} decision: fix kusuru listeliyor: `)}${names}`]);
+  }
+  const plan = readBytes(`${dir}/PLAN.md`) ?? '';
+  const frozen = !['', 'PENDING'].includes(sectionValue(ctx, dir, 'freeze', 'scope_paths'));   // a refreeze: the first freeze recorded the scope
+  if (frozen) {
+    const old = sectionValue(ctx, dir, 'freeze', 'scope_paths').split(',');
+    const added = scopePaths(planScope(ctx, dir).rows).filter((p) => !old.includes(p));
+    if (added.length > 0) out.push([`the amendment adds scope paths: ${added.join(' ')}`, `${bs('değişiklik kapsama yol ekliyor: ')}${added.join(' ')}`]);
+  }
+  if (frozen && exceptionsHash(plan) !== exceptionsBaseline(ctx, dir)) out.push(['the amendment changes PLAN ## Test exceptions', bs('değişiklik PLAN ## Test exceptions bölümünü değiştiriyor')]);
+  else if (exceptionLines(plan).length > 0 && (exceptionsRow(ctx, dir)?.approval ?? '') === '') out.push([`PLAN ## Test exceptions has ${exceptionLines(plan).length} line(s) that clear a finding only with your approval`, bs(`PLAN ## Test exceptions bölümündeki ${exceptionLines(plan).length} satır bir bulguyu yalnızca sizin onayınızla geçirir`)]);
+  const above = reviewBudgetAboveDefaults(ctx, plan);
+  if (above !== '') out.push([`PLAN ## Test review budget sets a cap above the defaults (${above})`, `${bs('PLAN ## Test review budget varsayılanların üstünde sınır koyuyor (')}${above})`]);
+  return out;
+}
+
+/** What a `decision: fix` defect line names: the text before its first ": " (the A105 form `- <path:symbol>: <what> -- decision: fix`), backticks dropped, at most 80 bytes. @param {string} line */
+function defectSubject(line) {
+  const t = line.replace(/^[ \t]*[-*][ \t]+/, '').replace(/`/g, '');
+  const k = t.indexOf(': ');
+  return (k > 0 ? t.slice(0, k) : t.replace(/[ \t]+--[ \t]*decision:.*$/i, '')).trim().slice(0, 80);
+}
+
+/** `approval_why KIND BOUND [tr]` @param {Context} ctx @param {string} kind @param {string} bound @param {boolean} turkish @param {string} [id] */
+function approvalWhy(ctx, kind, bound, turkish, id = '-') {
+  if (kind === 'scope' && id !== '-' && id !== '') {
+    const t = scopeTriggers(ctx, id).map((x) => x[turkish ? 1 : 0]);
+    if (t.length > 0) return t.join('; ');
+  }
   if (turkish) {
     switch (kind) {
       case 'plan': return bs('denetimli özerklik: plan yalnızca kullanıcı onayından sonra dondurulur');
       case 'destructive': return bs('plan yıkıcı bir veri değişikliği bildiriyor');
       case 'single_step': return bs('yıkıcı değişiklikte expand/contract adımı yok: okuma ile silme arasında durulacak nokta olmadan tek adımda çalışır');
-      case 'scope': return bs('değişiklik kapsama yol ekliyor, PLAN ## Test exceptions bölümünü değiştiriyor, PLAN ## Test review budget için varsayılanların üstünde sınır koyuyor veya görev kimsenin istemediği mevcut bir kusuru düzeltiyor');
+      case 'scope': return bs('bu PLAN.md için kapsam değişikliği onayınızı gerektirir');
       case 'budget': return bs('düzeltme turları bitti: yeniden dondurma yeni bir düzeltme bütçesi başlatır');
       case 'mutation_budget': return bs('test_trust.mutation_budget planın ## Tests ölçütlerinden az: ölçüt başına bir mutant gerekir; bütçe yalnızca bu koşuda artar');
       case 'tree': return bs('çalışma ağacına bu koşunun hiçbir işçi penceresinin kaydetmediği bir değişiklik girdi: onaylarsanız koşu korunur ama bütün kapılar yeni içerik üzerinde yeniden çalışır');
@@ -455,7 +495,7 @@ function approvalWhy(ctx, kind, bound, turkish) {
     case 'plan': return 'supervised autonomy: the plan freezes only after user approval';
     case 'destructive': return 'the plan declares a destructive data change';
     case 'single_step': return 'the destructive change has no expand/contract steps: it would run as one step, with no point to stop between reading and dropping';
-    case 'scope': return 'the amendment adds scope paths or changes PLAN ## Test exceptions, sets a PLAN ## Test review budget cap above the defaults, or the task fixes a pre-existing defect nobody asked about';
+    case 'scope': return 'a change of the plan scope needs your approval of this PLAN.md';
     case 'budget': return 'the fix rounds are exhausted: a refreeze would start a fresh fix budget';
     case 'mutation_budget': return 'test_trust.mutation_budget is below the criteria of PLAN ## Tests (one mutant each is the minimum): the budget is raised for this run only, .agents/config.yaml is not edited';
     case 'tree': return 'a change entered the working tree that no worker window of this run recorded (a failover worker, an editor, another process): you inspect it (agent.sh tree-inspect); accepting it keeps the run, but every gate runs again on the new content; declining leaves the run as it is';
@@ -612,12 +652,43 @@ function waiveAlreadyDecided(ctx, id, fid) {
 }
 
 /** `request_approval ID KIND` @param {Context} ctx @param {string} id0 @param {string} kind0 */
-export function requestApproval(ctx, id0, kind0) {
-  const id = id0;
+export function requestApproval(ctx, id0, kind0) { return requestApprovals(ctx, id0, [kind0]); }
+
+/**
+ * `request_approval ID KIND...`: one question turn for several kinds (A424, issue 428 AC-1): every kind is checked before the first request is written, each gets its own request file
+ * (bound as for one kind: a plan and a scope request are both bound to the PLAN.md hash, so a changed plan makes both stale), and the questions end with ONE line naming every open
+ * phrase. One kind prints exactly what it printed before. @param {Context} ctx @param {string} id @param {string[]} kinds0
+ */
+export function requestApprovals(ctx, id, kinds0) {
   requireLead(ctx);
-  approvalTarget(ctx, id, kind0);
-  const kind = canonKind(ctx, id, kind0);
-  if (kind.startsWith('waive:') && id !== '-') waiveAlreadyDecided(ctx, id, kind.slice(6));
+  if (kinds0.length === 0) fail(`invalid approval kind:  (want ${KINDS_TEXT})`);
+  for (const k of kinds0) approvalTarget(ctx, id, k);
+  const kinds = [...new Set(kinds0.map((k) => canonKind(ctx, id, k)))];
+  for (const kind of kinds) if (kind.startsWith('waive:') && id !== '-') waiveAlreadyDecided(ctx, id, kind.slice(6));
+  for (const kind of kinds) approvalBound(ctx, id, kind);   // a kind that cannot be bound refuses before the first request is written
+  const tr = runLanguage(ctx, id) === 'tr';
+  let out = '';
+  let first = '';
+  // A410 (issue 402): while other runs wait, the reply must name this run, so every phrase shown here carries the run id
+  const waitRuns = id === '-' ? [] : otherWaitingRuns(ctx, id).map((o) => o.id);
+  const runSfx = waitRuns.length > 0 ? ` ${id}` : '';
+  kinds.forEach((kind, i) => {
+    const q = requestOne(ctx, id, kind, i + 1, tr, runSfx);
+    out += i === 0 ? q : q.replace(/^QUESTIONS:\n/, '');
+    if (i === 0) first = `${kindWords(kind).split(' ')[0]}${runSfx}`;
+  });
+  // A202 item 31: several open requests are answered by one message, one exact phrase per comma or line
+  const says = [...new Set(approvalPendingPairs(ctx, id).map(([t, k]) => `${t} ${k}`))].sort()
+    .map((p) => `${approvalSay(ctx, p.slice(0, p.indexOf(' ')), p.slice(p.indexOf(' ') + 1))}${p.startsWith('- ') ? '' : runSfx}`);
+  const sy = [...new Set(says)].slice(0, 8).join(',').replace(/,/g, ', ');
+  if (sy.includes(',')) out += `   several open requests: one message answers them, one phrase per comma or line: ${sy}\n`;
+  if (waitRuns.length > 0) out += `   several runs wait for an approval (${[id, ...waitRuns].sort().join(' ')}): name the run in your reply, for example "approve ${first}"; a reply that names no run approves nothing of a plain kind\n`;
+  ctx.out(out);
+  return 0;
+}
+
+/** One request of `requestApprovals`: its file, its ledger row and its numbered question (with the `QUESTIONS:` header). @param {Context} ctx @param {string} id @param {string} kind @param {number} qn @param {boolean} tr @param {string} runSfx */
+function requestOne(ctx, id, kind, qn, tr, runSfx) {
   const ad = approvalsDirOf(ctx, id);
   mkdirSync(ad, { recursive: true });
   const n = nextNum(ad);
@@ -627,7 +698,6 @@ export function requestApproval(ctx, id0, kind0) {
   forgetFiles(ctx);
   // A403: a plan request states that its approval also covers an amendment that only adds existing test files to ## Sibling tests; the sealed row carries the mark the refreeze reads
   ledgerIf(ctx, id, 'approval-request', '-', '-', `${kind} bound=${bound}${kind === 'plan' && id !== '-' ? ` ${COVERS_MARK}` : ''}`);
-  const tr = runLanguage(ctx, id) === 'tr';
   const plan = id === '-' ? null : readBytes(`${runDir(ctx, id)}/PLAN.md`);
   let steps = '';
   let rows = '';
@@ -669,30 +739,20 @@ export function requestApproval(ctx, id0, kind0) {
   if (kind === 'plan' && id !== '-') rows = `${rows === '' ? '' : `${rows}\n`}${tr ? bs(PLAN_SIBLING_COVER_TR) : PLAN_SIBLING_COVER}`;
   if (kind === 'mutation_budget') rows = `   mutation budget: ${mutationBudget(ctx, id)}, PLAN ## Tests criteria: ${planTestAcs(plan ?? '')}, needed by the plan (criteria, ## Test review budget): ${planMutantNeed(plan ?? '')}`;
   let out = '';
-  if (kind === 'batch') out += `QUESTIONS:\n1. Approve the night batch shown above (batch ${bound.slice(0, 12)})?\n`;
-  else if (tr) out += bs(`QUESTIONS:\n1. ${id} için ${kind} onaylansın mı?\n`);
-  else out += `QUESTIONS:\n1. Approve ${kind} for ${id}?\n`;
+  if (kind === 'batch') out += `QUESTIONS:\n${qn}. Approve the night batch shown above (batch ${bound.slice(0, 12)})?\n`;
+  else if (tr) out += bs(`QUESTIONS:\n${qn}. ${id} için ${kind} onaylansın mı?\n`);
+  else out += `QUESTIONS:\n${qn}. Approve ${kind} for ${id}?\n`;
   if (steps !== '') out += `${steps}\n`;
   if (rows !== '') out += `${rows}\n`;
-  // A410 (issue 402): while other runs wait, the reply must name this run, so every phrase shown here carries the run id
-  const waitRuns = id === '-' ? [] : otherWaitingRuns(ctx, id).map((o) => o.id);
-  const runSfx = waitRuns.length > 0 ? ` ${id}` : '';
   const first = `${kindWords(kind).split(' ')[0]}${runSfx}`;
   if (tr) {
-    out += bs(`   seçenekler: approve | reject (onay için "approve ${first}" yazın, vazgeçmek için "reject")\n   kabul edilen onay sözcükleri: ${bytesBack(approvalPhrases(ctx))} (tür sözcüğüyle birlikte, örn. "approve ${first}"; bunlardan başka yalnızca şu sözcükler: ${APPROVAL_FILLERS}); ya da yanıtın tamamı tek bir tam cümle: ${bytesBack(approvalExample(kind))}; başka herhangi bir sözcük yanıtı belirsiz yapar: onay sayılmaz ve soru yeniden sorulur\n   önerilen: yok (karar kullanıcıya ait)\n   neden: ${bytesBack(approvalWhy(ctx, kind, bound, true))}\n`);
+    out += bs(`   seçenekler: approve | reject (onay için "approve ${first}" yazın, vazgeçmek için "reject")\n   kabul edilen onay sözcükleri: ${bytesBack(approvalPhrases(ctx))} (tür sözcüğüyle birlikte, örn. "approve ${first}"; bunlardan başka yalnızca şu sözcükler: ${APPROVAL_FILLERS}); ya da yanıtın tamamı tek bir tam cümle: ${bytesBack(approvalExample(kind))}; başka herhangi bir sözcük yanıtı belirsiz yapar: onay sayılmaz ve soru yeniden sorulur\n   önerilen: yok (karar kullanıcıya ait)\n   neden: ${bytesBack(approvalWhy(ctx, kind, bound, true, id))}\n`);
   } else {
-    out += `   options: approve | reject\n   accepted answers: ${approvalPhrases(ctx)} (with the kind word, for example "approve ${first}"; besides those only the words: ${bs(APPROVAL_FILLERS)}); or the whole reply as one full sentence: ${approvalExample(kind)}; any other word makes the reply ambiguous: it is not an approval and the question is asked again\n   recommended: none (the user decides)\n   why: ${approvalWhy(ctx, kind, bound, false)}\n`;
+    out += `   options: approve | reject\n   accepted answers: ${approvalPhrases(ctx)} (with the kind word, for example "approve ${first}"; besides those only the words: ${bs(APPROVAL_FILLERS)}); or the whole reply as one full sentence: ${approvalExample(kind)}; any other word makes the reply ambiguous: it is not an approval and the question is asked again\n   recommended: none (the user decides)\n   why: ${approvalWhy(ctx, kind, bound, false, id)}\n`;
   }
   // A417 (issue 410 AC-6): the design lines the plan cannot meet inside its scope (the architect's and the designer's DESIGN GAP rows) are asked with the plan, as one deviations question
   if (kind === 'plan' && id !== '-') { const gr = planDesignGapRows(ctx, id); if (gr !== '') out += `${gr}\n`; }
-  // A202 item 31: several open requests are answered by one message, one exact phrase per comma or line
-  const says = [...new Set(approvalPendingPairs(ctx, id).map(([t, k]) => `${t} ${k}`))].sort()
-    .map((p) => `${approvalSay(ctx, p.slice(0, p.indexOf(' ')), p.slice(p.indexOf(' ') + 1))}${p.startsWith('- ') ? '' : runSfx}`);
-  const sy = [...new Set(says)].slice(0, 8).join(',').replace(/,/g, ', ');
-  if (sy.includes(',')) out += `   several open requests: one message answers them, one phrase per comma or line: ${sy}\n`;
-  if (waitRuns.length > 0) out += `   several runs wait for an approval (${[id, ...waitRuns].sort().join(' ')}): name the run in your reply, for example "approve ${first}"; a reply that names no run approves nothing of a plain kind\n`;
-  ctx.out(out);
-  return 0;
+  return out;
 }
 
 const EXC_SHOW_LINE = 1000; const EXC_SHOW_LINES = 50;
@@ -1003,4 +1063,72 @@ export function approvalWaitO(ctx, req, kind, id, o) {
     return;
   }
   o(`wait for the user's answer (the runtime records it from their reply; the lead never runs approve), then: agent.sh next ${id}`);
+}
+
+// ---- a reasoned waive message (A424, issue 421 AC-1 to AC-3) -------------------------------------------------------------------------
+
+const WAIVE_LINE = /^waive[ \t]+([A-Za-z][A-Za-z0-9_]*-[0-9]+(?:[ \t]*,[ \t]*[A-Za-z][A-Za-z0-9_]*-[0-9]+)*)(?:[ \t]+for[ \t]+([A-Za-z0-9][A-Za-z0-9._-]*))?[ \t]*:[ \t]*(.*?)[ \t\r]*$/i;
+
+/**
+ * The reasoned waivers of a user's message (A424, review round 1: as strict as an approval phrase). The message holds nothing but waive lines, blank lines and lines of filler words
+ * (APPROVAL_FILLERS): each waive line starts at column 0 with "waive", one or more finding ids, optionally `for <RUN>`, a colon and the reason (`waive QA-1: <reason>`,
+ * `waive QA-4, QA-5 for GH-52: <reason>`). Any other line (a pasted report, an indented code line, a fence, a quote, a sentence around it) makes the whole message no waiver: the
+ * finding is asked as usual. @param {string} text @returns {Array<{ fid: string, reason: string, run: string }>}
+ */
+export function reasonedWaiveLines(text) {
+  /** @type {Array<{ fid: string, reason: string, run: string }>} */ const out = [];
+  const fillers = new Set(bs(APPROVAL_FILLERS).split(/,[ ]*/));
+  const lines = text.split('\n');
+  if (text.length > 8192 || lines.length > 64) return [];
+  for (const line of lines) {
+    if (/^[ \t\r]*$/.test(line)) continue;
+    const m = WAIVE_LINE.exec(line);
+    if (m) { for (const fid of m[1].split(',').map((x) => x.trim())) out.push({ fid, reason: m[3], run: m[2] ?? '' }); continue; }
+    const words = asciiLower(line).replace(/[.!,;]+/g, ' ').split(/[ \t\r]+/).filter((w) => w !== '');
+    if (words.length > 0 && words.every((w) => fillers.has(w))) continue;
+    return [];
+  }
+  return out;
+}
+
+/**
+ * The approval of ONE reasoned waiver, from the user's newest captured message (never a terminal line, never text an agent wrote): the finding is an open blocking finding of the run's
+ * current gate records (SECRETS and SECURITY refused by waiveTarget), the reason is specific, the message is newer than the failing gate record, and this message has not granted
+ * this waiver before. Written like an approval of `approve` (bound to the gate record and the finding, sealed in the ledger) with no request: the message names the finding and says
+ * why, so it is the approval (the user's decision of request item 3). Returns the canonical finding id; a refusal throws. @param {Context} ctx @param {string} id @param {string} fid0 @param {string} reason
+ */
+export function approveReasonedWaive(ctx, id, fid0, reason) {
+  requireLead(ctx);
+  approvalTarget(ctx, id, `waive:${fid0}`);
+  const fid = waiveCanon(ctx, id, fid0);
+  const rec = waiveTarget(ctx, id, fid);
+  // review round 1: a row the reviewer filed as `rule: security` is asked every round, never waived by a reasoned message
+  const row = fileLines(ctx, rec).find((l) => l.startsWith(`finding: ${fid}|`)) ?? '';
+  if (findingRuleId(row.split('|').slice(4).join('|')).id === 'security') fail(`${fid} is filed as rule: security: it is asked by name every round ('agent.sh request-approval ${id} waive:${fid}'), never waived by a reasoned message`);
+  if (!justificationOk(reason)) fail(`the reason "${reason}" is not specific (at least 20 characters): the finding is asked as usual`);
+  const cap = latestCapture(ctx);
+  if (cap === null) fail('no user prompt capture');
+  const buf = readBytes(cap) ?? '';
+  const text = captureField(buf, 'text');
+  const time = captureField(buf, 'time') ?? '';
+  const session = captureField(buf, 'session') ?? 'unknown';
+  if (text === null || sha256(text) !== (captureField(buf, 'sha256') ?? '')) fail('the capture does not match its hash');
+  if (!reasonedWaiveLines(text).some((w) => waiveCanon(ctx, id, w.fid) === fid && w.reason === reason)) fail('the newest user message does not say this waiver');
+  let ge = gateField(ctx, rec, 'epoch');
+  if (!/^[0-9]+$/.test(ge)) ge = String(now().epoch);
+  if (!/^[0-9]+$/.test(time) || !(BigInt(time) > BigInt(ge))) fail(`the message is older than the failing gate record ${path.basename(rec)}`);
+  const kind = `waive:${fid}`;
+  const csha = sha256(text);
+  const cid = `${session}:${time}:${csha}`;
+  for (const f of approvalFiles(ctx, id, kind)) if (fileLines(ctx, f).some((l) => l === `capture_id: "${cid}"`)) fail('this message already granted this waiver (single-use)');
+  const bound = approvalBound(ctx, id, kind);
+  const ad = approvalsDirOf(ctx, id);
+  mkdirSync(ad, { recursive: true });
+  const n = nextNum(ad);
+  const slug = kindSlug(kind);
+  const file = `${ad}/${n}-${slug}.yaml`;
+  writeFileSync(file, latin1Buf(`kind: "${kind}"\nbound: "${bound}"\nsource: "prompt_capture"\nsession: "${session}"\ncapture_sha256: "${csha}"\ncapture_id: "${cid}"\ncapture_time: ${time}\nrequest: "none: a reasoned waive message"\nanswered_by: "user"\napproved_at: ${now().epoch}\nconsumed: "false"\nreply: |\n${quoteBlock(text)}`));
+  forgetFiles(ctx);
+  ledgerIf(ctx, id, 'approval', '-', '-', `approvals/${n}-${slug}.yaml@${sha256File(file)} ${kind} source=prompt_capture answered_by=user bound=${bound} reasoned=yes`);
+  return fid;
 }

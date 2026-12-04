@@ -92,6 +92,21 @@ and `instances: single` or `instances: <path:line>, <path:line>, ...` (its own l
 `record` rejects it without them. The review audits the whole class in one pass, so the examples are fixed in one fix
 round instead of one per round.
 
+### Finding rule ids (A424)
+
+Every `blocking` row of a reviewer, security reviewer or QA result names what it is with one id of the shipped
+list (`core/findingrules.mjs`) in its evidence, `rule: <id>`, beside `scan:` and the A423 marks; `submit` refuses a
+blocking row without one, naming the row. Ids: `criterion-missing`, `plan-deviation`, `project-rule`,
+`design-mismatch`, `docs-mismatch`, `wrong-result`, `error-handling`, `data-loss`, `contract-break`, `concurrency`,
+`performance`, `config`, `test-missing`, `test-weak`, `test-slow`, `test-flaky`, `accessibility`, `visual`,
+`security`, `other`. The id is the stable part of the waiver key, narrowed by the finding's A414 code when it has
+one: a reworded finding with the same gate, focus, file, cited line content, rule id and code keeps an earlier
+waiver; another id or code on the line is a new finding; `other` carries nothing (the words decide, as before); a
+`security` row is never carried, never waived by a reasoned message and never covered by an accepted deviation or
+design line (asked by name every round); SECRETS and SECURITY are never carried. The shipped validators (concurrency,
+performance, contract, visual, config, and exploit-proof's findings and dependency tables) write the id on the rows
+they print.
+
 ### Narrower edge cases and sufficiency lines (A423)
 
 In a fix round a reviewer may mark a blocking row in its evidence with `edge_of: <ID>; data_loss: no` (a narrower
@@ -225,6 +240,15 @@ After CODE_DONE the knowledge step and the report publication change the tree, s
 4. an unconsumed `waive:<FINDING-ID>` approval exists, bound to that failing gate record (file name and
    sha256) and finding id, granted by a user prompt newer than the gate record; a later round's finding
    with the same id is another record and needs a new approval.
+
+The user's own message `waive <FINDING-ID>[, <FINDING-ID>...] [for <RUN>]: <reason>` is that approval (A424) when
+the hook-captured prompt holds nothing but such lines at column 0 (blank lines and filler words aside; a pasted
+report, a fence, an indented or quoted line or any other sentence makes it no waiver), and while another run is
+open the line names the run (`for <RUN>`): the prompt hook's approval step writes it with no request
+(`request: "none: a reasoned waive message"`, single-use per message) and runs `waive` with the user's reason,
+for each named open blocking finding of the run, when the reason is specific and the message is newer than the
+failing record. A SECRETS or SECURITY finding, a row filed as `rule: security`, an id the run does not have or a
+reason that is too short records nothing (the finding is asked or refused as before); text the lead pipes into `waive` is no approval.
 
 At evaluation a FAIL counts as `waived` only through ledger-bound waivers naming the record, its sha256 and
 each blocking finding; waivers of SECRETS or SECURITY findings never count.

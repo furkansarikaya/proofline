@@ -233,13 +233,18 @@ name that is not a survivor and was not asked for is not recorded).
 
 Security and secret findings can never be waived. Another blocking finding is waived only by the user's explicit
 message, finding by finding, with a specific reason (at least 20 characters). The waiver is ledgered and listed
-in the completion report; `review.waiver_followup: task` also creates a follow-up task per waiver.
+in the completion report; `review.waiver_followup: task` also creates a follow-up task per waiver. Your message
+`waive QA-1: <reason>` (or `waive QA-4, QA-5: <reason>`) is itself the approval (A424): the prompt hook records the
+waiver with your reason and nobody asks again. The message must hold only such lines, each at the start of a line
+(a waive line inside a pasted report, a code block or a quote is never a waiver), and while another run is open the
+line names its run (`waive QA-1 for GH-50: <reason>`). An unknown id, a missing or short reason, a SECRETS or
+SECURITY finding or a row filed as `rule: security` records nothing, and a waive the lead types itself is refused.
 
 A waiver follows the **finding**, not the gate record: its key is mechanical (gate and focus, the file, the cited line's or range's text and how many identical lines
 precede it, and the finding's leading rule code such as `R002`; a review's own sequential id such as `F004` counts only with the category word after it, `F004 over_budget`), computed from the waiver's own gate record; the finding's id is not part of it, and its wording only when it has no code (A414: reviewers reword and renumber the same finding
 in every round, and in one run 13 waivers were asked twice). When the gate runs again and finds the same finding, even on changed content, even reworded, it
 is still waived as long as it keeps its code, `request-approval` refuses to ask for it again and the completion report names it with its new text; the same text at a new line,
-in another gate, under another code, without a code, or more findings on one line than you waived there, is another decision and asks again. Findings of one rule (for example 93 lines of one visual rule) are one
+in another gate, under another code, without a code, or more findings on one line than you waived there, is another decision and asks again. Since A424 every blocking row of a reviewer, security reviewer or QA result carries a rule id from a shipped list (`rule: docs-mismatch`, `rule: wrong-result`, ...; `submit` refuses a blocking row without one), and that id joins the code in the key: a reworded finding with the same gate, file, cited line content, rule id and code keeps your waiver, another id or code on the line asks again, `other` carries nothing, and a `security` row is asked every round. Findings of one rule (for example 93 lines of one visual rule) are one
 decision: the request names the count and the first ids, and `agent.sh waive <ID> <FINDING-ID> --group --reason TEXT` records the waiver of every open blocking
 finding of the same record and rule on your one approval. The detail stays in the gate record and the report.
 
@@ -304,7 +309,9 @@ raster image and no motion on it; a page that shows any of them is measured as b
 **Several approvals in one message (A202, A350).** When the whole message is not one approval, it is split only on commas, semicolons and newlines
 ("approve scope; approve budget") and each segment goes through the same strict check; every approved segment is its own record bound to the same captured message (at most
 `approval.max_per_message`, 8). One phrase may approve several open kinds only when it names each kind ("approve plan and scope"); "approve everything" or "approve all"
-approves none. A rejected segment prints `not recorded: <segment>: <reason>`; a negated, hedged or retracting segment
+approves none. When a freeze needs the plan and the scope approval (A424), both are asked in one question turn (`agent.sh request-approval <ID> plan scope`); the
+scope question names only the triggers that hold (the `decision: fix` defects by path, added scope paths, test exceptions, a review budget above the defaults), and
+one reply "approve plan, approve scope" records both. A rejected segment prints `not recorded: <segment>: <reason>`; a negated, hedged or retracting segment
 vetoes the whole message. A closed-choice user-only question (`SPLIT:` or `USER_ONLY:`, two to four listed answers) is also offered in Claude Code's option picker (A367): `agent.sh questions` prints an `ask=` block, the PostToolUse hook of the AskUserQuestion tool records the selection as the user's answer (`source: ui`) only when the tool input equals the block the control plane derived from the stored question, the result holds the user's answer, the call is the lead's own, in the asking session, and the tool call has not answered anything before; issue 370: a question file of a specialist's NEEDS_INPUT or the lead's `ask` whose one to four numbered questions are all closed (two to four short listed forms each, none asking for the user's own words) is offered too, as one block whose headers are `Question` or `Question <n>` and whose recommended form is marked in its description; the selection is recorded only when every question has exactly one answer that is an accepted form of that question; approvals, assumption tokens and every other question stay typed, and without the tool (headless, `codex exec`, hook not wired) the written options apply. Codex's own picker (`request_user_input`, in plan mode or with the feature `default_mode_request_user_input`) gets an `ask-codex=` block and the same checks, and the batch pre-flight questions are offered the same way after the batch summary (`batch-answer --ui`, bound to the session that planned the batch; A381). A segment that is the answer to a pending user-only question (one of its listed forms, or `soru 1: a` / `question 1: a` for the option labelled `a)`) may stand beside the approvals: the
 hook records it as your answer (`answered_by: user`) from the same message; a hedged rest ("böl, but wait") records nothing.
 Only a request that no approval answers yet counts as waiting. When several runs wait, name the run: a run id may follow the kind word ("approve scope TASK-004 TASK-010"
@@ -317,7 +324,7 @@ Under the orchestrated topology only the implementer's recorded worker windows m
 worker that was never stopped, an editor, another process) makes the run refuse to go on, and it used to cost the run. Now `agent.sh tree-inspect <ID>` (read-only)
 shows what differs, and `agent.sh tree-accept <ID>` (lead) asks you to approve exactly that tree (kind `tree`: "approve the tree"). The accepted change is
 attested by a window of role `user` that the ledger binds to that command (a hand-written one counts for nothing), the handoff goes back to IMPLEMENTING, and
-because the tree fingerprint changed every gate, SECRETS and SECURITY included, runs again. Stopping a dispatch also stops its worker, a failover worker included.
+because the tree fingerprint changed every gate, SECRETS and SECURITY included, runs again. One change outside a window needs no tree approval (A424): an `agent.sh lessons promote <ID> <CAND>` that the frozen plan names as a step, after your `rule:<CAND>` approval, while the run implements on its last attested tree, is attested by a window of role `lead` that the ledger binds to that command, naming the two files it wrote. Any other change of `AGENTS.md` outside a window still asks. Stopping a dispatch also stops its worker, a failover worker included.
 
 ## Known issues (A202)
 

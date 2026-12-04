@@ -739,14 +739,15 @@ function rowsOf(report, fails, judged, seoItems = [], designItems = [], lintBloc
   const path = (id) => (report.screens || []).find((s) => s?.id === id)?.path || id;
   const sev = (m) => (same.has(m) ? "info" : "blocking");
   const onBase = (m) => (same.has(m) ? `; BASE-SAME: the same on base ${rev}` : "");
-  const rows = fails.map((m) => [sev(m), `${path(m.screen)}:${m.selector}`, `${m.id} ${m.check}: ${m.value} fails ${m.threshold} at ${m.screen}/${m.state}/${m.viewport}${m.criteria?.length ? " (" + m.criteria.join(",") + ")" : ""}${onBase(m)}`, `measured; ${m.evidence?.path} sha256:${String(m.evidence?.sha256).slice(0, 12)}`]);
+  const ruleOf = (m) => (same.has(m) ? "" : "; rule: visual"); // A424: the finding rule id submit asks of a blocking row
+  const rows = fails.map((m) => [sev(m), `${path(m.screen)}:${m.selector}`, `${m.id} ${m.check}: ${m.value} fails ${m.threshold} at ${m.screen}/${m.state}/${m.viewport}${m.criteria?.length ? " (" + m.criteria.join(",") + ")" : ""}${onBase(m)}`, `measured; ${m.evidence?.path} sha256:${String(m.evidence?.sha256).slice(0, 12)}${ruleOf(m)}`]);
   for (const j of judged) {
     if (j.status === "ok") continue;
-    rows.push([j.status === "violation" ? "blocking" : "info", `${path(j.screen)}:${j.aspect}`, `${j.id} judged ${j.aspect}: ${j.observation}${j.status === "violation" ? ` (violates ${j.violates?.ref})` : ""}`, `judged; ${j.screenshot?.path} against ${j.spec_ref}`]);
+    rows.push([j.status === "violation" ? "blocking" : "info", `${path(j.screen)}:${j.aspect}`, `${j.id} judged ${j.aspect}: ${j.observation}${j.status === "violation" ? ` (violates ${j.violates?.ref})` : ""}`, `judged; ${j.screenshot?.path} against ${j.spec_ref}${j.status === "violation" ? "; rule: design-mismatch" : ""}`]);
   }
   // seo (A158): a failed item blocks; an item that could not be measured is informational, never blocking.
   for (const m of seoItems) {
-    if (m.status === "fail") rows.push([sev(m), `${m.page}:${m.selector}`, `${m.id} ${m.check}: ${m.value} problem(s): ${m.note}${onBase(m)}`, `measured; seo ${String(m.evidence).slice(0, 120)}`]);
+    if (m.status === "fail") rows.push([sev(m), `${m.page}:${m.selector}`, `${m.id} ${m.check}: ${m.value} problem(s): ${m.note}${onBase(m)}`, `measured; seo ${String(m.evidence).slice(0, 120)}${ruleOf(m)}`]);
     else if (m.status === "not_measured") rows.push(["info", `${m.page}:${m.selector}`, `${m.id} ${m.check} not measured: ${m.reason}`, "not_measured"]);
   }
   for (const p of Array.isArray(report.seo?.pages) ? report.seo.pages : []) {
@@ -758,7 +759,7 @@ function rowsOf(report, fails, judged, seoItems = [], designItems = [], lintBloc
   // design (A170): a failed item blocks; an item that could not be measured and a critique concern are informational.
   const spath = (id) => (report.design?.pages || []).find((p) => p?.screen === id)?.path || path(id);
   for (const m of designItems) {
-    if (m.status === "fail") rows.push([sev(m), `${spath(m.screen)}:${m.selector}`, `${m.id} ${m.check}: ${m.value} fails ${m.threshold} at ${m.screen}/${m.viewport}: ${m.note}${onBase(m)}`, `measured; ${m.screenshot?.path || "design"} sha256:${String(m.screenshot?.sha256 || "").slice(0, 12)}`]);
+    if (m.status === "fail") rows.push([sev(m), `${spath(m.screen)}:${m.selector}`, `${m.id} ${m.check}: ${m.value} fails ${m.threshold} at ${m.screen}/${m.viewport}: ${m.note}${onBase(m)}`, `measured; ${m.screenshot?.path || "design"} sha256:${String(m.screenshot?.sha256 || "").slice(0, 12)}${ruleOf(m)}`]);
     else if (m.status === "not_measured") rows.push(["info", `${spath(m.screen)}:${m.selector}`, `${m.id} ${m.check} not measured at ${m.screen}/${m.viewport}: ${m.reason ?? m.note}`, "not_measured"]);
   }
   // A172: Turkish typed without its letters on a Turkish page is information only; the words are config (visual.ascii_turkish_words / _allow)
@@ -766,7 +767,7 @@ function rowsOf(report, fails, judged, seoItems = [], designItems = [], lintBloc
   for (const h of Array.isArray(report.design?.human_checks) ? report.design.human_checks : []) if (isObj(h) && h.kind === "language_naturalness") rows.push(["info", `${h.path}:body`, `human check (not evaluated by QA): ${h.text}`, "human_check"]);
   for (const c of Array.isArray(report.critique) ? report.critique : []) if (c?.status === "concern") rows.push(["info", `critique:${c.id}`, `critique ${c.id}: ${c.reason}`, `judged; ${c.screenshot?.path}`]);
   for (const c of Array.isArray(report.ux_review) ? report.ux_review : []) if (c?.status === "concern") rows.push(["info", `ux_review:${c.rule}`, `ux rule ${c.rule}: ${c.reason}`, `judged; ${c.screenshot?.path}`]);
-  for (const f of lintBlocking) rows.push(["blocking", `${f.file}:${f.line}`, `lint ${f.id}: ${f.excerpt ?? f.reason ?? "registry pattern without a written justification"}`, "measured; lint.json"]);
+  for (const f of lintBlocking) rows.push(["blocking", `${f.file}:${f.line}`, `lint ${f.id}: ${f.excerpt ?? f.reason ?? "registry pattern without a written justification"}`, "measured; lint.json; rule: visual"]);
   return rows.map((r) => r.map(clean).join("|"));
 }
 
