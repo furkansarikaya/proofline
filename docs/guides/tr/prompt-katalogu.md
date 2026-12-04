@@ -1,6 +1,6 @@
 # Prompt kataloğu
 
-<!-- translated-from: docs/guides/prompt-catalogue.md; blob: 79696ade9d6d1dd3e883f1b48966a651c8e1ce03 -->
+<!-- translated-from: docs/guides/prompt-catalogue.md; blob: 4650323e1bb2edc0fede29035e279be6630a812e -->
 
 Bu belge, [prompt-catalogue.md](../prompt-catalogue.md) İngilizce sayfasının Türkçe çevirisidir; çevirinin izlediği İngilizce metnin git blob kimliği dosya başındaki `translated-from` satırındadır. İngilizce sürüm esastır, çeviri geride kalabilir (CI bunu uyarı olarak bildirir).
 
