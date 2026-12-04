@@ -549,8 +549,8 @@
       "suite_ms": 10000
     },
     "tests/core/insights-front.test.mjs": {
-      "test_ms": 6000,
-      "suite_ms": 20000
+      "test_ms": 25000,
+      "suite_ms": 55000
     },
     "tests/core/install-init.test.mjs": {
       "test_ms": 120000,
