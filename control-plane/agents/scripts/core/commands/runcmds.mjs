@@ -21,7 +21,7 @@ import { notRunRelative, realpathPosix } from '../pathin.mjs';
 import * as proc from '../proc.mjs';
 import { askCommand, verifyAssumptions } from '../questions.mjs';
 import { fileText, gateField, gatesEnforced, parseLedgerLine, planDestructive, planScope, scopePaths, sectionKeyPresent, sectionValue, textLines } from '../records.mjs';
-import { lifecycleFolderStatus, requireRun, runDir } from '../runs.mjs';
+import { knownControlArtifact, lifecycleFolderStatus, requireRun, runDir } from '../runs.mjs';
 import { inKnowledgeScope } from '../scope.mjs';
 import { ECO_WARNING, ecosystemSets, pipelineClass, pipelineClassValid, pipelineDeclared, pipelineValue, runAutonomy, tierEffective } from '../signals.mjs';
 import { slug } from '../slug.mjs';
@@ -141,29 +141,44 @@ function discardStray(ctx, args) {
   requireOpenRun(ctx, id);
   const d0 = runDir(ctx, id);
   if (sectionValue(ctx, d0, 'completion_report', 'published') === 'true') fail('discard-stray refused: the run is sealed (completion report published)');
-  if (rel === '') fail('usage: agent.sh discard-stray <ID> <file-name-in-the-run-directory | evidence/file-name>');
-  // A219: exactly one extra level is accepted, and only the folder `evidence/` (a name no registry entry knows, so nothing there is a record)
-  const inEvidence = rel.startsWith('evidence/');
-  const name = inEvidence ? rel.slice('evidence/'.length) : rel;
-  if (name.includes('/') || name.startsWith('.') || name.startsWith('-')) fail(`discard-stray refused: '${rel}' must be a single top-level file name of the run directory, or evidence/<file-name> (strays elsewhere in subdirectories are not handled)`);
-  if (name === '' || /[^A-Za-z0-9._-]/.test(name)) fail(`discard-stray refused: '${rel}' may contain only A-Z a-z 0-9 . _ - in the file name`);
-  const lc = name.replace(/[A-Z]/g, (c) => c.toLowerCase());
+  if (rel === '') fail('usage: agent.sh discard-stray <ID> <path-relative-to-the-run-directory>');
+  // A219, A426: a path relative to the run directory, at any depth: no absolute path, no `.`, `..` or empty part, no hidden or option-like part
+  const segs = rel.split('/');
+  if (segs.some((s) => s === '' || s.startsWith('.') || s.startsWith('-'))) fail(`discard-stray refused: '${rel}' must be a path relative to the run directory, with no empty, '.', '..', hidden or '-' part`);
+  if (segs.some((s) => /[^A-Za-z0-9._-]/.test(s))) fail(`discard-stray refused: '${rel}' may contain only A-Z a-z 0-9 . _ - in each part of the path`);
+  const nested = segs.length > 1;
+  const lc = rel.replace(/[A-Z]/g, (c) => c.toLowerCase());
+  if (!nested && DS_PROTECTED.includes(lc)) fail(`discard-stray refused: '${rel}' is a known run artifact`);
+  if (nested && knownControlArtifact(ctx, id, `.agents/runs/${id}/${rel}`)) fail(`discard-stray refused: '${rel}' is a known run artifact`);
   let dir;
   try { dir = realpathPosix(d0); } catch { return fail('discard-stray refused: run directory does not resolve'); }
-  if (inEvidence) {
-    let ed = false;
-    try { const st = lstatSync(`${dir}/evidence`); ed = st.isDirectory() && !st.isSymbolicLink(); } catch { /* absent */ }
-    if (!ed) fail("discard-stray refused: 'evidence' is not a plain folder of the run directory");
+  // every folder on the way is a real entry of its parent in this exact spelling (a case-folding file system would let `Gates/` reach `gates/`),
+  // a plain folder and never a symlink, and resolves to itself inside the run directory
+  let at = dir;
+  for (const s of segs.slice(0, -1)) {
+    let names = [];
+    try { names = readdirSync(at); } catch { /* checked below */ }
+    let plain = false;
+    try { const st = lstatSync(`${at}/${s}`); plain = names.includes(s) && st.isDirectory() && !st.isSymbolicLink(); } catch { /* absent */ }
+    if (!plain) fail(`discard-stray refused: '${s}' is not a plain folder of the run directory`);
     let real = '';
-    try { real = realpathPosix(`${dir}/evidence`); } catch { /* checked below */ }
-    if (real !== `${dir}/evidence`) fail("discard-stray refused: 'evidence' resolves outside the run directory");
+    try { real = realpathPosix(`${at}/${s}`); } catch { /* checked below */ }
+    if (real !== `${at}/${s}`) fail(`discard-stray refused: '${s}' resolves outside the run directory`);
+    at = real;
   }
-  const file = inEvidence ? `${dir}/evidence/${name}` : `${dir}/${name}`;
+  const leaf = segs[segs.length - 1];
+  const file = `${at}/${leaf}`;
+  if (nested && citedByRecord(dir, id, rel)) fail(`discard-stray refused: '${rel}' is cited by a run record (RUN.yaml, the ledger, EVIDENCE.md, a gate, approval, waiver or worker-evidence record): it is evidence, not a stray`);
+  // the file too is an entry in this exact spelling: `design/X.MD` on a case-folding file system is the registered design/X.md
+  if (nested) {
+    let names = [];
+    try { names = readdirSync(at); } catch { /* absent */ }
+    if (!names.includes(leaf)) fail(`discard-stray refused: '${rel}' is not a regular file in the run directory`);
+  }
   let link = false;
   try { link = lstatSync(file).isSymbolicLink(); } catch { /* absent */ }
   if (link) fail(`discard-stray refused: '${rel}' is a symlink`);
   const ino = inode(file);
-  if (!inEvidence && DS_PROTECTED.includes(lc)) fail(`discard-stray refused: '${rel}' is a known run artifact`);
   // the protected inodes come from the real directory entries (PLAN.md, not plan.md): a lookup by the lower-case name finds nothing on a
   // case-sensitive file system, and a hard-link alias of PLAN.md would then be deleted as a stray
   if (ino !== '') {
@@ -176,7 +191,6 @@ function discardStray(ctx, args) {
   let regular = false;
   try { regular = statSync(file).isFile(); } catch { /* absent */ }
   if (!regular) fail(`discard-stray refused: '${rel}' is not a regular file in the run directory`);
-  if (inEvidence && citedByRecord(dir, id, rel)) fail(`discard-stray refused: '${rel}' is cited by a run record (RUN.yaml, the ledger, EVIDENCE.md, a gate, approval, waiver or worker-evidence record): it is evidence, not a stray`);
   const sha = hashFile(file);
   rmSync(file, { force: true });
   if (gatesEnforced(ctx, d0)) { const s = sectionValue(ctx, d0, 'handoff', 'state'); led(ctx, id, 'discard-stray', s, s, `path=${rel} sha256=${sha}`); }

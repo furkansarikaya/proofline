@@ -60,6 +60,7 @@ case "\${FAKE_CODEX:-ok}" in
   implementgrand) echo "work in progress" >> "$FAKE_ROOT/impl.txt"; echo $$ > "$loc/codex.pid"
       sh -c 'trap "" TERM; echo $$ >> "'"$loc"'/grandchildren.pids"; while :; do echo tick >> "'"$FAKE_ROOT"'/impl.txt"; sleep 0.05; done' & wait ;;
   hooks) git -C "$FAKE_ROOT" config core.hooksPath /dev/null; printf 'x\\n' > "$o"; sub PASS ;;
+  vscode) git -C "$FAKE_ROOT" config "branch.$(git -C "$FAKE_ROOT" symbolic-ref --short HEAD).vscode-merge-base" origin/main; printf 'x\\n' > "$o"; sub PASS ;;   # an editor's key during the step (A426)
   head) git -C "$FAKE_ROOT" symbolic-ref HEAD refs/heads/elsewhere; printf 'x\\n' > "$o"; sub PASS ;;
 esac
 `;

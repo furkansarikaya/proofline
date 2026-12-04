@@ -3,7 +3,7 @@
 // is not evidence). `claimsBlock` makes the '## Verification claims' block and the one line the lead pastes into its final message: for each required
 // gate and each risk focus it says whether it ran on the FINAL tree (the record's fingerprint is the current gate fingerprint, the task file the task
 // adapter writes left out of the comparison), ran on an EARLIER tree, did not run, or is unsupported. `auditClaims` refuses, before publish, text outside
-// the generated blocks that contains any word of the visual/browser vocabulary (claimwords.mjs) unless the block says the visual check ran on the final tree. `checkClaimsBlock` finds a
+// the generated blocks that contains any word of the visual/browser vocabulary (claimwords.mjs; a tool word such as Playwright or e2e only right next to a check word, A426) unless the block says the visual check ran on the final tree. `checkClaimsBlock` finds a
 // block edited by hand (its own hash); `verifyClaimsBlock` recomputes the block from the records and compares.
 import path from 'node:path';
 import { gateFingerprint } from './fingerprint.mjs';
@@ -14,7 +14,7 @@ import { fileLines, gateField, sectionValue } from './records.mjs';
 import { asciiLower } from './shellglob.mjs';
 import { fixRoundsDone } from './reports.mjs';
 import { riskGateFocuses } from './signals.mjs';
-import { CLAIM_CONFUSABLES, CLAIM_ENTITIES, CLAIM_VOCABULARY, HTML_TAGS } from './claimwords.mjs';
+import { CLAIM_CHECK_CONTEXT, CLAIM_CONFUSABLES, CLAIM_ENTITIES, CLAIM_TOOL_WORDS, CLAIM_VOCABULARY, HTML_TAGS } from './claimwords.mjs';
 import { lifecycleFolderStatus } from './runs.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -290,17 +290,30 @@ function readable(cs) {
   return [rewrite(c, /[*_\\`~]/g, () => ''), rewrite(c, /[*_\\`~]/g, () => ' ')];
 }
 
-/** One regular expression for the vocabulary: whole words (a trailing * is any letters after the stem), a space is any white space (a line break too), a hyphen is a hyphen or white space. */
-const VOCAB = new RegExp(`(?<![a-z0-9])(?:${CLAIM_VOCABULARY.map((w) => reEsc(w.replace(/\*$/, '')).replace(/ /g, '\\s+').replace(/-/g, '[\\s-]+') + (w.endsWith('*') ? '[a-z]*' : '')).join('|')})(?![a-z0-9])`, 'g');
+/** One regular expression for a word list: whole words (a trailing * is any letters after the stem), a space is any white space (a line break too), a hyphen is a hyphen or white space. @param {string[]} list */
+const wordsRe = (list) => new RegExp(`(?<![a-z0-9])(?:${list.map((w) => reEsc(w.replace(/\*$/, '')).replace(/ /g, '\\s+').replace(/-/g, '[\\s-]+') + (w.endsWith('*') ? '[a-z]*' : '')).join('|')})(?![a-z0-9])`, 'g');
+const VOCAB = wordsRe(CLAIM_VOCABULARY);
+const CHECK = wordsRe(CLAIM_CHECK_CONTEXT).source;
+const TOOLS = wordsRe(CLAIM_TOOL_WORDS).source;
+const ART = '(?:a|an|the|real|headless|each|every|all|both|it|them|this|these)';
+const PREP = '(?:in|on|with|via|using|through|under|inside|against)';
+/** A426: a check word right after a tool word (other tool words, white space, `|`, `:` or `-` between). */
+const CHECK_AFTER = new RegExp(`^[\\s|:-]*(?:(?:${TOOLS})[\\s|:-]+)*${CHECK}`);
+/** A426: a check word right before a tool word (articles between), or up to four words before a preposition that leads to it, all in one sentence. */
+const CHECK_BEFORE = new RegExp(`${CHECK}(?:(?:\\s+${ART})*|(?:\\s+[^\\s.;!?]+){0,4}\\s+${PREP}(?:\\s+${ART})*)\\s+$`);
+/** A word as the match spells it, with hyphens and white space as one blank: `end-to end` and `end-to-end` are the same entry. @param {string} w */
+const wordKey = (w) => w.replace(/[\s-]+/g, ' ');
+const TOOL = new Set(CLAIM_TOOL_WORDS.map(wordKey));
 
-/** The vocabulary words found in a text: [word, line]. @param {string[]} lines @param {Generated} g @returns {Array<[string, number]>} */
+/** The vocabulary words found in a text: [word, line]. A tool word (CLAIM_TOOL_WORDS) counts only right next to a check word (A426). @param {string[]} lines @param {Generated} g @returns {Array<[string, number]>} */
 export function vocabularyHits(lines, g) {
   /** @type {Array<[string, number]>} */ const out = [];
   const seen = new Set();
   for (const variant of readable(ownChars(lines, g))) {
     const text = variant.map((c) => c[0]).join('');
     for (const m of text.matchAll(VOCAB)) {
-      const w = m[0].replace(/\s+/g, ' '); const n = variant[m.index ?? 0]?.[1] ?? 0;
+      const w = m[0].replace(/\s+/g, ' '); const at = m.index ?? 0; const n = variant[at]?.[1] ?? 0;
+      if (TOOL.has(wordKey(w)) && !CHECK_AFTER.test(text.slice(at + m[0].length)) && !CHECK_BEFORE.test(text.slice(Math.max(0, at - 200), at))) continue;
       if (!seen.has(`${w}|${n}`)) { seen.add(`${w}|${n}`); out.push([w, n]); }
     }
   }

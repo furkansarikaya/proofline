@@ -10,7 +10,8 @@ import { excludeLocalFile } from './git.mjs';
 import { copyName, isTaskCopy, recordCopy, retireCopy } from './taskcopy.mjs';
 import { requireLead } from './approve.mjs';
 import { batchApproval, sharedDirOf } from './approvals.mjs';
-import { sha256File } from './hash.mjs';
+import { sha256, sha256File } from './hash.mjs';
+import { findImportFolder } from './importscratch.mjs';
 import { batchMember } from './next.mjs';
 import { testCmdPin } from './testmeasure.mjs';
 import { ecoPin } from './testreview.mjs';
@@ -129,6 +130,8 @@ export function startRun(ctx, argv) {
     let taskPath;
     /** @type {string | null} issue #370: the body of the task is the local copy pulled when the approved batch was planned, not the tracker */
     let copied = null;
+    /** @type {string | null} A426: the text start read on stdin, to find the import folder it came from */
+    let stdinBody = null;
     if (!copy) {
       // a task of the approved batch that was pulled from a tracker starts from its approved copy only: other text (stdin, a task file) is text the user never approved
       const bd = sharedDirOf(ctx, 'batch');
@@ -179,7 +182,7 @@ export function startRun(ctx, argv) {
         if (r.status !== 0) fail(`${id}: the stored MCP read was refused (above); nothing was started`);
         body = readFileSync(tmp, 'latin1');
       }
-      else body = readStdin(ctx);
+      else { body = readStdin(ctx); stdinBody = body; }
       // A394 (bug fix, every tracker): the recorded source of the import (the batch copy, the stored MCP read, or the tracker import the lead pipes on stdin, never an
       // mcp source from stdin) stays the first Source line of the run's TASK.md, so the tracker sync, task-op and the adapters' run guard find their issue
       const keep = adapter === 'mcp' && copied === null && local ? '' : keptSource(adapter, body, id);
@@ -228,6 +231,11 @@ export function startRun(ctx, argv) {
     led(ctx, id, 'start', '-', 'PLANNED', `task=${taskPath} adapter=${adapter} measure=1`);
     led(ctx, id, 'test-cmd-pin', '-', '-', `testcmd=${testCmdPin(ctx.config().cmds('commands.test'))}`); // the project test command as the run started (A275): the implementer cannot change it later
     led(ctx, id, 'eco-pin', '-', '-', `sha=${ecoPin(ctx)}`); // the scan for real waits (issue 265) must read the definition the run started with (A276)
+    if (stdinBody !== null) {
+      // A426 (#423 AC-5): the lead's import folder under .agents/local/scratch/ that holds this very text; the run's cleanup removes it (the hook refuses the lead's rm during the run)
+      const imp = findImportFolder(ctx, latin1Buf(stdinBody));
+      if (imp !== '') led(ctx, id, 'import-scratch', '-', '-', `path=${imp} sha256=${sha256(latin1Buf(stdinBody))}`);
+    }
     dbGuardBaseline(ctx, id);
     statusBlockUpdate(ctx, id, 'run-start');
     trackerSync(ctx, id, 'start');

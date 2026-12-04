@@ -1,6 +1,6 @@
 // @ts-check
-// DATA only (A341): the English vocabulary of a visual, browser, screenshot or UI check. The completion report may not contain ANY of these words or phrases
-// outside the blocks the script generates (the Verification claims block, the Facts block, the generated Execution table and the `Look at:` lines copied
+// DATA only (A341): the English vocabulary of a visual, browser, screenshot or UI check. The completion report may not contain any of these words or phrases
+// (a word of CLAIM_TOOL_WORDS only right next to a check word, A426) outside the blocks the script generates (the Verification claims block, the Facts block, the generated Execution table and the `Look at:` lines copied
 // from the QA record): whether such a check ran, and on which tree, is stated only by the generated block. There is no negation, code-span or fence
 // exemption: the model's free text cannot say it, not even to deny it. Whole words, case-insensitive; a space also matches a line break, and in a
 // hyphenated entry a hyphen or a space matches. Language rule: English only (the report is an English run file, A312). Extend the list here.
@@ -10,6 +10,19 @@ export const CLAIM_VOCABULARY = [
   'screenshot', 'screenshots', 'screenshotted', 'screenshotting',
   'visual', 'visuals', 'visually', 'visualize', 'visualizes', 'visualized', 'visualizing', 'visualizer', 'visualizers', 'visualization', 'visualizations', 'visualise', 'visualises', 'visualised', 'visualising', 'visualiser', 'visualisers', 'visualisation', 'visualisations',
   'render', 'renders', 'rendered', 'rendering', 'renderer', 'renderers', 'eyeball', 'eyeballs', 'eyeballed', 'eyeballing', 'looked at the page', 'opened the page', 'e2e', 'end-to-end', 'real device', 'dev server',
+];
+// A426 (#423 AC-2): the entries below name a tool or a kind of test run, not a look at the page. Such a word alone is no claim ("the Playwright browsers
+// download", "the e2e runner download", "a final Playwright install failure", "the Playwright version test"): it is refused only when a word of
+// CLAIM_CHECK_CONTEXT stands right after it (other tool words, white space, `|`, `:` or `-` between: "the e2e tests passed", "a browser check ran", "a Playwright
+// test") or right before it (articles between: "ran Playwright", "ran the e2e suite"), or before a preposition that leads to it ("checked it in a real browser",
+// "verified with Playwright"). Every other vocabulary entry (Chrome, visual, screenshot, render, eyeball, looked at the page ...) is refused wherever it stands.
+export const CLAIM_TOOL_WORDS = ['browser', 'browsers', 'playwright', 'e2e', 'end-to-end'];
+export const CLAIM_CHECK_CONTEXT = [
+  'check', 'checks', 'checked', 'checking', 'test', 'tests', 'tested', 'testing', 'suite', 'suites', 'pass', 'passes', 'passed', 'passing', 'fail', 'fails', 'failed', 'failing', 'failure', 'failures',
+  'run', 'runs', 'ran', 'running', 'green', 'succeed', 'succeeds', 'succeeded', 'success', 'successful', 'successfully', 'verify', 'verifies', 'verified', 'verifying', 'verification',
+  'confirm', 'confirms', 'confirmed', 'confirming', 'work', 'works', 'worked', 'working', 'look', 'looks', 'looked', 'looking', 'see', 'saw', 'seen', 'show', 'shows', 'showed', 'shown',
+  'observe', 'observed', 'inspect', 'inspected', 'open', 'opens', 'opened', 'opening', 'click', 'clicked', 'try', 'tried', 'correct', 'correctly', 'fine', 'ok', 'okay', 'error', 'errors',
+  'broken', 'break', 'breaks', 'broke', 'proof', 'prove', 'proved', 'proven', 'valid', 'validated', 'manual', 'manually', 'page', 'pages', 'screen', 'layout', 'display', 'displays', 'displayed', 'ui',
 ];
 // A `*` at the end of an entry means any letters after the stem. A352: no entry uses it any more, the inflections are listed, so an identifier that glues a word on
 // (`rendermarkdown`) is no claim; the entry stays supported for a future word.

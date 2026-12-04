@@ -105,8 +105,13 @@ with ONE question to the user. It applies to a CODE_DONE run only. A FAILED or B
      check or a refused merge: STOP, no cleanup, report the state.
    - `cleanup <PR>`: checks that the pull request is this delivery's (head commit = HEAD, head and base branch
      as in the summary, head repository owned by the owner of `origin`, so a fork's pull request never counts, the merge step ran for that number) and is merged, then runs `A cleanup <ID>` itself. `merge` checks the same head, branches and that the pr step ran.
+     A426: when the main working tree is clean and on the merged task branch, the cleanup step switches it back to the
+     canonical branch at origin's tip and prints one `switched the main working tree ...` line; otherwise one `note: the main
+     working tree was left ...` line names the reason and the `git switch` command. It also retires the run's local task copy.
 5. Final report, STOP. Without the user's approval nothing is committed; `A cleanup <ID>` is run when the
-   user declines delivery.
+   user declines delivery. After a delivery the final report tells the user to switch branches only when the cleanup printed
+   a `note: the main working tree was left ...` line (quote its command); after a `switched the main working tree ...` line,
+   or when the run had its own worktree, it names no `git switch` (A426).
 
 ## 6. A red CI is a finding: the CI-fix round (A169)
 

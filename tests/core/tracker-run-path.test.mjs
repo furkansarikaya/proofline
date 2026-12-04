@@ -182,9 +182,9 @@ function toDone(dir, id, tools) {
 /**
  * The delivery chain of a DONE run on a platform where proofline merges: plan, the user's one reply, commit (git add -A and the approved message, as the lead runs it), push
  * (simulated), pr, merge and cleanup with the pull request PR. `view` sets what the platform shows of the pull request. @param {string} dir @param {string} id @param {Tools} tools
- * @param {(state: 'OPEN' | 'MERGED', head: string, branch: string) => void} view
+ * @param {(state: 'OPEN' | 'MERGED', head: string, branch: string) => void} view @param {(head: string, branch: string) => void} [beforeCleanup] what the platform merge left
  */
-function deliver(dir, id, tools, view) {
+function deliver(dir, id, tools, view, beforeCleanup = () => {}) {
   M(dir, ['deliver-plan', id], { tools });
   say(dir, 'approve delivery', { time: newestRequest(dir, id) + 1 });
   S(dir, ['approve-pending', id]);
@@ -200,6 +200,7 @@ function deliver(dir, id, tools, view) {
   view('OPEN', head, br);
   M(dir, ['deliver-step', id, 'merge', '7'], { tools });
   view('MERGED', head, br);
+  beforeCleanup(head, br);
   return M(dir, ['deliver-step', id, 'cleanup', '7'], { tools });
 }
 
@@ -774,4 +775,130 @@ test('retireCopy never overwrites an earlier moved copy: with every slot taken i
   assert.match(said, /^warning: .*GH-42-1\.md to GH-42-999\.md already/);
   assert.equal(readFileSync(path.join(store, 'GH-42-1.md'), 'utf8'), 'earlier 1\n');
   assert.ok(existsSync(path.join(root, '.agents/tasks/in-progress/GH-42-x.md')));
+});
+
+// ---- A426: what a delivery in the main working tree leaves behind (#423 AC-5, AC-6; #433) ------------------------------------------------------------------------------
+
+/** What the platform merge leaves for a fast-forward (A357 refreshLocalBase): origin's main at the delivered head, the local main brought to it. @param {string} dir */
+const platformMerged = (dir) => (/** @type {string} */ head) => { G(dir, ['update-ref', 'refs/remotes/origin/main', head]); G(dir, ['update-ref', 'refs/heads/main', head]); };
+/** The `note:` lines and the switch lines of an output. @param {string} out */
+const checkoutLines = (out) => out.split('\n').filter((l) => /^note: the main working tree|^switched the main working tree|^local main fast-forwarded/.test(l));
+
+test('#433 AC-1, AC-4 and #423 AC-6 (A426): the cleanup after the platform merge brings the clean main working tree back to main at origin\'s tip with one line, and retires the run\'s copy only', () => {
+  const { dir, f } = fromTpl('github');
+  const tools = { gh: f.gh };
+  const other = '.agents/tasks/in-progress/GH-72-other.md'; // the copy of a run still open (GH-72)
+  const plain = '.agents/tasks/todo/T-9-plain.md'; // a markdown-source task file
+  let head = ''; let br = '';
+  const done = deliver(dir, 'GH-42', tools, (st, h, b) => { f.pr.state = st; f.pr.head = h; f.pr.branch = b; }, (h, b) => {
+    head = h; br = b;
+    platformMerged(dir)(h);
+    writeFileSync(path.join(dir, other), readFileSync(path.join(dir, COPY), 'utf8').replace(/issues\/42/g, 'issues/72'));
+    appendFileSync(path.join(dir, '.git/info/exclude'), `/${other}\n`);
+    mkdirSync(path.dirname(path.join(dir, plain)), { recursive: true });
+    writeFileSync(path.join(dir, plain), '# Task: T-9 — plain\n');
+  });
+  assert.match(done.out, /delivery of GH-42 complete/);
+  assert.deepEqual(checkoutLines(done.out), [`switched the main working tree from ${br} to main, fast-forwarded to origin/main`], done.text);
+  assert.equal(G(dir, ['branch', '--show-current']), 'main');
+  assert.equal(G(dir, ['rev-parse', 'HEAD']), head);
+  assert.equal(G(dir, ['rev-parse', 'refs/remotes/origin/main']), head);
+  assert.ok(!existsSync(path.join(dir, COPY)), 'the unchanged copy of the delivered run stayed');
+  assert.ok(!existsSync(path.join(dir, '.agents/local/task-copies/GH-42-1.md')), 'an unchanged copy was moved instead of removed');
+  assert.ok(existsSync(path.join(dir, other)), 'the copy of another run was touched');
+  assert.ok(existsSync(path.join(dir, plain)), 'a markdown task file was touched');
+  const next = M(dir, ['next-user', 'deliver'], { tools });
+  assert.match(next.out, /^Next step: /m);
+  assert.doesNotMatch(next.out, /git switch/, 'the next step names a switch');
+});
+
+test('#423 AC-6 (A426): a copy of a delivered run whose bytes have no record is moved to .agents/local/task-copies with a note, never deleted', () => {
+  const { dir, f } = fromTpl('github');
+  const tools = { gh: f.gh };
+  const done = deliver(dir, 'GH-42', tools, (st, h, b) => { f.pr.state = st; f.pr.head = h; f.pr.branch = b; }, (h) => {
+    platformMerged(dir)(h);
+    // started before its bytes were recorded (or edited: an edit of the copy fails the cleanup's own freshness check first, as on the worktree path)
+    rmSync(path.join(dir, '.agents/local/task-copies/GH-42.tsv'));
+  });
+  assert.match(done.out, /GH-42-lookup-default\.md, the local copy of GH-42 from an earlier run, is not the one its run recorded \(changed, or started before its bytes were recorded\): it was moved to \.agents\/local\/task-copies\/GH-42-1\.md/);
+  assert.match(readFileSync(path.join(dir, '.agents/local/task-copies/GH-42-1.md'), 'utf8'), /^Source: github https:\/\/github\.com\/o\/r\/issues\/42$/m);
+  assert.ok(!existsSync(path.join(dir, COPY)));
+});
+
+/** A commit on top of H that adds FILE with TEXT, made without touching the working tree or the index (the merge of someone else on origin). @param {string} dir @param {string} h @param {string} file @param {string} text */
+function commitOnTop(dir, h, file, text) {
+  const idx = path.join(tmp('idx'), 'index');
+  const env = cleanEnv({ GIT_INDEX_FILE: idx, GIT_AUTHOR_NAME: 'o', GIT_AUTHOR_EMAIL: 'o@example.invalid', GIT_COMMITTER_NAME: 'o', GIT_COMMITTER_EMAIL: 'o@example.invalid' });
+  const run = (/** @type {string[]} */ a, /** @type {string} */ [input] = []) => { const r = spawnSync('git', a, { cwd: dir, env, encoding: 'utf8', input }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  const blob = run(['hash-object', '-w', '--stdin'], [text]);
+  run(['read-tree', h]);
+  run(['update-index', '--add', '--cacheinfo', `100644,${blob},${file}`]);
+  return run(['commit-tree', run(['write-tree']), '-p', h, '-m', `tracks ${file}`]);
+}
+
+test('#433 AC-3 (A426): a tracked change or an ignored file main tracks keeps the checkout on the task branch; nothing of the user\'s changes; one line names the reason and the git switch command', () => {
+  const later = 'switch it yourself when it is ready: git switch main && git merge --ff-only origin/main';
+  for (const what of ['dirty', 'ignored']) {
+    const { dir, f } = fromTpl('github');
+    const tools = { gh: f.gh };
+    let br = '';
+    const done = deliver(dir, 'GH-42', tools, (st, h, b) => { f.pr.state = st; f.pr.head = h; f.pr.branch = b; }, (h, b) => {
+      br = b;
+      if (what === 'dirty') { platformMerged(dir)(h); appendFileSync(path.join(dir, '.agents/config.yaml'), '# an edit of the user\n'); return; }
+      platformMerged(dir)(commitOnTop(dir, h, '.env', 'from origin\n'));
+      appendFileSync(path.join(dir, '.git/info/exclude'), '/.env\n');
+      writeFileSync(path.join(dir, '.env'), 'SECRET of the user\n');
+    });
+    assert.match(done.out, /delivery of GH-42 complete/, `${what}: ${done.text}`);
+    assert.deepEqual(checkoutLines(done.out), [what === 'dirty'
+      ? `note: the main working tree was left as it is: it has uncommitted changes (it is on branch ${br}); ${later}`
+      : `note: the main working tree was left on ${br}: the ignored file .env is tracked in main and the update would overwrite it; ${later}`], what);
+    assert.equal(G(dir, ['branch', '--show-current']), br, what);
+    if (what === 'dirty') assert.match(readFileSync(path.join(dir, '.agents/config.yaml'), 'utf8'), /# an edit of the user\n$/);
+    else assert.equal(readFileSync(path.join(dir, '.env'), 'utf8'), 'SECRET of the user\n');
+  }
+});
+
+test('#423 AC-5 (A426): the GH-49 and GH-52 import folders under .agents/local/scratch/ go with their run\'s cleanup; another run\'s import folder and a file of the user stay', () => {
+  const dir = project('github', 'https://github.com/o/r.git');
+  const f = gh42();
+  const tools = { gh: f.gh };
+  const scratch = path.join(dir, '.agents/local/scratch');
+  // the lead's import (mktemp -d .agents/local/scratch/XXXXXX, the import, the raw body beside it), an import folder of another issue, a file of the user
+  mkdirSync(path.join(scratch, 'vfqlDf'), { recursive: true }); mkdirSync(path.join(scratch, 'MxfQov'), { recursive: true });
+  M(dir, ['cli', 'task-adapter', 'github', 'import', 'GH-42', path.join(scratch, 'vfqlDf/task.md')], { tools });
+  writeFileSync(path.join(scratch, 'vfqlDf/body.md'), BODY);
+  writeFileSync(path.join(scratch, 'MxfQov/task.md'), '# Task: GH-52 \u2014 another issue\n');
+  writeFileSync(path.join(scratch, 'notes.txt'), 'the user\'s own notes\n');
+  const start = C(dir, ['start', 'GH-42'], { tools, input: readFileSync(path.join(scratch, 'vfqlDf/task.md'), 'utf8') });
+  assert.equal(start.status, 0, start.text);
+  assert.match(readFileSync(path.join(dir, '.agents/runs/GH-42/LEDGER.log'), 'latin1'), /event=import-scratch .*detail=path=\.agents\/local\/scratch\/vfqlDf sha256=[0-9a-f]{64}$/m);
+  M(dir, ['classify', 'GH-42', 'STANDARD'], { tools });
+  M(dir, ['branch', 'GH-42'], { tools });
+  M(dir, ['terminate', 'GH-42', 'BLOCKED'], { tools, input: TERM });
+  const c = M(dir, ['cleanup', 'GH-42'], { tools });
+  assert.match(c.out, /^removed the import folder of GH-42: \.agents\/local\/scratch\/vfqlDf$/m, c.text);
+  assert.ok(!existsSync(path.join(scratch, 'vfqlDf')), 'the import folder stayed');
+  assert.ok(existsSync(path.join(scratch, 'MxfQov/task.md')), 'the import folder of another run was removed');
+  assert.ok(existsSync(path.join(scratch, 'notes.txt')), 'a file of the user was removed');
+  assert.deepEqual(readdirSync(scratch).sort(), ['MxfQov', 'notes.txt']);
+  // the same text in two folders names no folder (nothing is recorded, both stay); a recorded folder that holds a link is kept and named
+  G(dir, ['switch', '-q', 'main']);
+  for (const [n, extra] of /** @type {const} */ ([['two', 'twice'], ['link', 'link']])) {
+    mkdirSync(path.join(scratch, 'a1'));
+    M(dir, ['cli', 'task-adapter', 'github', 'import', 'GH-42', path.join(scratch, 'a1/task.md')], { tools });
+    if (extra === 'twice') { mkdirSync(path.join(scratch, 'a2')); writeFileSync(path.join(scratch, 'a2/task.md'), readFileSync(path.join(scratch, 'a1/task.md'))); }
+    else symlinkSync(path.join(scratch, 'notes.txt'), path.join(scratch, 'a1/notes-link'));
+    const s2 = C(dir, ['start', 'GH-42'], { tools, input: readFileSync(path.join(scratch, 'a1/task.md'), 'utf8') });
+    assert.equal(s2.status, 0, `${n}: ${s2.text}`);
+    M(dir, ['classify', 'GH-42', 'STANDARD'], { tools });
+    M(dir, ['branch', 'GH-42'], { tools });
+    M(dir, ['terminate', 'GH-42', 'BLOCKED'], { tools, input: TERM });
+    const c2 = M(dir, ['cleanup', 'GH-42'], { tools });
+    if (extra === 'twice') assert.doesNotMatch(c2.out, /import folder/, n);
+    else assert.match(c2.out, /^note: \.agents\/local\/scratch\/a1, the import folder of GH-42, was kept \(it holds a link\)/m, n);
+    assert.ok(existsSync(path.join(scratch, 'a1/task.md')) && existsSync(path.join(scratch, 'notes.txt')), n);
+    rmSync(path.join(scratch, 'a1'), { recursive: true, force: true }); rmSync(path.join(scratch, 'a2'), { recursive: true, force: true });
+    G(dir, ['switch', '-q', 'main']);
+  }
 });

@@ -168,6 +168,17 @@ describe('the confinement checks (a step changes neither .git/config nor HEAD, a
     assert.match(ledger(fx), /policy_violation worker=reviewer/);
     spawnGit(fx, ['config', '--unset', 'core.hooksPath']);
   });
+  fakeTest('#423 AC-4 (A426): an editor writing vscode-merge-base into the branch section during the step is no policy_violation; the result is recorded', async () => {
+    fx.reset();
+    const seen = ledger(fx).length;
+    const r = await fx.dispatch(['LC', 'reviewer', '--runtime', 'codex'], { FAKE_CODEX: 'vscode' });
+    assert.equal(r.code, 0, r.out + r.err);
+    assert.match(r.out, /^submitted: LC reviewer PASS/m);
+    assert.doesNotMatch(ledger(fx).slice(seen), /policy_violation/);
+    assert.match(readFileSync(path.join(fx.dir, '.git/config'), 'utf8'), /vscode-merge-base = origin\/main/);
+    const br = spawnGit(fx, ['symbolic-ref', '--short', 'HEAD']).stdout.trim();
+    spawnGit(fx, ['config', '--unset', `branch.${br}.vscode-merge-base`]);
+  });
   test('a step that moves HEAD is BLOCKED even for the implementer, whose window was closed first', async () => {
     fx.reset();
     const before = windows(fx).length;
