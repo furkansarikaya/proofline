@@ -197,10 +197,11 @@ function slugCli(ctx, args) {
  */
 function taskAdapterCli(ctx, args) {
   // A393 (review SEC-1): an operation that writes to a tracker or reads its comments is the lead's (create also the task author's), as for `cli task-op`; import,
-  // verify and the lifecycle's own status, statusblock, publish and followup keep their callers
+  // verify and the lifecycle's own status, statusblock, publish and followup keep their callers; A427: `ciresult` writes to the tracker (the lead's; proofline merge calls the
+  // adapter in process), `list` only reads
   const op = args[1] ?? '';
-  if (['create', 'edit', 'comments', 'cancel', 'close', 'reopen'].includes(op) && ctx.role !== 'lead' && !(op === 'create' && ctx.role === 'task_author')) throw new ProoflineError(`cli task-adapter ${op} is denied for ${ctx.role} (the lead${op === 'create' ? ' or the task author' : ''} only, A393)`, 1);
-  if (args.length < 2) throw new ProoflineError('usage: proofline-core cli task-adapter <adapter> <import|publish|verify|followup|status|statusblock|close|reopen|create|edit|comments|cancel> <args...>', 2, 'USAGE');
+  if (['create', 'edit', 'comments', 'cancel', 'close', 'reopen', 'ciresult'].includes(op) && ctx.role !== 'lead' && !(op === 'create' && ctx.role === 'task_author')) throw new ProoflineError(`cli task-adapter ${op} is denied for ${ctx.role} (the lead${op === 'create' ? ' or the task author' : ''} only, A393)`, 1);
+  if (args.length < 2) throw new ProoflineError('usage: proofline-core cli task-adapter <adapter> <import|publish|verify|followup|status|statusblock|close|reopen|create|edit|comments|cancel|list|ciresult> <args...>', 2, 'USAGE');
   const r = runTaskAdapter(ctx, args[0], ['github', 'gitlab', 'jira', 'linear'].includes(args[0]) && userScript(ctx.root, args[0]) === '' ? adapterArgs(args.slice(1)) : args.slice(1)); // A393: a tracker's create and edit take typed text
   if (r === null) throw new ProoflineError(`unknown task-integration adapter: ${args[0]}`, 1);
   ctx.out(r.stdout.toString('latin1'));

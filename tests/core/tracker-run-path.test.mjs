@@ -17,6 +17,7 @@ import { retireCopy } from '../../control-plane/agents/scripts/core/taskcopy.mjs
 import { leftoverFiles } from '../../control-plane/agents/scripts/core/runend.mjs';
 import { labelsLine } from '../../control-plane/agents/scripts/core/doctor.mjs';
 import { Context } from '../../control-plane/agents/scripts/core/context.mjs';
+import { postCiResult } from '../../control-plane/agents/scripts/core/ciresult.mjs';
 
 const BODY = ['## Goal', '', 'Return the default for an empty key (café au lait).', '', '## Acceptance criteria', '', '- AC-1: lookup returns the documented default for an empty key', '',
   '## Out of scope', '', '- other', '', '## Constraints', '', '- small', '', '## Risks', '', '- none', '', '## Notes', '', 'keep the cache', ''].join('\n');
@@ -369,6 +370,42 @@ test('github: import, start, stages, status block, report published and verified
   assert.deepEqual(f.st.labels.filter((l) => l.startsWith('proofline:')), ['proofline:done'], 'not exactly one state label');
   assert.deepEqual(trackedTaskPaths(dir), [], 'a task copy reached a commit or the index');
   assert.ok(!existsSync(path.join(dir, '.agents/runs/GH-42')), 'the run survived the delivery');
+});
+
+test('A427 (#431 AC-4): the CI comment that proofline merge posts after the delivery is a comment of its own: the report comment stays byte for byte, verify-completion-report and its claims blocks still pass', () => {
+  const { dir, f } = fromTpl('github');
+  const tools = { gh: f.gh };
+  const id = 'GH-42';
+  const reportBefore = f.st.comments.filter((c) => c.body.startsWith(`<!-- proofline:completion-report:${id}`)).map((c) => c.body);
+  assert.equal(reportBefore.length, 1);
+  // the delivery up to the merge (deliver-step merge writes the PR record proofline merge finds)
+  M(dir, ['deliver-plan', id], { tools });
+  say(dir, 'approve delivery', { time: newestRequest(dir, id) + 1 });
+  S(dir, ['approve-pending', id]);
+  M(dir, ['deliver-step', id, 'commit'], { tools });
+  G(dir, ['add', '-A']); G(dir, ['commit', '-qF', `.agents/local/deliver/${id}/COMMIT_MSG`]);
+  M(dir, ['deliver-step', id, 'push'], { tools });
+  const br = G(dir, ['branch', '--show-current']);
+  G(dir, ['update-ref', `refs/remotes/origin/${br}`, 'HEAD']);
+  S(dir, ['approval-consume', id, 'push', '', `refs/heads/${br}`]);
+  M(dir, ['deliver-step', id, 'pr'], { tools });
+  const head = G(dir, ['rev-parse', 'HEAD']);
+  f.pr.state = 'OPEN'; f.pr.head = head; f.pr.branch = br;
+  M(dir, ['deliver-step', id, 'merge', '7'], { tools });
+  M(dir, ['ledger-note', id, 'ci-rerun verify: run 1 cancelled at the 5 minute timeout after tests and build passed'], { tools });
+  // what proofline merge calls after gh merged pull request 7 (its gh is the in-process fake here)
+  const ctx = new Context({ env: cleanEnv(), cwd: dir, stdout: { write: () => true }, stderr: { write: () => true }, scriptPath: path.join(dir, '.agents/scripts/agent.sh'), tools }, path.join(dir, '.agents/scripts/agent.sh'));
+  const line = postCiResult(ctx, dir, '7', head, { result: 'pass', detail: 'all 1 checks of the head passed' });
+  assert.equal(line, 'CI result of GH-42 posted to its issue: pass');
+  const ci = f.st.comments.filter((c) => c.body.startsWith(`<!-- proofline:ci:${id} -->\n`));
+  assert.equal(ci.length, 1);
+  assert.match(ci[0].body, new RegExp(`^- CI: pull request #7, head ${head}: pass`, 'm'));
+  assert.match(ci[0].body, /^- Re-run: the red job verify was re-run once \(A406\); the proof the lead recorded first \(ledger note ci-rerun\): run 1 cancelled at the 5 minute timeout after tests and build passed$/m);
+  assert.deepEqual(f.st.comments.filter((c) => c.body.startsWith(`<!-- proofline:completion-report:${id}`)).map((c) => c.body), reportBefore, 'the report comment changed');
+  const v = M(dir, ['verify-completion-report', id], { tools });
+  assert.doesNotMatch(v.text, /refus|mismatch|changed/i, v.text);
+  f.pr.state = 'MERGED';
+  M(dir, ['deliver-step', id, 'cleanup', '7'], { tools });
 });
 
 test('github amend and cancel: an amended DONE run sends the issue back to in-progress, a cancel closes it as not planned without a state label', () => {

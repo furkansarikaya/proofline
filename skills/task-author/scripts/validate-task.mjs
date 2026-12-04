@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 // Validates a canonical proofline TASK.md and handles per-target templates (D17, D25).
 // No dependencies. Exit codes: 0 valid, 1 invalid, 2 usage or read error.
-//   node validate-task.mjs TASK.md [--json] [--tasks-dir DIR]   (DIR: where depends_on ids are looked up)
+//   node validate-task.mjs TASK.md [--json] [--tasks-dir DIR]   (DIR: where depends_on ids are looked up; A427: without DIR, a project whose tasks.adapter is
+//                                                                github, gitlab, jira, linear or mcp also looks them up among its tracker's issues)
 //   node validate-task.mjs --resolve-template <target> [--root DIR]
 //   node validate-task.mjs --import ISSUE.md --template T.md       (JSON: fields, custom, missing)
 //   node validate-task.mjs --check-export ISSUE.md --template T.md (every template section filled)
 
-import { readFileSync, existsSync, readdirSync, statSync, openSync, readSync, closeSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { readFileSync, existsSync, readdirSync, realpathSync, statSync, openSync, readSync, closeSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { programOf } from "./winprog.mjs";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const CLASSES = ["TRIVIAL", "STANDARD", "COMPLEX", "CRITICAL"];
@@ -38,8 +41,8 @@ export function parseTask(text) {
   const acs = [];
   for (const line of (secs.get("Acceptance criteria") || [])) {
     const m = /^(?:[-*]\s+)?AC-(\d+):\s*(.*)$/.exec(line);
-    if (m) acs.push({ n: Number(m[1]), text: m[2].trim() });
-    else if (acs.length && /^\s+\S/.test(line)) acs[acs.length - 1].text += " " + line.trim();
+    if (m) acs.push({ n: Number(m[1]), text: m[2].trim(), lines: [m[2].trim()] });
+    else if (acs.length && /^\s+\S/.test(line)) { acs[acs.length - 1].text += " " + line.trim(); acs[acs.length - 1].lines.push(line.trim()); }
   }
   const first = (secs.get("Suggested class") || []).map((l) => l.trim()).find(Boolean) || "";
   const cls = /^(TRIVIAL|STANDARD|COMPLEX|CRITICAL)\b\s*(?:[—–:-]+\s*(\S.*))?$/.exec(first);
@@ -115,6 +118,30 @@ export function fileNameWarning(id, title, fileName) {
 // Optional link from a criterion to the PRD requirements it satisfies (product-spec): the criterion ends with
 // `Covers: FR-1, NFR-2` (usually on its own indented line under it); the task names the PRD with front matter `prd: <slug>`.
 export const COVERS = /\bCovers:\s*(.*?)\s*\.?\s*$/;
+// A427 (issue #427): the ids are read only from a criterion's OWN marker line: a continuation line that starts with `Covers:` (its list must be ids), or a line that ENDS
+// with `Covers: <id>, <id>` (the inline form). A sentence that only mentions the marker word is prose: no ids, no error.
+const OWN_COVERS = /^Covers:\s*(.*?)\s*\.?\s*$/;
+const INLINE_COVERS = /(^|\s)Covers:\s*(N?FR-\d+(?:\s*,\s*N?FR-\d+)*)\s*\.?\s*$/i;
+/** The requirement ids of a criterion's lines (first line, then its continuation lines), the malformed marker lines, and the criterion text without the marker. @param {string[]} lines */
+export function coversOf(lines) {
+  const ids = [], bad = [], keep = [];
+  let marker = false;
+  lines.forEach((l, i) => {
+    const own = i > 0 ? OWN_COVERS.exec(l) : null;
+    if (own) {
+      marker = true;
+      const xs = own[1].split(/\s*,\s*/).filter(Boolean);
+      const wrong = xs.filter((x) => !REQ_ID.test(x));
+      if (!xs.length || wrong.length) bad.push(wrong.length ? wrong.join(", ") : "");
+      else ids.push(...xs);
+      return;
+    }
+    const inline = INLINE_COVERS.exec(l);
+    if (inline) { marker = true; ids.push(...inline[2].split(/\s*,\s*/)); keep.push(l.slice(0, inline.index).trim()); return; }
+    keep.push(l);
+  });
+  return { ids, bad, marker, text: keep.filter(Boolean).join(" ") };
+}
 // A366 (issue 338 U4): a `Feasibility:` continuation line under a criterion (what was checked against the pinned library or tool); it ends at a `Covers:` or at the end of the criterion.
 export const FEASIBILITY = /\bFeasibility:\s*(.*?)(?=\s*\bCovers:|$)/;
 // a criterion that rests on a library, a version or a limit; it should carry a Feasibility line (warning only)
@@ -254,8 +281,15 @@ export function validate(full, opts = {}) {
   if ("depends_on" in meta) {
     const deps = meta.depends_on.split(/[\s,]+/).filter(Boolean);
     if (opts.tasksDirs?.length) {
+      // the task folders first; the tracker (opts.tracker: a function, A427) is asked only for the ids they do not have, and its failure is an error for those ids only
       const known = knownIds(opts.tasksDirs);
-      for (const d of deps) if (!known.has2(d)) errors.push(`depends_on id "${d}" matches no task in ${opts.tasksDirs.join(", ")}`);
+      const missing = deps.filter((d) => !known.has2(d));
+      const tr = missing.length && typeof opts.tracker === "function" ? opts.tracker() : null;
+      const where = `${opts.tasksDirs.join(", ")}${tr ? ` or the ${tr.name} tracker` : ""}`;
+      for (const d of missing) {
+        if (tr?.error) errors.push(`depends_on id "${d}" matches no task in ${opts.tasksDirs.join(", ")} and cannot be checked on the tracker: ${tr.error}`);
+        else if (!tr?.ids.has(d)) errors.push(`depends_on id "${d}" matches no task in ${where}`);
+      }
     }
   }
   const t = parseTask(text);
@@ -278,18 +312,13 @@ export function validate(full, opts = {}) {
   if (t.acs.length > 0 && (t.acs.length < AC_MIN || t.acs.length > AC_MAX)) warnings.push(`the task has ${t.acs.length} acceptance criteri${t.acs.length === 1 ? "on" : "a"}; 3 to 6 outcome-focused criteria are expected (${t.acs.length > AC_MAX ? "group them by outcome or split the task" : "state each observable outcome with a number, a path or an exact message"})`);
   t.acs.forEach((ac, i) => {
     if (ac.n !== i + 1) errors.push(`AC numbering must be sequential from AC-1 (found AC-${ac.n} at position ${i + 1})`);
-    const fe = FEASIBILITY.exec(ac.text);
-    const acText = fe ? ac.text.replace(FEASIBILITY, "").replace(/\s+/g, " ").trim() : ac.text;
+    const cv = coversOf(ac.lines);
+    const fe = FEASIBILITY.exec(cv.text);
+    const text = fe ? cv.text.replace(FEASIBILITY, "").replace(/\s+/g, " ").trim() : cv.text;
     if (fe && !fe[1].trim()) warnings.push(`AC-${ac.n} has an empty Feasibility line: say what was checked against the pinned library or tool`);
-    else if (!fe && RESTS_ON_TOOL.test(acText)) warnings.push(`AC-${ac.n} rests on a library, version or limit but has no \`Feasibility:\` line (an indented line saying what you checked in the pinned manifest or docs)`);
-    const c = COVERS.exec(acText);
-    const text = c ? acText.slice(0, c.index).trim() : acText;
-    if (c) {
-      const ids = c[1].split(/\s*,\s*/).filter(Boolean);
-      const bad = ids.filter((x) => !REQ_ID.test(x));
-      if (!ids.length || bad.length) errors.push(`AC-${ac.n} Covers must list requirement ids such as \`Covers: FR-1, NFR-2\`${bad.length ? ` (not an id: ${bad.join(", ")})` : ""}`);
-      else covers[`AC-${ac.n}`] = ids;
-    }
+    else if (!fe && RESTS_ON_TOOL.test(text)) warnings.push(`AC-${ac.n} rests on a library, version or limit but has no \`Feasibility:\` line (an indented line saying what you checked in the pinned manifest or docs)`);
+    for (const b of cv.bad) errors.push(`AC-${ac.n} Covers must list requirement ids such as \`Covers: FR-1, NFR-2\`${b ? ` (not an id: ${b})` : ""}`);
+    if (!cv.bad.length && cv.ids.length) covers[`AC-${ac.n}`] = cv.ids;
     if (!text) errors.push(`AC-${ac.n} is empty`);
     else {
       if (!OBSERVABLE.test(text)) errors.push(`AC-${ac.n} names no observable behaviour (no verb such as returns, shows, rejects, persists)`);
@@ -463,6 +492,56 @@ function configVagueWords(from) {
   return [];
 }
 
+// A427 (issue #427): the tracker of the project that holds FROM, when its tasks.adapter is one: its issue ids, read through the project's control plane (`cli task-adapter
+// <adapter> list`, read only). The project is the git top level of FROM's folder, never a folder above it (fix round 1: a planted `/tmp/.agents` is never run); outside a
+// git checkout there is no tracker lookup. An unreadable tracker is an error that names the cause, never an empty list.
+const TRACKERS = ["github", "gitlab", "jira", "linear", "mcp"];
+/** The first of PATHS owned by another user or writable by everyone ('' none); not judged on Windows, where the uid means nothing. @param {string[]} paths */
+function foreignOrWritable(paths) {
+  if (process.platform === "win32" || typeof process.getuid !== "function") return "";
+  const me = process.getuid();
+  for (const p of paths) {
+    let st;
+    try { st = statSync(p); } catch { return p; }
+    if (st.uid !== me || (st.mode & 0o002) !== 0) return p;
+  }
+  return "";
+}
+export function trackerOf(from0) {
+  let from;
+  try { from = realpathSync(from0); } catch { return null; }
+  // the git top level of the file's folder, as git itself finds it: git rejects a planted empty `.git` folder or a `.git` file naming no repository, and (by default) a
+  // repository another user owns (security round 2). No top level: no tracker lookup.
+  const here = dirname(from);
+  let d = "";
+  try {
+    const g = spawnSync(programOf("git", here), ["-C", here, "rev-parse", "--show-toplevel"], { cwd: here, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30000 });
+    d = g.status === 0 ? g.stdout.replace(/\r?\n$/, "") : "";
+  } catch { d = ""; }
+  if (d === "") return null;
+  try { d = realpathSync(d); } catch { return null; }
+  if (from !== d && !from.startsWith(d.endsWith(sep) ? d : d + sep)) return null;
+  const c = join(d, ".agents", "config.yaml");
+  if (!existsSync(c)) return null;
+  let inBlock = false, adapter = null;
+  for (const l of readFileSync(c, "utf8").split(/\r?\n/)) {
+    if (/^\S/.test(l)) { inBlock = /^tasks:\s*(#.*)?$/.test(l); continue; }
+    const m = inBlock && /^  adapter:\s*(.*?)\s*$/.exec(l);
+    if (m) adapter = m[1].replace(/\s+#.*$/, "").replace(/^"(.*)"$/, "$1");
+  }
+  if (!TRACKERS.includes(adapter)) return null;
+  if (adapter !== "github") return { name: adapter, ids: new Set(), error: `the ${adapter} adapter has no \`list\` operation (limits A427.1)` };
+  const core = join(d, ".agents", "scripts", "proofline-core.mjs");
+  if (!existsSync(core)) return { name: adapter, ids: new Set(), error: `the ${adapter} tracker cannot be read: proofline's control plane is not installed (no .agents/scripts/proofline-core.mjs)` };
+  const unsafe = foreignOrWritable([d, core]);
+  if (unsafe) return { name: adapter, ids: new Set(), error: `the ${adapter} tracker is not read: ${unsafe} is owned by another user or writable by everyone, so its control plane is not run` };
+  const r = spawnSync(programOf(process.execPath, d), [core, "cli", "task-adapter", adapter, "list"], { cwd: d, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 30, timeout: 300000 });
+  let list = null;
+  try { list = r.status === 0 ? JSON.parse(r.stdout) : null; } catch { list = null; }
+  if (!Array.isArray(list)) return { name: adapter, ids: new Set(), error: `the ${adapter} tracker could not be read: ${(r.stderr || "").trim().split(/\r?\n/).filter(Boolean).pop() || "its issue list is not readable data"}` };
+  return { name: adapter, ids: new Set(list.map((x) => String(x?.id ?? ""))), error: "" };
+}
+
 function main(argv) {
   const opt = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
   const read = (p) => { try { return readFileSync(p, "utf8"); } catch (e) { console.error(`cannot read ${p}: ${e.message}`); process.exit(2); } };
@@ -496,7 +575,10 @@ function main(argv) {
   const td = opt("--tasks-dir");
   const own = dirname(resolve(file));
   const tasksDirs = td ? [resolve(td)] : [own, dirname(own)];
-  const r = validate(read(file), { bytes: (() => { try { return readFileSync(file, "latin1"); } catch { return undefined; } })(), tasksDirs, vagueWords: configVagueWords(resolve(file)), fileName: basename(file) });
+  const text = read(file);
+  // the tracker is asked only when no DIR is given and the task names depends_on ids (A427)
+  const tracker = td ? null : () => trackerOf(resolve(file));
+  const r = validate(text, { bytes: (() => { try { return readFileSync(file, "latin1"); } catch { return undefined; } })(), tasksDirs, tracker, vagueWords: configVagueWords(resolve(file)), fileName: basename(file) });
   if (argv.includes("--json")) console.log(JSON.stringify(r, null, 2));
   else { r.errors.forEach((e) => console.error(`error: ${e}`)); r.warnings.forEach((w) => console.error(`warning: ${w}`)); }
   return r.valid ? 0 : 1;

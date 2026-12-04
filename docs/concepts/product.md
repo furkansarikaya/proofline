@@ -34,7 +34,7 @@ When questions are independent, the skills ask up to three in one message, with 
 
 ## Split
 
-`product split` lets task-author split the PRD into tasks, each criterion naming the `FR-n`/`NFR-n` it covers. `check-coverage.mjs` then confirms that every requirement is covered or deferred.
+`product split` lets task-author split the PRD into tasks, each criterion naming the `FR-n`/`NFR-n` it covers. `check-coverage.mjs` then confirms that every requirement is covered or deferred. With a tracker as the task source (`tasks.adapter` github, and no `--tasks-dir`) it and `trace` read the tracker's issues through the project's control plane: an issue belongs to the PRD by a `PRD: <slug>` or `prd: <slug>` line or a `Source:` line naming `PRD <slug>`; a tracker that cannot be read stops with the cause and judges nothing; nothing is written (A427). The `Covers:` ids come only from a criterion's own marker line, never from a sentence that mentions the word.
 
 ## Trace
 

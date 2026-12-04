@@ -4,13 +4,15 @@
 //   import <N|#N|GH-N|issue-url|owner/repo#N> <out> | publish <GH-N> <report> | verify <GH-N> <receipt|report> | followup <GH-N> <waiver-file>
 //   status <GH-N> <backlog|todo|in-progress|review|done|parked> | statusblock <GH-N> <block-file> | close <GH-N> | reopen <GH-N> <state>
 //   create <title> <body-file> [labels] | edit <GH-N> <title|-> <body-file|-> | comments <GH-N> | cancel <GH-N>   (A393)
+//   list   (A427: every issue of the repository, open and closed, as JSON for the read-only task-list checks)
+//   ciresult <GH-N> <file>   (A427: the CI result of the delivery as its own comment, marker `<!-- proofline:ci:GH-N -->`, edited in place; written by proofline merge)
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { STATUS_STATES, commentsText, die, importEngine, isFile, labelList, printSteps, readText, recordedIssue, requireRun, sha, statusCheck, statusComment, taskText, typedText, usage } from './lib.mjs';
 import { latin1Buf } from '../wirebytes.mjs';
 import { asciiLower } from '../shellglob.mjs';
-import { commentMarkerStart, reportComment } from './comment.mjs';
+import { commentMarkerStart, reportComment, safeLines } from './comment.mjs';
 import { textHoldsSecret } from '../secretscan.mjs';
 
 /** @typedef {import('./lib.mjs').Adapter} Adapter */
@@ -153,6 +155,8 @@ export function githubOps(ghr, map, cancelLabel = '', opt = {}) {
 /** The repositories (by key) whose state labels this process already tried to create (A396). @type {Set<string>} */
 const LABELS_TRIED = new Set();
 const LABEL_COLOR = 'ededed';
+/** The most issues `list` reads (A427); a repository with more is refused, not cut. */
+export const LIST_MAX = 2000;
 
 /** The `proofline:<state>` labels the repository does not have, or null when its labels cannot be read (A396). @param {(args: string[]) => ToolResult} ghr @returns {string[] | null} */
 export function missingStateLabels(ghr) {
@@ -168,7 +172,7 @@ export function missingStateLabels(ghr) {
 export function runGithub(a, argv) {
   const op = argv[0] ?? '';
   const n = argv.length;
-  if (!['import', 'publish', 'verify', 'followup', 'status', 'statusblock', 'close', 'reopen', 'create', 'edit', 'comments', 'cancel'].includes(op)) usage(a, 'github.sh <import|publish|verify|followup|status|statusblock|close|reopen|create|edit|comments|cancel> ...');
+  if (!['import', 'publish', 'verify', 'followup', 'status', 'statusblock', 'close', 'reopen', 'create', 'edit', 'comments', 'cancel', 'list', 'ciresult'].includes(op)) usage(a, 'github.sh <import|publish|verify|followup|status|statusblock|close|reopen|create|edit|comments|cancel|list|ciresult> ...');
   const map = a.statusMap ?? {};
   let ghRepo = '';
   /** @param {string[]} args @returns {ToolResult} */
@@ -324,6 +328,22 @@ export function runGithub(a, argv) {
       upsertComment(num, id, `<!-- proofline:status:${id} -->`, statusComment(id, block));
       return;
     }
+    case 'ciresult': {
+      // A427 (issue #431): the CI result of the delivery, its own comment (never the report comment: the report's digest and verify stay as published). The text is
+      // the core's (ciresult.mjs, from gh's checks); it must start with this run's marker, is refused when it holds a secret, and its mentions are broken.
+      if (n !== 3) usage(a, 'github.sh ciresult <GH-N> <file>');
+      const id = argv[1];
+      const num = idNumber(id);
+      if (!isFile(argv[2])) die(a, `CI result file not found: ${argv[2]}`);
+      const text = readText(argv[2]);
+      const marker = `<!-- proofline:ci:${id} -->`;
+      if (!text.startsWith(`${marker}\n`)) die(a, `the CI result does not start with the marker of ${id}; nothing was posted`);
+      if (textHoldsSecret(text)) die(a, 'the CI result holds a secret; nothing was posted');
+      ready();
+      sourceRepoCheck(id);
+      upsertComment(num, id, marker, safeLines(text));
+      return;
+    }
     case 'close': {
       // A390: the delivery's close. The number is the run's (GH-N, which the core checked against the run's recorded source); a run from another repository is refused
       if (n !== 2) usage(a, 'github.sh close <GH-N>');
@@ -397,6 +417,20 @@ export function runGithub(a, argv) {
       const list = ops.comments(num, viewer());
       if (list === null) die(a, `the comments of issue ${num} could not be read`);
       a.out(commentsText(id, list));
+      return;
+    }
+    case 'list': {
+      // A427 (issue #427): every issue, open and closed, for check-coverage, trace and validate-task (read only). The list is asked for one more than LIST_MAX: a
+      // repository with more issues is refused, never silently cut. Each issue is { id, title, state, url, body } (the body is the issue's text, data only).
+      if (n !== 1) usage(a, 'github.sh list');
+      ready();
+      const v = ghr(['issue', 'list', '--state', 'all', '--limit', String(LIST_MAX + 1), '--json', 'number,title,state,url,body']);
+      const j = v.status === 0 ? parse(v.out) : undefined;
+      if (!Array.isArray(j)) die(a, `the issues could not be listed (gh issue list ${v.status !== 0 ? `failed: ${v.err.trim().split('\n')[0] ?? ''}` : 'returned unreadable data'})`);
+      if (j.length > LIST_MAX) die(a, `the repository has more than ${LIST_MAX} issues; the list would be cut, so it is not read`);
+      const list = j.map((/** @type {any} */ x) => ({ id: `GH-${Number(x?.number)}`, title: String(x?.title ?? ''), state: String(x?.state ?? ''), url: String(x?.url ?? ''), body: String(x?.body ?? '') }));
+      if (list.some((x) => !/^GH-[1-9][0-9]*$/.test(x.id))) die(a, 'gh issue list returned an issue without a number');
+      a.out(Buffer.from(`${JSON.stringify(list)}\n`, 'utf8').toString('latin1'));
       return;
     }
     case 'cancel': {

@@ -23,8 +23,10 @@ export const LIST = [
   'skills/product-assess/scripts/check-outcome.mjs',
   'skills/product-assess/scripts/lib.mjs',
   'skills/product-discovery/scripts/check-quotes.mjs',
+  'skills/product-spec/scripts/check-coverage.mjs', // A427: reads the tracker through the project's control plane (node, an absolute path)
   'skills/product-spec/scripts/trace.mjs',
   'skills/proof-review/scripts/check-config.mjs',
+  'skills/task-author/scripts/validate-task.mjs', // A427: the depends_on lookup on the tracker (node, an absolute path)
   'skills/ui-design/scripts/scope-check.mjs',
   'skills/verify-proof/scripts/runtime-versions.mjs',
   'skills/visual-proof/scripts/measure.mjs',
@@ -55,8 +57,8 @@ const skillDirs = [...new Set(LIST.map((f) => path.dirname(f)))].sort();
 const helper = (dir) => path.join(root, dir, 'winprog.mjs');
 const { resolveProgram: skillResolve, refusedIn } = await import(pathToFileURL(helper(skillDirs[0])).href);
 
-test('A270: every skill that has a listed script carries the same winprog.mjs, byte for byte (twelve copies, no shared library)', () => {
-  assert.equal(skillDirs.length, 12, skillDirs.join(' '));
+test('A270: every skill that has a listed script carries the same winprog.mjs, byte for byte (thirteen copies, no shared library)', () => {
+  assert.equal(skillDirs.length, 13, skillDirs.join(' '));
   const first = readFileSync(helper(skillDirs[0]), 'utf8');
   for (const d of skillDirs) assert.equal(readFileSync(helper(d), 'utf8'), first, `${d}/winprog.mjs differs from the others`);
   // no other skill carries a stray copy that would drift

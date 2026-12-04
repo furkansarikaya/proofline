@@ -1,0 +1,156 @@
+// @ts-check
+// A427 (issue #424): `agent.sh issue-create <title> <body-file> [labels]` runs the tracker template's required-field check and the task-author validator BEFORE any tracker
+// call, then creates the issue through the adapter. The fixture of AC-2 is the GH-60 follow-up body of proofline-site's issue #64 as the issue text quotes it (no `## Risks`).
+// The core runs in this process with the fake gh FUNCTION of tracker-fakes.mjs (the adapter's tool door, `io.tools`): no test reaches a real gh (A401).
+import assert from 'node:assert/strict';
+import { cpSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { run as runCore } from '../../control-plane/agents/scripts/proofline-core.mjs';
+import { runTaskAdapter } from '../../control-plane/agents/scripts/core/adapters/index.mjs';
+import { Context } from '../../control-plane/agents/scripts/core/context.mjs';
+import { cleanEnv, newRepo, repo } from '../lib/harness.mjs';
+import { fakeGh } from './tracker-fakes.mjs';
+
+const TITLE = 'Speed up tests/indexing.test.mjs to the 60 s per-file budget';
+/** The follow-up body of the GH-60 knowledge step (#64), as created on 2026-12-03: two criteria, no Risks section. */
+const BODY_64 = ['## Goal', '', 'tests/indexing.test.mjs runs within the 60 s per-file budget of the test policy.', '',
+  '## Context', '', 'The GH-60 run measured tests/indexing.test.mjs at 74 s locally; the budget is 60 s per file.', '',
+  '## Acceptance criteria', '', '- AC-1: `node --test tests/indexing.test.mjs` completes in under 60 s on the CI runner and reports 0 failures', '',
+  '- AC-2: the test file keeps every existing test case and its assertions pass unchanged', '',
+  '## Out of scope', '', '- The indexing code itself', '', '## Constraints', '', '- No real wait in a test', '',
+  '## Suggested class', '', 'STANDARD — one test file, measured budget', '', '## Verification commands', '', '- `node --test tests/indexing.test.mjs`', ''].join('\n');
+const RISKS = '\n## Risks\n\n- A shortened test could lose coverage; every case must stay.\n';
+/** The same body with Risks and a third criterion: no warning. */
+const BODY_FULL = BODY_64.replace('## Out of scope', '- AC-3: the per-file total in the CI duration report shows tests/indexing.test.mjs under 60000 ms\n\n## Out of scope') + RISKS;
+
+/** A project with tasks.adapter github and the task-author skill installed as `proofline init` lays it out. @param {{ skill?: boolean }} [o] */
+function project(o = {}) {
+  const dir = realpathSync.native(newRepo());
+  rmSync(path.join(dir, '.agents/task-integrations/markdown.sh'), { force: true });
+  const f = path.join(dir, '.agents/config.yaml');
+  writeFileSync(f, readFileSync(f, 'utf8').replace(/^ {2}adapter: markdown\n/m, '  adapter: github\n'));
+  if (o.skill !== false) cpSync(path.join(repo, 'skills/task-author'), path.join(dir, '.agents/skills/task-author'), { recursive: true });
+  return dir;
+}
+
+/** One command of the core in this process with the fake gh. @param {string} dir @param {string[]} args @param {{ gh: (a: string[]) => any, role?: string }} o */
+function C(dir, args, o) {
+  const out = /** @type {Buffer[]} */ ([]); const err = /** @type {Buffer[]} */ ([]);
+  const before = process.cwd();
+  let status;
+  try {
+    process.chdir(dir);
+    status = runCore(args, /** @type {any} */ ({ env: cleanEnv(o.role ? { AGENT_ROLE: o.role } : {}), cwd: dir, stdout: { write: (/** @type {Buffer} */ b) => out.push(b) }, stderr: { write: (/** @type {Buffer} */ b) => err.push(b) },
+      scriptPath: path.join(dir, '.agents/scripts/agent.sh'), tools: { gh: o.gh } }));
+  } finally { process.chdir(before); }
+  const so = Buffer.concat(out).toString('utf8'); const se = Buffer.concat(err).toString('utf8');
+  return { status, out: so, err: se, text: so + se };
+}
+
+/** The files of the project outside .agents/local (a refused create writes nothing there). @param {string} dir */
+const files = (dir) => readdirSync(dir, { recursive: true }).map(String).filter((p) => !p.startsWith('.git') && !p.startsWith(`.agents${path.sep}local`)).sort();
+
+test('AC-1, AC-4: a body that passes the validator is created on the tracker with that body, the number is printed, and the import of batch-plan reads it whole', () => {
+  const dir = project();
+  try {
+    writeFileSync(path.join(dir, 'followup.md'), BODY_FULL);
+    const g = fakeGh(); g.st.repoLabels.push('proofline:todo');
+    const r = C(dir, ['issue-create', TITLE, 'followup.md', 'proofline:todo'], { gh: g.gh });
+    assert.equal(r.status, 0, r.text);
+    assert.equal(r.out, 'created GH-43\n');
+    assert.doesNotMatch(r.err, /warning|error/, r.err);
+    assert.equal(g.st.created.length, 1);
+    assert.equal(g.st.created[0].title, TITLE);
+    assert.equal(g.st.created[0].body, BODY_FULL);
+    assert.deepEqual(g.st.created[0].labels, ['proofline:todo']);
+    // AC-4: batch-plan pulls a tracker task through the adapter's import and leaves out an issue whose import exits 3 (MISSING fields); this one is read whole
+    g.st.body = g.st.created[0].body; g.st.title = TITLE;
+    const ctx = new Context({ env: cleanEnv(), cwd: dir, stdout: { write: () => true }, stderr: { write: () => true }, scriptPath: path.join(dir, '.agents/scripts/agent.sh'), tools: { gh: g.gh } }, path.join(dir, '.agents/scripts/agent.sh'));
+    const imp = runTaskAdapter(ctx, 'github', ['import', '43', path.join(dir, '.agents/local/in.md')]);
+    assert.equal(imp?.status, 0, imp?.stdout.toString() + imp?.stderr.toString());
+    // the defect it prevents: the #64 body as it was created is left out by that same import
+    g.st.body = BODY_64;
+    const bad = runTaskAdapter(ctx, 'github', ['import', '43', path.join(dir, '.agents/local/in2.md')]);
+    assert.equal(bad?.status, 3);
+    assert.match(String(bad?.stdout), /^MISSING risks$/m);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('AC-2: the GH-60 #64 body without ## Risks creates nothing, runs no tracker command and names the missing field', () => {
+  const dir = project();
+  try {
+    writeFileSync(path.join(dir, 'followup.md'), BODY_64);
+    const before = files(dir);
+    const g = fakeGh();
+    const r = C(dir, ['issue-create', TITLE, 'followup.md', 'proofline:todo'], { gh: g.gh });
+    assert.equal(r.status, 1, r.text);
+    assert.deepEqual(g.st.calls, [], 'a tracker command ran');
+    assert.match(r.err, /^error: the body lacks the field "risks" that the github template requires \(a "## Risks" section\)$/m);
+    assert.match(r.err, /no tracker command ran and nothing was created/);
+    assert.equal(r.out, '');
+    assert.deepEqual(files(dir), before, 'a file was written in the project');
+    // two missing fields are each named
+    writeFileSync(path.join(dir, 'followup.md'), BODY_64.replace(/## Constraints\n\n- No real wait in a test\n/, ''));
+    const two = C(dir, ['issue-create', TITLE, 'followup.md'], { gh: g.gh });
+    assert.equal(two.status, 1);
+    assert.match(two.err, /lacks the field "constraints"/);
+    assert.match(two.err, /lacks the field "risks"/);
+    assert.deepEqual(g.st.calls, []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('AC-3: a body that passes with a validator warning (2 acceptance criteria) is created and the warning is printed; a validator error refuses', () => {
+  const dir = project();
+  try {
+    writeFileSync(path.join(dir, 'followup.md'), BODY_64 + RISKS);
+    const g = fakeGh();
+    const r = C(dir, ['issue-create', TITLE, 'followup.md'], { gh: g.gh });
+    assert.equal(r.status, 0, r.text);
+    assert.equal(r.out, 'created GH-43\n');
+    assert.match(r.err, /^warning: the task has 2 acceptance criteria; 3 to 6 outcome-focused criteria are expected/m);
+    assert.equal(g.st.created.length, 1);
+    // an error of the validator (a vague criterion) creates nothing
+    writeFileSync(path.join(dir, 'followup.md'), (BODY_64 + RISKS).replace('reports 0 failures', 'works well'));
+    const h = fakeGh();
+    const e = C(dir, ['issue-create', TITLE, 'followup.md'], { gh: h.gh });
+    assert.equal(e.status, 1, e.text);
+    assert.match(e.err, /^error: AC-1 is not testable: vague term "works well"$/m);
+    assert.deepEqual(h.st.calls, []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a project without the task-author skill refuses loudly (nothing created); a specialist role is refused; markdown is refused; usage exits 2', () => {
+  const dir = project({ skill: false });
+  try {
+    writeFileSync(path.join(dir, 'followup.md'), BODY_FULL);
+    const g = fakeGh();
+    const r = C(dir, ['issue-create', TITLE, 'followup.md'], { gh: g.gh });
+    assert.equal(r.status, 1, r.text);
+    assert.match(r.err, /the task validator \.agents\/skills\/task-author\/scripts\/validate-task\.mjs is not installed/);
+    assert.deepEqual(g.st.calls, []);
+    mkdirSync(path.join(dir, '.agents/skills'), { recursive: true });
+    cpSync(path.join(repo, 'skills/task-author'), path.join(dir, '.agents/skills/task-author'), { recursive: true });
+    for (const role of ['task_author', 'reviewer', 'implementer']) {
+      const x = C(dir, ['issue-create', TITLE, 'followup.md'], { gh: g.gh, role });
+      assert.equal(x.status, 1, `${role}: ${x.text}`);
+      assert.match(x.err, /command denied for/);
+    }
+    assert.equal(C(dir, ['issue-create', TITLE], { gh: g.gh }).status, 2);
+    const f = path.join(dir, '.agents/config.yaml');
+    writeFileSync(f, readFileSync(f, 'utf8').replace(/^ {2}adapter: github\n/m, '  adapter: markdown\n'));
+    const m = C(dir, ['issue-create', TITLE, 'followup.md'], { gh: g.gh });
+    assert.equal(m.status, 1);
+    assert.match(m.err, /needs tasks\.adapter github, gitlab, jira, linear or mcp/);
+    assert.deepEqual(g.st.calls, []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('AC-5: the lead\'s knowledge step and its role file name agent.sh issue-create as the way to open an issue and say it runs the task validator first', () => {
+  const life = readFileSync(path.join(repo, 'skills/proofline-lead/references/LIFECYCLE.md'), 'utf8');
+  const k = life.slice(life.indexOf('## 7. Knowledge'), life.indexOf('## 8. '));
+  assert.match(k, /every issue you open yourself during a run[^\n]*goes through `A issue-create "<title>" <body-file> \[label,label\.\.\.\]`, never `gh issue create`/);
+  assert.match(k, /The command runs the task validator first/);
+  const lead = readFileSync(path.join(repo, 'roles/lead.md'), 'utf8');
+  assert.match(lead, /A tracker issue you open yourself \(a follow-up\) goes only through `agent\.sh issue-create "<title>" <body-file>`, which runs the task validator before the tracker sees it/);
+});
