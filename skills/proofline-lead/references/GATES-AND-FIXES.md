@@ -41,7 +41,7 @@ re-run it on a weaker model (D7).
 
 ## 3. Fix loop
 
-`next` prints `agent.sh handoff <ID> IMPLEMENTING (fix round <n>; findings of: <GATES>)`. After a `reopen`, `next` prints a `note=` line instead: the findings recorded before the reopen still describe the unchanged content, and the same `handoff <ID> IMPLEMENTING` opens the fix round from them without dispatching those gates again (A353). To have the same tree reviewed again without a code change, `A handoff <ID> IMPLEMENTED --re-review` with a `reason:` on stdin (once per finding record).
+`next` prints `agent.sh handoff <ID> IMPLEMENTING (fix round <n>; findings of: <GATES>)`. After a `reopen`, `next` prints a `note=` line instead: the findings recorded before the reopen still describe the unchanged content, and the same `handoff <ID> IMPLEMENTING` opens the fix round from them without dispatching those gates again (A353). To have the same tree reviewed again without a code change, `A handoff <ID> IMPLEMENTED --re-review` with a `reason:` on stdin (once per finding record); `next` then prints the dispatch of that gate's role (for REVIEW_TESTS `dispatch.sh <ID> reviewer --focus tests`), not a fix round, until the gate has a new record (A423). A fix round that only SECRETS opened reads `(SECRETS fix round <n> of <m>, not counted against max_fix_rounds; ...)`: it has its own bound, `review.max_secrets_fix_rounds` (default 2), and takes no review round (A423). A test-only fix round (a test split or removed, no implementation file changed since the last GREEN or FIX record) records GREEN without a new RED-before-change; the durations of a removed node:test test leave the measurement (A423).
 
 1. **Diagnose** each blocking finding from its row only: implementation defect -> fix round;
    plan or evidence defect (a row on PLAN.md or another control artifact, e.g. the plan's `## Verification
@@ -83,7 +83,16 @@ re-run it on a weaker model (D7).
 6. **Exhausted:** after `review.max_fix_rounds` rounds with open findings, `next` prints
    `agent.sh terminate <ID> FAILED`. Run it with stdin `reason: <specific>` and `evidence: <open finding ids
    and the rounds used>`; report every open finding and why it stayed open; commit and push stay locked.
-   Never open another round, never ask for a waiver to escape the bound.
+   Never open another round, never ask for a waiver to escape the bound. A SECRETS loop ends the same way at
+   `review.max_secrets_fix_rounds`; `next` names the open SECRETS finding.
+   One exception (A423): when every open finding is marked by its reviewer as a narrower edge case of the previous
+   round's finding (`edge_of: <ID>`, checked against that round's ids and the fix round's diff) or as beyond a plan
+   `## Sufficiency lines` entry (`beyond_sufficiency: <name>`), each with `data_loss: no`, and no SECRETS or SECURITY
+   gate fails, `next` prints `agent.sh ask <ID> --followups` instead. Run it and relay the question verbatim: ONE
+   question with the options "accept as follow-up notes" | "one more fix round" | "stop". Only the user's own reply
+   counts (a typed answer never does). After "accept as follow-up notes", `next` prints `A waive <ID> <FINDING-ID>` per
+   finding (no `--reason`, no request); the completion report lists them as follow-up notes. "one more fix round" adds
+   one round; "stop" ends the run as above.
 7. **Test review cap (A359, A379).** The tests review loop has its own caps: the plan's `## Test review budget` `rounds`
    (else `test_trust.review_rounds`) and `minutes` (else `test_trust.review_minutes`), the minutes counted by the
    control plane as the mutant work of the tests reviewer's own dispatches (A402: each dispatch from its `decide` row to

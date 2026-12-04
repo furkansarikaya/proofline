@@ -43,6 +43,7 @@ import { measureBinding, measureRows, measureWhere } from './standingmeasure.mjs
 import { COVERS_MARK, PLAN_SIBLING_COVER, PLAN_SIBLING_COVER_TR } from './siblingscope.mjs';
 import { boundNames, listNames } from './ledger.mjs';
 import { deviationCover, planDesignGapRows } from './deviations.mjs';
+import { followupCover } from './edgecases.mjs';
 
 
 const bs = (/** @type {string} */ s) => Buffer.from(s, 'utf8').toString('latin1');
@@ -606,6 +607,8 @@ function waiveAlreadyDecided(ctx, id, fid) {
   if (carried !== '') fail(`${fid} is already waived: the user's earlier waiver waivers/${carried} covers the same finding (same gate, file line and place; the wording or id changed); no new approval is asked`);
   const dev = deviationCover(ctx, dir, rec, fid);
   if (dev !== null) fail(`${fid} rests on a deviation the user accepted in ${dev.answer} (${dev.question}): record it without a new approval: agent.sh waive ${id} ${fid}`);
+  const fu = followupCover(ctx, dir, rec, fid);
+  if (fu !== null) fail(`${fid} is a follow-up note the user accepted in ${fu.answer} (${fu.question}): record it without a new approval: agent.sh waive ${id} ${fid}`);
 }
 
 /** `request_approval ID KIND` @param {Context} ctx @param {string} id0 @param {string} kind0 */

@@ -318,6 +318,8 @@ class Dispatcher {
     if (this.status !== 0 && this.status !== 124) {
       /** @type {string} */ let reason = dt.runtimeFailureReason(this.logText());
       if (this.status === 127) reason = 'missing_binary';
+      // A423 (issue 426 AC-6): only Codex's cybersecurity refusal fails over (to Claude, with the same prompt and gate rules); a refusal text in a Claude log stays a task failure
+      if (reason === 'provider_refusal' && this.rt !== 'codex') reason = 'none';
       // A372: a Codex implementer whose log names a sandbox refusal is handed to Claude when the user granted it (codex.sandbox.failover: claude); a plain API outage keeps the BLOCKED guidance
       if (reason === 'runtime_unavailable:network' && this.rt === 'codex' && this.role === 'implementer' && sandboxPermission(cfg).failover && sandboxBlockLines(dt.tailLines(this.logText(), 60))) reason = 'sandbox_block';
       else if (reason === 'runtime_unavailable:network') throw this.blocked(`runtime_unavailable:network: ${this.rt} worker could not reach its API (after ${netTry} automatic retries); enable network access for the lead workspace-write sandbox and retry this step`);

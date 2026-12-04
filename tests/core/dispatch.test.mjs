@@ -418,6 +418,34 @@ describe('metrics (A80): one record per dispatch, from the runtime\'s own output
   });
 });
 
+describe('A423 (issue 426 AC-6): a Codex cybersecurity refusal fails over to Claude like a limit, without a question', () => {
+  const fx = fixture();
+  fakeTest('the GH-49 003-security_reviewer-codex.log ending: the same role runs on Claude with the same prompt, the ledger names the refusal, no question is stored and no limit window opens', async () => {
+    fx.reset();
+    const r = await fx.dispatch(['LC', 'security_reviewer', '--runtime', 'codex'], { FAKE_CODEX: 'refusal', FAKE_CLAUDE: 'usage' });
+    assert.equal(r.code, 0, r.err);
+    assert.equal(readLoc(fx, 'claude.role').trim(), 'security_reviewer');
+    // the task block is the same; Codex also gets the role text in its prompt, which Claude gets as its agent definition
+    assert.ok(readLoc(fx, 'claude.stdin').length > 0 && readLoc(fx, 'codex.stdin').endsWith(readLoc(fx, 'claude.stdin')), 'the reviewer reads the same task on Claude');
+    assert.match(ledger(fx), /failover from=codex to=claude reason=provider_refusal worker=security_reviewer /);
+    assert.doesNotMatch(ledger(fx), /needs_input/);
+    assert.equal(existsSync(path.join(fx.dir, '.agents/runs/LC/questions')), false, 'no question to the user');
+    assert.equal(existsSync(loc(fx, 'codex-limit')), false, 'a refusal is no usage limit: no window');
+    const decisions = readdirSync(path.join(fx.dir, '.agents/runs/LC/decisions')).sort();
+    const last = readFileSync(path.join(fx.dir, '.agents/runs/LC/decisions', decisions[decisions.length - 1]), 'utf8');
+    assert.match(last, /^runtime=claude$/m);
+    assert.match(last, /^runtime_reason=AUTOMATIC_FAILOVER$/m);
+  });
+  fakeTest('the same text in a Claude log is a task failure: no failover, exit 1', async () => {
+    fx.reset();
+    const before = (ledger(fx).match(/failover from=/g) ?? []).length;
+    const r = await fx.dispatch(['LC', 'reviewer'], { FAKE_CLAUDE: 'refusal' });
+    assert.equal(r.code, 1, r.err);
+    assert.equal((ledger(fx).match(/failover from=/g) ?? []).length, before);
+    assert.equal(existsSync(loc(fx, 'codex.argv')), false);
+  });
+});
+
 describe('A411 (issue 402 AC-6): one Codex usage-limit failover per limit window, shared by every role and run of the project', () => {
   const fx = fixture();
   /** @param {RegExp} re */

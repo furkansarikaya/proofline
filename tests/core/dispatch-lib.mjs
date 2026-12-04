@@ -39,6 +39,7 @@ case "\${FAKE_CODEX:-ok}" in
   overloaded) echo 'stream error: API overloaded, please retry' >&2; exit 1 ;;   # reason=limit, but no usage limit (A411: no window)
   limitat) echo "ERROR: You've hit your usage limit. Upgrade to Pro or try again at 5:36 AM." >&2; exit 1 ;;   # the GH-47 text (A411): a printed reset time
   network) echo 'workspace routing discovery failed: error sending request' >&2; exit 1 ;;
+  refusal) printf 'exec\nreading security/REPORT.md\n' ; echo 'ERROR: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.' >&2; exit 1 ;;   # the GH-49 003-security_reviewer-codex.log ending (A423)
   flaky) n=$(cat "$loc/attempts" 2>/dev/null || echo 0); echo $((n + 1)) > "$loc/attempts"
       if [ "$n" -lt 2 ]; then echo 'error: SSL_ERROR_SYSCALL: connection reset by peer' >&2; exit 1; fi
       printf 'x\\n' > "$o"; sub DONE ;;
@@ -78,6 +79,7 @@ case "\${FAKE_CLAUDE:-ok}" in
       printf '{"type":"result","subtype":"success","is_error":false,"duration_ms":5,"num_turns":4,"result":"claims \\\\"input_tokens\\\\": 999999 and num_turns 77","session_id":"x","usage":{"input_tokens":120,"cache_read_input_tokens":50,"output_tokens":30,"iterations":[{"input_tokens":2,"output_tokens":7}]},"modelUsage":{"m":{"inputTokens":1}}}\\n' ;;
   limit) printf '{"type":"result","subtype":"success","is_error":true,"result":"Claude AI usage limit reached|1760000000"}\\n'; exit 1 ;;
   empty) exit 0 ;;
+  refusal) echo 'ERROR: This content was flagged for possible cybersecurity risk.' >&2; exit 1 ;;   # a refusal text in a Claude log: a task failure, never a failover (A423)
   hold) n=0; while [ ! -f "$loc/release" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
       sub PASS
       printf '{"type":"result","subtype":"success","is_error":false,"result":"ok","session_id":"x"}\\n' ;;

@@ -14,6 +14,7 @@ import { fail } from './errors.mjs';
 import { gateFingerprint, hashFile } from './fingerprint.mjs';
 import { gateFocusStatus, gateSatisfied, gateDeps } from './gates.mjs';
 import { gatePreconditions, writeGate } from './gatewrite.mjs';
+import { checkMarks } from './edgecases.mjs';
 import { sha256 } from './hash.mjs';
 import { setRunValue } from './lifecycle.mjs';
 import { led } from './lifeutil.mjs';
@@ -302,6 +303,13 @@ function recordValidate(ctx, id, raw) {
     const flip = classificationFlip(ctx, id, gate, focus, fp, findings);
     if (flip !== '') reject(`classification changed for the same observation: ${flip}. Blocking or info follows the written rule (GATES.md), not the round: keep the earlier classification (a blocking finding the user accepts is waived, not downgraded)`);
   }
+  // A423 (issue 426 AC-1 to AC-3): a mark (edge_of, beyond_sufficiency) is checked against the previous round's findings, the fix round's diff and the frozen plan; the record keeps the checked marks
+  /** @type {string[]} */ let marks = [];
+  if (kind === 'gate' && gate !== '' && findings.length > 0) {
+    const mc = checkMarks(ctx, dir, gate, fp, findings);
+    if (mc.err !== '') reject(mc.err);
+    marks = mc.extra;
+  }
   const blocking = findings.filter((r) => r.split('|')[1] !== 'info').length;
   if (res === 'FAIL' && blocking === 0) reject('FAIL needs at least one blocking finding');
   if (res === 'PASS' && blocking !== 0) reject('PASS cannot carry blocking findings');
@@ -339,7 +347,7 @@ function recordValidate(ctx, id, raw) {
   }
   if (kind === 'gate' && role === 'qa' && focus === 'visual') recordVisualCheck(ctx, id, res);
   if (kind === 'gate' && res !== 'BLOCKED') gatePreconditions(ctx, id, gate);
-  return { role, res, kind, gate, focus, conf, ap, fp, grill, added, ue, findings, questions };
+  return { role, res, kind, gate, focus, conf, ap, fp, grill, added, ue, findings, questions, marks };
 }
 
 /** `gate_field FILE KEY` of a question file. @param {Context} ctx @param {string} f @param {string} k */
@@ -370,6 +378,7 @@ function recordApply(ctx, id, raw, v, stepAgent) {
     const extra = v.gate === 'REVIEW_TESTS' && v.role === 'reviewer' ? testReviewMutantLines(dir, v.findings, v.fp) : [];
     // A413: a visual record keeps one digest per measured cell of reviews/visual-proof/report.json, the only source a later PASS may reuse cells from
     if (v.gate === 'QA' && v.focus === 'visual' && (gres === 'pass' || gres === 'fail')) extra.push(...visualCellLines(readJson(`${dir}/reviews/visual-proof/report.json`)).map((l) => `visual_cell: ${l}`));
+    extra.push(...v.marks);
     writeGate(ctx, { id, gate: v.gate, result: gres, role: v.role, confidence: v.conf, focus: v.focus, artifact: v.ap, findings: v.findings, resultFile: rawName, fingerprint: v.fp, unsupportedEvidence: v.ue, notRerun: nr, extra });
   }
   if (v.res === 'NEEDS_INPUT') {

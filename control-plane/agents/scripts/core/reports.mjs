@@ -4,7 +4,8 @@
 import { readFileSync, statSync } from 'node:fs';
 import { fail, ProoflineError, unsupported } from './errors.mjs';
 import { gateFingerprint } from './fingerprint.mjs';
-import { fixRoundsLedger, fixRoundsUsed, gateFocusStatus, gateStatus, gateUnsupportedFocuses, maxFixRounds, requiredGates, taskOwnedPaths } from './gates.mjs';
+import { edgeCaseChainLines, followupNoteLines } from './edgecases.mjs';
+import { fixRoundsLedger, fixRoundsUsed, gateFocusStatus, gateStatus, gateUnsupportedFocuses, maxFixRounds, maxSecretsFixRounds, requiredGates, secretsFixRoundsLedger, secretsFixRoundsUsed, taskOwnedPaths } from './gates.mjs';
 import { listNames } from './ledger.mjs';
 import { DEFAULT_FALLBACK, knowledgeDefaultTaken, knowledgeSuggestions } from './ksuggest.mjs';
 import { gateFacts, knownIssuesListed } from './knownissues.mjs';
@@ -60,7 +61,7 @@ export function summaryRun(ctx, given, flag) {
     const fp = gateFingerprint(ctx);
     ctx.keep(`TIER: ${tierEffective(ctx, d)}\n`);
     for (const g of requiredGates(ctx, d)) ctx.keep(`${g}: ${gateLabel(ctx, d, id, g, fp)}\n`);
-    ctx.keep(`FIX ROUNDS: ${fixRoundsDone(ctx, d)} of ${maxFixRounds(ctx, d)}\n`);
+    ctx.keep(`FIX ROUNDS: ${fixRoundsDone(ctx, d)} of ${maxFixRounds(ctx, d)}${secretsFixRoundsUsed(ctx, d) > 0 ? ` (SECRETS rounds apart: ${secretsFixRoundsUsed(ctx, d)} of ${maxSecretsFixRounds(ctx)})` : ''}\n`);
   }
   ctx.keep(`DELIVERY: completion report published ${ua(sectionValue(ctx, d, 'completion_report', 'published'))}\n`);
 }
@@ -291,6 +292,17 @@ function visualHumanChecks(ctx, d) {
   return out.slice(0, 50);
 }
 
+/** A423: one Facts line per automatic runtime failover the dispatcher ledgered (`failover from=X to=Y reason=R worker=W`). @param {Context} ctx @param {string} d */
+function failoverLines(ctx, d) {
+  /** @type {string[]} */ const out = [];
+  if (!exists(`${d}/LEDGER.log`)) return out;
+  for (const r of ledgerRows(ctx, d, 'note')) {
+    const m = /^failover from=([a-z]+) to=([a-z]+) reason=(\S+) worker=([a-z_]+)( |$)/.exec(r.detail);
+    if (m) out.push(`- Runtime failover (automatic, no question): ${m[4]} from ${m[1]} to ${m[2]}, reason ${m[3]}${m[3] === 'provider_refusal' ? ' (the provider refused the content as a possible cybersecurity risk; the same prompt and gate rules ran on the other runtime)' : ''}\n`);
+  }
+  return out;
+}
+
 /** `report_facts ID` @param {Context} ctx @param {string} id */
 export function reportFacts(ctx, id) {
   requireRun(ctx, id);
@@ -332,7 +344,16 @@ export function reportFacts(ctx, id) {
   const mark = ctx.chunks.length;
   const owned = taskOwnedPaths(ctx, d).length;
   ctx.chunks = ctx.chunks.filter((c, i) => i < mark || c[0] === 'out');
-  ctx.out(`- Fix rounds: ${fixRoundsLedger(ctx, d)} of ${maxFixRounds(ctx, d)}\n- Refreezes: ${refreezes}\n- Files changed (task-owned paths): ${owned}\n`);
+  ctx.out(`- Fix rounds: ${fixRoundsLedger(ctx, d)} of ${maxFixRounds(ctx, d)}\n`);
+  // A423 (issue 430 AC-5): the rounds SECRETS alone opened, on a line of their own; they are not counted against max_fix_rounds
+  // A423: a run that took a SECRETS fix round states it on a line of its own (a run without one keeps the Facts block it had)
+  const secretsRounds = secretsFixRoundsLedger(ctx, d);
+  if (secretsRounds > 0) ctx.out(`- SECRETS fix rounds: ${secretsRounds} of ${maxSecretsFixRounds(ctx)} (not counted against max_fix_rounds)\n`);
+  // A423 (issue 426 AC-1, AC-4, AC-6): the chains of narrower edge cases per path, the follow-up notes the user accepted, and each automatic runtime failover with its reason
+  for (const l of edgeCaseChainLines(ctx, d)) ctx.out(l);
+  for (const l of followupNoteLines(ctx, d)) ctx.out(l);
+  for (const l of failoverLines(ctx, d)) ctx.out(l);
+  ctx.out(`- Refreezes: ${refreezes}\n- Files changed (task-owned paths): ${owned}\n`);
   ctx.out(`- Worker-evidence run records: total ${wt}, ended pass ${wp}, ended fail ${wt - wp} (a RED record ends fail on purpose; this is not a count of failing tests)\n`);
   ctx.out(`- Test cases: no record carries the number of individual tests, so no such number is stated here.\n${FACTS_END}\n`);
 }

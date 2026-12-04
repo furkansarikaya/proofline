@@ -117,8 +117,10 @@ function recordsPart(rec, id, ledger) {
   // A410 (issue 402): the fix rounds are the `handoff:IMPLEMENTING fix_round=N` rows of the ledger (fixRoundsLedger), as the completion report counts them; the run record's
   // `fix_rounds` is the rounds still counted against the budget at the end (a waiver or a reopen lowers it), so GH-44 printed 0 for three rounds
   const fr = String(ledger.filter((l) => / event=handoff:IMPLEMENTING .*detail=fix_round=/.test(l)).length);
+  // A423 (issue 430 AC-5): the rounds SECRETS alone opened (`secrets_fix_round=N`) on a line of their own, apart from the review rounds
+  const sfr = String(ledger.filter((l) => / event=handoff:IMPLEMENTING .*detail=secrets_fix_round=/.test(l)).length);
   const d = (/** @type {string} */ x) => (/^[0-9]+$/.test(x) ? x : 'unknown');
-  let o = `- dispatch timeouts: ${dt} (of ${nd} dispatches)\n\n## Repeated rounds\n\n- fix rounds used: ${d(fr)}\n- delegated steps: ${d(de)}\n\n## Cost\n\n- run duration seconds: ${d(du)}\n`;
+  let o = `- dispatch timeouts: ${dt} (of ${nd} dispatches)\n\n## Repeated rounds\n\n- fix rounds used: ${d(fr)}\n- SECRETS fix rounds used (not counted against max_fix_rounds): ${d(sfr)}\n- delegated steps: ${d(de)}\n\n## Cost\n\n- run duration seconds: ${d(du)}\n`;
   // tokens: the sum of the non-null integers over the records of the run that are not the run record, with how many records reported
   const keys = ['tokens_in', 'tokens_out', 'tokens_total'];
   const sum = [0, 0, 0]; const cnt = [0, 0, 0]; let n = 0;

@@ -107,7 +107,7 @@ export function checkConfigLines(lines) {
     else if (k === 'output_cap_bytes') { num(k, v); if (DIGITS.test(v) && n0(v) !== 0 && n0(v) < 200) bad(`${k} is 0 (no cap) or at least 200: ${v}`); }
     else if (/^autonomy\./.test(k)) { if (!/^(TRIVIAL|STANDARD|COMPLEX|CRITICAL)$/.test(P(2))) bad(`unknown class under autonomy: ${P(2)}`); en(k, v, 'autonomous|supervised'); }
     else if (k === 'review.waiver_followup') en(k, v, 'none|task');
-    else if (/^review\.(max_fix_rounds|small_max_files|small_max_lines)$/.test(k) || /^(test_trust|budgets|performance)\./.test(k)) num(k, v);
+    else if (/^review\.(max_fix_rounds|max_secrets_fix_rounds|small_max_files|small_max_lines)$/.test(k) || /^(test_trust|budgets|performance)\./.test(k)) num(k, v);
     else if (k === 'test_budgets.default_kind') en(k, v, 'unit|integration|e2e');
     else if (/^test_budgets\.(unit|integration|e2e)\.(test_ms|suite_ms)$/.test(k)) { num(k, v); if (DIGITS.test(v) && n0(v) < 1) bad(`${k} must be at least 1`); }
     else if (k === 'test_stability.ratio') { if (v !== '' && (!/^[0-9]+(\.[0-9]+)?$/.test(v) || Number(v) < 1)) bad(`test_stability.ratio must be a number of 1 or more: ${v}`); }

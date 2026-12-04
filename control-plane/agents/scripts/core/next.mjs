@@ -13,10 +13,11 @@ import { workerEvidenceHowTo, workerEvidenceMissing } from './commands/verify.mj
 import { approvalWaitO } from './approve.mjs';
 import { gateFingerprint, hashFile } from './fingerprint.mjs';
 import {
-  findingWaived, fixRoundsUsed, gateBlockingRows, gateDeps, gateFocus, gateFocusStatus, gateLatestFile, gateNames, gateOwner, gateSatisfied, gateStatus, gatesDirOf, maxFixRounds, reopenedFindings,
+  findingWaived, fixRoundsSpent, fixRoundsUsed, gateBlockingRows, gateDeps, gateFocus, gateFocusStatus, gateLatestFile, gateNames, gateOwner, gateSatisfied, gateStatus, gatesDirOf, maxSecretsFixRounds, reReviewRows, reopenedFindings, secretsFixRoundsUsed,
   requiredGates, riskNotRerun, riskUnsupported, taskPatchFingerprint, unsupportedLabel, gateBoundToContract, validGateFile,
 } from './gates.mjs';
 import { inRanges, readSetDelta, recordCellLines, visualRerunScope } from './rerunscope.mjs';
+import { followupNext } from './edgecases.mjs';
 import { budgetNote, inflightDispatch, inflightParts, removeMarkers, staleMarkers } from './dispatch.mjs';
 import { boundNames, listNames } from './ledger.mjs';
 import { isFile } from './paths.mjs';
@@ -475,9 +476,12 @@ function implementing(ctx, id, d, o, r, emit) {
 function implemented(ctx, id, d, emit, o, r) {
   const fp = gateFingerprint(ctx);
   let fail = ''; let todo = '';
+  const again = reReviewedGates(ctx, d);
   for (const g of requiredGates(ctx, d)) {
     const s = gateStatus(ctx, d, id, g, 'reuse', fp);
     if (s === 'pass' || s === 'waived') continue;
+    // A423 (issue 430 AC-3): a gate whose latest record is the finding a `--re-review` handoff sent back is due for its reviewer, not for a fix round
+    if (s === 'fail' && again.has(g)) { todo += ` ${g}:re-review`; continue; }
     if (s === 'fail') fail += ` ${g}`; else todo += ` ${g}:${s}`;
   }
   if (fail !== '') { failing(ctx, id, d, fail, emit, o, r); return; }
@@ -490,10 +494,29 @@ function implemented(ctx, id, d, emit, o, r) {
   o(`agent.sh handoff ${id} CODE_DONE`); r('every required gate passes');
 }
 
+/**
+ * A423 (issue 430 AC-3): the gates whose latest record (of the gate and focus) is still the failing record a `handoff IMPLEMENTED --re-review` named since the last reopen: the same tree goes to that
+ * gate's reviewer again (GATES-AND-FIXES section 3), so `next` dispatches it instead of opening a fix round on the record the re-review questions. A new record of the gate ends it. @param {Context} ctx @param {string} d
+ */
+function reReviewedGates(ctx, d) {
+  /** @type {Set<string>} */ const out = new Set();
+  for (const row of reReviewRows(ctx, d)) {
+    const name = /^re-review finding=([0-9]{3}-[A-Z_]+\.yaml) /.exec(row.detail)?.[1];
+    if (name === undefined) continue;
+    const rec = `${gatesDirOf(d)}/${name}`;
+    const g = gateField(ctx, rec, 'gate'); const fc = gateField(ctx, rec, 'focus');
+    if (g === '' || gateField(ctx, rec, 'result') !== 'fail') continue;
+    const fcKey = riskGateFocuses(ctx, d, g).includes(fc) ? fc : '-';
+    if (gateLatestFile(ctx, d, g, fcKey) === rec) out.add(g);
+  }
+  return out;
+}
+
 /** @param {Context} ctx @param {string} id @param {string} d @param {string} fail @param {(t: string) => void} emit @param {(m: string) => void} o @param {(m: string) => void} r */
 function failing(ctx, id, d, fail, emit, o, r) {
   const failed = fail.trim().split(' ');
   const used = fixRoundsUsed(ctx, d);
+  const spent = fixRoundsSpent(ctx, d);
   // A78: script findings are not fixed by the implementer: a missing flag is a plan amendment, UNSUPPORTED the user's call
   let scr = 0; let oth = 0; let pl = 0; let ac = 0; let cov = 0; let vp = 0;
   for (const g of failed) {
@@ -531,9 +554,16 @@ function failing(ctx, id, d, fail, emit, o, r) {
     if (cov !== 0) o('a row that says an AC maps to no scope path, or that command proof requires tdd_exemption, is fixed in PLAN.md front matter: add the AC to `criteria:` of the scope entries that implement it, and plan a command that proves it (not only a ## Verification commands line)');
     o(`the new plan hash voids the worker evidence and every gate: dispatch.sh ${id} implementer re-records RED and GREEN against it (a real failing test and a real change; a path with a tdd_exemption needs none), then agent.sh handoff ${id} IMPLEMENTED, then every gate again, VERIFY included`);
     o(`a commands-only amendment on a non-exempt path has no honest RED: complete Verification commands before freeze; if the verifier only failed to cite a planned or configured command, re-dispatch it instead (dispatch.sh ${id} verifier)`);
-  } else if (used <= maxFixRounds(ctx, d)) {
-    o(`agent.sh handoff ${id} IMPLEMENTING (fix round ${used}; findings of:${fail})`); o(`dispatch.sh ${id} implementer (with the findings)`); emit(fixPathsLines(ctx, id, d));
-  } else o(`agent.sh terminate ${id} FAILED (reason and evidence on stdin)`);
+  } else if (spent.kind === '') {
+    const secretsOnly = failed.every((g) => g === 'SECRETS');
+    o(`agent.sh handoff ${id} IMPLEMENTING (${secretsOnly ? `SECRETS fix round ${secretsFixRoundsUsed(ctx, d)} of ${maxSecretsFixRounds(ctx)}, not counted against max_fix_rounds` : `fix round ${used}`}; findings of:${fail})`); o(`dispatch.sh ${id} implementer (with the findings)`); emit(fixPathsLines(ctx, id, d));
+  } else {
+    // A423 (issue 426 AC-4, AC-5): after the last allowed review round, findings that are all marked narrower edge cases (or beyond a sufficiency line), none SECRETS, SECURITY or data loss, go to the user as ONE question
+    const fu = spent.kind === 'review' ? followupNext(ctx, id, d) : [];
+    if (fu.length > 0) for (const l of fu) o(l);
+    // a SECRETS loop names its open finding (A423); the review bound keeps the line it always had
+    else o(spent.kind === 'secrets' ? `agent.sh terminate ${id} FAILED (reason and evidence on stdin: ${spent.text})` : `agent.sh terminate ${id} FAILED (reason and evidence on stdin)`);
+  }
   if (ac !== 0) o('re-dispatch the verifier citing only a configured or planned command with a recorded exit status and one stable output line (A107 rows); a command missing from Verification commands needs the amendment route');
   for (const g of failed) {
     for (const fc of ['-', ...riskGateFocuses(ctx, d, g)]) {
@@ -587,6 +617,8 @@ function rerunLines(ctx, id, d, g, fc, fp) {
   const label = fc === '-' ? g : `${g}:${fc}`;
   const delta = readSetDelta(ctx, d, last, g);
   let t = `changed_since=${label} ${delta === null ? 'unknown (the record has no manifest: review everything)' : delta.length === 0 ? 'none' : delta.join(' ')}\n`;
+  // A423: a review gate that failed before runs again in a fix round: the mark rule goes into its assignment with the changed_since line
+  if (g.startsWith('REVIEW_') && gateField(ctx, last, 'result') === 'fail') t += `mark_rule=${label} a blocking row that only narrows a finding of the previous round on a line this round changed carries "edge_of: <that id>; data_loss: no" in its evidence ("beyond_sufficiency: <name>; data_loss: no" past a plan ## Sufficiency lines entry, on its path); never for a new defect or a case that can lose data; record checks it\n`;
   if (g === 'QA' && fc === 'visual') {
     const sc = visualRerunScope(ctx, last, fp);
     const cells = validGateFile(ctx, d, id, last) ? recordCellLines(ctx, last) : [];

@@ -19,7 +19,7 @@ import { planVerificationCommands, reproduceAllowed } from './resultutil.mjs';
 import { runDir } from './runs.mjs';
 import { acceptedPlanHashes } from './siblingscope.mjs';
 import { asciiLower, pathMatches } from './shellglob.mjs';
-import { importedModules } from './greenrun.mjs';
+import { importedModules, runFiles, testTitles } from './greenrun.mjs';
 import { claimedBy, scanRules } from './waitscan.mjs';
 import { tmScaleMilli, verifyCommandTimeout } from './timeouts.mjs';
 
@@ -70,6 +70,46 @@ export function greenRecords(ctx, id) {
     const lines = fileLines(ctx, `${evdir}/${n}`);
     const genuine = fieldOf(lines, 'task_id') === id && fieldOf(lines, 'phase') === 'GREEN' && fieldOf(lines, 'result') === 'pass' && plans.has(fieldOf(lines, 'plan_sha256'));
     return { file: n, command: fieldOf(lines, 'command'), durations: parseDurations(fieldOf(lines, 'test_durations')), genuine };
+  });
+}
+
+/**
+ * A423 (issue 430 AC-1): the GREEN records without the names of tests that no longer exist (a test-only fix round split a test and removed the old one). A name of a record is gone only when
+ * a later GREEN record of the same command does not report it, and every file that command runs (`runFiles`) is read with certainty by the node:test title scanner (`testTitles`, no computed
+ * title) and none of them declares it. Any doubt (a
+ * command that names no file the scanner can resolve, a glob it cannot expand, a file it cannot read) keeps every name of that record, so a budget finding is never hidden by a name the
+ * scanner could not see, and a test in a file outside the scope that the command still runs keeps its duration.
+ * @template {{ command: string, durations: Array<{ name: string, ms: number }> }} G @param {Context} ctx @param {G[]} greens @returns {G[]}
+ */
+const COMPUTED_TITLE = /(?:^|[^\w$])(?:test|it|t\.test)(?:\.only)?[ \t]*\([ \t\n]*(?!(['"])(?:(?!\1)[^\\\n])*\1[ \t\n]*,)/m;
+export function withoutRemovedTests(ctx, greens) {
+  /** @type {Map<string, Set<string> | null>} */ const byCommand = new Map();
+  /** @param {string} command @returns {Set<string> | null} the declared names, null when in doubt */
+  const declaredBy = (command) => {
+    const files = runFiles(ctx.root, [command]);
+    if (files.length === 0) return null;
+    /** @type {Set<string>} */ const declared = new Set();
+    for (const f of files) {
+      const text = fileText(ctx, `${ctx.root}/${f}`);
+      if (text === null) return null;
+      const titles = testTitles(text);
+      // a test whose title is not one plain quoted string (a template, a variable) is invisible to the scanner: then nothing is dropped
+      if (titles === null || COMPUTED_TITLE.test(text)) return null;
+      for (const k of titles.keys()) declared.add(asciiLower(k.trim()));
+    }
+    return declared;
+  };
+  return greens.map((g, i) => {
+    // only a name that a LATER record of the very same command no longer reports can be gone (the test was there and the command stopped reporting it): a name the scanner merely
+    // does not see (a runner that prefixes a describe title, a test-name format the scanner does not read) is never dropped on its own
+    const later = greens.slice(i + 1).filter((x) => x.command === g.command);
+    if (later.length === 0) return g;
+    const reportedLater = new Set(later.flatMap((x) => x.durations.map((d) => asciiLower(d.name.trim()))));
+    if (!byCommand.has(g.command)) byCommand.set(g.command, declaredBy(g.command));
+    const declared = byCommand.get(g.command);
+    if (declared === null || declared === undefined) return g;
+    const kept = g.durations.filter((d) => reportedLater.has(asciiLower(d.name.trim())) || declared.has(asciiLower(d.name.trim())));
+    return kept.length === g.durations.length ? g : { ...g, durations: kept };
   });
 }
 
@@ -631,7 +671,8 @@ export function measureRun(ctx, id, opt = {}) {
   const cfg = ctx.config();
   const plan = fileText(ctx, `${dir}/PLAN.md`) ?? '';
   const pk = planKinds(plan);
-  const greens = greenRecords(ctx, id);
+  // A423: the durations of a test that no longer exists leave the measurement (the build record, the budget scan, the sums)
+  const greens = withoutRemovedTests(ctx, greenRecords(ctx, id));
   const durations = greens.flatMap((g) => g.durations.map((d) => ({ ...d, command: g.command })));
   const bc = budgetCheck(durations, pk.names, cfg, pk.budgets, { kinds: kindRecords(ctx, id), commandKind: (c) => commandKind(ctx, c), base: baseDurations(ctx, id) });
   /** @type {string[]} */ const stability = [];

@@ -92,6 +92,19 @@ and `instances: single` or `instances: <path:line>, <path:line>, ...` (its own l
 `record` rejects it without them. The review audits the whole class in one pass, so the examples are fixed in one fix
 round instead of one per round.
 
+### Narrower edge cases and sufficiency lines (A423)
+
+In a fix round a reviewer may mark a blocking row in its evidence with `edge_of: <ID>; data_loss: no` (a narrower
+case of the previous failing round's finding `<ID>`) or `beyond_sufficiency: <name>; data_loss: no` (a case past the
+plan's `## Sufficiency lines` entry `- <name>: <path>: <cases>`). `record` refuses a malformed mark, a mark on a
+SECRETS or SECURITY row, an `edge_of` id that is no blocking finding of the previous round or a location outside the
+fix round's diff, and a sufficiency name the plan lacks or a row on another path; the gate record keeps an
+`edge_case:` or `beyond_sufficiency:` line per accepted mark. A mark without `data_loss: no` counts as data loss.
+When the review rounds are spent and every open finding is so marked (no data loss, no SECRETS or SECURITY gate
+failing), `next` prints `agent.sh ask <ID> --followups`: ONE question, options "accept as follow-up notes" |
+"one more fix round" | "stop". Only the user's own answer counts; after "accept as follow-up notes" `waive <ID>
+<FINDING-ID>` needs no reason and no approval for exactly the listed findings, and the completion report lists them.
+
 Gate records (`gates/NNN-<GATE>.yaml` + `.manifest`) bind the content fingerprint, the task-owned patch,
 the frozen hashes, the pipeline, the author role, the artifact sha256 and the raw result sha256. Gates have
 no order and run in parallel; several gates may record on the same content.

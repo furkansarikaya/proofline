@@ -23,9 +23,13 @@ const parsed = (t) => configLines(t).filter((l) => !l.startsWith('proofline_vers
 /** A386 (issue 370): the two Codex sandbox keys retired on purpose since 0.0.195; a project file that still has them is accepted and doctor names them */
 const RETIRED = ['codex.sandbox.network=', 'codex.sandbox.local_server='];
 const kept = (/** @type {string[]} */ ls) => ls.filter((l) => !RETIRED.some((r) => l.startsWith(r)));
-test('the shipped config parses to exactly the keys and values of 0.0.195 (no key renamed, moved or changed), but the two keys A386 retired', () => {
-  assert.deepEqual(parsed(shipped), kept(parsed(old)));
-  assert.equal(configLines(shipped).length, kept(configLines(old)).length);
+/** Keys added since 0.0.195 on purpose, each with its decision; no existing key is renamed, moved or changed by them. A423: the bound of the fix rounds a failing SECRETS gate alone opens */
+const ADDED = ['review.max_secrets_fix_rounds=2'];
+const withoutAdded = (/** @type {string[]} */ ls) => ls.filter((l) => !ADDED.includes(l));
+test('the shipped config parses to exactly the keys and values of 0.0.195 (no key renamed, moved or changed), but the two keys A386 retired and the keys added since', () => {
+  for (const a of ADDED) assert.ok(parsed(shipped).includes(a), `the added key ${a} is not in the shipped config`);
+  assert.deepEqual(withoutAdded(parsed(shipped)), kept(parsed(old)));
+  assert.equal(configLines(shipped).length, kept(configLines(old)).length + ADDED.length);
   assert.equal(parsed(old).length - kept(parsed(old)).length, 2, 'the 0.0.195 text had both retired keys');
 });
 

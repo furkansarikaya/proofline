@@ -17,15 +17,18 @@ export function tailLines(text, n) {
 
 const RE_NETWORK = /error sending request|workspace routing discovery failed|Reconnecting\.\.\. 5\/5/i;
 const RE_LIMIT = /usage limit|rate[ _-]?limit|quota|too many requests|(^|[^0-9])429([^0-9]|$)|limit (reached|exceeded)|hit your limit|overloaded/i;
+// A423 (issue 426 AC-6): the provider refused the content as a possible cybersecurity risk (Codex prints it as an ERROR line); the dispatcher fails over to Claude, on Codex only
+const RE_REFUSAL = /This content was flagged for possible cybersecurity risk/i;
 const RE_AUTH = /not logged in|unauthori[sz]ed|authentication (failed|error|required)|invalid api key|please (run )?.*login|(^|[^0-9])401([^0-9]|$)/i;
 
 /**
- * D7: the runtime could not do the step (limit, quota, rate limit, auth, no network) vs a task failure (it ran and failed). The last 60 lines of the log decide.
- * @param {string} log @returns {'runtime_unavailable:network' | 'limit' | 'auth' | 'none'}
+ * D7: the runtime could not do the step (limit, quota, rate limit, auth, no network, a provider refusal) vs a task failure (it ran and failed). The last 60 lines of the log decide.
+ * @param {string} log @returns {'runtime_unavailable:network' | 'provider_refusal' | 'limit' | 'auth' | 'none'}
  */
 export function runtimeFailureReason(log) {
   const t = tailLines(log, 60);
   if (t.some((l) => RE_NETWORK.test(l))) return 'runtime_unavailable:network';
+  if (t.some((l) => RE_REFUSAL.test(l))) return 'provider_refusal';
   if (t.some((l) => RE_LIMIT.test(l))) return 'limit';
   if (t.some((l) => RE_AUTH.test(l))) return 'auth';
   return 'none';
