@@ -6,6 +6,8 @@
 //   node validate-qa.mjs --help               (prints this header; the file formats are assets/QA_PLAN.template.md and assets/QA_REPORT.template.md)
 // Exit codes: 0 valid, 1 invalid, 2 usage or read error. --json prints the parsed result.
 // Plan scenario: `- QA-n (AC-k[, AC-j])[ [category]]: title`, then indented lines `input:` `expected:` `execution: auto|manual` `run:` (and `reason:` `human-check:`).
+// `stage: post-delivery` (A428): the scenario can only be observed on the delivery pull request; every criterion it covers must say so (with --task: the words
+// "delivery pull request" in the criterion), the mark is frozen with the plan, and the report lists it as `pending-delivery` (no effect on the verdict).
 // Categories (adversarial scenarios): boundaries, invalid-input, concurrency, idempotency, permissions, persistence, ui-states, error-paths.
 
 import { readFileSync, existsSync } from "node:fs";
@@ -13,6 +15,20 @@ import { createHash } from "node:crypto";
 import { resolve, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
+export const POST_DELIVERY = "post-delivery";
+const DELIVERY_PR = /\bdelivery pull request\b/i;
+// The text of criterion AC in TASK.md: its line and the indented lines under it.
+export function criterionText(taskText, ac) {
+  const lines = strip(taskText || "").split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^(?:[-*]\s+)?(AC-\d+):/i.exec(lines[i]);
+    if (!m || idKey(m[1]) !== idKey(ac)) continue;
+    const out = [lines[i]];
+    for (let j = i + 1; j < lines.length && /^[ \t]+\S/.test(lines[j]); j++) out.push(lines[j]);
+    return out.join("\n");
+  }
+  return "";
+}
 export const CATEGORIES = ["boundaries", "invalid-input", "concurrency", "idempotency", "permissions", "persistence", "ui-states", "error-paths"];
 const strip = (s) => s.replace(/<!--[\s\S]*?-->/g, "");
 // A172: ids (QA-n, AC-n) compare by key: case-insensitive, leading zeros ignored. A plan or report keeps the spelling its author wrote.
@@ -40,7 +56,7 @@ function scenarios(lines, errors, secName) {
   for (const line of lines) {
     const head = /^- ([Qq][Aa]-\d+) \(([Aa][Cc]-\d+(?:,\s*[Aa][Cc]-\d+)*)\)(?: \[([a-z-]+)\])?: (.+)$/.exec(line);
     if (head) { list.push({ id: head[1], acs: head[2].split(/,\s*/), category: head[3], title: head[4], kv: {} }); continue; }
-    const kv = /^\s+(input|expected|run|execution|reason|human-check): (.+)$/.exec(line);
+    const kv = /^\s+(input|expected|run|execution|reason|human-check|stage):\s*(\S.*)$/.exec(line);   // the same rule as the control plane (postdelivery.mjs QA_KV, A428)
     if (kv && list.length) { list[list.length - 1].kv[kv[1]] = kv[2].trim(); continue; }
     if (/^- /.test(line)) errors.push(`${secName}: malformed scenario line "${line.slice(0, 60)}" (expected "- QA-n (AC-k)[ [category]]: title")`);
   }
@@ -177,6 +193,16 @@ export function validatePlan(text, taskText, planText, entryWords) {
     if (!s.kv.execution) errors.push(`${s.id}: missing "execution: auto|manual" line`);
     else if (!["auto", "manual"].includes(s.kv.execution)) errors.push(`${s.id}: execution must be auto or manual, got "${s.kv.execution}"`);
     else if (s.kv.execution === "manual") for (const k of ["reason", "human-check"]) if (!s.kv[k]) errors.push(`${s.id}: manual scenario needs a "${k}:" line`);
+    if (s.kv.stage !== undefined && s.kv.stage !== POST_DELIVERY) errors.push(`${s.id}: stage must be ${POST_DELIVERY}, got "${s.kv.stage}"`);
+    if (s.kv.stage === POST_DELIVERY) {
+      // the same rules as the freeze (postdelivery.mjs stageProblems, A428 fix round 1)
+      if (s.category) errors.push(`${s.id}: an adversarial scenario ([${s.category}]) runs before delivery; only an acceptance scenario is marked ${POST_DELIVERY}`);
+      else {
+        const ci = (l) => DELIVERY_PR.test(l || "") && /\bCI\b/.test(l || "");
+        if (!ci(s.kv.input) && !ci(s.kv.run)) errors.push(`${s.id}: marked ${POST_DELIVERY}, but neither its input: nor its run: line names the delivery pull request's CI`);
+        if (!/`[^`]+`/.test(s.kv.expected || "")) errors.push(`${s.id}: marked ${POST_DELIVERY}, but its expected: line quotes no log text (\`...\`) the recorded CI log line must hold`);
+      }
+    }
   }
   for (const s of adv) if (!CATEGORIES.includes(s.category)) errors.push(`${s.id}: adversarial scenario needs a category from ${CATEGORIES.join("|")}`);
   for (const s of acc) if (s.category) errors.push(`${s.id}: acceptance scenarios carry no category`);
@@ -203,6 +229,7 @@ export function validatePlan(text, taskText, planText, entryWords) {
     const known = new Set(acs.map(idKey));
     for (const a of acs) if (!covered.has(idKey(a))) errors.push(`${a} has no acceptance scenario`);
     for (const s of [...acc, ...adv]) for (const a of s.acs) if (!known.has(idKey(a))) errors.push(`${s.id} references unknown ${a}`);
+    for (const s of [...acc, ...adv]) if (s.kv.stage === POST_DELIVERY) for (const a of s.acs) if (!DELIVERY_PR.test(criterionText(taskText, a))) errors.push(`${s.id} is stage: ${POST_DELIVERY}, but ${a} does not name the delivery pull request as the place it is observed`);
   }
   if (planText !== undefined) {
     const cited = /^Plan sha256: ([0-9a-f]{64})\s*$/m.exec(strip(text))?.[1];
@@ -222,12 +249,13 @@ export function validatePlan(text, taskText, planText, entryWords) {
       for (const g of gone) if (exp.includes(g) && !NEGATION.test(exp)) errors.push(`${s.id}: expects \`${g}\`, which PLAN.md ## Contracts removes or renames (state that it is absent, or follow the new contract)`);
     }
   }
-  return { valid: errors.length === 0, errors, id, acceptance: acc.map((s) => s.id), adversarial: adv.map((s) => s.id), manual: [...acc, ...adv].filter((s) => s.kv.execution === "manual").map((s) => s.id) };
+  return { valid: errors.length === 0, errors, id, acceptance: acc.map((s) => s.id), adversarial: adv.map((s) => s.id), manual: [...acc, ...adv].filter((s) => s.kv.execution === "manual").map((s) => s.id), postDelivery: [...acc, ...adv].filter((s) => s.kv.stage === POST_DELIVERY).map((s) => s.id) };
 }
 
 // Gate rule (mechanical): any FAIL -> FAIL; else any BLOCKED -> BLOCKED; else PASS.
-// "not-run (manual)" results (execution: manual scenarios) and PRE-EXISTING results (the scenario fails
-// identically on the pre-change revision, so the change did not cause it) never affect the verdict.
+// "not-run (manual)" results (execution: manual scenarios), PRE-EXISTING results (the scenario fails
+// identically on the pre-change revision, so the change did not cause it) and "pending-delivery" results
+// (stage: post-delivery scenarios, checked at the merge, A428) never affect the verdict.
 export function computeVerdict(results) {
   if (results.some((r) => r === "FAIL")) return "FAIL";
   if (results.some((r) => r === "BLOCKED")) return "BLOCKED";
@@ -257,14 +285,14 @@ export function validateReport(text, planText) {
   }
   const res = new Map();
   for (const line of secs.get("Scenarios") || []) {
-    const m = /^- ([Qq][Aa]-\d+): (PASS|FAIL|BLOCKED|PRE-EXISTING|not-run \(manual\))(?:\s+(?:—|--|-)\s*(.*))?$/.exec(line);
+    const m = /^- ([Qq][Aa]-\d+): (PASS|FAIL|BLOCKED|PRE-EXISTING|not-run \(manual\)|pending-delivery)(?:\s+(?:—|--|-)\s*(.*))?$/.exec(line);
     if (!m) { if (/^- /.test(line)) errors.push(`malformed result line "${line.slice(0, 60)}"`); continue; }
     if (res.has(idKey(m[1]))) errors.push(`duplicate result for ${m[1]}`);
     if (!m[3] || !m[3].trim()) errors.push(`${m[1]}: evidence (observed behaviour and command) is required after the dash`);
     if (m[2] === "PRE-EXISTING" && !/\b(base|baseline|pre-change)\b/i.test(m[3] || "")) errors.push(`${m[1]}: PRE-EXISTING needs the pre-change run as evidence (name the base revision and its observed failure)`);
     res.set(idKey(m[1]), m[2]);
   }
-  if (res.size === 0) errors.push("no scenario results: \"## Scenarios\" must list at least one `- QA-n: PASS|FAIL|BLOCKED|PRE-EXISTING|not-run (manual) — evidence` line");
+  if (res.size === 0) errors.push("no scenario results: \"## Scenarios\" must list at least one `- QA-n: PASS|FAIL|BLOCKED|PRE-EXISTING|not-run (manual)|pending-delivery — evidence` line");
   const failures = (secs.get("Failures") || []).join("\n");
   const described = new Set((failures.match(/QA-\d+/gi) || []).map(idKey));   // exact ids by key: QA-1 is not described by QA-10
   for (const [id, r] of res) if ((r === "FAIL" || r === "BLOCKED") && !described.has(id)) errors.push(`${id} is ${r} but is not described in "## Failures"`);
@@ -280,6 +308,9 @@ export function validateReport(text, planText) {
       const manual = plan.manual.some((x) => idKey(x) === idKey(id)), r = res.get(idKey(id));
       if (manual && r && r !== "not-run (manual)") errors.push(`${id} is execution: manual and must be reported as "not-run (manual)", not ${r}`);
       if (!manual && r === "not-run (manual)") errors.push(`${id} is execution: auto; "not-run (manual)" is only for manual scenarios (use BLOCKED if it could not run)`);
+      const post = plan.postDelivery.some((x) => idKey(x) === idKey(id));
+      if (post && r && r !== "pending-delivery") errors.push(`${id} is stage: ${POST_DELIVERY}: it is observed on the delivery pull request and reported as "pending-delivery", not ${r}`);
+      if (!post && r === "pending-delivery") errors.push(`${id} is not stage: ${POST_DELIVERY}; "pending-delivery" is only for such a scenario (it runs before delivery)`);
     }
     for (const id of res.keys()) if (!idKeys.includes(id)) errors.push(`result for ${id}, which is not in the plan`);
   }

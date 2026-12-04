@@ -9,6 +9,8 @@
 //   node measure.mjs --print-probe                         print the page probe (for a project tool or runtime adapter)
 //   node measure.mjs --print-design-probe                  print the design-audit probe (facts of design-audit.mjs evaluateStatic)
 //   node measure.mjs --assemble raw.json --out DIR         build DIR/report.json from cells measured by another tool
+//   ... --revision SHA                                     the full commit the pages were served from (A428: the base measurement validate-visual.mjs --base compares with);
+//                                                          refused unless `git -C <--repo> rev-parse HEAD` is SHA and the tree is clean (no change, no untracked file)
 //   ... --reuse PREV_RAW --reuse-viewports a,b             after a fix round (A413): the cells and interactions of those viewports are taken from the earlier raw.json, not measured
 //                                                          again; the report says so in `reused`, and a proofline run accepts it only for the viewports `agent.sh next` names
 // Every run also writes DIR/raw.json (the measured cells), the source of a later --reuse.
@@ -16,14 +18,14 @@
 // Exit codes: 0 report written (any result, UNSUPPORTED included), 2 usage, config or I/O error.
 // The report is validated with validate-visual.mjs; judged items and the regression record are added by QA.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { programOf, resolveProgram as winResolve } from "./winprog.mjs";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, accessSync, constants } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, accessSync, constants } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CORE, CLASSES, MIN_VIEWPORTS, INTERACTION_CHECKS, SCHEMA, SEO_NOT_APPLICABLE_NOTE, SEO_SITE, requiredCells, validateReport } from "./validate-visual.mjs";
+import { REVISION_CHECKED, CORE, CLASSES, MIN_VIEWPORTS, INTERACTION_CHECKS, SCHEMA, SEO_NOT_APPLICABLE_NOTE, SEO_SITE, requiredCells, validateReport } from "./validate-visual.mjs";
 import { DESIGN_MODES, DESIGN_PROBE, DESIGN_VIEWPORTS, assembleDesign, checkPageKinds, designPages, reusableJudgments } from "./design-audit.mjs";
 // A172: the project's visual.ascii_turkish_words / visual.ascii_turkish_allow (.agents/config.yaml, the keys `cfg` reads), else the
 // defaults of design-audit.mjs. The file is looked for from the working directory and from the report folder upwards.
@@ -1164,16 +1166,44 @@ async function measure(config, outDir, tool, timeoutMs, noSandbox, repo = proces
   return raw;
 }
 
+/** What A428 records once --revision was checked: the HEAD of --repo, a clean tree. */
+/** Why REV is not the measured tree REPO ("" when it is): not 40 hex, git cannot read REPO, HEAD is another commit, or the tree has a change or an untracked file. */
+export function revisionProblem(repo, rev) {
+  if (!/^[0-9a-f]{40}$/.test(rev)) return "wants the full 40-hex commit";
+  const run = (args) => { try { return spawnSync(programOf("git"), ["-c", "core.fsmonitor=false", "-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); } catch (e) { return { status: 1, stdout: "", stderr: String(e) }; } };
+  const head = run(["rev-parse", "--verify", "HEAD"]);
+  if (head.status !== 0) return `${repo} is not a git work tree with a commit (--repo names the tree the pages were served from)`;
+  if (head.stdout.trim() !== rev) return `${repo} has ${head.stdout.trim()} checked out, not ${rev}`;
+  const st = run(["status", "--porcelain", "--untracked-files=all"]);
+  if (st.status !== 0) return `git status of ${repo} failed`;
+  if (st.stdout.trim() !== "") return `the tree of ${repo} is not clean (${st.stdout.trim().split("\n").length} changed or untracked path(s)), so it is not that commit`;
+  return "";
+}
+
+/** A428 round 2: a file: base_url of a base measurement is a folder inside --repo (the checked tree is what is served); "" when it is or the url is http(s). */
+export function servedProblem(baseUrl, repo) {
+  let u;
+  try { u = new URL(baseUrl); } catch { return "base_url is not a URL"; }
+  if (u.protocol !== "file:") return "";   // an http(s) server: which tree it serves is not checked (limits A428.1)
+  // real paths: a symlink out of --repo is outside it, and /tmp and /private/tmp are one folder
+  const real = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
+  const dir = real(fileURLToPath(u)); const root = real(repo);
+  return dir === root || dir.startsWith(root.endsWith(sep) ? root : root + sep) ? "" : `the file: base_url ${baseUrl} is not inside --repo ${root}, so the checked commit is not what was served`;
+}
+
 function arg(argv, name) { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; }
 
 async function main(argv) {
-  const usage = "usage: measure.mjs --detect [--repo DIR] | --config visual.json --out DIR [--repo DIR] [--browser PATH] [--timeout MS] [--no-sandbox] [--task TASK.md] [--reuse PREV_RAW --reuse-viewports a,b] | --print-probe | --print-design-probe | --assemble raw.json --out DIR [--reuse PREV_RAW --reuse-viewports a,b]";
+  const usage = "usage: measure.mjs --detect [--repo DIR] | --config visual.json --out DIR [--repo DIR] [--browser PATH] [--timeout MS] [--no-sandbox] [--task TASK.md] [--reuse PREV_RAW --reuse-viewports a,b] [--revision SHA] | --print-probe | --print-design-probe | --assemble raw.json --out DIR [--reuse PREV_RAW --reuse-viewports a,b]";
   const repo = resolve(arg(argv, "--repo") || process.cwd());
   if (argv.includes("--print-probe")) { console.log(PROBE); return 0; }
   if (argv.includes("--print-design-probe")) { console.log(`${DESIGN_PROBE}()`); return 0; }
   if (argv.includes("--detect")) { console.log(JSON.stringify(detect({ repo, browser: arg(argv, "--browser") }), null, 2)); return 0; }
   const out = arg(argv, "--out");
   if (!out) { console.error(usage); return 2; }
+  // A428: --revision names the tree served; it must be the checked-out, unchanged commit of --repo (checked before anything is written)
+  const rev = arg(argv, "--revision");
+  if (rev !== undefined) { const why = revisionProblem(repo, rev); if (why !== "") { console.error(`measure: --revision ${rev}: ${why}`); return 2; } }
   const read = (p) => JSON.parse(readFileSync(p, "utf8"));
   let raw;
   try {
@@ -1189,6 +1219,7 @@ async function main(argv) {
       const config = read(cfgPath);
       const errs = checkConfig(config);
       if (errs.length) { errs.forEach((e) => console.error(`config: ${e}`)); return 2; }
+      if (rev !== undefined) { const why = servedProblem(config.base_url, repo); if (why !== "") { console.error(`measure: --revision ${rev}: ${why}`); return 2; } }
       const timeout = Math.max(30000, Number(arg(argv, "--timeout")) || 30000);
       const tool = detect({ repo, browser: arg(argv, "--browser") });
       if (tool.kind === "project-tool") { console.error(`measure: no browser binary; drive the probe with ${tool.name} (--print-probe, then --assemble raw.json)`); return 2; }
@@ -1197,12 +1228,15 @@ async function main(argv) {
     if (reuseNames.length) reuseCells(raw, prev, reuseNames, prevSha);
     const errs = checkConfig(raw.config);
     if (errs.length) { errs.forEach((e) => console.error(`config: ${e}`)); return 2; }
+    if (rev !== undefined) { const why = servedProblem(raw.config.base_url, repo); if (why !== "") { console.error(`measure: --revision ${rev}: ${why}`); return 2; } }
     mkdirSync(out, { recursive: true });
     writeFileSync(join(out, "raw.json"), JSON.stringify(raw) + "\n");
     const acceptScale = argv.includes("--accept-time-scale");
     let task = null; // A352: the task's TASK.md, the one source of English text a criterion requires (lang="en", allow_text); a convenience, not a verified fact: the report is written by the QA agent
     if (arg(argv, "--task")) { try { const buf = readFileSync(arg(argv, "--task")); task = buf.toString("utf8"); } catch { console.error(`measure: cannot read --task ${arg(argv, "--task")}`); return 2; } }
     const report = assemble(raw, out, { allowTimeScale: acceptScale, task });
+    // A428: the revision this report measured, for a base measurement (validate-visual.mjs --base); the caller names it, measure.mjs serves no tree itself
+    if (rev !== undefined) { report.revision = rev; report.revision_checked = REVISION_CHECKED; }
     let prevReport = null; // A200: the report of the last run in this folder (or --prev-report) is the design-audit cache
     try { prevReport = read(arg(argv, "--prev-report") || join(out, "report.json")); } catch { prevReport = null; }
     if (report.design && report.design.status === "run") report.design.inputs = designCacheInputs(repo);

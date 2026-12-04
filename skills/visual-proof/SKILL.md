@@ -4,7 +4,7 @@ description: Visual proof of a UI change with the browser tooling the project or
 license: MIT
 disable-model-invocation: true
 metadata:
-  version: "0.0.248"
+  version: "0.0.249"
 ---
 
 # visual-proof
@@ -146,6 +146,7 @@ of the run folder, standalone in `.agents/local/visual-proof/<slug>/`. Rules in 
 |---|---|
 | PASS | the rows printed (none blocking); PASS |
 | FAIL (a measured failure, a failed seo item, a judged violation of a written criterion, a failing regression run) | each printed `blocking` row; FAIL |
+| FAIL, and `BASE: PASS` with `--base` (every failed item is on the base revision too, [OUTPUT.md](references/OUTPUT.md#base-measurement), A428) | the rows printed with `--base` (those items `info`); PASS: the record checks it again and adds one info row per item naming the base commit |
 | INCONCLUSIVE (a required cell not measured, a required criterion unproven, no failure) | `--result UNSUPPORTED --reason "visual INCONCLUSIVE: <what could not be measured>; not a FAIL; ..."` (the `SUBMIT:` line `--rows` prints; same mapping as performance-proof): blocking, never a PASS, re-measured or waived only by the user, listed under `## Unsupported Checks` |
 | UNSUPPORTED (no tooling) | `--result UNSUPPORTED --reason "<what is missing>"`: never a PASS; unproven and reported under `## Unsupported Checks` with `not proven: <what>` (blocking only under `risk.unsupported: block`) |
 

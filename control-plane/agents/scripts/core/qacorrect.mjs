@@ -94,6 +94,7 @@ export function correctQaScenario(ctx, id, scenario, text, reason) {
   // review of A408: only the `expected:` line changes (and the reason and human-check of a manual scenario); input, run, execution and any other line stay, and no key is written twice
   const ko = keyed(was.slice(o.at + 1, o.end)); const kn = keyed(now.slice(n.at + 1, n.end));
   if (ko.dup.length > 0 || kn.dup.length > 0) refuse(`scenario ${scenario} writes ${[...new Set([...ko.dup, ...kn.dup])].join(', ')} more than once; each line of a scenario appears once`);
+  if ((ko.kv.get('stage') ?? '') !== (kn.kv.get('stage') ?? '')) refuse(`scenario ${scenario} keeps its stage: line; a scenario is marked post-delivery only when the QA plan is frozen (A428), never by a correction`);
   if ((ko.kv.get('execution') ?? '') !== (kn.kv.get('execution') ?? '')) refuse(`scenario ${scenario} keeps its execution: value; a correction never turns an automatic check into a manual one`);
   const free = new Set(['expected', ...(ko.kv.get('execution') === 'manual' ? ['reason', 'human-check'] : [])]);
   const fixed = [...new Set([...ko.kv.keys(), ...kn.kv.keys()])].filter((k) => !free.has(k) && ko.kv.get(k) !== kn.kv.get(k));

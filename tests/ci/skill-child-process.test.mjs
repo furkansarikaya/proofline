@@ -17,6 +17,7 @@ export const LIST = [
   'skills/concurrency-proof/scripts/validate-concurrency.mjs',
   'skills/contract-proof/scripts/diff-contract.mjs',
   'skills/contract-proof/scripts/validate-contract.mjs',
+  'skills/docs-writer/scripts/check-docs.mjs', // A428 (#432): git's own file list (`ls-files`), so files git ignores never satisfy a claim
   'skills/evidence-map/scripts/impact.mjs',
   'skills/exploit-proof/scripts/diff-manifests.mjs',
   'skills/performance-proof/scripts/run-bench.mjs',
@@ -57,8 +58,8 @@ const skillDirs = [...new Set(LIST.map((f) => path.dirname(f)))].sort();
 const helper = (dir) => path.join(root, dir, 'winprog.mjs');
 const { resolveProgram: skillResolve, refusedIn } = await import(pathToFileURL(helper(skillDirs[0])).href);
 
-test('A270: every skill that has a listed script carries the same winprog.mjs, byte for byte (thirteen copies, no shared library)', () => {
-  assert.equal(skillDirs.length, 13, skillDirs.join(' '));
+test('A270: every skill that has a listed script carries the same winprog.mjs, byte for byte (fourteen copies, no shared library)', () => {
+  assert.equal(skillDirs.length, 14, skillDirs.join(' '));
   const first = readFileSync(helper(skillDirs[0]), 'utf8');
   for (const d of skillDirs) assert.equal(readFileSync(helper(d), 'utf8'), first, `${d}/winprog.mjs differs from the others`);
   // no other skill carries a stray copy that would drift

@@ -10,6 +10,7 @@ Scenario line format (validated):
   run: <how it will be executed>
   reason: <manual only: why no automated way exists>
   human-check: <manual only: what the human observes>
+  stage: post-delivery   (only as described under Post-delivery)
 ```
 
 Ids are unique across the file. Acceptance scenarios carry no category; adversarial scenarios must.
@@ -24,6 +25,10 @@ Ids are unique across the file. Acceptance scenarios carry no category; adversar
 
 - Every scenario declares `execution: auto | manual`. `auto` = runnable with tools available in the repo or on this machine; prefer a headless check (start the server and assert on the HTML/JS output with node, or call the API) over a browser.
 - `manual` only when no automated way exists. It must carry `reason:` (why nothing automated can check it) and `human-check:` (what a human observes). The report lists it as `not-run (manual)`; it never changes the verdict.
+
+## Post-delivery
+
+A scenario that can only be observed on the delivery pull request (the log of a re-run of its CI, for example) carries `stage: post-delivery` (A428). Mark it in the plan step only, on an acceptance scenario (never an adversarial one), and only when every criterion it covers names the delivery pull request as the place it is observed (the TASK.md criterion says "delivery pull request"), its own `input:` or `run:` line names the delivery pull request's CI, and its `expected:` quotes the log text in backticks (`` `Cache restored from key` ``): `validate-qa.mjs plan --task` and the freeze refuse it otherwise, and a scenario correction never adds or removes it. Its `run:` and `expected:` name what the lead reads there (the run and the log line). Before delivery the report lists it as `pending-delivery`; it is no finding and never changes the verdict. The completion report names it as pending delivery under `## Known Limitations / Follow-up`, and `proofline merge` refuses until the lead records `agent.sh ledger-note <ID> "post-delivery QA-<n> pass run=<CI run id>: <log line>"` (a `fail` note refuses too; a pass after it names a later run). The log line is one whole line of the log and holds the quoted text.
 
 ## Adversarial categories
 

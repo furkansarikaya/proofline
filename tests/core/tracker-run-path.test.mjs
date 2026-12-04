@@ -392,6 +392,8 @@ test('A427 (#431 AC-4): the CI comment that proofline merge posts after the deli
   const head = G(dir, ['rev-parse', 'HEAD']);
   f.pr.state = 'OPEN'; f.pr.head = head; f.pr.branch = br;
   M(dir, ['deliver-step', id, 'merge', '7'], { tools });
+  // A428: the merge step keeps the post-delivery scenarios of the frozen QA plan for proofline merge (none here)
+  assert.deepEqual(JSON.parse(readFileSync(path.join(dir, `.agents/local/deliver/${id}/POST_DELIVERY`), 'utf8')).scenarios, []);
   M(dir, ['ledger-note', id, 'ci-rerun verify: run 1 cancelled at the 5 minute timeout after tests and build passed'], { tools });
   // what proofline merge calls after gh merged pull request 7 (its gh is the in-process fake here)
   const ctx = new Context({ env: cleanEnv(), cwd: dir, stdout: { write: () => true }, stderr: { write: () => true }, scriptPath: path.join(dir, '.agents/scripts/agent.sh'), tools }, path.join(dir, '.agents/scripts/agent.sh'));

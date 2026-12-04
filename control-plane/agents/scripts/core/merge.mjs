@@ -14,7 +14,8 @@ import { ProoflineError } from './errors.mjs';
 import { cleanToolEnv, detectPlatform, linkText, parseJson, mergeToolDecision, platformEnv } from './platform.mjs';
 import * as proc from './proc.mjs';
 import { syncCanonical } from './basesync.mjs';
-import { postCiResult } from './ciresult.mjs';
+import { deliveryOf, postCiResult } from './ciresult.mjs';
+import { DELIVERY_RECORD, branchDeliveries, logText, postDeliveryState } from './postdelivery.mjs';
 
 
 /** The end of the command with an exit code (output already written). */
@@ -123,6 +124,37 @@ function run(ctx, argv) {
   const head200 = (/** @type {string} */ s) => Buffer.from(s, 'utf8').subarray(0, 200).toString('utf8');
   const sha40 = (/** @type {string} */ sha, /** @type {string} */ what) => { if (!/^[0-9a-f]*$/.test(sha) || sha === '') refuse(`head commit of ${what} is not a SHA (saw: ${sha})`); if (sha.length !== 40) refuse(`head commit of ${what} is not a 40-digit SHA (saw: ${sha})`); };
 
+  // A428 (issue 422 AC-4): a scenario of the delivery's frozen QA plan that is observed only on the delivery pull request is checked here: every one needs the lead's
+  // pass record (ledger note `post-delivery <QA-n> pass run=<id>: <log line>`), a fail record refuses too; on GitHub the run must be on the head that is merged and
+  // its log must hold the line. Refused before any check is read: no CI comment, exit 1 as every refusal.
+  const dlv = deliveryOf(top, pr);
+  let pdOwner = dlv?.id ?? '';
+  let pd = dlv === null ? { open: [], passed: [] } : postDeliveryState(ctx, `${dlv.root}/.agents/runs/${dlv.id}`, `${dlv.root}/.agents/local/deliver/${dlv.id}/${DELIVERY_RECORD}`);
+  if (dlv !== null && pd.open.length > 0) refuse(`${dlv.id} has post-delivery scenario(s) of its QA plan without a pass record: ${pd.open.join('; ')} (A428)`);
+  // round 2: a pull request without a PR record (the deliver merge step did not run) is matched by its branch on GitHub; elsewhere the branch is not read, so a
+  // delivery that reached the pr step with a post-delivery scenario refuses every such merge (the safe side)
+  /** @param {string} branch */
+  const byBranch = (branch) => {
+    const found = branchDeliveries(ctx, top, branch);
+    const open = found.filter((f) => f.open.length > 0);
+    if (open.length > 0) refuse(`pull request ${pr}${branch !== '' ? ` (branch ${branch})` : ''} has no PR record of a delivery, and ${open.map((f) => `${f.id}: ${f.open.join('; ')}`).join(' | ')}${branch === '' ? '; proofline cannot tell which delivery it is: run agent.sh deliver-step <ID> merge first, or merge in the web page' : ''} (A428)`);
+    if (found.length > 0) { pdOwner = found.map((f) => f.id).join(', '); pd = { open: [], passed: found.flatMap((f) => f.passed) }; }
+  };
+  if (dlv === null && cli !== 'gh') { byBranch(''); if (pd.passed.length > 0) refuse(`pull request ${pr} has no PR record of a delivery, and the delivery ${pdOwner} has post-delivery scenario(s) checked through gh only; merge in the web page of your hosting service (A428)`); }
+  if (dlv !== null && pd.passed.length > 0 && cli !== 'gh') refuse(`the evidence of the post-delivery scenario(s) ${pd.passed.map((p) => p.id).join(', ')} of ${dlv.id} (a CI run and its log line) is checked through gh only; check it in the web page of your hosting service and merge there (A428)`);
+  /** The pass records against the head SHA of the pull request: the run ran on it and its log holds the line. @param {string} sha */
+  const postDeliveryEvidence = (sha) => {
+    for (const p of pd.passed) {
+      const rv = call(['run', 'view', p.run, '--json', 'headSha']);
+      const hs = rv.status === 0 ? str(parseJson(rv.out)?.headSha) : '';
+      if (hs !== sha) refuse(`post-delivery scenario ${p.id} of ${pdOwner}: CI run ${p.run} ${rv.status !== 0 ? `cannot be read (${head200(both(rv))})` : `ran on ${hs || 'an unreadable head'}`}, not on the head ${sha} of pull request ${pr} (A428)`);
+      const lg = call(['run', 'view', p.run, '--log']);
+      // the recorded line is one whole line of the log (its job, step and timestamp columns removed), not a part of one
+      if (lg.status !== 0 || !lg.out.split('\n').some((l) => logText(l) === p.line)) refuse(`post-delivery scenario ${p.id} of ${pdOwner}: the log of CI run ${p.run} ${lg.status !== 0 ? `cannot be read (${head200(both(lg))})` : `has no line that is the recorded line "${p.line}"`} (A428)`);
+      say(`proofline merge: post-delivery scenario ${p.id} passed in CI run ${p.run} of the head`);
+    }
+  };
+
   /** `mg_local_verify SHA`: no checks exist; the project's build and test must pass in a clean export of exactly the commit. Returns the note for the pull request. @param {string} sha */
   const localVerify = (sha) => {
     if (proc.run('git', ['cat-file', '-e', `${sha}^{commit}`], { cwd: ctx.cwd, env: ctx.env, stdio: 'ignore' }).status !== 0) refuse(`pull request ${pr} has no checks and its head commit ${sha} is not in this clone, so it cannot be verified locally (git fetch it first)`);
@@ -147,7 +179,7 @@ function run(ctx, argv) {
   if (cli === 'az') { if (repo !== '') refuse('-R is not supported with az; run proofline merge inside the clone'); return mergeAz(); }
 
   // ---- GitHub (gh) -------------------------------------------------------------------------------------------------------------
-  const v1 = call(['pr', 'view', pr, '--json', 'number,state,isDraft,headRefOid,baseRefName,statusCheckRollup']);
+  const v1 = call(['pr', 'view', pr, '--json', 'number,state,isDraft,headRefOid,headRefName,baseRefName,statusCheckRollup']);
   if (v1.status !== 0) refuse(`gh pr view ${pr} failed (offline, not logged in or no such pull request): ${both(v1)}`);
   const j = parseJson(v1.out);
   if (!j || typeof j !== 'object' || Array.isArray(j) || (j.statusCheckRollup !== null && j.statusCheckRollup !== undefined && !Array.isArray(j.statusCheckRollup))) refuse(`gh pr view output is not parseable JSON of the expected shape: ${head200(v1.out)}`);
@@ -157,6 +189,8 @@ function run(ctx, argv) {
   if (str(j.isDraft) !== 'false') refuse(`pull request ${pr} is a draft`);
   const sha = str(j.headRefOid);
   sha40(sha, `pull request ${pr}`);
+  if (dlv === null) byBranch(str(j.headRefName));
+  postDeliveryEvidence(sha);
   // A427 (issue #431): the CI result goes to the issue of the delivery (ciresult.mjs; best effort, never the exit code). `red` names the checks that ended failed,
   // `not known` is every other not-green state (running, queued, unreadable): it is never `pass` unless the merge below went through.
   const ci = (/** @type {import('./ciresult.mjs').CiVerdict} */ v) => { const l = postCiResult(ctx, top, pr, sha, v, repo); if (l !== '') ctx.err(`proofline merge: ${l}\n`); };

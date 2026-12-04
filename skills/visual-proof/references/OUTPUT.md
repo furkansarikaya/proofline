@@ -42,6 +42,22 @@ aspect; with `seo`: a fixed note and no items when not applicable, every measure
 Criterion status: `failed` when a tagged measurement fails or a judged violation names it; `proven` when at
 least one tagged measurement passes; otherwise `unproven`.
 
+## Base measurement
+
+A428 (issue 422). A failed item the base revision has too is information, not a block: the change did not cause it. Measure the run's base commit
+(`repository.base_sha`, a worktree of it served the same way) with the same `visual.json`: `measure.mjs --config visual.json --out reviews/visual-proof/base
+--repo <the base worktree> --revision <full base sha>`. Then `validate-visual.mjs reviews/visual-proof/report.json --base reviews/visual-proof/base/report.json --rows`: `RESULT` stays the
+report's own, a `BASE:` line says what is left without the items the base has with the same result, and those rows print as `info` with `BASE-SAME: the same on base <sha>`.
+
+- `--revision` is refused unless it is the checked-out HEAD of `--repo` and that tree is clean (no change, no untracked file), and a `file:` base_url must be a folder inside `--repo`; the report then carries `revision_checked`. Serve the base at another folder or port than the change.
+- Usable only when the base report is valid, names its revision (`revision`, 40 hex) with `revision_checked`, was served at another base_url than the change (`target.base_url`; unchanged pages may render byte for byte alike), and was measured under the same command: the same class, tool, accessibility
+  scanner, viewports, screens and interactions.
+- The same item: check, screen and state (or seo page), viewport, selector, interaction, value, threshold and note (the scanner's rule), one base item per change item.
+- Never information: an item tagged with a criterion of the task, a judged violation, a lint finding, a failing regression run, and anything that keeps the report
+  from PASS without the matched items (a cell not measured, a criterion unproven).
+- In a run, `record` accepts a visual PASS on a FAIL report only when its own run of the installed validator (with the frozen PLAN.md) says `BASE: PASS` and the base report names the run's
+  base commit; it adds one `info` row per item naming that commit, which the completion report names like every finding row.
+
 ## REPORT.md and submission
 
 Write `REPORT.md` from [OUTPUT.template.md](../assets/OUTPUT.template.md): the `SUMMARY` line, the failures with

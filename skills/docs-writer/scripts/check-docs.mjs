@@ -3,12 +3,17 @@
 // usage: node check-docs.mjs [--root DIR] [--json] DOC.md...
 // Checked: repo-internal links (file and #anchor), file paths in code spans, commands (their path words, --flags and
 // the subcommand of a project binary), config keys of a config.yaml. Each miss is `doc:line: kind not found: claim`.
-// Exit 0: no finding. 1: findings. 2: usage error. Dependency-free; reads files, runs nothing.
+// Exit 0: no finding. 1: findings. 2: usage error. Dependency-free; reads files and runs one program: git's own file list.
+// A432: inside a git work tree the project is what `git ls-files --cached --others --exclude-standard` lists (tracked files and new
+// files git does not ignore), so build output, caches and scratch files git ignores never satisfy a claim and every machine prints the
+// same findings for the same content. Outside a work tree the whole folder is read as before and one line says ignored files could not be told apart.
 // shortcut: a dotted span ending in a file extension is a file name, never a config key; a bare file name matches by basename.
 // shortcut: a flag or subcommand counts as present when its text occurs in any non-Markdown source file; a path
 // without extension or trailing slash is claimed only when its first segment is a top-level project entry.
 import { readFileSync, existsSync, readdirSync, statSync } from "node:fs";
-import { join, dirname, resolve, extname, relative, basename } from "node:path";
+import { join, dirname, resolve, extname, relative, basename, sep } from "node:path";
+import { spawnSync } from "node:child_process";
+import { programOf } from "./winprog.mjs";
 
 const SKIP_DIRS = new Set([".git", "node_modules", ".claude", "dist", "build"]);
 const EXT = new Set("md json yaml yml sh mjs cjs js ts tsx jsx py go rs toml txt css html sql".split(" "));
@@ -25,6 +30,28 @@ export function walk(root) {
   rec(root);
   return out;
 }
+
+/**
+ * The files git counts as the project under ROOT: tracked plus untracked-but-not-ignored, relative to ROOT with `/`. null when ROOT is not
+ * inside a git work tree or git cannot be started (then the caller reads the folder as before). `core.fsmonitor` is off: a listing starts no
+ * program the repository names.
+ */
+export function gitFiles(root) {
+  const ls = (/** @type {string[]} */ a) => { try { const r = spawnSync(programOf("git"), ["-c", "core.fsmonitor=false", "-C", root, "ls-files", "-z", ...a], { encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] }); return r.status === 0 && !r.error ? r.stdout : null; } catch { return null; } };
+  const out = ls(["--cached", "--others", "--exclude-standard"]);
+  if (out === null) return null;
+  const set = new Set(out.split("\0").filter(Boolean));
+  // a submodule (gitlink, mode 160000) is listed as one entry: its own files are read from the folder (git of the parent cannot tell its ignored files)
+  const staged = ls(["--cached", "--stage"]) ?? "";
+  for (const e of staged.split("\0")) {
+    const m = /^160000 [0-9a-f]+ [0-9]\t(.+)$/.exec(e);
+    if (m && existsSync(join(root, m[1]))) for (const f of walk(join(root, m[1]))) set.add(relative(root, f).split(sep).join("/"));
+  }
+  return set;
+}
+
+export const NOT_GIT = "check-docs: not inside a git work tree, so ignored files could not be told apart from project files";
+export const NO_LISTED = "check-docs: git lists no file under this folder (its work tree ignores it), so ignored files could not be told apart from project files";
 
 export function slug(h) {
   return h.trim().toLowerCase().replace(/`/g, "").replace(/[^\p{L}\p{N}_\- ]/gu, "").replace(/ /g, "-");
@@ -56,7 +83,16 @@ export function yamlKeys(text) {
 export function checkDocs(root, docs) {
   root = resolve(root);
   let files = null, source = null, cfg = null;
-  const all = () => (files ??= walk(root));
+  const git = gitFiles(root);
+  // an empty list (the folder is ignored by the work tree around it): the folder is read as outside git, with its own note line
+  const listed = git !== null && git.size > 0 ? git : null;
+  // every folder that holds a listed file: a directory claim needs one file git counts
+  const dirs = new Set();
+  if (listed) for (const f of listed) for (let i = f.indexOf("/"); i > 0; i = f.indexOf("/", i + 1)) dirs.add(f.slice(0, i));
+  const rel = (abs) => relative(root, abs).split(sep).join("/");
+  const counted = (abs) => { if (!existsSync(abs)) return false; if (!listed) return true; const r = rel(abs); return r === "" || listed.has(r) || dirs.has(r); };
+  const fromGit = () => [...listed].filter((f) => !f.split("/").some((s) => SKIP_DIRS.has(s))).map((f) => join(root, f)).filter((f) => { try { return statSync(f).isFile(); } catch { return false; } });
+  const all = () => (files ??= listed ? fromGit() : walk(root));
   const src = () => (source ??= all().filter((f) => extname(f) !== ".md" && statSync(f).size < 1_000_000).map((f) => { try { return readFileSync(f, "utf8"); } catch { return ""; } }).join("\n"));
   const configKeys = () => (cfg ??= all().filter((f) => /(^|\/)config\.ya?ml$/.test(f)).map((f) => yamlKeys(readFileSync(f, "utf8"))));
   const tops = () => new Set(configKeys().flatMap((s) => [...s].filter((k) => !k.includes("."))));
@@ -66,7 +102,7 @@ export function checkDocs(root, docs) {
   const findings = []; let claims = 0;
 
   const miss = (doc, line, kind, claim) => findings.push({ doc, line, kind, claim });
-  const pathExists = (docDir, p) => { const q = p.replace(/^\.\//, ""); return [root, docDir].some((b) => inRoot(q, b) && existsSync(resolve(b, q))); };
+  const pathExists = (docDir, p) => { const q = p.replace(/^\.\//, ""); return [root, docDir].some((b) => inRoot(q, b) && counted(resolve(b, q))); };
 
   function pathClaim(doc, line, tok, docDir, strictForm) {
     let p = tok.replace(/[:#].*$/, "").replace(/[,;.)]+$/, "");
@@ -114,7 +150,7 @@ export function checkDocs(root, docs) {
     const [pathPart, anchor] = target.replace(/\?[^#]*/, "").split("#");
     claims++;
     const abs = pathPart === "" ? docFile : resolve(pathPart.startsWith("/") ? root : dirname(docFile), pathPart.replace(/^\//, ""));
-    if (!inRoot(abs, root) || !existsSync(abs)) return miss(doc, line, "link", target);
+    if (!inRoot(abs, root) || !(abs === docFile ? existsSync(abs) : counted(abs))) return miss(doc, line, "link", target);
     if (anchor && extname(abs) === ".md" && statSync(abs).isFile() && !anchors(abs).has(anchor.toLowerCase())) miss(doc, line, "anchor", target);
   }
 
@@ -131,7 +167,7 @@ export function checkDocs(root, docs) {
       for (const m of raw.replace(/`[^`]*`/g, "").matchAll(/!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) link(rel, n, m[1], docFile);
     });
   }
-  return { claims, findings };
+  return listed ? { claims, findings } : { claims, findings, note: git === null ? NOT_GIT : NO_LISTED };
 }
 
 function main(argv) {
@@ -148,6 +184,7 @@ function main(argv) {
   if (json) console.log(JSON.stringify(r, null, 2));
   else {
     for (const x of r.findings) console.log(`${x.doc}:${x.line}: ${x.kind} not found: ${x.claim}`);
+    if (r.note) console.log(r.note);
     console.log(`evidence: ${r.claims} claim(s) checked, ${r.findings.length} finding(s)`);
   }
   return r.findings.length ? 1 : 0;

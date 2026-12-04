@@ -2,7 +2,7 @@
 
 ## Config
 
-`visual.json` (written by QA from the spec and the frozen plan; `measure.mjs` refuses an invalid one):
+`visual.json` (written by QA from the spec and the frozen plan; `measure.mjs` refuses an invalid one; the base revision is measured with the same file and `--revision <sha>`, [OUTPUT.md](OUTPUT.md#base-measurement)):
 
 ```json
 {

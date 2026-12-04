@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Validates a visual-proof report (report.json) and recomputes its result. No dependencies.
 //   node validate-visual.mjs <report.json> [--class STANDARD|COMPLEX|CRITICAL] [--plan PLAN.md] [--spec FILE]...
-//                            [--ui ui.json] [--rows] [--json]
+//                            [--ui ui.json] [--base BASE/report.json] [--rows] [--json]
+// --base (A428): the report of the base revision measured under the same command (measure.mjs --revision <base sha>); a failed item it has
+// with the same result is information (`BASE:` line, `base` in --json, an info row with --rows); RESULT stays the report's own.
 // Screenshot paths are relative to the report's directory; every one must exist with its recorded sha256.
 // Prints `RESULT: <PASS|FAIL|INCONCLUSIVE|UNSUPPORTED>` and one `SUMMARY:` line; `--rows` adds the finding rows
 // for `agent.sh submit --findings` (severity|path:line|finding|evidence).
@@ -625,14 +627,17 @@ export function validateReport(report, opt = {}) {
   }
 
   // --- result --------------------------------------------------------------------------------------------
-  const reasons = [];
-  let computed;
-  if (unsupported) computed = "UNSUPPORTED";
-  else {
-    for (const m of measured) if (m.status === "fail") reasons.push(`${m.id} ${m.check} failed`);
+  // A428 (issue 422): with opt.base, a failed measured, seo or design item measured with the same result on the base revision under the same
+  // command (baseSame) is information; `base.computed` is the result without those items. `computed` itself never changes.
+  const base = opt.base !== undefined ? baseComparison(report, opt.base, opt.baseRoot ?? ".", { measured, seoItems, designItems }) : null;
+  const result = (skip) => {
+    const reasons = [];
+    let computed;
+    if (unsupported) return { computed: "UNSUPPORTED", reasons };
+    for (const m of measured) if (m.status === "fail" && !skip.has(m)) reasons.push(`${m.id} ${m.check} failed`);
     for (const j of judged) if (j.status === "violation") reasons.push(`${j.id} violates ${j.violates?.ref}`);
-    for (const m of seoItems) if (m.status === "fail") reasons.push(`${m.id} ${m.check} failed`);
-    for (const m of designItems) if (m.status === "fail") reasons.push(`${m.id} ${m.check} failed`);
+    for (const m of seoItems) if (m.status === "fail" && !skip.has(m)) reasons.push(`${m.id} ${m.check} failed`);
+    for (const m of designItems) if (m.status === "fail" && !skip.has(m)) reasons.push(`${m.id} ${m.check} failed`);
     for (const f of lintBlocking) reasons.push(`lint ${f.id} at ${f.file}:${f.line} (blocking)`);
     if (reg?.status === "run" && reg.exit !== 0) reasons.push("visual regression failed");
     if (reasons.length) computed = "FAIL";
@@ -647,6 +652,12 @@ export function validateReport(report, opt = {}) {
       if (native && !measured.some((m) => m.status === "pass" && m.check !== "native_state_present")) reasons.push("native report has no measured cell (no label, touch-target, large-text or dark-theme measurement passed)");
       computed = reasons.length ? "INCONCLUSIVE" : "PASS";
     }
+    return { computed, reasons };
+  };
+  const { computed, reasons } = result(new Set());
+  if (base) {
+    const w = base.usable ? result(new Set(base.same)) : { computed, reasons };
+    base.computed = w.computed; base.reasons = w.reasons;
   }
   if (RESULTS.includes(report.result) && report.result !== computed) err(`result ${report.result} contradicts the evidence (computed ${computed}${reasons.length ? ": " + reasons.slice(0, 4).join("; ") : ""})`);
 
@@ -662,23 +673,80 @@ export function validateReport(report, opt = {}) {
     + (Array.isArray(uxr) && uxr.length ? `; ux_review=${uxr.filter((c) => c?.status === "concern").length} concern of ${uxr.length}` : "");
   const lintNote = lint ? `; lint=${lintBlocking.length} blocking of ${Array.isArray(lint?.findings) ? lint.findings.length : 0}` : "";
   const summary = `visual-proof: ${computed} class=${report.class} tool=${tool.kind}${tool.name ? ":" + tool.name : ""} cells=${cells.length} viewports=${[...vpNames].join(",") || "-"} measured=${measured.length - fails.length - na}/${measured.length} pass, ${fails.length} fail, ${na} not_applicable; blocked_requests=${blocked};${writesNote} judged=${judged.length} (violations ${judged.filter((j) => j.status === "violation").length}); screenshots=${shots.size}; criteria ${Object.entries(computedCriteria).map(([k, v]) => `${k}=${v}`).join(" ") || "none"}${unsupported ? `; unsupported: ${report.unsupported_reason}` : ""}${seoNote}${designNote}${critNote}${lintNote}${isObj(target) ? `; target=${target.type}${target.platform ? ":" + target.platform : ""}${target.via ? " via " + target.via : ""}` : ""}`;
-  return { valid: errors.length === 0, errors, result: report.result, computed, reasons, criteria: computedCriteria, summary, rows: rowsOf(report, fails, judged, seoItems, designItems, lintBlocking) };
+  const sameSet = new Set(base?.usable ? base.same : []);
+  const baseOut = base ? { usable: base.usable, why: base.why, revision: base.revision, computed: base.computed, reasons: base.reasons, same: base.same.map((m) => baseLine(report, m, base.revision)) } : undefined;
+  return { valid: errors.length === 0, errors, result: report.result, computed, reasons, criteria: computedCriteria, summary, rows: rowsOf(report, fails, judged, seoItems, designItems, lintBlocking, sameSet, base?.revision), ...(baseOut ? { base: baseOut } : {}) };
 }
+
+// ---- A428 (issue 422): a failed item the base revision has too -------------------------------------------------------
+// The same command: the base report was measured with the same class, tool, accessibility scanner, viewports, screens and interactions.
+// measure.mjs writes this into a report whose --revision was the clean checked-out HEAD of --repo (A428)
+export const REVISION_CHECKED = "git HEAD of --repo, clean tree";
+// The same server: one URL after normalising (localhost, 127.0.0.1 and [::1] are one host; the default port; trailing slash and `./` segments removed).
+export function sameServer(a, b) {
+  const norm = (s) => {
+    let u; try { u = new URL(s); } catch { return String(s); }
+    const host = ["localhost", "127.0.0.1", "[::1]", "::1"].includes(u.hostname.toLowerCase()) ? "localhost" : u.hostname.toLowerCase();
+    const path = u.pathname.split("/").filter((x) => x !== "" && x !== ".").join("/");
+    return `${u.protocol}//${host}:${u.port}/${path}`;
+  };
+  return norm(a) === norm(b);
+}
+const commandOf = (r) => JSON.stringify([r?.class, r?.tool?.kind, r?.tool?.name, r?.a11y_scanner?.status ?? "", r?.viewports, r?.screens, r?.interactions ?? []]);
+// The same item and the same result: check, page (screen, state or seo page), viewport, selector, interaction, value, threshold and note (the scanner's rule).
+const itemKey = (kind, m) => JSON.stringify([kind, m.check, m.screen ?? m.page ?? "", m.state ?? "", m.viewport ?? "", m.selector, m.interaction ?? "", m.value, m.threshold, m.note ?? ""]);
+/**
+ * The failed items of REPORT that BASE (the base revision's report, folder BASEROOT) has with the same key, matched one to one; an item tagged with a criterion of
+ * the task is never one (a criterion is not proven by "the base fails too"). `usable` is false, with `why`, when the base report is invalid, was measured under
+ * another command or does not name its revision (40 hex). Everything that is not matched stays as it is.
+ */
+export function baseComparison(report, base, baseRoot, { measured, seoItems, designItems }) {
+  const out = { usable: false, why: "", revision: "", same: [], computed: "", reasons: [] };
+  if (!isObj(base)) { out.why = "the base report is not a JSON object"; return out; }
+  out.revision = typeof base.revision === "string" ? base.revision : "";
+  if (!/^[0-9a-f]{40}$/.test(out.revision)) { out.why = "the base report does not name the revision it measured (revision: 40 hex; measure.mjs --revision)"; return out; }
+  const v = validateReport(base, { root: baseRoot });
+  if (!v.valid) { out.why = `the base report is invalid: ${v.errors.slice(0, 3).join("; ")}`; return out; }
+  if (commandOf(base) !== commandOf(report)) { out.why = "the base report was measured under another command (class, tool, scanner, viewports, screens or interactions differ)"; return out; }
+  if (base.revision_checked !== REVISION_CHECKED) { out.why = `the base report does not say its revision was checked (revision_checked: "${REVISION_CHECKED}", written by measure.mjs --revision)`; return out; }
+  // the base was served from its own place: the same base_url (the same folder or port) is the same server, so it measured the change, not the base (A428 round 2);
+  // an unchanged page may render byte for byte the same on both, that is no reason to refuse
+  const url = (r) => (isObj(r?.target) && typeof r.target.base_url === "string" ? r.target.base_url : "");
+  if (url(base) === "") { out.why = "the base report does not name the base_url it measured (target.base_url)"; return out; }
+  if (sameServer(url(base), url(report))) { out.why = `the base report was measured at the change's own base_url ${url(base)}, so it measured the change, not the base revision (serve the base worktree at another folder or port)`; return out; }
+  const pool = new Map();
+  const add = (kind, m) => { if (m?.status !== "fail") return; const k = itemKey(kind, m); pool.set(k, (pool.get(k) ?? 0) + 1); };
+  for (const m of measured0(base)) add("m", m);
+  for (const m of Array.isArray(base.seo?.items) ? base.seo.items : []) add("s", m);
+  for (const m of Array.isArray(base.design?.items) ? base.design.items : []) add("d", m);
+  for (const [kind, list] of [["m", measured], ["s", seoItems], ["d", designItems]]) {
+    for (const m of list) {
+      if (m?.status !== "fail" || (Array.isArray(m.criteria) && m.criteria.length > 0)) continue;
+      const k = itemKey(kind, m); const n = pool.get(k) ?? 0;
+      if (n > 0) { pool.set(k, n - 1); out.same.push(m); }
+    }
+  }
+  out.usable = true;
+  return out;
+}
+const baseLine = (report, m, rev) => `${m.id} ${m.check} ${m.screen ?? m.page}${m.state ? "/" + m.state : ""}${m.viewport ? "/" + m.viewport : ""} ${typeof m.selector === "string" ? m.selector : JSON.stringify(m.selector)}: ${m.value} fails ${m.threshold}${m.note ? " (" + m.note + ")" : ""}, the same on base ${rev}`;
 
 // Finding rows for `agent.sh submit --findings`: one blocking row per failed measurement or judged violation,
 // one info row per judged concern. The location is `<screen path>:<selector>`; replace it with the source
 // `path:line` once the rule is located.
-function rowsOf(report, fails, judged, seoItems = [], designItems = [], lintBlocking = []) {
+function rowsOf(report, fails, judged, seoItems = [], designItems = [], lintBlocking = [], same = new Set(), rev = "") {
   const clean = (s) => String(s).replace(/\|/g, "/").replace(/\s+/g, " ").trim();
   const path = (id) => (report.screens || []).find((s) => s?.id === id)?.path || id;
-  const rows = fails.map((m) => ["blocking", `${path(m.screen)}:${m.selector}`, `${m.id} ${m.check}: ${m.value} fails ${m.threshold} at ${m.screen}/${m.state}/${m.viewport}${m.criteria?.length ? " (" + m.criteria.join(",") + ")" : ""}`, `measured; ${m.evidence?.path} sha256:${String(m.evidence?.sha256).slice(0, 12)}`]);
+  const sev = (m) => (same.has(m) ? "info" : "blocking");
+  const onBase = (m) => (same.has(m) ? `; BASE-SAME: the same on base ${rev}` : "");
+  const rows = fails.map((m) => [sev(m), `${path(m.screen)}:${m.selector}`, `${m.id} ${m.check}: ${m.value} fails ${m.threshold} at ${m.screen}/${m.state}/${m.viewport}${m.criteria?.length ? " (" + m.criteria.join(",") + ")" : ""}${onBase(m)}`, `measured; ${m.evidence?.path} sha256:${String(m.evidence?.sha256).slice(0, 12)}`]);
   for (const j of judged) {
     if (j.status === "ok") continue;
     rows.push([j.status === "violation" ? "blocking" : "info", `${path(j.screen)}:${j.aspect}`, `${j.id} judged ${j.aspect}: ${j.observation}${j.status === "violation" ? ` (violates ${j.violates?.ref})` : ""}`, `judged; ${j.screenshot?.path} against ${j.spec_ref}`]);
   }
   // seo (A158): a failed item blocks; an item that could not be measured is informational, never blocking.
   for (const m of seoItems) {
-    if (m.status === "fail") rows.push(["blocking", `${m.page}:${m.selector}`, `${m.id} ${m.check}: ${m.value} problem(s): ${m.note}`, `measured; seo ${String(m.evidence).slice(0, 120)}`]);
+    if (m.status === "fail") rows.push([sev(m), `${m.page}:${m.selector}`, `${m.id} ${m.check}: ${m.value} problem(s): ${m.note}${onBase(m)}`, `measured; seo ${String(m.evidence).slice(0, 120)}`]);
     else if (m.status === "not_measured") rows.push(["info", `${m.page}:${m.selector}`, `${m.id} ${m.check} not measured: ${m.reason}`, "not_measured"]);
   }
   for (const p of Array.isArray(report.seo?.pages) ? report.seo.pages : []) {
@@ -690,7 +758,7 @@ function rowsOf(report, fails, judged, seoItems = [], designItems = [], lintBloc
   // design (A170): a failed item blocks; an item that could not be measured and a critique concern are informational.
   const spath = (id) => (report.design?.pages || []).find((p) => p?.screen === id)?.path || path(id);
   for (const m of designItems) {
-    if (m.status === "fail") rows.push(["blocking", `${spath(m.screen)}:${m.selector}`, `${m.id} ${m.check}: ${m.value} fails ${m.threshold} at ${m.screen}/${m.viewport}: ${m.note}`, `measured; ${m.screenshot?.path || "design"} sha256:${String(m.screenshot?.sha256 || "").slice(0, 12)}`]);
+    if (m.status === "fail") rows.push([sev(m), `${spath(m.screen)}:${m.selector}`, `${m.id} ${m.check}: ${m.value} fails ${m.threshold} at ${m.screen}/${m.viewport}: ${m.note}${onBase(m)}`, `measured; ${m.screenshot?.path || "design"} sha256:${String(m.screenshot?.sha256 || "").slice(0, 12)}`]);
     else if (m.status === "not_measured") rows.push(["info", `${spath(m.screen)}:${m.selector}`, `${m.id} ${m.check} not measured at ${m.screen}/${m.viewport}: ${m.reason ?? m.note}`, "not_measured"]);
   }
   // A172: Turkish typed without its letters on a Turkish page is information only; the words are config (visual.ascii_turkish_words / _allow)
@@ -705,13 +773,14 @@ function rowsOf(report, fails, judged, seoItems = [], designItems = [], lintBloc
 export const submitReason = (r) => `visual INCONCLUSIVE: ${r.reasons.slice(0, 6).join("; ").replace(/["|\n]/g, "/")}${r.reasons.length > 6 ? `; +${r.reasons.length - 6} more` : ""}; not a FAIL; measure the missing cells or the user waives`;
 
 function main(argv) {
-  const usage = "usage: validate-visual.mjs <report.json> [--class STANDARD|COMPLEX|CRITICAL] [--plan PLAN.md] [--spec FILE]... [--ui ui.json] [--rows] [--json]";
+  const usage = "usage: validate-visual.mjs <report.json> [--class STANDARD|COMPLEX|CRITICAL] [--plan PLAN.md] [--spec FILE]... [--ui ui.json] [--base BASE/report.json] [--rows] [--json]";
   const read = (p) => { try { return readFileSync(p, "utf8"); } catch (e) { console.error(`cannot read ${p}: ${e.message}`); process.exit(2); } };
-  let file, cls, planText, basis;
+  let file, cls, planText, basis, baseFile;
   const specTexts = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--class") cls = argv[++i];
+    else if (a === "--base") baseFile = argv[++i];
     else if (a === "--plan") planText = read(argv[++i]);
     else if (a === "--spec") specTexts.push(read(argv[++i]));
     else if (a === "--ui") { try { basis = JSON.parse(read(argv[++i]))?.creative_direction?.basis; } catch (e) { console.error(`invalid JSON in --ui: ${e.message}`); return 2; } }
@@ -722,12 +791,15 @@ function main(argv) {
   if (!file || (argv.includes("--class") && !CLASSES.concat("TRIVIAL").includes(cls))) { console.error(usage); return 2; }
   let report;
   try { report = JSON.parse(read(file)); } catch (e) { console.error(`invalid JSON in ${file}: ${e.message}`); return 2; }
-  const r = validateReport(report, { cls, planText, specTexts, basis, root: dirname(resolve(file)) });
+  let baseReport;
+  if (baseFile) { try { baseReport = JSON.parse(read(baseFile)); } catch (e) { console.error(`invalid JSON in ${baseFile}: ${e.message}`); return 2; } }
+  const r = validateReport(report, { cls, planText, specTexts, basis, root: dirname(resolve(file)), ...(baseFile ? { base: baseReport, baseRoot: dirname(resolve(baseFile)) } : {}) });
   if (argv.includes("--json")) console.log(JSON.stringify(r, null, 2));
   else {
     r.errors.forEach((e) => console.error(`error: ${e}`));
     console.log(`RESULT: ${r.valid ? r.computed : "INVALID"}`);
     console.log(`SUMMARY: ${r.summary}`);
+    if (r.base) console.log(r.base.usable ? `BASE: ${r.base.computed} without the ${r.base.same.length} failed item(s) the base revision ${r.base.revision} has too` : `BASE: not usable: ${r.base.why}`);
     if (argv.includes("--rows") && r.valid) {
       // L1: INCONCLUSIVE is submitted like performance-proof's: UNSUPPORTED with a prefixed reason (blocking).
       if (r.computed === "INCONCLUSIVE") console.log(`SUBMIT: --result UNSUPPORTED --reason "${submitReason(r)}"`);

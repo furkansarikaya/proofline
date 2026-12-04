@@ -329,3 +329,27 @@ test("AC-8: a plan without budgets does not ask for the section, and a section g
 test("AC-8: a QA budget line over 4096 characters is refused", () => {
   assert.match(kerr(withKinds(`\n## Test kinds and budgets\n\n- unit: ${"x ".repeat(3000)}\n- integration: default\n`)), /longer than 4096/);
 });
+
+// A428 (issue 422 AC-3, AC-5): `stage: post-delivery` marks a scenario observed only on the delivery pull request; it is reported `pending-delivery` and never decides the verdict.
+const POST = PLAN.replace("  input: 3 failures then a correct password\n  expected: next failure count is 1\n  execution: auto\n  run: `curl` sequence in a scratch worktree",
+  "  input: a re-run of the delivery pull request's CI\n  expected: the log holds `failure count: 1`\n  execution: auto\n  run: gh run view RUN_ID --log\n  stage: post-delivery");
+const POST_TASK = "## Acceptance criteria\n- AC-1: returns 429\n- AC-2: resets counter, read in the log of a re-run of the delivery pull request\n";
+test("A428: a post-delivery scenario needs a criterion that names the delivery pull request, and the one stage value", () => {
+  assert.equal(perr(POST, POST_TASK), "");
+  assert.match(perr(POST, TASK), /QA-2 is stage: post-delivery, but AC-2 does not name the delivery pull request/);
+  assert.match(perr(POST.replace("stage: post-delivery", "stage: later"), POST_TASK), /QA-2: stage must be post-delivery, got "later"/);
+  assert.deepEqual(validatePlan(POST, POST_TASK).postDelivery, ["QA-2"]);
+  // fix round 1: the scenario's own input: or run: line names the delivery pull request's CI, expected: quotes the log text, no adversarial category
+  assert.match(perr(POST.replace("a re-run of the delivery pull request's CI", "a re-run").replace("gh run view RUN_ID --log", "node t"), POST_TASK), /QA-2: marked post-delivery, but neither its input: nor its run: line names the delivery pull request's CI/);
+  assert.match(perr(POST.replace("`failure count: 1`", "a count of 1"), POST_TASK), /QA-2: marked post-delivery, but its expected: line quotes no log text/);
+  assert.equal(perr(POST.replace("stage: post-delivery", "stage:post-delivery"), POST_TASK), "", "no space after the colon is the same mark");
+  assert.deepEqual(validatePlan(POST.replace("\n  stage: post-delivery", "\n\n<!-- c -->\n  stage: post-delivery"), POST_TASK).postDelivery, ["QA-2"], "a blank and a comment line before it");
+});
+test("A428: the report lists a post-delivery scenario as pending-delivery; it never decides the verdict; only such a scenario may be pending", () => {
+  const sc = (two) => `- QA-1: PASS — got 429 (\`npm test -- login\`, exit 0)\n- QA-2: ${two}\n- QA-3: PASS — 15 of 20 answered 429`;
+  const ok = validateReport(report(POST, { scenarios: sc("pending-delivery — checked by proofline merge on the delivery pull request") }), POST);
+  assert.equal(ok.valid, true, ok.errors.join("\n"));
+  assert.equal(ok.computed, "PASS");
+  assert.match(validateReport(report(POST, { scenarios: sc("PASS — counter was 1") }), POST).errors.join("\n"), /QA-2 is stage: post-delivery: it is observed on the delivery pull request and reported as "pending-delivery", not PASS/);
+  assert.match(validateReport(report(PLAN, { scenarios: sc("pending-delivery — later") }), PLAN).errors.join("\n"), /QA-2 is not stage: post-delivery; "pending-delivery" is only for such a scenario/);
+});

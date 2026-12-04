@@ -25,6 +25,7 @@ import { git, headSha, isAncestor } from './git.mjs';
 import { asciiUpper } from './shellglob.mjs';
 import { verifySeal } from './ledger.mjs';
 import { completionAudit } from './complreport.mjs';
+import { DELIVERY_BRANCH, DELIVERY_RECORD, deliveryRecordText } from './postdelivery.mjs';
 import { enforceTaskBranch, handDeliveryOffenders, ledgerIf, localTaskSource, localTaskSourceRun, setRunValue, taskSourceContractHash } from './lifecycle.mjs';
 import { must, quietly } from './lifeutil.mjs';
 import { nextStep } from './next.mjs';
@@ -1363,6 +1364,14 @@ export function deliverStep(ctx, id, step, prArg) {
       tdCheck();
       const rr = git(ctx, ['rev-parse', '-q', '--verify', `refs/remotes/${v('remote')}/${br}`]);
       if (!(rr.status === 0 && sub(rr.out) === head)) stop(`${v('remote')}/${br} is not at HEAD (push first)`);
+      {
+        // A428: the post-delivery scenarios of the frozen QA plan and the pull request's branch, kept for proofline merge from the moment the pull request
+        // exists (round 2: a merge without the merge step finds the delivery by its branch; a run folder or QA plan removed before the merge does not hide them)
+        const pdRec = deliveryRecordText(ctx, runDir(ctx, id));
+        if (pdRec === null) stop('QA_PLAN.md is not the frozen QA plan, so its post-delivery scenarios cannot be recorded for the merge');
+        writeFileSync(`${ddir}/${DELIVERY_RECORD}`, pdRec);
+        writeFileSync(`${ddir}/${DELIVERY_BRANCH}`, `${br}\n`);
+      }
       consumeApproval(ctx, id, /** @type {string} */ (app));
       ctx.out(createCmd(ctx, v('base'), br, v('title'), `${rel}/PR_BODY.md`));
       statusBlockUpdate(ctx, id, 'pr-opened');
