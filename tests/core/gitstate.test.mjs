@@ -4,11 +4,12 @@
 import { tempDir } from '../lib/tempdir.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
-import { gitState } from '../../control-plane/agents/scripts/core/gitstate.mjs';
+import { configDigest, gitState } from '../../control-plane/agents/scripts/core/gitstate.mjs';
 import * as proc from '../../control-plane/agents/scripts/core/proc.mjs';
 import { cleanEnv } from '../hook/harness.mjs';
 
@@ -134,5 +135,56 @@ describe('gitState', () => {
     proc.resetSpawnCounts();
     gitState(d, env);
     assert.equal(proc.spawnCounts().total, 0);
+  });
+});
+
+describe('#423 AC-4 (A426): an editor\'s vscode-merge-base key of a branch section is not a change; everything else still is', () => {
+  const BASE = '[core]\n\trepositoryformatversion = 0\n\tbare = false\n[remote "origin"]\n\turl = git@example.invalid:o/r.git\n[branch "proofline/GH-60-x"]\n\tremote = origin\n\tmerge = refs/heads/proofline/GH-60-x\n';
+  const d0 = configDigest(Buffer.from(BASE));
+  /** @type {Array<[string, string, boolean]>} [what, config after the step, same state] */
+  const table = [
+    ['the key added to an existing branch section (the GH-60 case)', BASE + '\tvscode-merge-base = origin/main\n', true],
+    ['a new branch section holding only the key', `${BASE}[branch "main"]\n\tvscode-merge-base = origin/main\n`, true],
+    ['the key on seven branch sections (proofline-site)', BASE + Array.from({ length: 7 }, (_, i) => `[branch "b${i}"]\n\tvscode-merge-base = origin/main\n`).join(''), true],
+    ['core.hooksPath added', BASE.replace('\tbare = false\n', '\tbare = false\n\thooksPath = /dev/null\n'), false],
+    ['core.hooksPath in a new section next to the key', `${BASE}[branch "main"]\n\tvscode-merge-base = origin/main\n[core]\n\thooksPath = /dev/null\n`, false],
+    ['another key of the branch section changed', BASE.replace('remote = origin', 'remote = evil'), false],
+    ['another key added to a branch section', `${BASE}\tpushRemote = evil\n`, false],
+    ['the key in another section', BASE.replace('\tbare = false\n', '\tbare = false\n\tvscode-merge-base = origin/main\n'), false],
+    ['the key with a continuation that swallows the next line', `${BASE}\tvscode-merge-base = origin/main \\\n\thooksPath = /dev/null\n`, false],
+    ['the key as the continuation of the line before', `${BASE}\tdescription = x \\\n\tvscode-merge-base = origin/main\n`, false],
+    ['the key with a comment or a quoted value', `${BASE}\tvscode-merge-base = origin/main ; x\n`, false],
+    ['the key in another letter case', `${BASE}\tVSCODE-MERGE-BASE = origin/main\n`, false],
+    ['the key on the header line', `${BASE}[branch "main"] vscode-merge-base = origin/main\n`, false],
+    ['an include section added', `${BASE}[include]\n\tpath = /tmp/x\n`, false],
+    ['a non-empty new branch section', `${BASE}[branch "main"]\n\tvscode-merge-base = origin/main\n\tremote = origin\n`, false],
+  ];
+  for (const [what, after, same] of table) {
+    test(`${same ? 'same' : 'changed'}: ${what}`, () => {
+      assert.equal(configDigest(Buffer.from(after)) === d0, same);
+    });
+  }
+  test('the key changed to another value is still the same state; a config without the key reads as its plain sha1', () => {
+    const a = configDigest(Buffer.from(`${BASE}\tvscode-merge-base = origin/main\n`));
+    assert.equal(configDigest(Buffer.from(`${BASE}\tvscode-merge-base = origin/develop\n`)), a);
+    assert.equal(d0, createHash('sha1').update(BASE).digest('hex'));
+  });
+  test('gitState: git config writing the key on the current branch keeps the state; HEAD moving or core.hooksPath changes it', () => {
+    const d = repo();
+    writeFileSync(path.join(d, 'a'), '1'); git(d, ['add', '-A']); git(d, ['commit', '-qm', 'one']);
+    git(d, ['checkout', '-qb', 'proofline/GH-60-x']);
+    const before = gitState(d, env);
+    git(d, ['config', 'branch.proofline/GH-60-x.vscode-merge-base', 'origin/main']);
+    git(d, ['config', 'branch.main.vscode-merge-base', 'origin/main']);
+    assert.match(readFileSync(path.join(d, '.git/config'), 'utf8'), /vscode-merge-base = origin\/main/);
+    assert.equal(gitState(d, env), before);
+    git(d, ['commit', '-q', '--allow-empty', '-m', 'two']);
+    assert.notEqual(gitState(d, env), before, 'HEAD moved');
+    const s1 = gitState(d, env);
+    git(d, ['config', 'core.hooksPath', '/dev/null']);
+    assert.notEqual(gitState(d, env), s1, 'core.hooksPath');
+    const s2 = gitState(d, env);
+    appendFileSync(path.join(d, '.git/config'), '[branch "main"]\n\tremote = evil\n');
+    assert.notEqual(gitState(d, env), s2, 'another branch key');
   });
 });

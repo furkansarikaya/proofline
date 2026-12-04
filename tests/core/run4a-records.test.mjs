@@ -61,13 +61,11 @@ test('discard-stray: only one stray top-level regular file of the run folder, le
   refused(A(d, ['discard-stray', 'LC', 'ta\u017ftk.md']), 'the long-s spelling of task.md', 'may contain only');
   refused(A(d, ['discard-stray', 'LC', 'tas\u212a.md']), 'the Kelvin spelling of TASK.md', 'may contain only');
   refused(A(d, ['discard-stray', 'LC', '']), 'an empty name', 'usage: agent.sh discard-stray');
-  for (const [name, msg] of /** @type {Array<[string, string]>} */ ([['gates/zz.yaml', 'single top-level'], ['Results/x', 'single top-level'], ['../LC/QA_PLAN.md-E', 'single top-level'], ['.lock', 'single top-level']])) {
+  for (const [name, msg] of /** @type {Array<[string, string]>} */ ([['gates/zz.yaml', 'known run artifact'], ['Results/x', 'not a plain folder'], ['../LC/QA_PLAN.md-E', 'relative to the run directory'], ['.lock', 'relative to the run directory']])) {
     refused(A(d, ['discard-stray', 'LC', name]), `discard-stray accepted ${name}`, msg);
   }
-  mkdirSync(`${ld}/sub`, { recursive: true }); writeFileSync(`${ld}/sub/file`, 'x');
-  refused(A(d, ['discard-stray', 'LC', 'sub/file']), 'discard-stray removed sub/file', 'single top-level');
   mkdirSync(`${ld}/gates`, { recursive: true }); symlinkSync('gates', `${ld}/lnk`); writeFileSync(`${ld}/gates/zz.yaml`, 'x');
-  refused(A(d, ['discard-stray', 'LC', 'lnk/zz.yaml']), 'discard-stray went through a symlinked parent', 'single top-level');
+  refused(A(d, ['discard-stray', 'LC', 'lnk/zz.yaml']), 'discard-stray went through a symlinked parent', 'not a plain folder');
   assert.ok(existsSync(`${ld}/gates/zz.yaml`), 'a file in gates/ was removed');
   rmSync(`${ld}/gates/zz.yaml`); rmSync(`${ld}/lnk`);
   mkdirSync(`${ld}/stray-dir`); refused(A(d, ['discard-stray', 'LC', 'stray-dir']), 'discard-stray removed a directory', 'not a regular file'); rmSync(`${ld}/stray-dir`, { recursive: true });
@@ -92,7 +90,7 @@ test('discard-stray evidence/<file> (A219, #195): a stray in the evidence folder
   const d = project(`scaffold orchestrated no TRIVIAL; ${IMPLEMENTED}`);
   const ld = `${d}/.agents/runs/LC`;
   mkdirSync(`${ld}/evidence`); writeFileSync(`${ld}/evidence/copy-of-notes.txt`, 'an explorer copy\n');
-  refused(A(d, ['verify-scope', 'LC']), 'a stray under evidence/ passed verify-scope', 'discard-stray LC <top-level-file-name | evidence/file-name>');
+  refused(A(d, ['verify-scope', 'LC']), 'a stray under evidence/ passed verify-scope', 'discard-stray LC <path-relative-to-the-run-directory>');
   const before = ledger(d).trimEnd().split('\n').pop();
   const r = accepted(A(d, ['discard-stray', 'LC', 'evidence/copy-of-notes.txt']), 'discard-stray of an evidence/ stray');
   assert.match(r.out, /^discarded stray run file: evidence\/copy-of-notes\.txt \(sha256 [0-9a-f]{64}\)$/m);
@@ -102,6 +100,45 @@ test('discard-stray evidence/<file> (A219, #195): a stray in the evidence folder
   assert.equal(lines[lines.length - 2], before, 'the discard broke the ledger chain');
   accepted(A(d, ['verify-seal', 'LC']), 'the seal after the evidence/ discard');
   accepted(A(d, ['verify-scope', 'LC']), 'verify-scope after the evidence/ stray is gone');
+});
+
+test('discard-stray <deeper path> (A426, #423 AC-1): the GH-60 reviewer copy under reviews/proof-review/concurrency/evidence/ is discarded, nothing else', () => {
+  const d = project(`scaffold orchestrated no TRIVIAL; ${IMPLEMENTED}`);
+  const ld = `${d}/.agents/runs/LC`;
+  const sub = 'reviews/proof-review/concurrency/evidence';
+  mkdirSync(`${ld}/${sub}`, { recursive: true });
+  const strays = ['hang.test.mjs', 'reproduction.txt', 'concurrency-runner.test.mjs'];
+  for (const f of strays) writeFileSync(`${ld}/${sub}/${f}`, `copy of ${f}\n`);
+  refused(A(d, ['verify-scope', 'LC']), 'the GH-60 stray passed verify-scope', `.agents/runs/LC/${sub}/hang.test.mjs`);
+  refused(A(d, ['discard-stray', 'LC', `${sub}/hang.test.mjs`], { role: 'reviewer' }), 'a reviewer discarded a stray', 'command denied for reviewer: discard-stray');
+  // a known artifact at depth (a registered review folder, a gate record) and a symlinked parent stay refused
+  mkdirSync(`${ld}/reviews/proof-review/rules`, { recursive: true }); writeFileSync(`${ld}/reviews/proof-review/rules/result.md`, 'x\n');
+  mkdirSync(`${ld}/gates`, { recursive: true }); writeFileSync(`${ld}/gates/TESTS.yaml`, 'result: pass\n');
+  refused(A(d, ['discard-stray', 'LC', 'reviews/proof-review/rules/result.md']), 'a registered review file', 'known run artifact');
+  refused(A(d, ['discard-stray', 'LC', 'gates/TESTS.yaml']), 'a gate record', 'known run artifact');
+  refused(A(d, ['discard-stray', 'LC', 'Reviews/proof-review/concurrency/evidence/hang.test.mjs']), 'a case-folded parent', 'not a plain folder');
+  symlinkSync(`${ld}/reviews/proof-review`, `${ld}/rv`);
+  refused(A(d, ['discard-stray', 'LC', 'rv/concurrency/evidence/hang.test.mjs']), 'a symlinked parent', 'not a plain folder');
+  rmSync(`${ld}/rv`);
+  mkdirSync(`${d}/.agents/local/outside/evidence`, { recursive: true }); writeFileSync(`${d}/.agents/local/outside/evidence/o.txt`, 'x\n');
+  symlinkSync(`${d}/.agents/local/outside`, `${ld}/reviews/proof-review/concurrency/out`);
+  refused(A(d, ['discard-stray', 'LC', 'reviews/proof-review/concurrency/out/evidence/o.txt']), 'a symlinked folder inside the run', 'not a plain folder');
+  assert.ok(existsSync(`${d}/.agents/local/outside/evidence/o.txt`), 'a file outside the run was removed');
+  rmSync(`${ld}/reviews/proof-review/concurrency/out`);
+  refused(A(d, ['discard-stray', 'LC', `${sub}/../../rules/result.md`]), 'a .. path', 'relative to the run directory');
+  // a deeper file that a record cites is evidence, not a stray
+  writeFileSync(`${ld}/${sub}/cited.txt`, 'x\n'); writeFileSync(`${ld}/EVIDENCE.md`, `# Evidence\n\n- AC-1: \`${sub}/cited.txt\`\n`);
+  refused(A(d, ['discard-stray', 'LC', `${sub}/cited.txt`]), 'a cited deeper file', 'cited by a run record');
+  rmSync(`${ld}/EVIDENCE.md`); rmSync(`${ld}/${sub}/cited.txt`);
+  for (const f of strays) {
+    const r = accepted(A(d, ['discard-stray', 'LC', `${sub}/${f}`]), `discard-stray of ${f}`);
+    assert.match(r.out, new RegExp(`^discarded stray run file: ${sub.replace(/\//g, '\\/')}\\/${f.replace(/\./g, '\\.')} \\(sha256 [0-9a-f]{64}\\)$`, 'm'));
+    assert.ok(!existsSync(`${ld}/${sub}/${f}`), `${f} is still there`);
+  }
+  assert.ok(existsSync(`${ld}/reviews/proof-review/rules/result.md`) && existsSync(`${ld}/gates/TESTS.yaml`), 'a known artifact was removed');
+  assert.match(ledger(d), /event=discard-stray .*path=reviews\/proof-review\/concurrency\/evidence\/hang\.test\.mjs sha256=[0-9a-f]{64}/m);
+  accepted(A(d, ['verify-seal', 'LC']), 'the seal after the discards');
+  accepted(A(d, ['verify-scope', 'LC']), 'verify-scope after the GH-60 strays are gone');
 });
 
 test('discard-stray evidence/<file> (A219): never a record, a registered artifact, or anything outside the run', () => {
@@ -137,14 +174,16 @@ test('discard-stray evidence/<file> (A219): never a record, a registered artifac
   writeFileSync(`${d}/outside.txt`, 'x\n'); writeFileSync(`${ld}/PLAN.md-E`, 'x\n');
   mkdirSync(`${ld}/evidence/deep`); writeFileSync(`${ld}/evidence/deep/x.txt`, 'x\n'); writeFileSync(`${ld}/evidence/.hid`, 'x\n');
   for (const [name, msg] of /** @type {Array<[string, string]>} */ ([
-    ['evidence/../PLAN.md-E', 'single top-level'], ['evidence/../../../outside.txt', 'single top-level'], ['../LC/evidence/real.txt', 'single top-level'],
-    [`${d}/outside.txt`, 'single top-level'], [`${ld}/evidence/gated.txt`, 'single top-level'], ['evidence/deep/x.txt', 'single top-level'],
-    ['evidence/.hid', 'single top-level'], ['Evidence/real.txt', 'single top-level'], ['evidence//real.txt', 'single top-level'],
-    ['evidence/', 'may contain only'], ['evidence/sp ace', 'may contain only'], ['evidence/taſtk.md', 'may contain only'], ['x/evidence/real.txt', 'single top-level'],
+    ['evidence/../PLAN.md-E', 'relative to the run directory'], ['evidence/../../../outside.txt', 'relative to the run directory'], ['../LC/evidence/real.txt', 'relative to the run directory'],
+    [`${d}/outside.txt`, 'relative to the run directory'], [`${ld}/evidence/gated.txt`, 'relative to the run directory'],
+    ['evidence/.hid', 'relative to the run directory'], ['Evidence/real.txt', 'not a plain folder'], ['evidence//real.txt', 'relative to the run directory'],
+    ['evidence/', 'relative to the run directory'], ['evidence/sp ace', 'may contain only'], ['evidence/taſtk.md', 'may contain only'], ['x/evidence/real.txt', 'not a plain folder'],
   ])) {
     refused(A(d, ['discard-stray', 'LC', name]), `discard-stray accepted ${name}`, msg);
   }
-  keep(`${d}/outside.txt`); keep(`${ld}/PLAN.md-E`); keep(`${ld}/evidence/deep/x.txt`); keep(`${ld}/evidence/.hid`);
+  keep(`${d}/outside.txt`); keep(`${ld}/PLAN.md-E`); keep(`${ld}/evidence/.hid`);
+  // A426: a deeper stray is a stray too
+  accepted(A(d, ['discard-stray', 'LC', 'evidence/deep/x.txt']), 'a stray two levels inside evidence/');
   // a symlinked file inside evidence/, and a symlinked evidence/ folder pointing at another place
   symlinkSync(`${d}/outside.txt`, `${ld}/evidence/lnk.txt`);
   refused(A(d, ['discard-stray', 'LC', 'evidence/lnk.txt']), 'discard-stray followed a symlink in evidence/', 'symlink');
@@ -157,7 +196,7 @@ test('discard-stray evidence/<file> (A219): never a record, a registered artifac
   refused(A(d, ['discard-stray', 'LC', 'evidence/x.txt']), 'discard-stray with no evidence folder', 'not a plain folder');
   // another run's evidence folder is not reachable: by path, nor by naming a run that is not there
   mkdirSync(`${d}/.agents/runs/OT/evidence`, { recursive: true }); writeFileSync(`${d}/.agents/runs/OT/evidence/o.txt`, 'x\n');
-  refused(A(d, ['discard-stray', 'LC', '../OT/evidence/o.txt']), 'discard-stray reached another run by path', 'single top-level');
+  refused(A(d, ['discard-stray', 'LC', '../OT/evidence/o.txt']), 'discard-stray reached another run by path', 'relative to the run directory');
   refused(A(d, ['discard-stray', 'ZZ', 'evidence/o.txt']), 'discard-stray reached a run that does not exist');
   keep(`${d}/.agents/runs/OT/evidence/o.txt`);
 });

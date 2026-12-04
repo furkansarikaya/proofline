@@ -69,6 +69,10 @@ unsupported interface check) may hold none of these words, in any sentence, also
 block, and also written with markup, entities or look-alike letters between them: browser, Chrome, Chromium, Firefox,
 Safari, WebKit, Playwright, Puppeteer, Cypress, Selenium, screenshot, visual, render (and render*), eyeball, "looked
 at the page", "opened the page", e2e, end-to-end, "real device", "dev server" (the list is `core/claimwords.mjs`).
+A426: browser, browsers, Playwright, e2e and end-to-end count only right next to a check word (test, check, suite, pass,
+ran, run, verified, works, failure, page and the like, `CLAIM_CHECK_CONTEXT`): after it ("the e2e tests passed", "a browser
+check ran"), before it with articles between ("ran the e2e suite") or through a preposition ("checked it in a real browser",
+"verified with Playwright"). "The CI caches the Playwright browsers download" passes; every other listed word, Chrome too, is refused anywhere.
 Unless the block says the check ran on the final tree, publish refuses the report and lists the words with their
 lines; rephrase the sentence without them (an honest sentence with such a word is refused too). A second `## Execution`
 section of your own is read like any other text. `verify-completion-report`, `handoff DONE` and the delivery step read the

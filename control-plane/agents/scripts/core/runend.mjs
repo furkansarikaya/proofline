@@ -15,6 +15,7 @@ import { fail } from './errors.mjs';
 import { fixRoundsUsed, maxFixRounds, taskOwnedPaths } from './gates.mjs';
 import { git, isAncestor, headSha } from './git.mjs';
 import { isTaskCopy, retireCopy } from './taskcopy.mjs';
+import { removeImportFolder } from './importscratch.mjs';
 import { recordedSource } from './adapters/lib.mjs';
 import { verifySeal } from './ledger.mjs';
 import { enforceTaskBranch, setRunValue } from './lifecycle.mjs';
@@ -474,6 +475,9 @@ export function cleanupRun(ctx, id, mergeProved = false) {
   const rs = recordedSource(fileText(ctx, `${dir}/TASK.md`) ?? ''); // A395: read before the run goes (its worktree's task copy is told by it)
   const source = rs !== null && rs.tracker !== 'markdown' ? `${rs.tracker} ${rs.url}` : '';
   const branch = { task: sectionValue(ctx, dir, 'repository', 'task_branch'), canonical: sectionValue(ctx, dir, 'repository', 'canonical_branch') }; // A396: read before the run goes
+  // A426 (#423 AC-5, AC-6): read before the run goes: the lead's import folders start recorded, and the path of the run's task copy
+  const imports = ledgerRows(ctx, dir, 'import-scratch').map((r) => /(?:^| )path=(\S+)/.exec(r.detail)?.[1] ?? '').filter((p) => p !== '');
+  const copyPath = sectionValue(ctx, dir, 'task_source', 'path');
   archiveRun(ctx, id, dir);
   const marker = `${ctx.root}/${ctx.config().get('active_run_file', '.agents/local/ACTIVE_RUN')}`;
   if (isFile(marker) && textLines(fileText(ctx, marker) ?? '').filter((l) => !/^[ \t\n\v\f\r]*$/.test(l)).join('\n') === id) writeFileSync(marker, '');
@@ -484,6 +488,14 @@ export function cleanupRun(ctx, id, mergeProved = false) {
   // A357: folders under .agents/runs that hold nothing at all (an empty scratch folder of a role) go with the run
   const empty = pruneEmptyRunFolders(`${ctx.root}/.agents/runs`);
   if (empty.length > 0) ctx.out(`removed empty run folders: ${empty.join(' ')}\n`);
+  for (const rel of [...new Set(imports)]) ctx.out(removeImportFolder(ctx, rel, id));
+  // A426 (#423 AC-6): a delivered tracker run (its merge proved by the delivery code) worked in the main working tree retires its local task copy as the worktree path does
+  // (A395): removed when its bytes are the ones start recorded, else moved to .agents/local/task-copies/ with a note. A run cleaned up without a proven merge (declined,
+  // FAILED or BLOCKED) keeps it: its issue stays open and the next start of the issue retires it.
+  if (mergeProved && !term && source !== '' && ctx.sharedMain() === ctx.root && copyPath !== '' && isTaskCopy(ctx, copyPath, id, source)) {
+    const said = retireCopy(ctx, id, copyPath);
+    if (said.includes('was moved') || said.startsWith('warning:')) ctx.out(said);
+  }
   retireMainLeftover(ctx, id);
   cleanupWorktree(ctx, id, term, mergeProved, source, branch);
   return 0;

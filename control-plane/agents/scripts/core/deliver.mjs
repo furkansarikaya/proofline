@@ -737,7 +737,6 @@ export function deliverMerged(ctx, id, flag) {
   // this command carries it); `--no-overwrite-ignore` makes git itself refuse to overwrite an ignored file the target tracks (also when it is a directory or differs in case)
   const hookless = ['-c', `core.hooksPath=${hooksOff()}`];
   const ffNow = () => g([...hookless, 'merge', '--ff-only', '-q', '--no-overwrite-ignore', tip2], main).status === 0;
-  const where = (/** @type {string} */ cur) => (cur === '' ? 'a detached HEAD' : `branch ${cur}`);
   // the next task starts from the local canonical branch: bring it to the merge when that is a plain fast-forward of a clean main working tree
   // A200: the approved commands were written into the main tree's config.yaml (uncommitted) and carried into the delivered commit; once origin has that very
   // content the local edit is redundant, and it is the only thing that would stop the fast-forward: it is dropped, nothing else is touched
@@ -745,70 +744,124 @@ export function deliverMerged(ctx, id, flag) {
     && gs(['hash-object', '.agents/config.yaml'], main) === gs(['rev-parse', '-q', '--verify', `refs/remotes/origin/${dmBase}:.agents/config.yaml`], main)) {
     if (g(['checkout', '-q', '--', '.agents/config.yaml'], main).status === 0) ctx.out(`the approved commands are on origin/${dmBase}: the local .agents/config.yaml edit was dropped\n`);
   }
-  // A238: after the proven merge the user's checkout also goes back to the base when that moves nothing of the user's: the tree is clean (no modified or staged TRACKED file; a
-  // colliding untracked file is refused by git itself) AND it sits on the merged task branch (a standalone project ends there). Anything else is left as it is, with ONE line.
-  /** @type {(() => void) | null} */ let switchAfterCleanup = null;
-  {
-    const cur = gs(['branch', '--show-current'], main);
-    const dirty = !filters && gs(['status', '--porcelain', '--ignore-submodules=all', '--untracked-files=no'], main) !== '';
-    // a file git ignores here but the target tracks: named for the message (git refuses it too, but says it in its own words)
-    let listFailed = false;
-    const lsz = (/** @type {string[]} */ a) => { const r = g(a, main); if (r.status !== 0) listFailed = true; return r.stdout.toString('latin1').split('\0').filter((x) => x !== ''); };
-    /** @param {string[]} refs */
-    const clashWith = (refs) => {
-      const ignored = new Set(lsz(['ls-files', '-z', '-o', '-i', '--exclude-standard']));
-      const tracked = ignored.size === 0 ? [] : refs.flatMap((r) => lsz(['ls-tree', '-r', '-z', '--name-only', r]));
-      return listFailed ? '(the file list could not be read)' : (tracked.find((x) => ignored.has(x)) ?? '');
-    };
-    const clashNote = (/** @type {string} */ f, /** @type {string} */ stays) => `note: the main working tree was left ${stays}: the ignored file ${f.replace(/[\x00-\x1f\x7f]/g, '?')} is tracked in ${dmBase} and the update would overwrite it; ${later}\n`;
-    const behind = () => g(['merge-base', '--is-ancestor', `refs/heads/${dmBase}`, tip2], main).status !== 0;
-    if (filters) ctx.out(`note: the main working tree was left as it is: ${found.names.length > 0 || found.includes ? 'the repository configures a filter driver, which git would run while updating it' : `it has a checked out submodule (${subm[0]}), whose own configuration git would read while updating it`}; ${later}\n`);
-    else if (dirty) ctx.out(`note: the main working tree was left as it is: it has uncommitted changes (it is on ${where(cur)}); ${later}\n`);
-    else if (cur === dmBase) {
-      const f = clashWith([tip2]);
-      if (f !== '') ctx.out(clashNote(f, 'as it is'));
-      else if (ffNow()) ctx.out(`local ${dmBase} fast-forwarded to origin/${dmBase}\n`);
-      else ctx.out(behind() ? `note: local ${dmBase} was not fast-forwarded (it has commits origin lacks): ${later}\n` : `note: local ${dmBase} was not fast-forwarded (git refused: a file in the way): ${later}\n`);
-    } else if (cur !== dmBr || dmBr === '') ctx.out(`note: the main working tree was left as it is: it is on ${where(cur)}, not on the merged task branch ${dmBr}; ${later}\n`);
-    else if (g(['check-ref-format', '--branch', dmBase]).status !== 0) ctx.out(`note: the main working tree was left on ${dmBr}: '${dmBase}' is not a usable branch name; ${later}\n`);
-    else {
-      const haveBase = g(['rev-parse', '-q', '--verify', `refs/heads/${dmBase}^{commit}`], main).status === 0;
-      // never switch when the fast-forward cannot follow: a local base with commits origin lacks stays untouched, and so does the checkout
-      if (haveBase && behind()) ctx.out(`note: the main working tree was left on ${dmBr}: local ${dmBase} has commits origin lacks (no fast-forward); ${later}\n`);
-      else {
-        const f = clashWith([...(haveBase ? [`refs/heads/${dmBase}`] : []), tip2]);
-        if (f !== '') ctx.out(clashNote(f, `on ${dmBr}`));
-        else {
-          // the cleanup below verifies the run on its task branch, so the switch waits for it
-          switchAfterCleanup = () => {
-            const sw = haveBase ? g([...hookless, 'switch', '-q', '--no-overwrite-ignore', dmBase], main) : g([...hookless, 'switch', '-q', '--no-overwrite-ignore', '--track', '-c', dmBase, tip2], main);
-            if (sw.status !== 0) ctx.out(`note: the main working tree was left on ${dmBr}: git could not switch to ${dmBase}; ${later}\n`);
-            else if (ffNow()) ctx.out(`switched the main working tree from ${dmBr} to ${dmBase}, fast-forwarded to origin/${dmBase}\n`);
-            else {
-              // git refused the fast-forward (a file of the user's is in the way): the checkout goes back to where it was, nothing is lost
-              const back = g([...hookless, 'switch', '-q', '--no-overwrite-ignore', dmBr], main).status === 0;
-              ctx.out(back ? `note: the main working tree was left on ${dmBr}: git refused to bring ${dmBase} to origin/${dmBase} (a file in the way); ${later}\n` : `note: the main working tree is on ${dmBase} now but it was not fast-forwarded to origin/${dmBase}; ${later}\n`);
-            }
-          };
-        }
-      }
-    }
-  }
+  // A238: after the proven merge the user's checkout also goes back to the base when that moves nothing of the user's (checkoutAfterMerge)
+  const switchAfterCleanup = checkoutAfterMerge(ctx, { g, gs, main, base: dmBase, br: dmBr, filters, found, subm, later, ffNow, hookless, onlyFromTaskBranch: false });
   rmSync(mergeHead, { force: true });
-  if (switchAfterCleanup === null) for (const p of parked) sbMainPut(ctx, adapter, p.id, p.body);
-  if (switchAfterCleanup === null) inProcessCleanup(ctx, id);
-  else {
-    // B3: the parked status blocks come back whatever the cleanup does; the switch only follows a cleanup that worked
-    let cleaned = false;
-    try { inProcessCleanup(ctx, id); cleaned = true; } finally {
-      if (cleaned) switchAfterCleanup();
-      else ctx.out(`note: the main working tree was left as it is: the cleanup of the run failed first, so it was not switched; ${later}\n`);
-      for (const p of parked) sbMainPut(ctx, adapter, p.id, p.body);
-    }
-  }
+  cleanupThenSwitch(ctx, id, switchAfterCleanup, parked, adapter, later);
   sbFinalPut(ctx, id, fin);
   rmSync(ddir, { recursive: true, force: true });
   return 0;
+}
+
+/**
+ * A238 (deliver-merged) and A426 (#433, deliver-step cleanup after `proofline merge`): after a proven merge the user's checkout goes back to the base when that moves nothing
+ * of the user's: the tree is clean (no modified or staged TRACKED file; a colliding untracked file is refused by git itself, an ignored file the target tracks is named here)
+ * AND it sits on the merged task branch. Anything else is left as it is, with ONE line. Returns the switch to run once the cleanup worked (the cleanup verifies the run on its
+ * task branch), or null. `onlyFromTaskBranch`: say nothing unless the checkout is on the task branch (the merge step already brought the local base to origin's tip).
+ * @param {Context} ctx
+ * @param {{ g: (a: string[], tree?: string) => import('./proc.mjs').ProcResult, gs: (a: string[], tree?: string) => string, main: string, base: string, br: string,
+ *   filters: boolean, found: { names: string[], includes: boolean }, subm: string[], later: string, ffNow: () => boolean, hookless: string[], onlyFromTaskBranch: boolean }} o
+ * @returns {(() => void) | null}
+ */
+function checkoutAfterMerge(ctx, o) {
+  const { g, gs, main, filters, found, subm, later, ffNow, hookless } = o;
+  const dmBase = o.base; const dmBr = o.br;
+  const tip2 = `refs/remotes/origin/${dmBase}`;
+  const where = (/** @type {string} */ cur) => (cur === '' ? 'a detached HEAD' : `branch ${cur}`);
+  /** @type {(() => void) | null} */ let switchAfterCleanup = null;
+  const cur = gs(['branch', '--show-current'], main);
+  if (o.onlyFromTaskBranch && (cur !== dmBr || dmBr === '')) return null;
+  const dirty = !filters && gs(['status', '--porcelain', '--ignore-submodules=all', '--untracked-files=no'], main) !== '';
+  // a file git ignores here but the target tracks: named for the message (git refuses it too, but says it in its own words)
+  let listFailed = false;
+  const lsz = (/** @type {string[]} */ a) => { const r = g(a, main); if (r.status !== 0) listFailed = true; return r.stdout.toString('latin1').split('\0').filter((x) => x !== ''); };
+  /** @param {string[]} refs */
+  const clashWith = (refs) => {
+    const ignored = new Set(lsz(['ls-files', '-z', '-o', '-i', '--exclude-standard']));
+    const tracked = ignored.size === 0 ? [] : refs.flatMap((r) => lsz(['ls-tree', '-r', '-z', '--name-only', r]));
+    return listFailed ? '(the file list could not be read)' : (tracked.find((x) => ignored.has(x)) ?? '');
+  };
+  const clashNote = (/** @type {string} */ f, /** @type {string} */ stays) => `note: the main working tree was left ${stays}: the ignored file ${f.replace(/[\x00-\x1f\x7f]/g, '?')} is tracked in ${dmBase} and the update would overwrite it; ${later}\n`;
+  const behind = () => g(['merge-base', '--is-ancestor', `refs/heads/${dmBase}`, tip2], main).status !== 0;
+  if (filters) ctx.out(`note: the main working tree was left as it is: ${found.names.length > 0 || found.includes ? 'the repository configures a filter driver, which git would run while updating it' : `it has a checked out submodule (${subm[0]}), whose own configuration git would read while updating it`}; ${later}\n`);
+  else if (dirty) ctx.out(`note: the main working tree was left as it is: it has uncommitted changes (it is on ${where(cur)}); ${later}\n`);
+  else if (cur === dmBase) {
+    const f = clashWith([tip2]);
+    if (f !== '') ctx.out(clashNote(f, 'as it is'));
+    else if (ffNow()) ctx.out(`local ${dmBase} fast-forwarded to origin/${dmBase}\n`);
+    else ctx.out(behind() ? `note: local ${dmBase} was not fast-forwarded (it has commits origin lacks): ${later}\n` : `note: local ${dmBase} was not fast-forwarded (git refused: a file in the way): ${later}\n`);
+  } else if (cur !== dmBr || dmBr === '') ctx.out(`note: the main working tree was left as it is: it is on ${where(cur)}, not on the merged task branch ${dmBr}; ${later}\n`);
+  else if (g(['check-ref-format', '--branch', dmBase]).status !== 0) ctx.out(`note: the main working tree was left on ${dmBr}: '${dmBase}' is not a usable branch name; ${later}\n`);
+  else {
+    const haveBase = g(['rev-parse', '-q', '--verify', `refs/heads/${dmBase}^{commit}`], main).status === 0;
+    // never switch when the fast-forward cannot follow: a local base with commits origin lacks stays untouched, and so does the checkout
+    if (haveBase && behind()) ctx.out(`note: the main working tree was left on ${dmBr}: local ${dmBase} has commits origin lacks (no fast-forward); ${later}\n`);
+    else {
+      const f = clashWith([...(haveBase ? [`refs/heads/${dmBase}`] : []), tip2]);
+      if (f !== '') ctx.out(clashNote(f, `on ${dmBr}`));
+      else {
+        // the cleanup below verifies the run on its task branch, so the switch waits for it
+        switchAfterCleanup = () => {
+          const sw = haveBase ? g([...hookless, 'switch', '-q', '--no-overwrite-ignore', dmBase], main) : g([...hookless, 'switch', '-q', '--no-overwrite-ignore', '--track', '-c', dmBase, tip2], main);
+          if (sw.status !== 0) ctx.out(`note: the main working tree was left on ${dmBr}: git could not switch to ${dmBase}; ${later}\n`);
+          else if (ffNow()) ctx.out(`switched the main working tree from ${dmBr} to ${dmBase}, fast-forwarded to origin/${dmBase}\n`);
+          else {
+            // git refused the fast-forward (a file of the user's is in the way): the checkout goes back to where it was, nothing is lost
+            const back = g([...hookless, 'switch', '-q', '--no-overwrite-ignore', dmBr], main).status === 0;
+            ctx.out(back ? `note: the main working tree was left on ${dmBr}: git refused to bring ${dmBase} to origin/${dmBase} (a file in the way); ${later}\n` : `note: the main working tree is on ${dmBase} now but it was not fast-forwarded to origin/${dmBase}; ${later}\n`);
+          }
+        };
+      }
+    }
+  }
+  return switchAfterCleanup;
+}
+
+/**
+ * The run's cleanup, then the switch checkoutAfterMerge prepared (only after a cleanup that worked). B3: the parked status blocks come back whatever the cleanup does.
+ * @param {Context} ctx @param {string} id @param {(() => void) | null} switchAfterCleanup @param {Array<{ id: string, body: string }>} parked @param {string} adapter @param {string} later
+ */
+function cleanupThenSwitch(ctx, id, switchAfterCleanup, parked, adapter, later) {
+  if (switchAfterCleanup === null) for (const p of parked) sbMainPut(ctx, adapter, p.id, p.body);
+  if (switchAfterCleanup === null) { inProcessCleanup(ctx, id); return; }
+  let cleaned = false;
+  try { inProcessCleanup(ctx, id); cleaned = true; } finally {
+    if (cleaned) switchAfterCleanup();
+    else ctx.out(`note: the main working tree was left as it is: the cleanup of the run failed first, so it was not switched; ${later}\n`);
+    for (const p of parked) sbMainPut(ctx, adapter, p.id, p.body);
+  }
+}
+
+/**
+ * A426 (#433): the cleanup step after the platform merge (merge_by: proofline). The merge step already brought the local base to origin's tip (A357); when the user's main
+ * working tree sits on the merged task branch it goes back to the base after the cleanup, under the rules of deliver-merged (A238: clean tree, no ignored file the base tracks,
+ * no filter driver or checked out submodule, hooks off, never a forced switch). A checkout on any other branch is not touched and nothing is said. `agent.sh branch` starts a
+ * task branch only from the canonical branch (runcmds.mjs `branch`), so the base is the branch the run started from.
+ * @param {Context} ctx @param {string} id @param {string} base @param {string} br
+ */
+function cleanupAfterPlatformMerge(ctx, id, base, br) {
+  const main = ctx.sharedMain();
+  const later = `switch it yourself when it is ready: git switch ${base} && git merge --ff-only origin/${base}`;
+  const gt = resolveGit(ctx);
+  if ('unreadable' in gt) {
+    const onTask = br !== '' && sub(git(ctx, ['-C', main, 'branch', '--show-current']).out) === br;
+    inProcessCleanup(ctx, id);
+    if (onTask) ctx.out(`note: the main working tree was left on ${br}: no trusted git to switch it with (${gt.unreadable}); ${later}\n`);
+    return;
+  }
+  const gitBin = gt.path;
+  const g = (/** @type {string[]} */ a, /** @type {string} */ tree = ctx.root) => hgit(ctx, tree, a, { bin: gitBin, env: cleanToolEnv(ctx, { remote: true }) });
+  const gs = (/** @type {string[]} */ a, tree = ctx.root) => sub(g(a, tree).stdout.toString('latin1'));
+  if (br === '' || gs(['branch', '--show-current'], main) !== br) { inProcessCleanup(ctx, id); return; }
+  const found = discoverBlank(ctx, gitBin);
+  const subm = populatedGitlinks(ctx, main);
+  const filters = found.names.length > 0 || found.includes || subm.length > 0;
+  const adapter = ctx.config().get('tasks.adapter', 'markdown');
+  const parked = filters ? [] : sbMainPark(ctx, main);
+  const hookless = ['-c', `core.hooksPath=${hooksOff()}`];
+  const ffNow = () => g([...hookless, 'merge', '--ff-only', '-q', '--no-overwrite-ignore', `refs/remotes/origin/${base}`], main).status === 0;
+  const sw = checkoutAfterMerge(ctx, { g, gs, main, base, br, filters, found, subm, later, ffNow, hookless, onlyFromTaskBranch: true });
+  cleanupThenSwitch(ctx, id, sw, parked, adapter, later);
 }
 
 /**
@@ -1342,7 +1395,7 @@ export function deliverStep(ctx, id, step, prArg) {
       statusBlockUpdate(ctx, id, 'merged', prArg);
       trackerSync(ctx, id, 'done'); // A390: as in deliver-merged
       const fin = sbFinalPrepare(ctx, id, prArg);
-      inProcessCleanup(ctx, id); // the merge is proved above (the platform tool read it merged); the cleanup is a call of this process
+      cleanupAfterPlatformMerge(ctx, id, v('base'), br); // the merge is proved above (the platform tool read it merged); the cleanup is a call of this process, then the checkout goes back to the base (A426)
       sbFinalPut(ctx, id, fin);
       rmSync(ddir, { recursive: true, force: true });
       ctx.out(`delivery of ${id} complete\n`);

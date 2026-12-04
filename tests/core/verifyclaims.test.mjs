@@ -20,17 +20,40 @@ const none = { lookAt: /** @type {string[]} */ ([]), execution: /** @type {strin
 /** The words found in one or more lines. @param {...string} l */
 const found = (...l) => [...auditClaims(l, NO).matchAll(/^line \d+: "(.*)"$/gm)].map((m) => m[1]);
 
+/**
+ * #423 AC-2: the two GH-50 completion report drafts of proofline-site (0.0.240) that publish refused, as written, up to the generated claims block: a task about
+ * the CI cache of the Playwright browsers download and a bounded install retry, no visual claim. One names the tool, the other was reworded to "e2e runner".
+ */
+const GH50 = ['GH-50-playwright-report.md', 'GH-50-e2e-report.md'].map((f) => readFileSync(path.join(import.meta.dirname, '../fixtures/retro', f), 'utf8').replace(/\n$/, '').split('\n'));
+
 describe('the vocabulary audit as pure functions', () => {
   test('every review sentence is refused, whatever its negations, code spans or fences; plain talk passes', () => {
     for (const s of ['The page was checked in a real browser.', 'Checked in Chrome, no test failed.', 'No doubt checked in a real browser.', 'Opened the page in Chromium and it never looked better.',
       'Not only do the unit tests pass, but I also checked it in a real browser.', 'Verified in a real browser without errors.', 'The page was checked in a real browser and never broke.',
-      'The visual check did not run on the final tree.', 'No browser check was possible: the project has no UI.', 'Added a `browser` option to the parser.', 'Added a Playwright test for the form.',
+      'The visual check did not run on the final tree.', 'No browser check was possible: the project has no UI.', 'Added a Playwright test for the form.', 'The e2e tests passed.', 'A browser check ran.',
       'Screenshots confirm the layout.', 'Ran the e2e suite and the end-to-end flow on a real device and the dev server.', 'I eyeballed it and looked at the page twice.', 'The template rendered fine.']) {
       assert.ok(found(s).length >= 1, s);
     }
-    for (const s of ['The lookup returns the default for an empty key.', 'All gates passed.', 'The project test command passed.', 'The parser prints nothing for an empty key.']) {
+    for (const s of ['The lookup returns the default for an empty key.', 'All gates passed.', 'The project test command passed.', 'The parser prints nothing for an empty key.', 'Added a `browser` option to the parser.']) {
       assert.deepEqual(found(s), [], s);
     }
+  });
+
+  test('#423 AC-2 (A426): the real GH-50 report drafts are accepted; a tool word right next to a check word is still refused', () => {
+    for (const r of GH50) assert.equal(auditClaims(r, NO), '', `a GH-50 draft without a visual claim was refused: ${r[3]}`);
+    assert.deepEqual(found(...GH50[0], 'The e2e tests passed.'), ['e2e']);
+    assert.deepEqual(found(...GH50[1], 'A browser check ran.'), ['browser']);
+    // next to the check word: after it (other tool words, a line break, a table bar between), before it (articles between) or through a preposition
+    for (const s of ['The e2e\ntests passed.', '| e2e | passed |', 'The Playwright browser tests ran.', 'Ran Playwright.', 'Ran the e2e suite.', 'I checked it in a real browser.', 'Verified with Playwright.', 'The form works in the browser.', 'Added a Playwright test.']) {
+      assert.ok(found(...s.split('\n')).length >= 1, s);
+    }
+    // the GH-50 shapes: a check word in the same sentence but not next to the tool word
+    for (const s of ['The install retry test passed when a final Playwright install failure was treated as success.', 'The Playwright version test is slower than the median.',
+      'ci / verify caches npm and Playwright browsers and retries the install step.', 'Not provable before delivery: the key is `playwright-Linux-1.65.1`, read from a re-run log.', '- the e2e job installs the browsers', 'The e2e job installs the browsers. All tests passed.']) {
+      assert.deepEqual(found(...s.split('\n')), [], s);
+    }
+    // Chrome and the other entries stay refused alone, as before
+    for (const s of ['The form submits in Chrome.', 'Firefox differs.', 'A screenshot of the cache step.', 'The visual diff is empty.', 'The page rendered.', 'I eyeballed the log.', 'We opened the page.', 'On the dev server.']) assert.ok(found(s).length >= 1, s);
   });
 
   test('a code span, a fenced block (backtick or tilde), a line wrap and a hyphen do not hide a word; the line number is the line of the word', () => {
@@ -83,7 +106,7 @@ describe('the vocabulary audit as pure functions', () => {
   test('encoded, split and look-alike words are read through: entity, emphasis, comment, link, tag, soft hyphen, zero-width joiner, Cyrillic and Greek letters, stems', () => {
     for (const w of ['&#98;rowser', '&#x62;rowser', 'br&amp;#111;wser', '**brow**ser', 'brow<!-- x -->ser', 'brow<!--\nx\n-->ser', '[brow](x)ser', '[brow][1]ser', '<b>brow</b>ser', 'brow\u00adser', 'brow\u200dser', 'brow\u2060ser', 'brow\ufeffser',
       'br\u043ewser', 'BR\u041ewser', '\u0412rowser', 'Chr\u039fme', 'ch\u0433ome'.replace('\u0433', '\u0433') && 'Chr\u043eme', '\u0432rowser', 'br\u03bfwser', 'Br\uff4fwser', '`brow`ser', '~~brow~~ser', '&#xff56;isual', '&#x1D42F;isual', '<Chrome 120, no errors>', '&ZeroWidthSpace;browser', 'vis\ufe0fual', 'render', 'rendering', 'renderer', 'visuals', 'visualisation', 'screenshotted', 'e2e', 'End-To-End', 'dev server']) {
-      assert.ok(found(...w.replace(/\\n/g, '\n').split('\n')).length >= 1, JSON.stringify(w));
+      assert.ok(found(...`${w} check`.replace(/\\n/g, '\n').split('\n')).length >= 1, JSON.stringify(w)); // a tool word needs a check word next to it (A426)
     }
     assert.deepEqual(found('we looked at', '> the page'), ['looked at the page']);
     assert.deepEqual(found('> > we opened', '> > the page'), ['opened the page']);
@@ -93,7 +116,7 @@ describe('the vocabulary audit as pure functions', () => {
 
   test('A352: the open stems are exact inflections, so an identifier that holds a stem is no claim, while the inflections of a real claim word are still refused', () => {
     for (const s of ['Calls `rendermarkdown` with the text.', 'The helper renderMarkdown is unchanged.', 'Uses a browserlist file and visualstudio settings.', 'The screenshotter module is renamed.']) assert.deepEqual(found(s), [], s);
-    for (const s of ['The template rendered fine.', 'It renders the list.', 'The renderer ran.', 'It is rendering now.', 'Browsers differ.', 'Screenshots confirm it.', 'It was screenshotted.', 'I eyeballed it.', 'The visuals look fine.', 'Visually fine.', 'Visualized the data.', 'A visualizer ran.', 'The visualizers differ.']) assert.ok(found(s).length >= 1, s);
+    for (const s of ['The template rendered fine.', 'It renders the list.', 'The renderer ran.', 'It is rendering now.', 'The browsers passed.', 'Screenshots confirm it.', 'It was screenshotted.', 'I eyeballed it.', 'The visuals look fine.', 'Visually fine.', 'Visualized the data.', 'A visualizer ran.', 'The visualizers differ.']) assert.ok(found(s).length >= 1, s);
   });
 
   test('the vocabulary is English data: lower case, no duplicates; the report templates a lead may keep hold none of it', () => {
@@ -170,6 +193,21 @@ describe('the publish step', () => {
     assert.match(rd(d), /^Look at: Open the settings page in a browser and confirm the badge colour$/m);
     assert.match(rd(d), /^- Visual\/browser check: not part of this run \(no QA:visual gate\)/m);
     assert.doesNotMatch(rd(d), /ran on the final tree: pass \(visual/);
+  });
+
+  test('#423 AC-2 (A426): the real GH-50 report drafts publish in a run without the visual gate; "the e2e tests passed" and "a browser check ran" are refused there', () => {
+    const d = ui.plain();
+    // every line of the drafts that names a tool word; their gate tables and fix-round count belong to their own run, which the fact check compares with this one
+    const own = (/** @type {string[]} */ r) => ['## Implementation Summary', '', ...r.filter((l) => /playwright|browser|e2e/i.test(l)).map((l) => l.replace('fix round 1', 'the fix round'))];
+    for (const claim of ['The e2e tests passed.', 'A browser check ran.']) {
+      writeReport(d, '', ...own(GH50[1]), claim);
+      expectMsg(`"${claim}" was published`, 'words of a visual, browser or screenshot check outside the generated blocks', A(d, ['publish-completion-report', 'LC', 'markdown']));
+    }
+    for (const r of GH50) {
+      writeReport(d, '', ...own(r));
+      accepted(A(d, ['publish-completion-report', 'LC', 'markdown']), 'a GH-50 draft was refused');
+    }
+    assert.match(rd(d), /^- Visual\/browser check: not part of this run \(no QA:visual gate\)/m);
   });
 
   test('the generated Execution table is exempt even with a focus named by the vocabulary; a second Execution section written by the lead is read', () => {
