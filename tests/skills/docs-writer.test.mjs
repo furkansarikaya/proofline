@@ -1,7 +1,7 @@
 import { tempDir } from '../lib/tempdir.mjs';
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, copyFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, copyFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -176,4 +176,99 @@ test("config: writing keys are valid, bad values and unknown keys are refused", 
   assert.match(badProfile.stderr, /invalid value for writing\.profile/);
   assert.match(check(cfg.replace(/^  strictness: relaxed$/m, "  strictness: harsh")).stderr, /invalid value for writing\.strictness/);
   assert.match(check(cfg.replace(/^  strictness: relaxed$/m, "  strictness: relaxed\n  tone: nice")).stderr, /unknown writing key: writing\.tone/);
+});
+
+// ---- A432: files git ignores never satisfy a claim (the GH-72 pair, replayed) ------------------------------------------------------------------------------------------------------------------
+// The 25 claims of proofline-site run GH-72 that a working tree satisfied only through ignored folders: 16 path claims of ignored folders and 9 bare names found by basename in them.
+const GH72 = [
+  "ADR: `dist/` (14), `dist/` (17), `.agents/local/scratch/pl-tree/` (40).",
+  "Arch: `.agents/local/scratch/pl-tree/` (7), `dist/` (15), `dist/` (36), `node_modules/` (36), `.cache/` (36), `dist/` (44), `.cache/sync/` (61), `dist/` (66), `dist/` (67), `dist/pagefind/` (67), `dist/` (164), `dist/` (169), `.agents/local/scratch/pl-tree/` (225).",
+  "Names: `robots.txt` (13), `robots.txt` (42), `robots.txt` (168), `404.html` (205), `PRD-CHANGES.md` (5), `PRD-CHANGES.md` (173), `PRD-CHANGES.md` (193), `gunluk-kullanim.md` (105), `prompt-katalogu.md` (105).",
+];
+const git = (cwd, ...args) => { const r = spawnSync("git", ["-c", "core.autocrlf=false", ...args], { cwd, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout; };
+// tmpdir is not inside a work tree; the ceiling makes sure of it for the runs outside git
+const runIn = (p, args) => spawnSync(process.execPath, [docsPath, ...args], { encoding: "utf8", cwd: p, env: { ...process.env, GIT_CEILING_DIRECTORIES: dirname(p) } });
+
+function gh72(withIgnored, { gitRepo = true } = {}) {
+  const p = join(tempDir("dw-432-"), "site");
+  const w = (f, t) => { mkdirSync(dirname(join(p, f)), { recursive: true }); writeFileSync(join(p, f), t); };
+  w(".gitignore", ".agents/local/\n\nnode_modules/\ndist/\n\n.cache/\n");
+  w("src/app.mjs", "export const app = 1;\n");
+  w("docs/adr/0003-sync.md", `# ADR 0003\n\n${GH72.join("\n")}\n\nTracked: \`src/app.mjs\`. New in the change: \`docs/adr/0013-new.md\`. Missing: \`docs/adr/0099-gone.md\`.\n`);
+  if (gitRepo) { git(p, "init", "-q"); git(p, "add", "-A"); }
+  w("docs/adr/0013-new.md", "# ADR 0013\n");   // untracked, not ignored (GH-72's ADR 0013 before its commit)
+  if (withIgnored) {
+    for (const f of ["dist/index.html", "dist/pagefind/x.js", "node_modules/x/index.js", ".cache/sync/gunluk-kullanim.md", ".cache/determinism/first/robots.txt", ".cache/determinism/first/404.html",
+      ".agents/local/scratch/robots.txt", ".agents/local/scratch/prompt-katalogu.md", ".agents/local/scratch/pl-tree/a.md", ".agents/local/system-design/site/PRD-CHANGES.md"]) w(f, "x\n");
+  }
+  return p;
+}
+
+test("A432 AC-1/AC-2: the GH-72 pair gives the same findings and exit code with and without the ignored folders; tracked and new untracked files pass", () => {
+  const without = runIn(gh72(false), ["docs/adr/0003-sync.md"]);
+  const withIgn = runIn(gh72(true), ["docs/adr/0003-sync.md"]);
+  assert.equal(withIgn.stdout, without.stdout);
+  assert.equal(withIgn.status, without.status);
+  assert.equal(without.status, 1);
+  const found = without.stdout.split("\n").filter((l) => l.includes(" not found: "));
+  assert.equal(found.length, 26, without.stdout);   // the 25 GH-72 claims and the one really missing file
+  assert.match(without.stdout, /docs\/adr\/0003-sync\.md:7: path not found: docs\/adr\/0099-gone\.md/);
+  assert.doesNotMatch(without.stdout, /src\/app\.mjs|0013-new\.md|ignored files could not/);
+  assert.equal(found.filter((l) => l.endsWith(": dist/")).length, 9);
+  assert.equal(found.filter((l) => l.endsWith(": robots.txt")).length, 3);
+});
+
+test("A432 AC-3: a bare name matched only inside an ignored folder is not found; the same name as a tracked file is found", () => {
+  const p = gh72(true);
+  writeFileSync(join(p, "docs/names.md"), "See `robots.txt` and `404.html`.\n");
+  assert.deepEqual(checkDocs(p, ["docs/names.md"]).findings.map((f) => f.claim), ["robots.txt", "404.html"]);
+  mkdirSync(join(p, "public"));
+  writeFileSync(join(p, "public/robots.txt"), "User-agent: *\n");
+  git(p, "add", "public/robots.txt");
+  assert.deepEqual(checkDocs(p, ["docs/names.md"]).findings.map((f) => f.claim), ["404.html"]);
+});
+
+test("A432 AC-1: links and flags read only what git counts too; a tracked file deleted from the work tree is missing", () => {
+  const p = gh72(true);
+  writeFileSync(join(p, "docs/l.md"), "# Top\n\n[a](../dist/index.html) [b](../src/app.mjs) [c](adr/0013-new.md) [self](#top) `--from-cache`\n");
+  writeFileSync(join(p, ".cache/tool.js"), "--from-cache\n");
+  assert.deepEqual(checkDocs(p, ["docs/l.md"]).findings.map((f) => `${f.kind}:${f.claim}`), ["flag:--from-cache", "link:../dist/index.html"]);
+  rmSync(join(p, "src/app.mjs"));
+  assert.deepEqual(checkDocs(p, ["docs/l.md"]).findings.map((f) => f.claim), ["--from-cache", "../dist/index.html", "../src/app.mjs"]);
+});
+
+test("A432 AC-4: outside a git work tree the folder is read as before and one line says ignored files could not be told apart", () => {
+  const r = runIn(gh72(true, { gitRepo: false }), ["docs/adr/0003-sync.md"]);
+  assert.equal(r.status, 1);
+  const lines = r.stdout.trim().split("\n");
+  assert.deepEqual(lines.filter((l) => l.includes(" not found: ")), ["docs/adr/0003-sync.md:7: path not found: docs/adr/0099-gone.md"], r.stdout);   // today's behaviour: the ignored folders satisfy the claims
+  assert.equal(lines.filter((l) => /ignored files could not be told apart/.test(l)).length, 1);
+  assert.match(lines.at(-1), /^evidence: \d+ claim\(s\) checked, 1 finding\(s\)$/);
+});
+
+test("A432 AC-5: EVIDENCE.md says a path claim is satisfied only by a tracked file or a new file git does not ignore", () => {
+  const t = readFileSync(join(repo, "skills/docs-writer/references/EVIDENCE.md"), "utf8");
+  assert.match(t, /tracked by git or a new file git does not ignore/);
+});
+
+test("A428 fix round 1: a submodule's files count (read from its folder); a root its enclosing work tree ignores is read as a folder with its own note line", () => {
+  const p = gh72(false);
+  const sub = join(p, "vendor/lib");
+  mkdirSync(join(sub, "src"), { recursive: true });
+  writeFileSync(join(sub, "src/util.mjs"), "export const u = 1;\n");
+  git(sub, "init", "-q"); git(sub, "add", "-A"); git(sub, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "lib");
+  git(p, "update-index", "--add", "--cacheinfo", `160000,${git(sub, "rev-parse", "HEAD").trim()},vendor/lib`);
+  writeFileSync(join(p, "docs/sub.md"), "See `vendor/lib/src/util.mjs` and `vendor/lib/src/gone.mjs`.\n");
+  assert.deepEqual(checkDocs(p, ["docs/sub.md"]).findings.map((f) => f.claim), ["vendor/lib/src/gone.mjs"]);
+  // the project folder sits in a folder its enclosing work tree ignores: git lists nothing, the folder is read as outside git and says so
+  const outer = join(tempDir("dw-432-outer-"), "repo");
+  mkdirSync(join(outer, "scratch/site/docs"), { recursive: true });
+  writeFileSync(join(outer, ".gitignore"), "scratch/\n");
+  git(outer, "init", "-q");
+  const site = join(outer, "scratch/site");
+  writeFileSync(join(site, "app.mjs"), "x\n");
+  writeFileSync(join(site, "docs/a.md"), "See `app.mjs` and `docs/a.md`.\n");
+  const r = spawnSync(process.execPath, [docsPath, "docs/a.md"], { encoding: "utf8", cwd: site, env: { ...process.env, GIT_CEILING_DIRECTORIES: dirname(outer) } });
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /git lists no file under this folder \(its work tree ignores it\), so ignored files could not be told apart/);
 });

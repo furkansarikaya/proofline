@@ -4,7 +4,7 @@ description: Independent QA in two phases. Before implementation, writes QA_PLAN
 license: MIT
 disable-model-invocation: true
 metadata:
-  version: "0.0.248"
+  version: "0.0.249"
 ---
 
 # qa-plan
@@ -35,7 +35,7 @@ Over the scenario results, in this order:
 2. else any `auto` scenario `BLOCKED` (could not run) -> `BLOCKED` (with the reason per scenario);
 3. else `PASS`.
 
-`manual` scenarios are reported as `not-run (manual)` with the human instruction and never make the gate `BLOCKED` or `FAIL`; a scenario that fails identically on the base revision is `PRE-EXISTING` and does not either; they are carried into the completion report as follow-ups.
+`not-run (manual)` (a `manual` scenario, with the human instruction), `PRE-EXISTING` (fails identically on the base revision) and `pending-delivery` ([post-delivery](references/SCENARIOS.md#post-delivery)) never make the gate `BLOCKED` or `FAIL`; they go into the completion report as follow-ups.
 
 `validate-qa.mjs report` recomputes this and rejects a verdict that disagrees. An adversarial scenario that ran and found no defect is `PASS`. A defect that is only suspected is not `FAIL`; list it under Failures as a suspicion without changing the verdict.
 

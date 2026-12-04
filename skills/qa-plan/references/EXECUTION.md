@@ -22,6 +22,8 @@
 | differs on the first run only | `BLOCKED` with reason "non-deterministic" (a flaky result is never a PASS) |
 | cannot run (tool, data, service or permission missing; timeout without result) | `BLOCKED` with the reason and what was tried |
 
+`stage: post-delivery` scenarios are not run before delivery: the report line is `pending-delivery` with what the lead reads on the delivery pull request as evidence ([SCENARIOS.md](SCENARIOS.md#post-delivery)); not FAIL or BLOCKED, not under Failures.
+
 `execution: manual` scenarios are not run: the report line is `not-run (manual)` with the human instruction (`human-check:`) as evidence. They are not FAIL or BLOCKED and are not listed under Failures. An `auto` scenario that could not run is `BLOCKED`, never `not-run (manual)`.
 
 Evidence in the report line: what was observed, then the command and exit status in parentheses.

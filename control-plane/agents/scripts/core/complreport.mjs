@@ -29,6 +29,7 @@ import { listNames } from './ledger.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 import { siblingScopeRows } from './siblingscope.mjs';
 import { measureRun } from './testmeasure.mjs';
+import { postDeliveryScenarios } from './postdelivery.mjs';
 import { auditClaims, checkClaimsBlock, claimsBlock, CLAIMS_BEGIN, CLAIMS_END, duplicateBlocks, verifyClaimsBlock } from './verifyclaims.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -184,6 +185,13 @@ function validateStructure(ctx, id) {
     const kl = sectionBody(lines, 'Known Limitations / Follow-up');
     const miss = measureRun(ctx, id).budgetInfo.map((b) => /^BASE-OVER test "([^"]*)"/.exec(b)?.[1] ?? '').filter((n) => n !== '' && !kl.some((l) => asciiLower(l).includes(asciiLower(n))));
     if (miss.length > 0) fail(`completion report: '## Known Limitations / Follow-up' does not name the test(s) over their time budget on the base commit too (info, A414): ${miss.map((n) => `"${n}"`).join(', ')}; name each with its budget, its time and the base's time (agent.sh build-record ${id} scan lists them)`);
+  }
+  // A428 (issue 422 AC-3): a scenario of the frozen QA plan checked at the delivery is named as pending delivery, so the report never reads as if it ran
+  {
+    const kl = sectionBody(lines, 'Known Limitations / Follow-up');
+    const pd = postDeliveryScenarios(ctx, dir);
+    const miss = pd.ids.filter((q) => !kl.some((l) => new RegExp(`(^|[^A-Za-z0-9-])${reEsc(q)}([^0-9]|$)`, 'i').test(l) && /pending[- ]delivery/i.test(l)));
+    if (miss.length > 0) fail(`completion report: '## Known Limitations / Follow-up' does not list the post-delivery scenario(s) ${miss.join(', ')} as pending delivery (A428): write one line per scenario, for example '- ${miss[0]}: pending delivery; checked by proofline merge on the delivery pull request (CI run id and log line)'`);
   }
   // A414: a finding an earlier waiver carries (the same gate, line and code, reworded) is named in `## Waivers` with its current text, so the carried decision stays visible
   {

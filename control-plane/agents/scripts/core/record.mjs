@@ -77,13 +77,15 @@ function approvedRationalesJson(ctx, id) {
  */
 function recordVisualCheck(ctx, id, result) {
   const d = `${runDir(ctx, id)}/reviews/visual-proof`;
-  if (result !== 'PASS') return;
+  /** @type {string[]} */ let baseRows = [];
+  if (result !== 'PASS') return baseRows;
   if (!existsSync(`${d}/report.json`)) reject("visual PASS needs reviews/visual-proof/report.json: an agent's statement is not evidence, and the verifier reads that report. Produce it with the visual-proof skill (its RESULT must be PASS), or submit UNSUPPORTED/BLOCKED with the reason");
   /** @param {string} f @returns {any} */
   const json = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return undefined; } };
   const rep = json(`${d}/report.json`);
   const res = rep !== undefined && rep !== null ? String(rep.result || '') : '';
-  if (res !== 'PASS') reject(`visual PASS contradicts reviews/visual-proof/report.json (RESULT: ${res === '' ? 'unreadable' : res}): a report that is FAIL or INCONCLUSIVE is never a gate PASS (submit FAIL with its blocking rows, or UNSUPPORTED for INCONCLUSIVE)`);
+  if (res === 'FAIL' && existsSync(`${d}/${VISUAL_BASE}`)) baseRows = visualBaseRows(ctx, id, d);
+  else if (res !== 'PASS') reject(`visual PASS contradicts reviews/visual-proof/report.json (RESULT: ${res === '' ? 'unreadable' : res}): a report that is FAIL or INCONCLUSIVE is never a gate PASS (submit FAIL with its blocking rows, or UNSUPPORTED for INCONCLUSIVE; a failed item the base revision has too is information only with reviews/visual-proof/${VISUAL_BASE}, A428)`);
   // A413: cells reused from the earlier visual record count only for viewports outside the widths the fix round changed, and only when they are that record's cells unchanged
   if (rep.reused !== undefined) {
     const dir = runDir(ctx, id);
@@ -146,6 +148,41 @@ function recordVisualCheck(ctx, id, result) {
     if (mp !== null) cur = rationaleLineOf(ctx, i, mp);
     if (shaOf(cur) !== b) reject(`visual PASS: the DESIGN.md line for pattern ${i} is not the text the user approved (changed or removed since): ask for the approval again`);
   }
+  return baseRows;
+}
+
+/** A428: the base revision's measurement under the same command, beside the change's report. */
+const VISUAL_BASE = 'base/report.json';
+
+/**
+ * A428 (issue 422 AC-1, AC-2): a visual PASS on a FAIL report. Computed by the installed validate-visual.mjs `--base` from the two reports, never from the result text:
+ * every failed item must be measured with the same result on the base revision (check, page, viewport, selector, value) under the same command, the base report must
+ * be valid and name the run's base commit (`repository.base_sha`), and without those items the report must be a PASS. Anything else is refused and stays blocking
+ * (an item absent, different or not measured on the base, a judged violation, a lint finding, a criterion's own measurement). Returns the info rows that name the base.
+ * @param {Context} ctx @param {string} id @param {string} d the visual-proof folder @returns {string[]}
+ */
+function visualBaseRows(ctx, id, d) {
+  const why = (/** @type {string} */ t) => reject(`visual PASS contradicts reviews/visual-proof/report.json (RESULT: FAIL) and the base measurement does not make it information (A428): ${t}; submit FAIL with the blocking rows (validate-visual.mjs --base --rows marks the rows the base has too as info)`);
+  const script = `${ctx.root}/.agents/skills/visual-proof/scripts/validate-visual.mjs`;
+  if (!existsSync(script)) why('.agents/skills/visual-proof/scripts/validate-visual.mjs is missing (proofline upgrade installs it)');
+  const dir = runDir(ctx, id);
+  const base = sectionValue(ctx, dir, 'repository', 'base_sha');
+  const full = /^[0-9a-f]{7,64}$/.test(base) ? git(ctx, ['rev-parse', '--verify', '--quiet', `${base}^{commit}`]).out.trim() : '';
+  if (!/^[0-9a-f]{40}$/.test(full)) why(`the run's base commit (repository.base_sha ${base || 'missing'}) cannot be resolved`);
+  // the frozen PLAN.md, as QA validates (its visual_proof criteria and visual_writes allowance count); the UI spec has no place the control plane knows (limits A428.4)
+  const plan = existsSync(`${dir}/PLAN.md`) ? ['--plan', `${dir}/PLAN.md`] : [];
+  const r = proc.run(process.execPath, [script, `${d}/report.json`, '--base', `${d}/${VISUAL_BASE}`, ...plan, '--json'], { cwd: ctx.root, env: ctx.childEnv(), input: '', stdio: ['pipe', 'pipe', 'pipe'] });
+  /** @type {any} */ let v = null;
+  try { v = JSON.parse(r.stdout.toString('utf8')); } catch { v = null; }
+  if (v === null || typeof v !== 'object') why(`validate-visual.mjs --base gave no result (${Buffer.concat([r.stdout, r.stderr]).subarray(0, 200).toString('latin1').replace(/\n/g, ' ')})`);
+  if (v.valid !== true) why(`reviews/visual-proof/report.json is invalid: ${(Array.isArray(v.errors) ? v.errors : []).slice(0, 3).join('; ')}`);
+  if (v.computed !== 'FAIL') why(`the report computes ${String(v.computed)}, not FAIL`);
+  const b = v.base;
+  if (b === null || typeof b !== 'object' || b.usable !== true) why(`the base report cannot be compared: ${String(b?.why ?? 'no base result')}`);
+  if (b.revision !== full) why(`the base report measured ${String(b.revision)}, not the run's base commit ${full}`);
+  if (b.computed !== 'PASS') why(`without the ${Array.isArray(b.same) ? b.same.length : 0} failed item(s) the base has too the report is ${String(b.computed)}: ${(Array.isArray(b.reasons) ? b.reasons : []).slice(0, 6).join('; ')}`);
+  const digest = hashFile(`${d}/${VISUAL_BASE}`).slice(0, 12);
+  return (Array.isArray(b.same) ? b.same : []).map((/** @type {unknown} */ l) => `-|BASE-SAME ${String(l).replace(/[|\n\r]/g, '/')}|measured; reviews/visual-proof/${VISUAL_BASE} sha256:${digest}`);
 }
 
 /** The lines of RAW that start with KEY: (header names are upper case). @param {string} raw @param {RegExp} re */
@@ -345,7 +382,12 @@ function recordValidate(ctx, id, raw) {
     }
     if (!/[^ \t\n\v\f\r]/.test(questions)) reject('NEEDS_INPUT needs a QUESTIONS: block');
   }
-  if (kind === 'gate' && role === 'qa' && focus === 'visual') recordVisualCheck(ctx, id, res);
+  if (kind === 'gate' && role === 'qa' && focus === 'visual') {
+    // A428: the control plane's own info rows for the failed items the base revision has too (the agent's rows stay as written)
+    const rows = recordVisualCheck(ctx, id, res);
+    let next = Math.max(0, ...findings.map((r) => Number(r.split('|')[0].replace(/^[^]*-/, '')) || 0), otherFocusMaxId(ctx, dir, gate, focus)) + 1;
+    for (const r of rows) findings.push(`${gate}-${next++}|info|${r}`);
+  }
   if (kind === 'gate' && res !== 'BLOCKED') gatePreconditions(ctx, id, gate);
   return { role, res, kind, gate, focus, conf, ap, fp, grill, added, ue, findings, questions, marks };
 }

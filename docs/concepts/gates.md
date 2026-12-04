@@ -161,6 +161,7 @@ review; the implementer is told to use the project's own logger and standard and
 - The `visual` focus (visual-proof skill, A82) uses the same INCONCLUSIVE mapping: a required cell or criterion
   it could not measure is submitted as UNSUPPORTED with a `visual INCONCLUSIVE:` reason (A93). Its browser
   blocks every request outside the page's own origin, and it never drives a backend with a real database. A failed technical SEO item (A158) is a blocking row like any measured failure; a fact it cannot measure is an info row.
+  A failed item the base revision has too is information, not a block (A428): QA measures `repository.base_sha` with the same `visual.json` (`measure.mjs --repo <base worktree> --revision <base sha> --out reviews/visual-proof/base`; refused unless that commit is checked out there and the tree is clean, and a `file:` base_url is inside that worktree; the base is served at another folder or port than the change), and a visual PASS on a FAIL report is recorded only when the installed `validate-visual.mjs --base` finds every failed item (check, page, viewport, selector, value) with the same result there and the report is a PASS without them. The record adds one `info` row per item naming the base commit. An item absent, different or not measured on the base, a criterion's own measurement, a judged violation and a lint finding stay blocking.
 - The mapping lives in `.agents/config.yaml` and is frozen with the plan; the lead cannot change it during a run.
 
 Two of these focuses are tool-free (decision A88):
