@@ -1088,18 +1088,6 @@
       "test_ms": 2000,
       "suite_ms": 10000
     },
-    "tests/hook/posttool-ask-batch.test.mjs": {
-      "test_ms": 13300,
-      "suite_ms": 34000
-    },
-    "tests/hook/posttool-ask-codex.test.mjs": {
-      "test_ms": 20000,
-      "suite_ms": 29000
-    },
-    "tests/hook/posttool-ask.test.mjs": {
-      "test_ms": 8600,
-      "suite_ms": 37300
-    },
     "tests/hook/pretool-bash.test.mjs": {
       "test_ms": 8500,
       "suite_ms": 20000

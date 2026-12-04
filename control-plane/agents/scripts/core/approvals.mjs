@@ -318,7 +318,7 @@ function hasValidOpenRequest(ctx, dir) {
   }
   for (const [slug, num] of newest) {
     if (!validRequestFile(ctx, dir, `${num}-request-${slug}.yaml`)) continue;
-    if (!all.some((n) => { const a = /^([0-9]{3})-(.*)\.yaml$/.exec(n); return a !== null && a[2] === slug && a[1] >= num; })) return true;
+    if (!all.some((n) => answersRequest(n, slug, num))) return true;
   }
   return false;
 }
@@ -409,7 +409,7 @@ function waitingKinds(ctx, ad) {
   for (const [slug, num] of newest) {
     const f = `${ad}/${num}-request-${slug}.yaml`;
     if (!validRequestFile(ctx, ad, `${num}-request-${slug}.yaml`)) continue;
-    if (all.some((n) => { const a = /^([0-9]{3})-(.*)\.yaml$/.exec(n); return a !== null && a[2] === slug && a[1] >= num; })) continue;
+    if (all.some((n) => answersRequest(n, slug, num))) continue;
     out.add(gateField(ctx, f, 'joint') || (gateField(ctx, f, 'delivery') !== '' ? 'delivery' : gateField(ctx, f, 'kind')));
   }
   if (captureId !== '') {
@@ -428,6 +428,9 @@ function waitingKinds(ctx, ad) {
  * scope `-` and for a lexical check without a project. With one or more of them a reply must say which run it approves (the multi-run rule of `approvalMultiScan`).
  * @param {Context} ctx @param {string} runId @returns {Array<{ id: string, words: string[] }>}
  */
+/** A425 review: does any real run of the project (this tree, the main tree, its worktrees) have a valid open request? @param {Context} ctx */
+export function anyRunWaiting(ctx) { return projectRuns(ctx).some((r) => hasValidOpenRequest(ctx, `${r.dir}/approvals`)); }
+
 export function otherWaitingRuns(ctx, runId) {
   if (runId === '' || runId === '-') return [];
   /** @type {Array<{ id: string, words: string[] }>} */ const out = [];
@@ -577,8 +580,24 @@ export function pendingRequest(ctx, id, kind) {
   if (r === null) return null;
   const n = Number(seq3(r) || '0');
   for (const f of approvalFiles(ctx, id, kind)) if (Number(seq3(f) || '0') >= n) return null;
+  for (const f of closedFiles(ctx, id, kind)) if (Number(seq3(f) || '0') >= n) return null;
   return r;
 }
+
+/**
+ * Issue 420 (AC-5, AC-6): the records that close a request WITHOUT an approval, `NNN-closed-<slug>.yaml`: the user rejected it, or a newer request of the kind superseded it. A request is
+ * open while no approval and no such record has a number at or above its own. Such a record approves nothing (no `answered_by`, no `consumed`; `findApproval` never reads it).
+ * @param {Context} ctx @param {string} id @param {string} kind
+ */
+export function closedFiles(ctx, id, kind) {
+  const dir = approvalsDirOf(ctx, id);
+  const slug = kindSlug(kind);
+  return sortedNames(dir, /^[0-9]{3}-closed-/).filter((n) => closesSlug(n, slug)).map((n) => `${dir}/${n}`);
+}
+/** Is NAME an approval record (`NNN-<slug>.yaml`) or a closing record (`NNN-closed-<slug>.yaml`) of SLUG, with the number NUM or above? @param {string} name @param {string} slug @param {string} num */
+const answersRequest = (name, slug, num) => { const a = /^([0-9]{3})-(.*)\.yaml$/.exec(name); return a !== null && (a[2] === slug || a[2] === `closed-${slug}`) && a[1] >= num; };
+/** @param {string} name @param {string} slug */
+const closesSlug = (name, slug) => name === `${name.slice(0, 3)}-closed-${slug}.yaml`;
 
 /**
  * `approval_pending_pairs [RUNID]`: [target, kind] of every open request of the run and of the no-run scope.

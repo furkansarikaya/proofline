@@ -175,7 +175,7 @@ Probed in a throwaway project with a logging hook (`claude -p --setting-sources 
 - The model's `request_user_input` call reached the client as the server request `item/tool/requestUserInput` (`questions[]` with `id header question options isOther isSecret`).
 - PreToolUse and PostToolUse fired with `tool_name: "request_user_input"`, `tool_input` `{questions: [{id, header, question, options: [{label, description}]}]}` as the
   model wrote it, `tool_use_id` (`call_...`, equal to the request's `itemId`) and `session_id` equal to the thread id; PostToolUse `tool_response` is a JSON TEXT
-  `{"answers":{"<id>":{"answers":["<label>"]}}}`. Recorded in `tests/hook/fixtures/codex-0.172.0-request-user-input.json`.
+  `{"answers":{"<id>":{"answers":["<label>"]}}}`. proofline no longer uses this tool (issue 420: every question is answered in writing); the fixture was removed with it.
 - Not verified: the Codex terminal UI as the client (the probe's own client answered), a typed "Other" answer, and whether PostToolUse `additionalContext` reaches the model.
 
 A415 (issue 408 AC-2, 2026-12-01, macOS, `gpt-6-sol` at effort medium): a reviewer dispatched by `dispatch.sh` on Codex 0.172.0, in a project its `CODEX_HOME` trusted, ran with the log header

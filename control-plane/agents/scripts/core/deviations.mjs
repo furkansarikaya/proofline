@@ -3,7 +3,7 @@
 // --reason TEXT`); the control plane writes the question itself: one numbered question, a `DEVIATION:` line per finding with the finding's STABLE KEY (gates.mjs
 // findingWaiverKey: gate, focus, file, the content of the finding's line and its place among equal lines; never the reviewer's wording or the id), the reason and the three
 // options "accept deviations" | "widen the task" | "stop". Its sealed `ask` row carries `deviations=<n>` (a question the lead wrote with plain `ask` never does), and the
-// user's answer, recorded only from the message the prompt hook hands over (or the option UI), carries `choice=accept-deviations` on its sealed `answer` row.
+// user's answer, recorded only from the message the prompt hook hands over, carries `choice=accept-deviations` on its sealed `answer` row.
 // A later finding is covered (`deviationCover`) only when: the gate is not SECRETS or SECURITY; it has a key; the question file still hashes to its `ask` row; the LAST answer
 // row of that question is the user's and chose to accept; a DEVIATION line names the same gate and key; and the record holds no more findings with that key than the question
 // listed. Then `agent.sh waive <ID> <FINDING-ID>` writes the waiver without a new approval request: its approval is the user's answer file and its reason the question's reason.

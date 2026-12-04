@@ -1,6 +1,6 @@
 # Prompt kataloğu
 
-<!-- translated-from: docs/guides/prompt-catalogue.md; blob: 79696ade9d6d1dd3e883f1b48966a651c8e1ce03 -->
+<!-- translated-from: docs/guides/prompt-catalogue.md; blob: 4650323e1bb2edc0fede29035e279be6630a812e -->
 
 Bu belge, [prompt-catalogue.md](../prompt-catalogue.md) İngilizce sayfasının Türkçe çevirisidir; çevirinin izlediği İngilizce metnin git blob kimliği dosya başındaki `translated-from` satırındadır. İngilizce sürüm esastır, çeviri geride kalabilir (CI bunu uyarı olarak bildirir).
 
@@ -97,8 +97,8 @@ Ajan oturumuna yapıştırabileceğin prompt'lar. Claude Code'da `/proofline <al
 |---|---|
 | Batch'i planla: tek özet, bağımlılık sırasıyla | `/proofline batch TASK-001 TASK-002` veya `/proofline batch all` |
 | Tracker issue'larından batch planla (her issue planlanırken bir kez yerel kopyaya çekilir) | `/proofline batch 12 13` (GitHub), `/proofline batch GL-7` (GitLab), `/proofline batch PROJ-4` (Jira) |
-| Özetin tamamını onayla (task'larının plan ve teslim onayları, başka hiçbir şey) | `approve batch` |
-| Özetteki ön kontrol sorularını cevapla | `Q1 a, Q2 b` veya `all recommended` (beklenen bilinen sorunlar listesi için asla); lead bir soru için runtime'ın seçenek penceresini açtığında bir seçeneğe tıkla (A381; onayın kendisi her zaman yazılır) |
+| Özetin tamamını onayla (task'larının plan ve teslim onayları, başka hiçbir şey) ya da reddet (istek kapanır, bir daha sorulmaz) | `approve batch` veya `reject` |
+| Özetteki ön kontrol sorularını cevapla | `Q1 a, Q2 b` veya `all recommended` (beklenen bilinen sorunlar listesi için asla); her soru yazarak cevaplanır (issue 420) |
 | Bir kesintiden sonra devam et | `/proofline batch` |
 | Sabah tablosu, yalnızca kayıtlardan | `proofline batch status` |
 | Batch'i iptal et; run'larını, worktree'lerini ve batch dosyalarını temizle (başka task'lara dokunulmaz; commit edilmemiş iş adıyla gösterilir ve sen silinsin diyene kadar kalır) | `batch'i iptal et ve temizle` |
