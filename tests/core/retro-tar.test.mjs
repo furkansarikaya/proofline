@@ -128,10 +128,13 @@ test('A417 review: a reader thread that fails still answers (reader-failed), and
   assert.equal(readTarGz(f, want).files.get('R-11/LEDGER.log'), 'x\n', 'the same archive is read when the thread answers');
 });
 
-test('A417: the archive writer and the retro reader agree on one list: scratch/ and screenshots are left out, the ledger and every other record are kept', () => {
+// A422 (issue 434): the Windows form (the kept entries staged in a private folder that tar walks, since the Windows tar cannot open a non-ASCII name of a -T list) is run on
+// every platform too, with the same tree and the same assertions. Off Windows this form cannot fail for the Windows cause (the local tar reads a -T list of any name):
+// it only shows that staging keeps exactly the list; the proof of the fix is the windows-core leg, where the -T form failed and this form passes.
+for (const platform of [...new Set([process.platform, 'win32'])]) test(`A417: the archive writer and the retro reader agree on one list: scratch/ and screenshots are left out, the ledger and every other record are kept (${platform} form)`, () => {
   for (const n of ARCHIVE_LIST.reads) assert.equal(archiveSkips(n), false, `${n}: retro reads it, the writer must keep it`);
   assert.ok(RETRO_WANT.test('GH-48/LEDGER.log') && !RETRO_WANT.test('GH-48/scratch/LEDGER.log'));
-  const root = path.join(T, 'main');
+  const root = path.join(T, `main-${platform}`);
   const run = path.join(root, '.agents/runs/GH-48');
   const files = { 'LEDGER.log': 'seq=1 row\n', 'RUN.yaml': 'a: b\n', 'gates/001-QA.yaml': 'gate: QA\n', 'reviews/visual-proof/report.json': '{}\n', 'reviews/visual-proof/validator.txt': 'RESULT: FAIL\n',
     'reviews/visual-proof/screenshots/en-phone.png': 'png', 'reviews/qa/shot.JPG': 'jpg', 'reviews/qa/özet-çıktı.md': 'non-ASCII name\n', 'scratch/v2-prev/index.html': '<p>copy</p>', 'scratch/notes.txt': 'x', 'results/003-architect.result.md': '| id |\n' };
@@ -141,9 +144,10 @@ test('A417: the archive writer and the retro reader agree on one list: scratch/ 
   assert.deepEqual(archiveEntries(run), kept);
   /** @type {string[]} */ const said = [];
   const ctx = /** @type {any} */ ({ config: () => ({ get: (/** @type {string} */ _k, /** @type {string} */ d) => d }), sharedMain: () => root, cwd: root, childEnv: () => ({ ...process.env, LC_ALL: 'C' }), out: (/** @type {string} */ s) => said.push(s) });
-  archiveRun(ctx, 'GH-48', run);
+  archiveRun(ctx, 'GH-48', run, platform);
   const dir = path.join(root, '.agents/local/archive/GH-48');
   const arc = readdirSync(dir).find((n) => n.endsWith('.tar.gz')) ?? '';
+  assert.deepEqual(readdirSync(dir), [arc], 'only the archive is left (no staging folder)');
   assert.match(said.join(''), /evidence archived: /);
   const r = readTarGz(path.join(dir, arc), /^GH-48\/.+[^/]$/);
   assert.equal(r.ok, true, r.why);
@@ -152,4 +156,17 @@ test('A417: the archive writer and the retro reader agree on one list: scratch/ 
   assert.deepEqual(names, kept.filter((k) => k in Object.fromEntries(Object.keys(files).map((p) => [`GH-48/${p}`, 1]))).sort());
   assert.equal(r.files.get(Buffer.from('GH-48/reviews/qa/özet-çıktı.md', 'utf8').toString('latin1')), 'non-ASCII name\n');
   assert.equal(r.files.get('GH-48/LEDGER.log'), 'seq=1 row\n');
+});
+
+test('A422 (issue 434): a failed archive names what tar said, so a failure on another platform can be read from its log; nothing is left behind', { skip: process.platform === 'win32' && 'the stand-in tar is a sh script' }, () => {
+  const root = path.join(T, 'main-fail');
+  const run = path.join(root, '.agents/runs/GH-49');
+  mkdirSync(run, { recursive: true }); writeFileSync(path.join(run, 'LEDGER.log'), 'seq=1 row\n');
+  const bin = path.join(T, 'bin-fail'); mkdirSync(bin, { recursive: true });
+  writeFileSync(path.join(bin, 'tar'), '#!/bin/sh\necho "tar: first line" >&2\necho "tar.exe: : Couldn\'t visit directory: No such file or directory" >&2\nexit 2\n', { mode: 0o755 });
+  const ctx = /** @type {any} */ ({ config: () => ({ get: (/** @type {string} */ _k, /** @type {string} */ d) => d }), sharedMain: () => root, cwd: root,
+    childEnv: () => ({ ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, LC_ALL: 'C' }), out: () => {} });
+  assert.throws(() => archiveRun(ctx, 'GH-49', run), (/** @type {any} */ e) => /could not archive the records of GH-49 into .*; tar -c exit 2: tar: first line \| tar\.exe: : Couldn't visit directory: No such file or directory; the run is kept/.test(e.message));
+  assert.deepEqual(readdirSync(path.join(root, '.agents/local/archive/GH-49')), [], 'the partial archive is removed');
+  assert.deepEqual(readdirSync(run), ['LEDGER.log'], 'the run is kept');
 });

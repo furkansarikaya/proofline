@@ -11,7 +11,7 @@ import { describe, test } from 'node:test';
 import { repo } from './helpers.mjs';
 import { cfgMergeNew } from '../../control-plane/agents/scripts/core/cfgcli.mjs';
 import { checkConfigLines } from '../../control-plane/agents/scripts/core/commands/config-check.mjs';
-import { codexConfigDir, codexRoles, codexSessionsDir, codexTrust, permissionLine, sandboxBlockLines, sandboxPermission, workerSandboxArgs } from '../../control-plane/agents/scripts/core/codexsandbox.mjs';
+import { codexConfigDir, codexRoles, codexSessionsDir, codexTrust, permissionLine, trustStep, sandboxBlockLines, sandboxPermission, workerSandboxArgs } from '../../control-plane/agents/scripts/core/codexsandbox.mjs';
 import { cfgSet } from '../../control-plane/agents/scripts/core/configset.mjs';
 import { skipOnWin32 } from '../lib/winpath.mjs';
 import { AB, bnew, binstall, fakes, mktask, summaryOf } from './batch-lib.mjs';
@@ -38,6 +38,19 @@ describe('the permission value', () => {
     assert.equal(old.failover, false);
     assert.match(permissionLine(d), /^codex workers: no OS sandbox \(danger-full-access, as a Claude worker; the hooks guard both\), failover to the Claude implementer on a sandbox block: off$/);
     assert.match(permissionLine(on), /sandbox block: ON$/);
+  });
+  test('A422 (issue 434): a key in another spelling of the folder is not trusted (8.3 short name, other separators or drive case, relative, a link); the key must be written as the hint shows', () => {
+    // fail closed (A415): the keys are compared as written with the folder and its real path; whether Codex itself matches another spelling is not known
+    const long = 'C:\\Users\\runneradmin\\AppData\\Local\\Temp\\p\\cs-trust';
+    const dirs = ['C:/Users/runneradmin/AppData/Local/Temp/p/cs-trust', long];   // as doctor passes them: git's root and its real path
+    const table = (/** @type {string} */ p) => `[projects.${JSON.stringify(p)}]\ntrust_level = "trusted"\n`;
+    for (const k of ['C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\p\\cs-trust', 'c:\\Users\\runneradmin\\AppData\\Local\\Temp\\p\\cs-trust', 'C:/Users/runneradmin/AppData/Local/Temp/p/cs-trust/sub/..',
+      '.', '..\\cs-trust', 'C:cs-trust', '\\Users\\runneradmin\\AppData\\Local\\Temp\\p\\cs-trust', 'C:\\link-to-cs-trust'])
+      assert.deepEqual(codexTrust(table(k), dirs), { trusted: false, why: 'untrusted' }, `another spelling is not trusted: ${k}`);
+    for (const d of dirs) assert.deepEqual(codexTrust(table(d), dirs), { trusted: true, why: 'trusted' }, `the spelling the product reads: ${d}`);
+    // the hint names the real path, the spelling that matches
+    assert.match(trustStep('C:\\h\\.codex/config.toml', long), /\[projects\."C:\\\\Users\\\\runneradmin\\\\AppData\\\\Local\\\\Temp\\\\p\\\\cs-trust"\] and trust_level = "trusted"$/);
+    assert.deepEqual(codexTrust(table(JSON.parse(`"${trustStep('f', long).match(/\[projects\."(.*)"\]/)?.[1]}"`)), dirs), { trusted: true, why: 'trusted' }, 'the key written as the hint shows is trusted');
   });
   test('A415: the sandbox arguments of a Codex worker are danger-full-access and name no permission profile', () => {
     assert.deepEqual(workerSandboxArgs(), ['-s', 'danger-full-access']);
