@@ -177,7 +177,7 @@ test('discard-stray evidence/<file> (A219): never a record, a registered artifac
   mkdirSync(`${ld}/evidence/deep`); writeFileSync(`${ld}/evidence/deep/x.txt`, 'x\n'); writeFileSync(`${ld}/evidence/.hid`, 'x\n');
   for (const [name, msg] of /** @type {Array<[string, string]>} */ ([
     ['evidence/../PLAN.md-E', 'relative to the run directory'], ['evidence/../../../outside.txt', 'relative to the run directory'], ['../LC/evidence/real.txt', 'relative to the run directory'],
-    [`${d}/outside.txt`, ABS_MSG], [`${ld}/evidence/gated.txt`, ABS_MSG],
+    [`${d}/outside.txt`, ABS_MSG], [`${ld}/evidence/gated.txt`, 'relative to the run directory'],
     ['evidence/.hid', 'relative to the run directory'], ['Evidence/real.txt', 'not a plain folder'], ['evidence//real.txt', 'relative to the run directory'],
     ['evidence/', 'relative to the run directory'], ['evidence/sp ace', 'may contain only'], ['evidence/taſtk.md', 'may contain only'], ['x/evidence/real.txt', 'not a plain folder'],
   ])) {
