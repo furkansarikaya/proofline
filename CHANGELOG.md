@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.253 — 2026-12-05
+
+- Fix (A431): the second full run still failed one Windows `core` test: the `discard-stray` absolute-path case whose path holds the hidden `.agents` part expects the `relative to the run directory` text on every host. Test only.
+
 ## 0.0.252 — 2026-12-05
 
 - Fix (A431): the first full run after the A424 to A428 merges failed five tests of the Windows `core` legs. `lessons promote` now writes the promoted page into its ledger row with `/` on every host (it wrote `\` on Windows); the tests of the reasoned waive, the tracker coverage and the discard-stray refusal no longer assume a `/` host (repository root from `fileURLToPath`, printed paths compared with `/`, the Windows text for an absolute path).
