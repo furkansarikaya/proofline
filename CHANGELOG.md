@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.256 — 2026-12-09
+
 - Fix (A434, issue 446): an artifact-only defect at DONE has a way out. `submit` judges a report as the snapshot it becomes, so a visual report with unquoted non-English text is refused at submit; the DONE language refusal names the role from the gate record and prints an artifact-only `amend` (`fix_scope` of `.agents/runs/<ID>/` artifacts), after which `handoff IMPLEMENTED` needs no code change, SECRETS and the named gate focuses run again and the other gates keep their records while the task-owned patch is unchanged; a run that ends after an amend shows `pass (before amend NNN)` in `summary` and the report facts; a qa DONE carries no `gate=QA` label.
 
 ## 0.0.255 — 2026-12-09
