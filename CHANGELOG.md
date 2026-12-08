@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.255 — 2026-12-09
+
 - Fix (A433, issue 447): the test review converges on a COMPLEX run. The first REVIEW_TESTS round sweeps every unit of the validator and guard code (both directions of each limit) and reports all survivors at once, bounded by the plan's new `per_unit:` budget, which the control plane counts; the implementer replays the reviewer's mutants with `agent.sh build-record <ID> mutant-list` and `mutant-copy` (a copy in the run's scratch the hook already permits); a waived finding is printed `waived (waivers/NNN)` in later result files; after the second round that finds only surviving mutants on code the fix round did not change, `next` asks one question (`agent.sh ask <ID> --survivors`) instead of a silent third round; the Facts block counts fix rounds per reopen segment (`3 of 3, then 3 of 3 after reopen 034`).
 
 ## 0.0.254 — 2026-12-09
