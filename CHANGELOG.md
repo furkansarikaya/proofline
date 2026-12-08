@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.256 — 2026-12-09
+
+- Fix (A434, issue 446): an artifact-only defect at DONE has a way out. `submit` judges a report as the snapshot it becomes, so a visual report with unquoted non-English text is refused at submit; the DONE language refusal names the role from the gate record and prints an artifact-only `amend` (`fix_scope` of `.agents/runs/<ID>/` artifacts), after which `handoff IMPLEMENTED` needs no code change, SECRETS and the named gate focuses run again and the other gates keep their records while the task-owned patch is unchanged; a run that ends after an amend shows `pass (before amend NNN)` in `summary` and the report facts; a qa DONE carries no `gate=QA` label.
+
 ## 0.0.255 — 2026-12-09
 
 - Fix (A433, issue 447): the test review converges on a COMPLEX run. The first REVIEW_TESTS round sweeps every unit of the validator and guard code (both directions of each limit) and reports all survivors at once, bounded by the plan's new `per_unit:` budget, which the control plane counts; the implementer replays the reviewer's mutants with `agent.sh build-record <ID> mutant-list` and `mutant-copy` (a copy in the run's scratch the hook already permits); a waived finding is printed `waived (waivers/NNN)` in later result files; after the second round that finds only surviving mutants on code the fix round did not change, `next` asks one question (`agent.sh ask <ID> --survivors`) instead of a silent third round; the Facts block counts fix rounds per reopen segment (`3 of 3, then 3 of 3 after reopen 034`).

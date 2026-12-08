@@ -198,6 +198,9 @@ export function languageOwner(hit) {
   const m = /(?:^|\/)\.agents\/runs\/[^/]+\/(.+?)(?::[0-9]+)?$/.exec(hit);
   if (m === null) return '';
   const rel = m[1];
+  // A434: a snapshot submit made carries its author's role in its name (`reports/snapshots/<sha12>-<role>-<path>`); it is not the implementer's file
+  const sn = /^reports\/snapshots\/[0-9a-f]{12}-([a-z_]+)-/.exec(rel);
+  if (sn !== null) return sn[1];
   const roles = /** @type {Array<[RegExp, string]>} */ ([
     [/^(TASK\.md|design\/INTENT\.md)$/, 'task_author'],
     [/^(QA_PLAN\.md|QA_REPORT\.md|reviews\/visual-proof\/|reviews\/test-trust\/qa\/)/, 'qa'],
@@ -261,24 +264,32 @@ export function languageHit(ctx, file, text, hint, history, epochs = null) {
   return scanLine(text, file, hint, history, ok, null, epochs);
 }
 
-/** `language_scan FILE...`: the "relative-path:line" hits of the files that hold non-English text; a missing file is skipped. @param {Context} ctx @param {string[]} files */
-export function languageScanFiles(ctx, files, hint = '') {
+/**
+ * `language_scan FILE...`: the "relative-path:line" hits of the files that hold non-English text; a missing file is skipped. AS maps a file to the path its rules are judged under (A434: a
+ * report submit snapshots is judged as the snapshot it becomes, so a path exemption of the report does not hide a snapshot that DONE scans); the hit names the file itself.
+ * @param {Context} ctx @param {string[]} files @param {string} [hint] @param {Map<string, string>} [as]
+ */
+export function languageScanFiles(ctx, files, hint = '', as = new Map()) {
   const { history, epochs } = historyOf(ctx);
   /** @type {string[]} */ const hits = [];
   for (const f of files) {
     if (!isFile(f)) continue;
     const text = readBytes(f);
     if (text === null) continue;
-    const hit = languageHit(ctx, f, text, hint, history, epochs);
+    const hit = languageHit(ctx, as.get(f) ?? f, text, hint, history, epochs);
     if (hit !== 0) hits.push(`${f.startsWith(`${ctx.root}/`) ? f.slice(ctx.root.length + 1) : f}:${hit}`);
   }
   return hits;
 }
 
-/** `language_fail_text WHERE` @param {string} where */
-export function languageFailText(where) {
+/** `language_fail_text WHERE` @param {string} where @param {string[] | null} [ownerHits] the hits whose owner is named from the path (all of WHERE by default; A434: the artifact of a gate record names its role elsewhere) */
+export function languageFailText(where, ownerHits = null) {
   // A352: who must fix which file; the owner rewrites it, no other role edits it and nobody transliterates it
-  const owners = [...new Set(where.split(/\s+/).map((h) => { const r = languageOwner(h); return r === '' ? '' : `the ${r} role must rewrite ${h.replace(/:[0-9]+$/, '')}`; }).filter((x) => x !== ''))];
+  const owners = [...new Set((ownerHits ?? where.split(/\s+/)).map((h) => { const r = languageOwner(h); const f = h.replace(/:[0-9]+$/, '');
+    if (r === '') return '';
+    // A434: a snapshot submit made is a hashed copy a gate record may bind: no role edits it, the role writes a new report (past IMPLEMENTED through an artifact-only amend)
+    if (/(?:^|\/)\.agents\/runs\/[^/]+\/reports\/snapshots\//.test(f)) return `${f} is a snapshot of the ${r} role that is never edited in place: the ${r} role writes a new report and submits it (after CODE_DONE, when the snapshot is the artifact of a current gate record, through an artifact-only amend that names it)`;
+    return `the ${r} role must rewrite ${f}`; }).filter((x) => x !== ''))];
   return `${FAIL_TEXT(where)}${owners.length > 0 ? `. owner: ${owners.join('; ')} (the lead does not edit another role's file; a sentence that is not product text is written in English, or its text is put in TASK.md first)` : ''}`;
 }
 

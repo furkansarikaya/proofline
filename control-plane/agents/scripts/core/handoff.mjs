@@ -22,7 +22,7 @@ import { ensurePlanningWindow } from './planningattest.mjs';
 import { settleSpecialists } from './specialists.mjs';
 import { recordSurvivors } from './survivors.mjs';
 import { survivorsStopText } from './edgecases.mjs';
-import { fixRoundsSpent, fixRoundsUsed, gateLatestFile, gateStatus, maxFixRounds, secretsFixRoundsUsed, notMutatedFinding, testReviewCap, testReviewCapReason, testReviewClock, testReviewMinutesCap, testReviewRounds, patchManifest, reopenedFindings, requiredGates, taskPatchFingerprint, verifyLifecycleGates, verifyMutationOwnership, verifyRequiredGates } from './gates.mjs';
+import { amendReopens, currentGateRecord, fixRoundsSpent, fixRoundsUsed, gateLatestFile, gateStatus, maxFixRounds, secretsFixRoundsUsed, notMutatedFinding, testReviewCap, testReviewCapReason, testReviewClock, testReviewMinutesCap, testReviewRounds, patchManifest, reopenedFindings, requiredGates, taskPatchFingerprint, verifyLifecycleGates, verifyMutationOwnership, verifyRequiredGates } from './gates.mjs';
 import { git } from './git.mjs';
 import { languageFailText, languageScanFiles } from './language.mjs';
 import { ledgerAppend, verifySeal } from './ledger.mjs';
@@ -36,7 +36,7 @@ import { applyApprovedBudget } from './gatecmd.mjs';
 import { fileText, gateField, gatesEnforced, ledgerLines, ledgerRows, sectionKeyPresent, sectionValue, textLines, validTaskId } from './records.mjs';
 import { requireRun, runDir } from './runs.mjs';
 import { pathMatches } from './scope.mjs';
-import { pipelineClass, pipelineClassValid, taskChangedPaths, tierEffective } from './signals.mjs';
+import { pipelineClass, pipelineClassValid, riskGateFocuses, taskChangedPaths, tierEffective } from './signals.mjs';
 import { statusBlockUpdate } from './statusblock.mjs';
 import { scanKnowledgeSecrets } from './commands/runcmds.mjs';
 import { freshness, verifyKnowledgeScope, verifyScope, verifyWorkerEvidence, workerEvidenceHowTo } from './commands/verify.mjs';
@@ -211,6 +211,8 @@ export function verifyFixBound(ctx, id) {
   if (f === '') return;
   const patch = taskPatchFingerprint(ctx, dir);
   if (patch === gateField(ctx, f, 'patch_sha256')) {
+    // A434 (issue 446 AC-3): an artifact-only amend needs no tree change: only the gates it names run again, and only while the tree stays this one (gates.mjs artifactAmendCarry)
+    if (gateField(ctx, f, 'result') === 'reopen' && gateField(ctx, f, 'artifact_only') === 'yes') return;
     // A325: the one exception is an evidence-only repair (worker-evidence GREEN rerun) of a finding that only says a plan test has no recorded duration; the sealed ledger holds its row
     if (evidenceRepairCovers(ctx, id, f, patch)) return;
     fail(`no application/test change since the finding in ${f.slice(f.lastIndexOf('/') + 1)}: a fix must change the tree before it can be re-reviewed. Only when every open finding says a plan test has no recorded duration: agent.sh worker-evidence ${id} GREEN rerun (the control plane re-runs the plan-listed commands and records the durations; a fix round, no gate pass)`);
@@ -364,8 +366,40 @@ export function verifyRunLanguage(ctx, id) {
   };
   walk(dir, true);
   files.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  const hits = languageScanFiles(ctx, files);
-  if (hits.length > 0) fail(languageFailText(hits.join(' ')));
+  // A434: the artifact of a record an artifact-only amend replaced is history, like the gate records (never edited, never scanned again); the artifact of a record that decides a gate now is scanned
+  const { current, replaced } = artifactRecords(ctx, dir, id);
+  const hits = languageScanFiles(ctx, files.filter((f) => !replaced.has(f.slice(dir.length + 1)) || current.has(f.slice(dir.length + 1))));
+  if (hits.length === 0) return;
+  // A434 (issue 446 AC-2): a hit in the hashed artifact of a gate record names the role that wrote it (from the record) and the way to DONE; nobody edits that file in place
+  const way = [];
+  for (const h of hits) {
+    const rel = h.replace(/:[0-9]+$/, '').slice(`.agents/runs/${id}/`.length);
+    const rec = current.get(rel);
+    if (rec === undefined) continue;
+    const g = gateField(ctx, rec, 'gate'); const fc = gateField(ctx, rec, 'focus'); const role = gateField(ctx, rec, 'role');
+    way.push(`.agents/runs/${id}/${rel} is the hashed artifact of gates/${rec.slice(rec.lastIndexOf('/') + 1)} (gate ${g}${fc === '' ? '' : ` focus ${fc}`}), written by the ${role} role: it is never edited in place (an edit makes the gate stale and a gate cannot be recorded in CODE_DONE). The way to DONE: ask the user to authorize an artifact-only amend, then printf 'reason: <what is wrong in the report>\\nfix_scope: .agents/runs/${id}/${rel}\\nfix_instruction: the ${role} role writes the ${g}${fc === '' ? '' : ` ${fc}`} report again in English and submits it\\nauthorized_by: <the user's words>\\n' | agent.sh amend ${id}; agent.sh handoff ${id} IMPLEMENTED (no code change); agent.sh secret-scan ${id}; dispatch the ${role} role for ${g}${fc === '' ? '' : ` --focus ${fc}`}; then CODE_DONE, the completion report and DONE (the other gates keep their records while the tree is unchanged)`);
+  }
+  const owners = hits.filter((h) => !current.has(h.replace(/:[0-9]+$/, '').slice(`.agents/runs/${id}/`.length)));
+  const base = languageFailText(hits.join(' '), owners);
+  fail(way.length === 0 ? base : `${base}. ${way.join('. ')}`);
+}
+
+/**
+ * A434: the artifacts of the gate records that decide each required gate focus now (path -> record), and the artifacts an artifact-only amend named (the records it replaced).
+ * @param {Context} ctx @param {string} dir @param {string} id @returns {{ current: Map<string, string>, replaced: Set<string> }}
+ */
+function artifactRecords(ctx, dir, id) {
+  /** @type {Map<string, string>} */ const current = new Map(); /** @type {Set<string>} */ const replaced = new Set();
+  if (!gatesEnforced(ctx, dir)) return { current, replaced };
+  for (const g of requiredGates(ctx, dir)) {
+    for (const fc of ['-', ...riskGateFocuses(ctx, dir, g)]) {
+      const rec = currentGateRecord(ctx, dir, id, g, fc);
+      const a = rec === '' ? '' : gateField(ctx, rec, 'artifact');
+      if (a !== '') current.set(a, rec);
+    }
+  }
+  for (const r of amendReopens(ctx, dir)) if (gateField(ctx, r, 'artifact_only') === 'yes') for (const a of gateField(ctx, r, 'redo_artifacts').split(',')) if (a !== '') replaced.add(a);
+  return { current, replaced };
 }
 
 /** @param {string} f */

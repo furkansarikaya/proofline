@@ -472,6 +472,13 @@ function implementing(ctx, id, d, o, r, emit) {
     }
     o(`agent.sh handoff ${id} IMPLEMENTED`); r("the implementer's DONE result is recorded: record IMPLEMENTED now, do not wait and do not dispatch it again"); return;
   }
+  // A434: after an artifact-only amend nothing is implemented: IMPLEMENTED on the unchanged tree, then the gates it names run again
+  const f = latestFindingFile(ctx, d);
+  if (f !== '' && gateField(ctx, f, 'result') === 'reopen' && gateField(ctx, f, 'artifact_only') === 'yes' && gateField(ctx, f, 'patch_sha256') === taskPatchFingerprint(ctx, d)) {
+    o(`agent.sh handoff ${id} IMPLEMENTED`);
+    r(`artifact-only amend ${f.slice(f.lastIndexOf('/') + 1, f.lastIndexOf('/') + 4)}: no code change and no implementer; after IMPLEMENTED, SECRETS and ${gateField(ctx, f, 'redo').split(',').join(' ')} run again, the other gates keep their records`);
+    return;
+  }
   o(`dispatch.sh ${id} implementer`); o(`agent.sh handoff ${id} IMPLEMENTED`); emit(fixPathsLines(ctx, id, d)); r('implementation in progress');
 }
 

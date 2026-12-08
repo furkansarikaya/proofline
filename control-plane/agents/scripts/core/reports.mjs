@@ -5,7 +5,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { fail, ProoflineError, unsupported } from './errors.mjs';
 import { gateFingerprint } from './fingerprint.mjs';
 import { edgeCaseChainLines, followupNoteLines } from './edgecases.mjs';
-import { fixRoundsFactsText, fixRoundsUsed, gateFocusStatus, gateStatus, gateUnsupportedFocuses, maxFixRounds, maxSecretsFixRounds, requiredGates, secretsFixRoundsLedger, secretsFixRoundsUsed, taskOwnedPaths } from './gates.mjs';
+import { fixRoundsFactsText, fixRoundsUsed, gateFocusStatus, gateStatus, gateUnsupportedFocuses, maxFixRounds, maxSecretsFixRounds, requiredGates, secretsFixRoundsLedger, secretsFixRoundsUsed, statusBeforeAmend, taskOwnedPaths } from './gates.mjs';
 import { listNames } from './ledger.mjs';
 import { DEFAULT_FALLBACK, knowledgeDefaultTaken, knowledgeSuggestions } from './ksuggest.mjs';
 import { gateFacts, knownIssuesListed } from './knownissues.mjs';
@@ -34,10 +34,23 @@ function topology(ctx, d) {
 /** `gate_label ID GATE MODE NOW` @param {Context} ctx @param {string} d @param {string} id @param {string} g @param {string} now */
 function gateLabel(ctx, d, id, g, now) {
   let s = gateStatus(ctx, d, id, g, 'reuse', now);
+  // A434: the gate line shows the status before the amend only when every focus of the gate is missing (a focus recorded since, or carried, keeps the worst status as it is)
+  if (s === 'missing' && ['-', ...riskGateFocuses(ctx, d, g)].every((fc) => gateFocusStatus(ctx, d, id, g, fc, 'reuse', now) === 'missing')) s = endedLabel(ctx, d, id, g, '-', s);
   const u = gateUnsupportedFocuses(ctx, d, id, g, 'reuse', now);
   const k = knownIssuesListed(ctx) ? gateFacts(ctx, id, g).join(' ') : '';
   if (k !== '') s = `${s} (known issue: ${k})`;
   return u !== '' ? `${s} (unsupported: ${u})` : s;
+}
+
+/**
+ * A434 (issue 446 AC-4): in a run that ended (FAILED, BLOCKED) after an amend, a gate focus with no record since the amend shows the status its last record before the amend had,
+ * marked as such (`pass (before amend 054)`), instead of `missing`. History only: nothing is satisfied by it. @param {Context} ctx @param {string} d @param {string} id @param {string} g
+ * @param {string} fc @param {string} s the current status
+ */
+function endedLabel(ctx, d, id, g, fc, s) {
+  if (s !== 'missing' || !['FAILED', 'BLOCKED'].includes(sectionValue(ctx, d, 'execution', 'state'))) return s;
+  const before = statusBeforeAmend(ctx, d, id, g, fc);
+  return before === '' ? s : before;
 }
 
 /** `fix_rounds_done ID` @param {Context} ctx @param {string} d */
@@ -316,7 +329,7 @@ export function reportFacts(ctx, id) {
     const ids = (/** @type {string} */ f) => { const x = gateReportIds(ctx, d, g, f).join(' '); return x === '' ? 'none' : x; };
     ctx.out(`- Gate ${g}: ${gateLabel(ctx, d, id, g, fp)}; findings: ${ids('-')}\n`);
     // each risk sub-focus on a line of its own: its status and findings are never folded into the gate's
-    for (const fc of riskGateFocuses(ctx, d, g)) ctx.out(`  - Focus ${g}:${fc}: ${gateFocusStatus(ctx, d, id, g, fc, 'reuse', fp)}; findings: ${ids(fc)}\n`);
+    for (const fc of riskGateFocuses(ctx, d, g)) ctx.out(`  - Focus ${g}:${fc}: ${endedLabel(ctx, d, id, g, fc, gateFocusStatus(ctx, d, id, g, fc, 'reuse', fp))}; findings: ${ids(fc)}\n`);
   }
   // A202 item 27: a listed finding is shown, never hidden (its gate record keeps it)
   if (knownIssuesListed(ctx)) {

@@ -7,7 +7,8 @@ import { fail, ProoflineError } from './errors.mjs';
 import { findApproval, kindSlug, pendingRequest, approvalExample, approvalsDirOf } from './approvals.mjs';
 import { approvalTarget, mutantNeedFor, mutationBudget, requestApproval, runLanguage, nextNum, consumeApproval, requireLead, requireOpenRun } from './approve.mjs';
 import { gateFingerprint, hashFile } from './fingerprint.mjs';
-import { gatesDir, patchManifest, taskPatchFingerprint } from './gates.mjs';
+import { currentGateRecord, gateFocus, gatesDir, patchManifest, requiredGates, taskPatchFingerprint } from './gates.mjs';
+import { riskGateFocuses } from './signals.mjs';
 import { verifySeal } from './ledger.mjs';
 import { enforceTaskBranch, setRunValue } from './lifecycle.mjs';
 import { fieldFromText, justificationOk, led, must, oneLine, quietly, readStdin } from './lifeutil.mjs';
@@ -70,7 +71,15 @@ export function amendRun(ctx, id, input) {
   if (!justificationOk(finstr)) fail(`amend requires a specific fix_instruction (>=20 chars). ${amendHint(id)}`);
   if (auth.length < 3) fail(`amend requires authorized_by (who authorized reopening a completed run). ${amendHint(id)}`);
   if (fscope0 === '') fail(`amend requires fix_scope (comma-separated paths the fix may touch). ${amendHint(id)}`);
-  if (pchange !== 'yes') {
+  // A434 (issue 446 AC-3): a fix_scope of run artifacts only is an artifact-only amend: each path must be the hashed artifact (or the report it snapshots) of a gate record that decides its gate now
+  const runPrefix = `.agents/runs/${id}/`;
+  const named = scopeEntryPaths(fscope0);
+  const runNamed = named.filter((p) => p.startsWith(runPrefix));
+  /** @type {{ redo: string[], artifacts: string[] } | null} */ let art = null;
+  if (runNamed.length > 0) {
+    if (runNamed.length !== named.length) fail(`fix_scope mixes run artifacts (${runNamed.join(', ')}) with other paths: an artifact-only amend names run artifacts only (its gates run again on the unchanged tree); a product fix is an amend of its own`);
+    art = artifactRedoOf(ctx, id, dir, runNamed.map((p) => p.slice(runPrefix.length)));
+  } else if (pchange !== 'yes') {
     const maps = planScope(ctx, dir);
     if (!maps.ok) fail('invalid scope mapping');
     for (const p of scopeEntryPaths(fscope0)) if (!authorizedPath(maps.rows, p)) fail(`fix_scope names a path outside the frozen scope: ${p} (add 'plan_change: yes' and follow with an amendment + refreeze if the plan itself must change)`);
@@ -89,6 +98,7 @@ export function amendRun(ctx, id, input) {
     + `previous_execution_state: "${state}"\nprevious_handoff_state: "${prevHs}"\nprevious_knowledge_state: "${sectionValue(ctx, dir, 'execution', 'knowledge_state')}"\n`
     + `previous_implemented_patch_sha256: "${sectionValue(ctx, dir, 'handoff', 'implemented_patch_sha256')}"\nprevious_code_done_patch_sha256: "${sectionValue(ctx, dir, 'handoff', 'code_done_patch_sha256')}"\n`
     + `previous_completion_published: "${sectionValue(ctx, dir, 'completion_report', 'published')}"\nprevious_completion_receipt: "${sectionValue(ctx, dir, 'completion_report', 'receipt')}"\n`
+    + (art === null ? '' : `artifact_only: "yes"\nredo: ${art.redo.join(',')}\nredo_artifacts: ${art.artifacts.join(',')}\n`)
     + `timestamp: "${now().iso}"\n`;
   try { writeFileSync(`${gd}/${name}.yaml`, latin1Buf(rec)); } catch { fail('could not write reopen record'); }
   setRunValue(ctx, id, 'execution', 'state', 'AMENDING');
@@ -100,8 +110,33 @@ export function amendRun(ctx, id, input) {
   if (sectionKeyPresent(ctx, dir, 'completion_report', 'published')) { setRunValue(ctx, id, 'completion_report', 'published', 'false'); setRunValue(ctx, id, 'completion_report', 'receipt', 'PENDING'); }
   led(ctx, id, 'REOPEN', prevHs, 'IMPLEMENTING', `${ledgerToken(dir, `gates/${name}.yaml`)} authorized_by=${auth}: ${reason}`);
   trackerSync(ctx, id, 'reopen'); // A390: the task left done, the issue goes back (reopened, in-progress)
-  ctx.out(`run reopened: ${id} (${name}); handoff IMPLEMENTING, execution AMENDING ${bytes('—')} implement the bounded fix, then every required gate runs again\n`);
+  if (art !== null) ctx.out(`run reopened: ${id} (${name}); handoff IMPLEMENTING, execution AMENDING ${bytes('—')} artifact-only: no code change; agent.sh handoff ${id} IMPLEMENTED, then SECRETS and the named gate focuses run again (${art.redo.join(' ')}); the other gates keep their records while the tree stays unchanged\n`);
+  else ctx.out(`run reopened: ${id} (${name}); handoff IMPLEMENTING, execution AMENDING ${bytes('—')} implement the bounded fix, then every required gate runs again\n`);
   return 0;
+}
+
+/**
+ * A434: the gate focuses an artifact-only amend runs again. Each named run path (run-relative) must be the `artifact` of the record that decides a required gate focus now (its snapshot
+ * path, or the report path the snapshot was made from); a path that is no such artifact is refused. @param {Context} ctx @param {string} id @param {string} dir @param {string[]} rels
+ */
+function artifactRedoOf(ctx, id, dir, rels) {
+  /** @type {Array<{ key: string, artifact: string }>} */ const current = [];
+  for (const g of requiredGates(ctx, dir)) {
+    for (const fc of ['-', ...riskGateFocuses(ctx, dir, g)]) {
+      const rec = currentGateRecord(ctx, dir, id, g, fc);
+      const a = rec === '' ? '' : gateField(ctx, rec, 'artifact');
+      if (a !== '') current.push({ key: `${g}:${fc === '-' ? gateFocus(g) : fc}`, artifact: a });
+    }
+  }
+  /** @type {Set<string>} */ const redo = new Set(); /** @type {Set<string>} */ const artifacts = new Set();
+  for (const rel of rels) {
+    if (rel.includes('..') || rel === '') fail(`fix_scope names an invalid run path: .agents/runs/${id}/${rel}`);
+    const snap = new RegExp(`^reports/snapshots/[0-9a-f]{12}-[a-z_]+-${rel.replace(/\//g, '_').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
+    const hits = current.filter((c) => c.artifact === rel || snap.test(c.artifact));
+    if (hits.length === 0) fail(`fix_scope names a run path that is not the artifact of a current gate record: .agents/runs/${id}/${rel} (an artifact-only amend names the hashed artifact of a gate record, as the DONE refusal prints it, or the report it was snapshotted from)`);
+    for (const h of hits) { redo.add(h.key); artifacts.add(h.artifact); }
+  }
+  return { redo: [...redo].sort(), artifacts: [...artifacts].sort() };
 }
 
 /** `reopen_question ID PLANHASH N STATE PREV` @param {Context} ctx @param {string} id @param {string} ph @param {string} n @param {string} st @param {string} prev */

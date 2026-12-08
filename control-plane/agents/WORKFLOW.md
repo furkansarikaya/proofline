@@ -142,7 +142,10 @@ checks freshness and handoff integrity as usual; after it (HEAD moved past `repo
 `base_sha` to be an ancestor of HEAD, measures the task-owned paths from `base_sha` (the patch must equal the
 CODE_DONE patch, every required gate must still pass, the knowledge scope must hold) and requires every
 task-owned path to be committed exactly (no difference between HEAD and the working tree there). FAILED/BLOCKED runs (`terminate`) are cleaned up after their
-evidence is reported. `amend` is the only way to reopen a CODE_DONE/DONE run before delivery. A FAILED/BLOCKED run is
+evidence is reported. `amend` is the only way to reopen a CODE_DONE/DONE run before delivery. An artifact-only amend (A434: every
+`fix_scope` path is `.agents/runs/<ID>/<file>` and is the hashed artifact of a current gate record, as the DONE language refusal prints it)
+needs no code change: `handoff <ID> IMPLEMENTED` on the same tree, then SECRETS and the named gate focuses run again (the role that wrote
+the artifact writes it anew; nobody edits a hashed artifact) and the other gates keep their records while the task-owned patch is unchanged. When the redone gate fails, the fix round is the usual one: a change of the tree, or `handoff <ID> IMPLEMENTED --re-review` (once per finding) when only the report is rewritten. A FAILED/BLOCKED run is
 never delivered; `agent.sh reopen <ID>` (reason on stdin) takes it back to the state it had when it was terminated,
 only with the user's `reopen:<ID>` approval (a mutation-budget decision PLAN `## Tests` needs is asked in the same question, one reply answers both, A154):
 the plan stays frozen and its scope is checked again, gate records whose read-set (A353, derived by the control plane) is unchanged stay, any other gate
