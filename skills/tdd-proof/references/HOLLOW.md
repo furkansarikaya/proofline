@@ -14,3 +14,12 @@ Goal: prove the new test fails when the behaviour it claims to guard is absent. 
 5. **Clean up.** Remove the worktree and prune; verify the user's tree shows no change from this check. A leftover worktree path in the ledger is removed on resume before anything else.
 
 Never skip the check because the test "obviously" fails: the check is the evidence.
+
+## A fix round of surviving mutants (team, A433)
+
+When the findings of a REVIEW_TESTS round are surviving mutants (hollow tests), check the fix before it is submitted, with the reviewer's own mutants:
+
+1. `AGENT_ROLE=implementer .agents/scripts/agent.sh build-record <TASK-ID> mutant-list` prints every mutant the reviewer recorded: `<file> <unit> <mutant-id> <killed|survived> <class> <current|changed>`. A mutant id `L<line>.<operator>` names the line and the operator (`gt-ge`, `lit-up`, `lit-down`, `re-alt2`, `bool-true`).
+2. `AGENT_ROLE=implementer .agents/scripts/agent.sh build-record <TASK-ID> mutant-copy` writes a fresh copy of the content under review (your uncommitted changes included, dependency folders copied) to `.agents/runs/<TASK-ID>/scratch/mutant-copy/`. The runtime hook lets you edit and run tests there; nothing there reaches the project or a gate. Do not build your own copy under `$TMPDIR` or copy `node_modules` by hand.
+3. In the copy, apply each `survived` mutant (and the `killed` ones of the unit you changed) one at a time, run the covering tests from the copy's root, restore the line. Every survivor must now fail a test; repeat `mutant-copy` after you change a test.
+4. Sweep the whole unit the finding names, both directions of every limit, not only the one mutant: the reviewer's next round does.

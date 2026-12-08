@@ -315,7 +315,41 @@ export function buildRecord(ctx, op, rev = '', runId = '') {
   }
 }
 
-const USAGE = 'usage: agent.sh build-record <ID> [run|show|scan [--json]|base|kind <unit|integration|e2e> <test name>|mutant-known <file> <id>|mutant-record <file> <id> killed|survived|mutant-summary]';
+const USAGE = 'usage: agent.sh build-record <ID> [run|show|scan [--json]|base|kind <unit|integration|e2e> <test name>|mutant-known <file> <id>|mutant-record <file> <id> killed|survived|mutant-summary|mutant-list|mutant-copy]';
+
+/** The folder of the mutation copy inside the run (A433): under the run's scratch/, the one place every role may write while the run is open (the runtime hook allows it). */
+export const MUTANT_COPY = 'scratch/mutant-copy';
+
+/**
+ * A433 (issue 447 AC-2): `build-record <ID> mutant-copy`, any role: a fresh copy of the content under review (tracked and untracked files, the same snapshot a build record exports,
+ * without `.agents/`: the control plane is not product code) at `.agents/runs/<ID>/scratch/mutant-copy/`, with the dependency folders worktree_deps names COPIED in (never linked: a
+ * mutant run cannot write through into the project). It replaces an older copy. The implementer mutates and runs the tests there, the same mutants the reviewer recorded
+ * (`mutant-list`), before a fix round is submitted; nothing it does there reaches the project, the content fingerprint or a gate (the run folder is outside both).
+ * @param {Context} ctx @param {string} id
+ */
+function mutantCopy(ctx, id) {
+  requireOpenRun(ctx, id);
+  let k;
+  try { k = recordKey(ctx, ''); } catch (e) { if (e instanceof Stop) { ctx.err(e.message); return e.code; } throw e; }
+  const dest = `${runDir(ctx, id)}/${MUTANT_COPY}`;
+  rmSync(dest, { recursive: true, force: true });
+  mkdirSync(dest, { recursive: true });
+  const tmp = mkdtempSync(path.join(process.env.TMPDIR || tmpdir(), 'mutant-copy-idx.'));
+  try {
+    const env = { GIT_INDEX_FILE: `${tmp}/index` };
+    const g = (/** @type {string[]} */ args) => proc.run('git', ['-C', ctx.root, '-c', 'core.fsmonitor=false', ...args], { cwd: ctx.cwd, env: { ...ctx.childEnv(), ...env }, stdio: ['ignore', 'ignore', 'ignore'] }).status;
+    if (g(['read-tree', k.tree]) !== 0 || g(['rm', '-r', '-q', '--cached', '--ignore-unmatch', '--', '.agents']) !== 0 || g(['checkout-index', '-a', '-f', `--prefix=${dest}/`]) !== 0) {
+      ctx.err(`build-record: cannot export the content into ${path.relative(ctx.root, dest)}\n`); return 2;
+    }
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+  const mark = ctx.chunks.length;
+  const rc = prepareWorktree(ctx, ctx.root, dest, '', true);
+  ctx.chunks.length = mark;
+  const rel = path.relative(ctx.root, dest).split(path.sep).join('/');
+  ctx.out(`mutation copy: ${rel}/ (content ${k.tree.slice(0, 12)}, dependency folders copied${rc === 0 ? '' : ' with errors: a test that needs them may fail in the copy'})\n`);
+  ctx.out(`replay: agent.sh build-record ${id} mutant-list (the reviewer's mutants: file unit mutant-id result); apply one mutant at a time in the copy, run the covering tests there, restore the line\n`);
+  return rc === 0 ? 0 : 1;
+}
 
 /**
  * A414 (issue 409 AC-3, AC-4): `build-record <ID> base`, lead only. The configured test command(s) run on the run's `repository.base_sha` in a separate export (the build record of
@@ -383,7 +417,8 @@ export function buildRecordCommand(ctx, args) {
     ctx.out(r.out);
     return r.status;
   }
-  if (op === 'mutant-known' || op === 'mutant-record' || op === 'mutant-summary') return mutantCommand(ctx, id, op, args.slice(2));   // A359
+  if (op === 'mutant-known' || op === 'mutant-record' || op === 'mutant-summary' || op === 'mutant-list') return mutantCommand(ctx, id, op, args.slice(2));   // A359, A433
+  if (op === 'mutant-copy' && args.length === 2) return mutantCopy(ctx, id);   // A433
   if (op === 'base' && args.length === 2) return baseMeasure(ctx, id);   // A414
   if (op === 'kind') return kindRecord(ctx, id, args.slice(2));   // A414
   if (op !== 'run' && op !== 'show') { ctx.err(`${USAGE}\n`); return 2; }

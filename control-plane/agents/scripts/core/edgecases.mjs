@@ -17,8 +17,9 @@ import { fail } from './errors.mjs';
 import { hashFile } from './fingerprint.mjs';
 import { git } from './git.mjs';
 import {
-  blockingFindingIds, findingRows, findingWaived, fixRoundsSpent, gateLatestFile, gateNames, gateStatus, gatesDir, lastReopenSeq, requiredGates,
+  blockingFindingIds, failFullyWaived, findingRows, findingWaived, fixRoundsSpent, gateLatestFile, gateNames, gateStatus, gatesDir, lastReopenSeq, requiredGates,
 } from './gates.mjs';
+import { recordSurvivorUnits } from './survivors.mjs';
 import { listNames } from './ledger.mjs';
 import { oneLine } from './lifeutil.mjs';
 import { fileLines, fileText, gateField, ledgerRows, textLines } from './records.mjs';
@@ -208,11 +209,12 @@ export function isFollowupsQuestion(lines) {
 }
 
 /**
- * The followups questions since the last reopen whose sealed `ask` row still matches the file, with the LAST answer row's choice when the user gave it ('' when unanswered or not the user's).
- * @param {Context} ctx @param {string} dir @returns {Array<{ question: string, answer: string, choice: string, answered: boolean, items: Array<{ fid: string, gate: string, rec: string }> }>}
+ * The followups questions since the last reopen whose sealed `ask` row still matches the file, with the LAST answer row's choice when the user gave it ('' when unanswered or not the user's);
+ * `survivors` marks the question of A433 (stale survivor rounds), the others are the narrower-edge-case question of A423.
+ * @param {Context} ctx @param {string} dir @returns {Array<{ question: string, answer: string, choice: string, answered: boolean, survivors: boolean, items: Array<{ fid: string, gate: string, rec: string }> }>}
  */
 export function followupQuestions(ctx, dir) {
-  /** @type {Array<{ question: string, answer: string, choice: string, answered: boolean, items: Array<{ fid: string, gate: string, rec: string }> }>} */ const out = [];
+  /** @type {Array<{ question: string, answer: string, choice: string, answered: boolean, survivors: boolean, items: Array<{ fid: string, gate: string, rec: string }> }>} */ const out = [];
   const since = ledgerRows(ctx, dir, 'REOPEN').reduce((a, r) => Math.max(a, r.seq), 0);
   const asks = ledgerRows(ctx, dir, 'ask').filter((r) => r.seq > since && /(^| )followups=[0-9]+( |$)/.test(r.detail));
   if (asks.length === 0) return out;
@@ -230,7 +232,8 @@ export function followupQuestions(ctx, dir) {
     const ans = `${dir}/questions/${m[1]}.answer.md`;
     const user = last !== undefined && /(^| )answered_by=user( |$)/.test(last.detail) && gateField(ctx, ans, 'answered_by') === 'user';
     const choice = user ? (/(?:^| )choice=(followups-[a-z-]+)(?: |$)/.exec(last?.detail ?? '')?.[1] ?? '') : '';
-    out.push({ question: `questions/${m[1]}.md`, answer: `questions/${m[1]}.answer.md`, choice, answered: last !== undefined, items });
+    const head = lines.slice(0, lines.indexOf('---'));
+    out.push({ question: `questions/${m[1]}.md`, answer: `questions/${m[1]}.answer.md`, choice, answered: last !== undefined, survivors: head.includes(SURVIVORS_HEAD), items });
   }
   return out;
 }
@@ -269,7 +272,7 @@ export function askFollowupsCommand(ctx, id) {
   if (fixRoundsSpent(ctx, dir).kind !== 'review') fail('ask --followups: the review fix rounds are not spent (it replaces terminate FAILED after the last allowed round only)');
   const c = followupCandidates(ctx, dir, id);
   if (c.why !== '') fail(`ask --followups: ${c.why}; the run ends as now ('agent.sh terminate ${id} FAILED')`);
-  if (followupQuestions(ctx, dir).some((q) => listsExactly(q, c.rows) && (!q.answered || q.choice !== ''))) fail(`ask --followups: a followups question for these findings was already asked (agent.sh questions ${id})`);
+  if (followupQuestions(ctx, dir).some((q) => !q.survivors && listsExactly(q, c.rows) && (!q.answered || q.choice !== ''))) fail(`ask --followups: a followups question for these findings was already asked (agent.sh questions ${id})`);
   const lines = c.rows.map((x) => `   FOLLOWUP: ${x.fid} gate=${x.gate} record=${x.rec} at=${x.loc} | ${x.mark}: ${x.text}`);
   const body = `1. The review fix rounds are used. Every open finding is a narrower edge case of a path an earlier round fixed, or lies beyond a sufficiency line of the plan, and none is a SECRETS, SECURITY or data-loss finding. What now?\n${lines.join('\n')}\n`
     + `   options: "${FOLLOWUP_ACCEPT}" | "${FOLLOWUP_MORE}" | "${FOLLOWUP_STOP}"\n`
@@ -287,7 +290,7 @@ export function askFollowupsCommand(ctx, id) {
 export function followupNext(ctx, id, dir) {
   const c = followupCandidates(ctx, dir, id);
   if (c.why !== '') return [];
-  const qs = followupQuestions(ctx, dir).filter((q) => listsExactly(q, c.rows));
+  const qs = followupQuestions(ctx, dir).filter((q) => !q.survivors && listsExactly(q, c.rows));
   const last = qs[qs.length - 1];
   if (last === undefined) return [`agent.sh ask ${id} --followups   (A423: ONE question to the user instead of terminate FAILED; every open finding is a marked narrower edge case or beyond a sufficiency line; relay it verbatim)`];
   if (last.choice === 'followups-accept') return c.rows.map((x) => `agent.sh waive ${id} ${x.fid}   (a follow-up note the user accepted in ${last.answer}; no approval is asked)`);
@@ -343,4 +346,136 @@ export function edgeCaseChainLines(ctx, dir) {
   };
   for (const start of next.keys()) if (!narrowed.has(start)) walk([start]);
   return out;
+}
+
+// ---- A433 (issue 447 AC-4): rounds that only find surviving mutants on code the fix round did not change --------------------------------------------------
+//
+// In T-1 every REVIEW_TESTS round after the first found hollow tests of a unit the previous round had not swept, while no product code changed. Such a round is STALE: its open blocking
+// findings are all surviving mutants of the tests review (`survivor:` and `survivor_unit:` lines the control plane wrote from findings.json), each on a product file whose bytes are the
+// same in the previous failing REVIEW_TESTS content and in this one, and no other gate fails on this content. After the SECOND stale round since the last reopen the lead gets ONE
+// question (`agent.sh ask <ID> --survivors`), instead of a silent third round: "one more fix round" | "accept as follow-up notes" (waive exactly the listed survivors with the user's
+// words) | "stop". A further stale round after "one more fix round" asks again. `handoff IMPLEMENTING` refuses the fix round while the question is due or unanswered. The files and the
+// trees are compared by git. The unit's file is the reviewer's (findings.json `observed.unit`, as the A408 survivor lines): a wrong one only moves the question a round earlier or later; it never
+// passes a gate or waives a finding (the question stops a round, the user decides: the safe side).
+
+export const SURVIVORS_HEAD = 'trigger: survivors';
+
+/**
+ * The stale REVIEW_TESTS rounds since the last reopen, oldest first: the latest failing REVIEW_TESTS record of each content, when every open blocking finding of it is a surviving
+ * mutant on a product file the round did not change. @param {Context} ctx @param {string} dir
+ * @returns {{ rounds: string[], last: string, lastStale: boolean, rows: Array<{ fid: string, gate: string, rec: string, loc: string, text: string, mark: string }> }}
+ */
+export function staleSurvivorRounds(ctx, dir) {
+  const reopen = lastReopenSeq(ctx, dir, 'any');
+  /** @type {Array<{ rec: string, seq: number, fp: string }>} */ const recs = [];
+  for (const n of gateNames(ctx, dir)) {
+    const f = `${gatesDir(dir)}/${n}`;
+    const seq = Number(gateField(ctx, f, 'seq'));
+    if (gateField(ctx, f, 'gate') !== 'REVIEW_TESTS' || gateField(ctx, f, 'result') !== 'fail' || !(seq > reopen)) continue;
+    const fp = gateField(ctx, f, 'fingerprint');
+    const i = recs.findIndex((r) => r.fp === fp);
+    if (i < 0) recs.push({ rec: f, seq, fp }); else if (seq > recs[i].seq) recs[i] = { rec: f, seq, fp };
+  }
+  recs.sort((a, b) => a.seq - b.seq);
+  /** @type {string[]} */ const rounds = [];
+  /** @type {Array<{ fid: string, gate: string, rec: string, loc: string, text: string, mark: string }>} */ let rows = [];
+  let lastStale = false;
+  for (let i = 1; i < recs.length; i++) {
+    const r = recs[i]; const prev = recs[i - 1].fp;
+    const rs = staleRows(ctx, dir, r.rec, r.fp, prev);
+    lastStale = rs !== null;
+    if (rs !== null) { rounds.push(r.rec); rows = rs; }
+  }
+  return { rounds, last: recs.length > 0 ? recs[recs.length - 1].rec : '', lastStale, rows: lastStale ? rows : [] };
+}
+
+/** The bytes of PATH in TREE as a git object id, '' when it is not a file there. @param {Context} ctx @param {string} tree @param {string} p */
+function blobOf(ctx, tree, p) {
+  if (!treeFile(ctx, tree, p)) return '';
+  const r = git(ctx, ['rev-parse', '--verify', '-q', `${tree}:${p}`]);
+  return r.status === 0 ? r.out.trim() : '';
+}
+
+/**
+ * The open findings of REC (content FP, previous failing REVIEW_TESTS content PREV) when the round is stale, else null. @param {Context} ctx @param {string} dir @param {string} rec
+ * @param {string} fp @param {string} prev @returns {Array<{ fid: string, gate: string, rec: string, loc: string, text: string, mark: string }> | null}
+ */
+function staleRows(ctx, dir, rec, fp, prev) {
+  const units = recordSurvivorUnits(ctx, rec);
+  if (units.size === 0) return null;   // no surviving mutant on record: nothing else is read
+  // another gate failing on the same content is a real finding of this round: not stale
+  for (const n of gateNames(ctx, dir)) {
+    const f = `${gatesDir(dir)}/${n}`;
+    if (f === rec || gateField(ctx, f, 'result') !== 'fail' || gateField(ctx, f, 'fingerprint') !== fp || gateField(ctx, f, 'gate') === 'REVIEW_TESTS') continue;
+    if (!failFullyWaived(ctx, dir, f)) return null;
+  }
+  const name = rec.slice(rec.lastIndexOf('/') + 1);
+  /** @type {Array<{ fid: string, gate: string, rec: string, loc: string, text: string, mark: string }>} */ const out = [];
+  for (const fid of blockingFindingIds(ctx, rec)) {
+    if (findingWaived(ctx, dir, rec, fid)) continue;
+    const file = units.get(fid);
+    if (file === undefined) return null;
+    const now = blobOf(ctx, fp, file);
+    if (now === '' || now !== blobOf(ctx, prev, file)) return null;
+    const row = (findingRows(ctx, rec).find((x) => x.split('|')[0] === fid) ?? '').split('|');
+    out.push({ fid, gate: 'REVIEW_TESTS', rec: name, loc: (row[2] ?? '').replace(/ /g, ''), text: oneLine(row[3] ?? '').replace(/\|/g, '/').slice(0, 160), mark: `surviving mutant on ${file}, unchanged since the previous round` });
+  }
+  return out.length === 0 ? null : out;
+}
+
+/**
+ * What the survivors rule asks now: `due` when the latest REVIEW_TESTS round is stale, it is the second (or a later) stale round since the last reopen, and the user's "one more fix round"
+ * answers do not cover it; `question` is the latest survivors question listing exactly these findings, if any. @param {Context} ctx @param {string} dir @param {string} id
+ */
+export function survivorsState(ctx, dir, id) {
+  const s = staleSurvivorRounds(ctx, dir);
+  const qs = followupQuestions(ctx, dir).filter((q) => q.survivors);
+  const more = qs.filter((q) => q.choice === 'followups-more-round').length;
+  const due = s.lastStale && gateStatus(ctx, dir, id, 'REVIEW_TESTS') === 'fail' && s.rounds.length >= 2 && more < s.rounds.length - 1;
+  const question = due ? qs.filter((q) => listsExactly(q, s.rows)).pop() : undefined;
+  return { due, rounds: s.rounds.length, rows: s.rows, question };
+}
+
+/**
+ * The lines `next` prints instead of a fix round when the survivors question is due, or [] (no question due, or the user chose "one more fix round"). @param {Context} ctx @param {string} id
+ * @param {string} dir @returns {string[]}
+ */
+export function survivorsNext(ctx, id, dir) {
+  const st = survivorsState(ctx, dir, id);
+  if (!st.due) return [];
+  const q = st.question;
+  if (q === undefined) return [`agent.sh ask ${id} --survivors   (A433: ${st.rounds} REVIEW_TESTS rounds found only surviving mutants on code their fix round did not change; ONE question to the user instead of a silent fix round; relay it verbatim)`];
+  if (q.choice === 'followups-accept') return st.rows.map((x) => `agent.sh waive ${id} ${x.fid}   (a surviving mutant the user accepted in ${q.answer}; no approval is asked)`);
+  if (q.choice === 'followups-stop') return [`agent.sh terminate ${id} FAILED (reason and evidence on stdin: the user chose stop in ${q.answer} after ${st.rounds} rounds of surviving mutants on unchanged code)`];
+  if (!q.answered) return [`agent.sh questions ${id}   (the survivors question ${q.question} waits for the user's answer)`];
+  return [`agent.sh questions ${id}   (the survivors question ${q.question} has no answer of the user: only the user's own reply counts; relay it again)`];
+}
+
+/** The refusal of a fix round while the survivors question is due and not answered with "one more fix round" ('' when the round may start). @param {Context} ctx @param {string} id @param {string} dir */
+export function survivorsStopText(ctx, id, dir) {
+  const st = survivorsState(ctx, dir, id);
+  if (!st.due) return '';
+  return `${st.rounds} REVIEW_TESTS rounds found only surviving mutants on code their fix round did not change (A433): a further fix round needs the user's answer first (${st.question === undefined ? `agent.sh ask ${id} --survivors` : `agent.sh questions ${id}`}): one more fix round, accept the survivors as follow-up notes, or stop`;
+}
+
+/** `agent.sh ask <ID> --survivors`: the ONE question of AC-4, written by the control plane when it is due. @param {Context} ctx @param {string} id */
+export function askSurvivorsCommand(ctx, id) {
+  requireLead(ctx);
+  requireRun(ctx, id);
+  requireOpenRun(ctx, id);
+  const dir = runDir(ctx, id);
+  const st = survivorsState(ctx, dir, id);
+  if (!st.due) fail(`ask --survivors: not due (it is asked after the second REVIEW_TESTS round whose only open findings are surviving mutants on code the fix round did not change; ${st.rounds} such round(s) since the last reopen)`);
+  if (st.question !== undefined && (!st.question.answered || st.question.choice !== '')) fail(`ask --survivors: the survivors question for these findings was already asked (agent.sh questions ${id})`);
+  const lines = st.rows.map((x) => `   FOLLOWUP: ${x.fid} gate=${x.gate} record=${x.rec} at=${x.loc} | ${x.mark}: ${x.text}`);
+  const body = `1. ${st.rounds} rounds of the tests review found only surviving mutants on code their fix round did not change: each round swept a unit the last one skipped, and no product code changed. What now?\n${lines.join('\n')}\n`
+    + `   options: "${FOLLOWUP_MORE}" | "${FOLLOWUP_ACCEPT}" | "${FOLLOWUP_STOP}"\n`
+    + '   recommended: none (the user decides)\n'
+    + `   why: "${FOLLOWUP_MORE}" allows one more fix round (a further round of the same kind asks again); "${FOLLOWUP_ACCEPT}" waives exactly the surviving mutants listed here, with your answer as the approval, and the completion report lists them as follow-up notes; "${FOLLOWUP_STOP}" ends the run FAILED\n`;
+  // `spent=0|1`: the survivors question can come while review rounds are left; only one asked with the rounds spent adds a round to the bound (A423's rule); otherwise "one more fix
+  // round" is the next of the rounds left (extraFixRounds in gates.mjs reads the mark).
+  const spent = fixRoundsSpent(ctx, dir).kind === 'review' ? 1 : 0;
+  const n = askQuestion(ctx, id, body, { head: `kind: followups\n${SURVIVORS_HEAD}\n`, mark: `followups=${lines.length} survivors=1 spent=${spent}` });
+  ctx.out(`question recorded: ${id} ${n} (relay it verbatim with 'agent.sh questions ${id}')\n`);
+  return 0;
 }

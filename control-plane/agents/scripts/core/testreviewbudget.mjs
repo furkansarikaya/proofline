@@ -6,7 +6,9 @@
 //   - mutants: N    the mutation budget the reviewer needs, stated outright
 //   - units: N      the number of changed production units; the budget is MUTANTS_PER_UNIT mutants for each
 //   - lines: N      the number of changed production lines; the budget is one mutant per MUTANT_LINES lines
-// The mutation budget the plan needs is the largest of: one claim mutant per `## Tests` criterion (the validator floor), `mutants`, units x 4 and lines / 25. A plan field only
+//   - per_unit: N   A433 (issue 447 AC-1): the most mutants of the first round's whole-unit sweep in ONE unit (an operator mutant per comparison, literal, regex alternative and boolean branch,
+//                   both directions of each limit); the control plane refuses a further mutant of a unit at it (`mutant-record`), and `units` x `per_unit` replaces units x MUTANTS_PER_UNIT
+// The mutation budget the plan needs is the largest of: one claim mutant per `## Tests` criterion (the validator floor), `mutants`, units x 4 (x per_unit when given) and lines / 25. A plan field only
 // REQUESTS a budget above test_trust.mutation_budget: raising it is still the user's `mutation_budget` approval (Core invariant 3). A leaf module: no I/O.
 import { textLines } from './records.mjs';
 
@@ -16,22 +18,22 @@ export const MAX_FIELD = 100000;
 
 /**
  * @param {string} plan a PLAN.md byte string
- * @returns {{ present: boolean, rounds: number | null, minutes: number | null, mutants: number | null, units: number | null, lines: number | null, errors: string[] }}
+ * @returns {{ present: boolean, rounds: number | null, minutes: number | null, mutants: number | null, units: number | null, lines: number | null, perUnit: number | null, errors: string[] }}
  */
 export function parseReviewBudget(plan) {
-  /** @type {Record<string, number | null>} */ const v = { rounds: null, minutes: null, mutants: null, units: null, lines: null };
+  /** @type {Record<string, number | null>} */ const v = { rounds: null, minutes: null, mutants: null, units: null, lines: null, per_unit: null };
   /** @type {string[]} */ const errors = [];
   let inside = false; let present = false;
   for (const line of textLines(plan)) {
     if (line.startsWith('## ')) { inside = /^## Test review budget[ \t]*$/.test(line); if (inside) present = true; continue; }
     if (!inside) continue;
-    const m = /^[ \t]*[-*][ \t]*(rounds|minutes|mutants|units|lines):[ \t]*([0-9]+)[ \t]*$/.exec(line);
+    const m = /^[ \t]*[-*][ \t]*(rounds|minutes|mutants|units|lines|per_unit):[ \t]*([0-9]+)[ \t]*$/.exec(line);
     if (m) {
       const n = Number(m[2]);
       if (!(n >= 1 && n <= MAX_FIELD)) errors.push(`${m[1]}: ${m[2]} is outside 1..${MAX_FIELD}`); else if (v[m[1]] !== null) errors.push(`${m[1]} is given twice`); else v[m[1]] = n;
     } else if (/^[ \t]*[-*]/.test(line)) errors.push(`unknown line: ${line.trim().slice(0, 60)}`);
   }
-  return { present, rounds: v.rounds, minutes: v.minutes, mutants: v.mutants, units: v.units, lines: v.lines, errors };
+  return { present, rounds: v.rounds, minutes: v.minutes, mutants: v.mutants, units: v.units, lines: v.lines, perUnit: v.per_unit, errors };
 }
 
 /** A ledger row as `parseLedgerLine` returns it (the fields the clock reads). @typedef {{ seq: number, event: string, role: string, epoch: string, detail: string }} ClockRow */
@@ -156,5 +158,5 @@ export function reviewEstimateLine(plan, durations, cap) {
 /** The mutation budget a plan needs: the largest of the criteria floor and what its Test review budget states or derives. @param {string} plan @param {number} acs the number of `## Tests` criteria */
 export function mutantNeed(plan, acs) {
   const b = parseReviewBudget(plan);
-  return Math.max(acs, b.mutants ?? 0, (b.units ?? 0) * MUTANTS_PER_UNIT, Math.ceil((b.lines ?? 0) / MUTANT_LINES));
+  return Math.max(acs, b.mutants ?? 0, (b.units ?? 0) * (b.perUnit ?? MUTANTS_PER_UNIT), Math.ceil((b.lines ?? 0) / MUTANT_LINES));
 }

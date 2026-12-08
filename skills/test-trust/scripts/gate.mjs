@@ -54,23 +54,23 @@ export function minMutants(planText) {
   return new Set([...(m ? m[1] : "").matchAll(/^\s*[-*]\s+(AC-\d+):/gim)].map((x) => x[1].toUpperCase().replace(/-0+(?=\d)/g, "-"))).size;
 }
 
-// The plan's `## Test review budget` (A359; the same rules as control-plane/agents/scripts/core/testreviewbudget.mjs): lines `- rounds|minutes|mutants|units|lines: N`.
-// The budget the plan needs is the largest of the criteria floor, `mutants`, units x 4 and lines / 25. The plan only REQUESTS it: a run raises the budget above the config value
+// The plan's `## Test review budget` (A359; the same rules as control-plane/agents/scripts/core/testreviewbudget.mjs): lines `- rounds|minutes|mutants|units|lines|per_unit: N`.
+// The budget the plan needs is the largest of the criteria floor, `mutants`, units x 4 (x per_unit when given, A433) and lines / 25. The plan only REQUESTS it: a run raises the budget above the config value
 // only through the user's `mutation_budget` approval, which the control plane applies (the run's `mutation_budget` file and its raise-budget ledger row).
 export function reviewBudget(planText) {
-  const v = { rounds: null, minutes: null, mutants: null, units: null, lines: null };
+  const v = { rounds: null, minutes: null, mutants: null, units: null, lines: null, per_unit: null };
   let inside = false;
   for (const line of String(planText ?? "").split(/\r?\n/)) {
     if (line.startsWith("## ")) { inside = /^## Test review budget[ \t]*$/.test(line); continue; }
     if (!inside) continue;
-    const m = /^[ \t]*[-*][ \t]*(rounds|minutes|mutants|units|lines):[ \t]*([0-9]+)[ \t]*$/.exec(line);
+    const m = /^[ \t]*[-*][ \t]*(rounds|minutes|mutants|units|lines|per_unit):[ \t]*([0-9]+)[ \t]*$/.exec(line);
     if (m && v[m[1]] === null && Number(m[2]) >= 1 && Number(m[2]) <= 100000) v[m[1]] = Number(m[2]);
   }
   return v;
 }
 export const planMutantNeed = (planText) => {
   const b = reviewBudget(planText);
-  return Math.max(minMutants(planText), b.mutants ?? 0, (b.units ?? 0) * 4, Math.ceil((b.lines ?? 0) / 25));
+  return Math.max(minMutants(planText), b.mutants ?? 0, (b.units ?? 0) * (b.per_unit ?? 4), Math.ceil((b.lines ?? 0) / 25));
 };
 
 // Gate rule of diff mode: a confirmed flaky finding (any flaky_* kind), a confirmed hollow finding, and (issue 265, A276) a confirmed real wait, direct
