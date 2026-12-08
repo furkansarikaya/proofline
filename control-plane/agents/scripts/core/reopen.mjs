@@ -123,7 +123,7 @@ function artifactRedoOf(ctx, id, dir, rels) {
   /** @type {Array<{ key: string, artifact: string }>} */ const current = [];
   for (const g of requiredGates(ctx, dir)) {
     for (const fc of ['-', ...riskGateFocuses(ctx, dir, g)]) {
-      const rec = currentGateRecord(ctx, dir, g, fc);
+      const rec = currentGateRecord(ctx, dir, id, g, fc);
       const a = rec === '' ? '' : gateField(ctx, rec, 'artifact');
       if (a !== '') current.push({ key: `${g}:${fc === '-' ? gateFocus(g) : fc}`, artifact: a });
     }

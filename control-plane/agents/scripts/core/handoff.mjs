@@ -367,7 +367,7 @@ export function verifyRunLanguage(ctx, id) {
   walk(dir, true);
   files.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   // A434: the artifact of a record an artifact-only amend replaced is history, like the gate records (never edited, never scanned again); the artifact of a record that decides a gate now is scanned
-  const { current, replaced } = artifactRecords(ctx, dir);
+  const { current, replaced } = artifactRecords(ctx, dir, id);
   const hits = languageScanFiles(ctx, files.filter((f) => !replaced.has(f.slice(dir.length + 1)) || current.has(f.slice(dir.length + 1))));
   if (hits.length === 0) return;
   // A434 (issue 446 AC-2): a hit in the hashed artifact of a gate record names the role that wrote it (from the record) and the way to DONE; nobody edits that file in place
@@ -386,14 +386,14 @@ export function verifyRunLanguage(ctx, id) {
 
 /**
  * A434: the artifacts of the gate records that decide each required gate focus now (path -> record), and the artifacts an artifact-only amend named (the records it replaced).
- * @param {Context} ctx @param {string} dir @returns {{ current: Map<string, string>, replaced: Set<string> }}
+ * @param {Context} ctx @param {string} dir @param {string} id @returns {{ current: Map<string, string>, replaced: Set<string> }}
  */
-function artifactRecords(ctx, dir) {
+function artifactRecords(ctx, dir, id) {
   /** @type {Map<string, string>} */ const current = new Map(); /** @type {Set<string>} */ const replaced = new Set();
   if (!gatesEnforced(ctx, dir)) return { current, replaced };
   for (const g of requiredGates(ctx, dir)) {
     for (const fc of ['-', ...riskGateFocuses(ctx, dir, g)]) {
-      const rec = currentGateRecord(ctx, dir, g, fc);
+      const rec = currentGateRecord(ctx, dir, id, g, fc);
       const a = rec === '' ? '' : gateField(ctx, rec, 'artifact');
       if (a !== '') current.set(a, rec);
     }

@@ -285,7 +285,11 @@ export function languageScanFiles(ctx, files, hint = '', as = new Map()) {
 /** `language_fail_text WHERE` @param {string} where @param {string[] | null} [ownerHits] the hits whose owner is named from the path (all of WHERE by default; A434: the artifact of a gate record names its role elsewhere) */
 export function languageFailText(where, ownerHits = null) {
   // A352: who must fix which file; the owner rewrites it, no other role edits it and nobody transliterates it
-  const owners = [...new Set((ownerHits ?? where.split(/\s+/)).map((h) => { const r = languageOwner(h); return r === '' ? '' : `the ${r} role must rewrite ${h.replace(/:[0-9]+$/, '')}`; }).filter((x) => x !== ''))];
+  const owners = [...new Set((ownerHits ?? where.split(/\s+/)).map((h) => { const r = languageOwner(h); const f = h.replace(/:[0-9]+$/, '');
+    if (r === '') return '';
+    // A434: a snapshot submit made is a hashed copy a gate record may bind: no role edits it, the role writes a new report (past IMPLEMENTED through an artifact-only amend)
+    if (/(?:^|\/)\.agents\/runs\/[^/]+\/reports\/snapshots\//.test(f)) return `${f} is a snapshot of the ${r} role that is never edited in place: the ${r} role writes a new report and submits it (after CODE_DONE, when the snapshot is the artifact of a current gate record, through an artifact-only amend that names it)`;
+    return `the ${r} role must rewrite ${f}`; }).filter((x) => x !== ''))];
   return `${FAIL_TEXT(where)}${owners.length > 0 ? `. owner: ${owners.join('; ')} (the lead does not edit another role's file; a sentence that is not product text is written in English, or its text is put in TASK.md first)` : ''}`;
 }
 

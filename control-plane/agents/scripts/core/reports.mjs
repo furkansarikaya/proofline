@@ -33,7 +33,9 @@ function topology(ctx, d) {
 
 /** `gate_label ID GATE MODE NOW` @param {Context} ctx @param {string} d @param {string} id @param {string} g @param {string} now */
 function gateLabel(ctx, d, id, g, now) {
-  let s = endedLabel(ctx, d, id, g, '-', gateStatus(ctx, d, id, g, 'reuse', now));
+  let s = gateStatus(ctx, d, id, g, 'reuse', now);
+  // A434: the gate line shows the status before the amend only when every focus of the gate is missing (a focus recorded since, or carried, keeps the worst status as it is)
+  if (s === 'missing' && ['-', ...riskGateFocuses(ctx, d, g)].every((fc) => gateFocusStatus(ctx, d, id, g, fc, 'reuse', now) === 'missing')) s = endedLabel(ctx, d, id, g, '-', s);
   const u = gateUnsupportedFocuses(ctx, d, id, g, 'reuse', now);
   const k = knownIssuesListed(ctx) ? gateFacts(ctx, id, g).join(' ') : '';
   if (k !== '') s = `${s} (known issue: ${k})`;

@@ -771,12 +771,15 @@ function gateInputsUnchanged(ctx, dir, rec, gate, mode, now) {
   return true;
 }
 
-/** `gate_amend_carry ID GATE MODE NOW` @param {Context} ctx @param {string} dir @param {string} id @param {string} gate @param {string} mode @param {string} now */
-function gateAmendCarry(ctx, dir, id, gate, mode, now) {
-  const re = lastReopenSeq(ctx, dir);
+/** `gate_amend_carry ID GATE MODE NOW` (BEFORE: the seq of the amend REOPEN to carry over, the last one by default) @param {Context} ctx @param {string} dir @param {string} id @param {string} gate @param {string} mode @param {string} now @param {number} [before] */
+function gateAmendCarry(ctx, dir, id, gate, mode, now, before = 0) {
+  const re = before > 0 ? before : lastReopenSeq(ctx, dir);
   if (!(re > 0)) return '';
   if (!['REVIEW_PLAN', 'REVIEW_RULES', 'REVIEW_DATA', 'SECURITY'].includes(gate)) return '';
   const fc = gateFocus(gate);
+  // A434: a gate focus an artifact-only amend named runs again; its old record is never carried over that amend by this rule either
+  const ar = amendReopens(ctx, dir).pop();
+  if (ar !== undefined && gateField(ctx, ar, 'artifact_only') === 'yes' && amendRedo(ctx, ar).includes(`${gate}:${fc}`)) return '';
   let last = '';
   for (const n of gateNames(ctx, dir)) {
     const f = gf(ctx, dir, n);
@@ -799,9 +802,9 @@ export function amendRedo(ctx, rec) { return gateField(ctx, rec, 'redo').split('
  * name keep the record that was current when the run was reopened: the latest record of that gate and focus before the REOPEN, or the one an earlier artifact-only amend carried.
  * Only while the task-owned patch is byte-identical to the one each of those REOPEN records holds (a product change, a test change included, ends every carry, so every gate runs again);
  * never for SECRETS (it runs again after every amend) and never for a gate and focus the amend named. The record found is still judged by `gateFocusStatus` (validity, fingerprint).
- * @param {Context} ctx @param {string} dir @param {string} gate @param {string} focus '-' for the gate's own focus
+ * @param {Context} ctx @param {string} dir @param {string} id @param {string} gate @param {string} focus '-' for the gate's own focus
  */
-export function artifactAmendCarry(ctx, dir, gate, focus) {
+export function artifactAmendCarry(ctx, dir, id, gate, focus) {
   if (gate === 'SECRETS') return '';
   const reopens = amendReopens(ctx, dir);
   if (reopens.length === 0 || gateField(ctx, reopens[reopens.length - 1], 'artifact_only') !== 'yes') return '';
@@ -818,14 +821,22 @@ export function artifactAmendCarry(ctx, dir, gate, focus) {
       if (gateField(ctx, f, 'gate') === gate && s > lo && s < hi && gateField(ctx, f, 'focus') === fc) last = f;
     }
     if (last !== '') return last;
+    // the amend before this one was an ordinary one: the record current then was the one the read-set rule carried over it (A200), judged on the patch as DONE judged it
+    if (k > 0 && gateField(ctx, reopens[k - 1], 'artifact_only') !== 'yes') return focus === '-' ? gateAmendCarry(ctx, dir, id, gate, 'patch', patch, lo) : '';
   }
   return '';
 }
 
-/** The record that decides a gate focus now: the latest one since the last amend, else the one an artifact-only amend carries (A434). @param {Context} ctx @param {string} dir @param {string} gate @param {string} focus */
-export function currentGateRecord(ctx, dir, gate, focus) {
+/**
+ * The record that decides a gate focus now, in the order `gateFocusStatus` takes them: the latest one since the last amend, else the one an artifact-only amend carries, else the one
+ * the read-set rule carries over an amend (A200, judged on the task-owned patch as DONE judges it) (A434). @param {Context} ctx @param {string} dir @param {string} id @param {string} gate @param {string} focus
+ */
+export function currentGateRecord(ctx, dir, id, gate, focus) {
   const last = gateLatestFile(ctx, dir, gate, focus);
-  return last !== '' ? last : artifactAmendCarry(ctx, dir, gate, focus);
+  if (last !== '') return last;
+  const art = artifactAmendCarry(ctx, dir, id, gate, focus);
+  if (art !== '' || focus !== '-') return art;
+  return gateAmendCarry(ctx, dir, id, gate, 'patch', taskPatchFingerprint(ctx, dir));
 }
 
 /**
@@ -899,7 +910,7 @@ export function gateFocusStatus(ctx, dir, id, gate, focus, mode0, now0) {
   if (last === '') {
     // A434: a record an artifact-only amend carries is judged as the CODE_DONE handoff judged it before the amend: on the task-owned patch (the completion report published into the
     // tree since then is no input of a gate); the carry itself holds only while that patch is unchanged
-    last = artifactAmendCarry(ctx, dir, gate, focus);
+    last = artifactAmendCarry(ctx, dir, id, gate, focus);
     if (last !== '') { mode = 'patch'; now = taskPatchFingerprint(ctx, dir); }
   }
   const key = mode === 'patch' ? 'patch_sha256' : 'fingerprint';

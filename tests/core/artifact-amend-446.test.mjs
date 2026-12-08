@@ -10,7 +10,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { A, AS, accepted, buildState, cached, codeKey, copyOf, gpass, must, pipe, project, refused, sha256, solo, tmp, useCoreRun, writeReport } from '../lib/harness.mjs';
 import { run as runCore } from '../../control-plane/agents/scripts/proofline-core.mjs';
-import { frozen, implement, rrun } from './risk-s1-lib.mjs';
+import { focusSt, frozen, implement, rrun } from './risk-s1-lib.mjs';
+import { languageFailText } from '../../control-plane/agents/scripts/core/language.mjs';
 
 useCoreRun(runCore);
 const RUN = '.agents/runs/LC';
@@ -19,18 +20,23 @@ const LABELS = 'Share card sections: ÖZELLİKLER, GÜNCELLEMELER and İPUÇLARI
 const KD = 'nothing durable changed in this synthetic test run';
 const AMEND = (/** @type {string} */ scope) => `reason: the QA report snapshot holds unquoted non-English section labels\nfix_scope: ${scope}\nfix_instruction: the qa role writes the QA report again in English and submits it\nauthorized_by: the user said: redo only the QA report\n`;
 
-/** Record the QA gate with a snapshot artifact holding LABELS (the state T-1 reached through the visual-proof path exemption). @param {string} d @returns {string} the run-relative snapshot */
-function qaWithLabels(d) {
-  const text = `# QA report\n\nVerdict: PASS\n\n${LABELS}\n`;
-  const sn = `reports/snapshots/${sha256(text).slice(0, 12)}-qa-QA_REPORT.md`;
+/**
+ * Record a gate (default QA) with a snapshot artifact holding LABELS (the state T-1 reached through the visual-proof path exemption). @param {string} d
+ * @param {{ role?: string, focus?: string, report?: string }} [o] @returns {string} the run-relative snapshot
+ */
+function withLabels(d, o = {}) {
+  const role = o.role ?? 'qa'; const report = o.report ?? 'QA_REPORT.md';
+  const text = `# ${role} report\n\nVerdict: PASS\n\n${LABELS}\n`;
+  const sn = `reports/snapshots/${sha256(text).slice(0, 12)}-${role}-${report.replace(/\//g, '_')}`;
   mkdirSync(path.join(d, RUN, 'reports/snapshots'), { recursive: true });
   writeFileSync(path.join(d, RUN, sn), text);
   const fp = must(d, ['fingerprint', 'LC']).out.replace(/\n+$/, '');
   const f = path.join(tmp('r'), 'result.md');
-  writeFileSync(f, `ROLE: qa\nTASK: LC\nRESULT: PASS\nCONFIDENCE: high\nFINGERPRINT: ${fp}\nARTIFACT: ${sn} ${sha256(text)}\n\n| id | severity | path:line | finding | evidence |\n|---|---|---|---|---|\n`);
-  must(d, ['record', 'LC', '--file', f], { role: 'qa' });
+  writeFileSync(f, `ROLE: ${role}\nTASK: LC\n${o.focus ? `FOCUS: ${o.focus}\n` : ''}RESULT: PASS\nCONFIDENCE: high\nFINGERPRINT: ${fp}\nARTIFACT: ${sn} ${sha256(text)}\n\n| id | severity | path:line | finding | evidence |\n|---|---|---|---|---|\n`);
+  must(d, ['record', 'LC', '--file', f], { role });
   return sn;
 }
+const qaWithLabels = (/** @type {string} */ d) => withLabels(d);
 
 /** Knowledge done, the completion report published (after an amend it has the reopen sections). @param {string} d @param {boolean} amended */
 function publish(d, amended) {
@@ -145,4 +151,77 @@ test('AC-5: after a refused gate submit, a qa DONE records no gate verdict and p
   assert.ok(!r.out.includes('gate=QA'), `a task result prints a gate label: ${r.out}`);
   assert.match(readFileSync(path.join(d, '.agents/local/submissions/qa9.status'), 'utf8'), /^gate=$/m, 'the status file carries a gate label');
   assert.equal(records(d, 'QA').length, 1, 'a QA gate record was added');
+});
+
+/** The gate records of each focus a gate carries now, as `pipeline` prints them. @param {string} d */
+const focusesOf = (d) => [...A(d, ['pipeline', 'LC']).out.matchAll(/^focus\.([A-Z_]*)\.([a-z]*)=.*$/gm)].map((m) => [m[1], m[2]]);
+
+/**
+ * A full-tier run (a code path and its test, a config risk focus on REVIEW_RULES) whose REVIEW_RULES artifact is a snapshot holding LABELS, at CODE_DONE, then an ordinary amend of
+ * the test file and IMPLEMENTED on the changed test: REVIEW_RULES's own focus is carried by the A200 read-set rule (gateAmendCarry), its config focus is missing. Built once and copied.
+ */
+function amendedFull() {
+  return copyOf(cached(`a434-446-full-${codeKey()}`, (work) => {
+    const d = rrun('COMPLEX', 'src/lookup.js src/lookup.test.js .env.example');
+    buildState(() => {
+      frozen(d); mkdirSync(path.join(d, 'src'), { recursive: true });
+      solo(d, 'RED', 'fail', 'impl_test.txt', 'test: lookup returns the stored value', 'impl.txt,impl_test.txt,src/lookup.js,src/lookup.test.js,.env.example');
+      writeFileSync(path.join(d, 'src/lookup.js'), 'export const lookup = (m, k) => m.get(k);\n');
+      writeFileSync(path.join(d, 'src/lookup.test.js'), 'import { lookup } from "./lookup.js";\n');
+      writeFileSync(path.join(d, '.env.example'), 'KEY=\n');
+      solo(d, 'GREEN', 'pass', 'impl.txt', 'impl: lookup returns the stored value', 'impl.txt,impl_test.txt,src/lookup.js,src/lookup.test.js,.env.example');
+      must(d, ['handoff', 'LC', 'IMPLEMENTED']);
+      const gates = pipe(d, 'gates').split(/\s+/).filter(Boolean);
+      assert.ok(gates.includes('REVIEW_RULES'), `not the full tier: ${gates.join(' ')}`);
+      for (const g of gates) {
+        if (g === 'SECRETS') must(d, ['secret-scan', 'LC']);
+        else if (g === 'REVIEW_RULES') withLabels(d, { role: 'reviewer', focus: 'rules', report: 'reviews/proof-review/rules/REPORT.md' });
+        else if (g !== 'VERIFY') gpass(d, g);
+      }
+      for (const [g, f] of focusesOf(d)) gpass(d, g, { focus: f });
+      gpass(d, 'VERIFY');
+      must(d, ['handoff', 'LC', 'CODE_DONE']);
+      must(d, ['amend', 'LC'], { input: 'reason: the lookup test misses the empty-key case of AC-1\nfix_scope: src/lookup.test.js\nfix_instruction: add the empty-key case to the lookup test\nauthorized_by: the user\n' });
+      solo(d, 'GREEN', 'pass', 'src/lookup.test.js', '// the empty key returns undefined', 'impl.txt,impl_test.txt,src/lookup.js,src/lookup.test.js,.env.example');
+      must(d, ['handoff', 'LC', 'IMPLEMENTED']);
+    });
+    cpSync(d, work, { recursive: true });
+    rmSync(d, { recursive: true, force: true });
+  }));
+}
+
+test('review: a record carried over an ordinary amend by the read-set rule is still the current artifact: DONE names the reviewer and the artifact-only amend ends in DONE', () => {
+  const d = amendedFull();
+  const sn = readdirSync(path.join(d, RUN, 'reports/snapshots')).find((n) => n.endsWith('-reviewer-reviews_proof-review_rules_REPORT.md'));
+  for (const g of pipe(d, 'gates').split(/\s+/).filter(Boolean)) {
+    if (g === 'REVIEW_RULES' || g === 'VERIFY' || pipe(d, `gate.${g}`) === 'pass') continue;
+    if (g === 'SECRETS') must(d, ['secret-scan', 'LC']);
+    else gpass(d, g);
+  }
+  for (const [g, f] of focusesOf(d)) if (focusSt(d, g, f) !== 'pass') gpass(d, g, { focus: f });
+  assert.equal(pipe(d, 'gate.REVIEW_RULES'), 'pass', 'the fixture no longer carries REVIEW_RULES over the amend');
+  gpass(d, 'VERIFY');
+  must(d, ['handoff', 'LC', 'CODE_DONE']); publish(d, true);
+  const r = A(d, ['handoff', 'LC', 'DONE']);
+  refused(r, 'DONE accepted a non-English carried artifact', 'holds non-English text');
+  assert.match(r.text, /gate REVIEW_RULES focus rules\), written by the reviewer role: it is never edited in place/, `the carried record is not named: ${r.text}`);
+  assert.ok(!/must rewrite \S*reports\/snapshots\//.test(r.text), `a role is sent to edit a snapshot: ${r.text}`);
+  accepted(A(d, ['amend', 'LC'], { input: AMEND(`${RUN}/reports/snapshots/${sn}`) }), 'artifact-only amend of a carried record');
+  accepted(A(d, ['handoff', 'LC', 'IMPLEMENTED']), 'IMPLEMENTED');
+  assert.equal(pipe(d, 'gate.REVIEW_RULES'), 'missing', 'the named record is carried again');
+  must(d, ['secret-scan', 'LC']); gpass(d, 'REVIEW_RULES');
+  accepted(A(d, ['handoff', 'LC', 'CODE_DONE']), 'CODE_DONE'); publish(d, true);
+  accepted(A(d, ['handoff', 'LC', 'DONE']), 'DONE after the reviewer rerun');
+});
+
+test('review: a gate whose own focus passes but a risk focus is missing after an amend is not shown as a pass before the amend', () => {
+  const d = amendedFull();
+  assert.equal(focusSt(d, 'REVIEW_RULES', 'config'), 'missing');
+  must(d, ['terminate', 'LC', 'BLOCKED'], { input: 'reason: the user delivers the change by hand instead\nevidence: the amend reopened the run and the user chose manual delivery\n' });
+  const s = A(d, ['summary', 'LC']).out.split('\n');
+  assert.ok(s.includes('REVIEW_RULES: missing'), `the missing config focus is hidden: ${s.filter((l) => l.startsWith('REVIEW_RULES')).join(' ')}`);
+});
+
+test('review: a snapshot that is no current gate artifact is never sent to a role for editing', () => {
+  assert.ok(!/must rewrite/.test(languageFailText('.agents/runs/LC/reports/snapshots/b0f10ae10d8d-qa-reviews_visual-proof_REPORT.md:24')), 'a snapshot is sent for a rewrite');
 });
