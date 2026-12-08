@@ -35,7 +35,7 @@ export function mutantKey(ctx, id, file) {
   return sha256(`${sha256File(full)}\n${tests}`).slice(0, 32);
 }
 
-/** @param {Context} ctx @param {string} id @returns {Array<{ key: string, id: string, unit: string, result: string, cls: string }>} */
+/** @param {Context} ctx @param {string} id @returns {Array<{ key: string, id: string, unit: string, result: string, cls: string, file: string }>} */
 function results(ctx, id) {
   /** @type {Array<{ key: string, id: string, unit: string, result: string, cls: string, file: string }>} */ const out = [];
   for (const r of ledgerRows(ctx, runDir(ctx, id), 'mutant-result')) {
