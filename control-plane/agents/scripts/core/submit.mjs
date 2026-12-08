@@ -497,7 +497,18 @@ export function submitResult(ctx, id, args) {
     writeFileSync(`${tmp}/rows`, latin1Buf(rows.map((r) => `${r}\n`).join('')));
     const langFiles = [`${d}/${norm}`, `${tmp}/rows`];
     if (questionsSrc !== '') langFiles.push(`${tmp}/questions.in`);
-    const hits = languageScanFiles(ctx, langFiles, `${d}/`);
+    // A434 (issue 446 AC-1): the report is judged as the snapshot it becomes (the hashed artifact DONE scans), so a path exemption of the report (reviews/visual-proof/, A172) cannot
+    // let non-English text into a gate's artifact; the same for the UNSUPPORTED evidence that is snapshotted below
+    /** @type {Map<string, string>} */ const langAs = new Map();
+    if (!norm.startsWith('reports/snapshots/')) langAs.set(`${d}/${norm}`, `${d}/reports/snapshots/${hashFile(`${d}/${norm}`).slice(0, 12)}-${role}-${norm.replace(/\//g, '_')}`);
+    if (res === 'UNSUPPORTED' && evidence !== '') {
+      const e = normalizeArtifact(ctx, id, evidence);
+      if ('path' in e && !e.path.startsWith('reports/snapshots/') && (new RegExp(`^reports/[0-9]{3}-${role}`).test(e.path) || e.path.startsWith(riskFocusReport(focus)))) {
+        langFiles.push(`${d}/${e.path}`);
+        langAs.set(`${d}/${e.path}`, `${d}/reports/snapshots/${hashFile(`${d}/${e.path}`).slice(0, 12)}-${role}-${e.path.replace(/\//g, '_')}`);
+      }
+    }
+    const hits = languageScanFiles(ctx, langFiles, `${d}/`, langAs);
     if (hits.length > 0) submitFail(languageFailText(hits.join(' ').split(`${tmp}/rows`).join('your findings')));
     // A43: the result cites an immutable copy of the artifact
     const kind = gaterole && res !== 'DONE' && res !== 'NEEDS_INPUT' ? 'gate' : 'task';
@@ -562,8 +573,10 @@ export function submitResult(ctx, id, args) {
     ctx.chunks.length = mark;
     for (const l of rec.risk) ctx.out(`${l}\n`);
     const final = rec.res;
-    submitStatus(ctx, [agent, 'ok', id, role, final, gate, rec.raw, '']);
-    ctx.out(`submitted: ${id} ${role} ${final}${gate !== '' ? ` gate=${gate}` : ''} (${rec.raw === '' ? 'no raw' : rec.raw})\n`);
+    // A434 (issue 446 AC-5): a task result of a gate role (qa DONE) records no gate verdict, so it carries no gate label
+    const glabel = kind === 'gate' ? gate : '';
+    submitStatus(ctx, [agent, 'ok', id, role, final, glabel, rec.raw, '']);
+    ctx.out(`submitted: ${id} ${role} ${final}${glabel !== '' ? ` gate=${glabel}` : ''} (${rec.raw === '' ? 'no raw' : rec.raw})\n`);
     return 0;
   }
 

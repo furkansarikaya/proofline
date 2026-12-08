@@ -786,6 +786,71 @@ function gateAmendCarry(ctx, dir, id, gate, mode, now) {
   return validGateFile(ctx, dir, id, last) && gateInputsUnchanged(ctx, dir, last, gate, mode, now) ? last : '';
 }
 
+/** The amend REOPEN records (not the terminal reopens), in seq order. @param {Context} ctx @param {string} dir @returns {string[]} */
+export function amendReopens(ctx, dir) {
+  return gateNames(ctx, dir).filter((n) => n.endsWith('-REOPEN.yaml')).map((n) => gf(ctx, dir, n)).filter((f) => gateField(ctx, f, 'reopened_from') === '');
+}
+
+/** The `GATE:FOCUS` entries an artifact-only amend runs again (A434). @param {Context} ctx @param {string} rec */
+export function amendRedo(ctx, rec) { return gateField(ctx, rec, 'redo').split(',').filter((x) => x !== ''); }
+
+/**
+ * A434 (issue 446 AC-3): after an artifact-only amend (`artifact_only: "yes"` in the REOPEN record: its fix_scope names only run artifacts that are gate artifacts), the gates it does not
+ * name keep the record that was current when the run was reopened: the latest record of that gate and focus before the REOPEN, or the one an earlier artifact-only amend carried.
+ * Only while the task-owned patch is byte-identical to the one each of those REOPEN records holds (a product change, a test change included, ends every carry, so every gate runs again);
+ * never for SECRETS (it runs again after every amend) and never for a gate and focus the amend named. The record found is still judged by `gateFocusStatus` (validity, fingerprint).
+ * @param {Context} ctx @param {string} dir @param {string} gate @param {string} focus '-' for the gate's own focus
+ */
+export function artifactAmendCarry(ctx, dir, gate, focus) {
+  if (gate === 'SECRETS') return '';
+  const reopens = amendReopens(ctx, dir);
+  if (reopens.length === 0 || gateField(ctx, reopens[reopens.length - 1], 'artifact_only') !== 'yes') return '';
+  const fc = focus === '-' ? gateFocus(gate) : focus;
+  const patch = taskPatchFingerprint(ctx, dir);
+  for (let k = reopens.length - 1; k >= 0; k--) {
+    const r = reopens[k];
+    if (gateField(ctx, r, 'artifact_only') !== 'yes' || gateField(ctx, r, 'patch_sha256') !== patch) return '';
+    if (amendRedo(ctx, r).includes(`${gate}:${fc}`)) return '';
+    const lo = k > 0 ? Number(gateField(ctx, reopens[k - 1], 'seq')) : 0; const hi = Number(gateField(ctx, r, 'seq'));
+    let last = '';
+    for (const n of gateNames(ctx, dir)) {
+      const f = gf(ctx, dir, n); const s = Number(gateField(ctx, f, 'seq'));
+      if (gateField(ctx, f, 'gate') === gate && s > lo && s < hi && gateField(ctx, f, 'focus') === fc) last = f;
+    }
+    if (last !== '') return last;
+  }
+  return '';
+}
+
+/** The record that decides a gate focus now: the latest one since the last amend, else the one an artifact-only amend carries (A434). @param {Context} ctx @param {string} dir @param {string} gate @param {string} focus */
+export function currentGateRecord(ctx, dir, gate, focus) {
+  const last = gateLatestFile(ctx, dir, gate, focus);
+  return last !== '' ? last : artifactAmendCarry(ctx, dir, gate, focus);
+}
+
+/**
+ * A434 (issue 446 AC-4): the status a gate focus had before the last amend, for a run that ended (FAILED, BLOCKED) with that focus missing: the latest record of it before the amend's
+ * REOPEN, when that record is still valid for the frozen contract (its artifact and manifest intact). History only: no gate is satisfied by it. '' when there is none.
+ * @param {Context} ctx @param {string} dir @param {string} id @param {string} gate @param {string} focus
+ */
+export function statusBeforeAmend(ctx, dir, id, gate, focus) {
+  const reopens = amendReopens(ctx, dir);
+  if (reopens.length === 0) return '';
+  const r = reopens[reopens.length - 1];
+  const re = Number(gateField(ctx, r, 'seq'));
+  const fc = focus === '-' ? gateFocus(gate) : focus;
+  let last = '';
+  for (const n of gateNames(ctx, dir)) {
+    const f = gf(ctx, dir, n);
+    if (gateField(ctx, f, 'gate') === gate && Number(gateField(ctx, f, 'seq')) < re && gateField(ctx, f, 'focus') === fc) last = f;
+  }
+  if (last === '' || !validGateFile(ctx, dir, id, last)) return '';
+  const res = gateField(ctx, last, 'result');
+  const s = res === 'fail' ? (failFullyWaived(ctx, dir, last) ? 'waived' : 'fail') : res;
+  const name = r.slice(r.lastIndexOf('/') + 1, r.lastIndexOf('/') + 4);
+  return `${s} (before amend ${name})`;
+}
+
 /**
  * A419 item 1: an UNSUPPORTED record of a risk focus is carried over a later round like a pass, so `next` does not dispatch the same focus again only to learn that the tool is still
  * missing. Such a record is always a missing tool, parser or file: an INCONCLUSIVE measurement and `risk.unsupported: block` make the record a FAIL (record.mjs), and those are never
@@ -826,11 +891,18 @@ export function statusRank(s) { return s === 'pass' || s === 'unsupported' ? 0 :
 
 /**
  * `gate_focus_status ID GATE FOCUS MODE NOW`: the latest record of that gate and focus ('-' = the gate's own).
- * @param {Context} ctx @param {string} dir @param {string} id @param {string} gate @param {string} focus @param {string} mode @param {string} now
+ * @param {Context} ctx @param {string} dir @param {string} id @param {string} gate @param {string} focus @param {string} mode0 @param {string} now0
  */
-export function gateFocusStatus(ctx, dir, id, gate, focus, mode, now) {
-  const key = mode === 'patch' ? 'patch_sha256' : 'fingerprint';
+export function gateFocusStatus(ctx, dir, id, gate, focus, mode0, now0) {
+  let mode = mode0; let now = now0;
   let last = gateLatestFile(ctx, dir, gate, focus);
+  if (last === '') {
+    // A434: a record an artifact-only amend carries is judged as the CODE_DONE handoff judged it before the amend: on the task-owned patch (the completion report published into the
+    // tree since then is no input of a gate); the carry itself holds only while that patch is unchanged
+    last = artifactAmendCarry(ctx, dir, gate, focus);
+    if (last !== '') { mode = 'patch'; now = taskPatchFingerprint(ctx, dir); }
+  }
+  const key = mode === 'patch' ? 'patch_sha256' : 'fingerprint';
   if (last === '' && focus === '-' && mode !== 'strict') last = gateAmendCarry(ctx, dir, id, gate, mode, now);
   if (last === '') return 'missing';
   if (!validGateFile(ctx, dir, id, last)) return 'stale';
