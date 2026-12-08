@@ -93,6 +93,11 @@ re-run it on a weaker model (D7).
    counts (a typed answer never does). After "accept as follow-up notes", `next` prints `A waive <ID> <FINDING-ID>` per
    finding (no `--reason`, no request); the completion report lists them as follow-up notes. "one more fix round" adds
    one round; "stop" ends the run as above.
+   A433: when the second REVIEW_TESTS round in a row finds only surviving mutants on product files the fix round did not
+   change (`next` prints `agent.sh ask <ID> --survivors`), run it and relay the question verbatim; never start a third
+   round on your own (`handoff IMPLEMENTING` refuses it until the user answers). "one more fix round" | "accept as
+   follow-up notes" (then `A waive <ID> <FINDING-ID>` per listed survivor) | "stop". A result file that prints
+   `waived (waivers/NNN)` names a finding the user already waived: do not read it again or relay it as open.
 7. **Test review cap (A359, A379).** The tests review loop has its own caps: the plan's `## Test review budget` `rounds`
    (else `test_trust.review_rounds`) and `minutes` (else `test_trust.review_minutes`), the minutes counted by the
    control plane as the mutant work of the tests reviewer's own dispatches (A402: each dispatch from its `decide` row to

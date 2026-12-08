@@ -3,6 +3,7 @@
 //   agent.sh build-record <ID> mutant-known <file> <mutant-id>      KNOWN killed|survived <unit> | NEW   (any role; read only)
 //   agent.sh build-record <ID> mutant-record <file> <mutant-id> killed|survived [--unit U] [--class base|new]   (the reviewer only)
 //   agent.sh build-record <ID> mutant-summary                        per unit what ran, and the ADEQUACY line (any role; read only)
+//   agent.sh build-record <ID> mutant-list                           A433: every recorded mutant with its file, unit, result and whether it still holds for the code and tests now (any role; read only)
 // A record is a row of the run's SEALED ledger (event `mutant-result`, role as the control plane saw it); a plain file is never read. The KEY of a result is the sha256 of
 //   (the product file's bytes, EVERY file the task owns, product and test, as `path|fingerprint` lines): changing the product file or any owned file of the task (a helper the test also runs, weakening or adding the killing test) is
 // a new key (conservative: a test that exercises another file of a multi-file unit is covered too), so a recorded kill is never trusted for different code or different tests, and a survivor is re-evaluated once the tests changed. A row counts only with role reviewer.
@@ -14,7 +15,8 @@ import { now } from './clock.mjs';
 import { securityGlobOf, securityGlobs } from './testreview.mjs';
 import { sha256, sha256File } from './hash.mjs';
 import { led } from './lifeutil.mjs';
-import { gatesEnforced, ledgerRows } from './records.mjs';
+import { fileText, gatesEnforced, ledgerRows } from './records.mjs';
+import { parseReviewBudget } from './testreviewbudget.mjs';
 import { runDir } from './runs.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -33,15 +35,36 @@ export function mutantKey(ctx, id, file) {
   return sha256(`${sha256File(full)}\n${tests}`).slice(0, 32);
 }
 
-/** @param {Context} ctx @param {string} id @returns {Array<{ key: string, id: string, unit: string, result: string, cls: string }>} */
+/** @param {Context} ctx @param {string} id @returns {Array<{ key: string, id: string, unit: string, result: string, cls: string, file: string }>} */
 function results(ctx, id) {
-  /** @type {Array<{ key: string, id: string, unit: string, result: string, cls: string }>} */ const out = [];
+  /** @type {Array<{ key: string, id: string, unit: string, result: string, cls: string, file: string }>} */ const out = [];
   for (const r of ledgerRows(ctx, runDir(ctx, id), 'mutant-result')) {
     if (r.role !== 'reviewer') continue;
-    const m = /^key=([0-9a-f]{32}) id=(\S+) unit=(\S+) result=(killed|survived) class=(base|new)$/.exec(r.detail);
-    if (m) out.push({ key: m[1], id: m[2], unit: m[3], result: m[4], cls: m[5] });
+    // A433: rows written since keep the product file (`file=`), so the implementer can replay the same mutant; an older row has none
+    const m = /^key=([0-9a-f]{32}) id=(\S+) unit=(\S+) result=(killed|survived) class=(base|new)(?: file=(\S+))?$/.exec(r.detail);
+    if (m) out.push({ key: m[1], id: m[2], unit: m[3], result: m[4], cls: m[5], file: m[6] ?? '' });
   }
   return out;
+}
+
+/**
+ * A433 (issue 447 AC-2): the reviewer's recorded mutants as one table, the latest row of each (file, unit, mutant): `<file> <unit> <mutant-id> <killed|survived> <class> <now>`, where NOW is
+ * `current` when the product file and every file the task owns are unchanged since the row (the same key, `mutantKey`), `changed` when they changed (the result must be re-run), `-` for a
+ * row of an earlier version without its file. The implementer replays the same mutants on its copy (`build-record <ID> mutant-copy`) and checks a fix round before it is submitted.
+ * @param {Context} ctx @param {string} id @returns {string[]}
+ */
+export function mutantListLines(ctx, id) {
+  /** @type {Map<string, { key: string, id: string, unit: string, result: string, cls: string, file: string }>} */ const latest = new Map();
+  for (const r of results(ctx, id)) latest.set(`${r.file} ${r.unit} ${r.id}`, r);
+  const rows = [...latest.values()].sort((a, b) => (a.unit < b.unit ? -1 : a.unit > b.unit ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  /** @type {Map<string, string>} */ const keyNow = new Map();
+  const now0 = (/** @type {string} */ f) => {
+    if (f === '') return '';
+    if (!keyNow.has(f)) { let k = ''; try { k = mutantKey(ctx, id, f); } catch { k = ''; } keyNow.set(f, k); }
+    return keyNow.get(f) ?? '';
+  };
+  const lines = rows.map((r) => `${r.file === '' ? '-' : r.file} ${r.unit} ${r.id} ${r.result} ${r.cls} ${r.file === '' ? '-' : now0(r.file) === r.key ? 'current' : 'changed'}`);
+  return [`MUTANTS: ${rows.length} recorded by the tests reviewer (file unit mutant-id result class now); now=changed: the product file or a file of the task changed since, run that mutant again`, ...lines];
 }
 
 /**
@@ -90,7 +113,10 @@ function securityKeys(ctx, id) {
   return out;
 }
 
-/** `build-record ID mutant-known|mutant-record|mutant-summary ...` @param {Context} ctx @param {string} id @param {string} op @param {string[]} args @returns {number} */
+/** A433: the plan's `per_unit` cap of the tests review, or null when the plan states none. @param {Context} ctx @param {string} dir */
+function perUnitCap(ctx, dir) { return parseReviewBudget(fileText(ctx, `${dir}/PLAN.md`) ?? '').perUnit; }
+
+/** `build-record ID mutant-known|mutant-record|mutant-summary|mutant-list ...` @param {Context} ctx @param {string} id @param {string} op @param {string[]} args @returns {number} */
 export function mutantCommand(ctx, id, op, args) {
   const dir = runDir(ctx, id);
   if (!gatesEnforced(ctx, dir)) fail(`${op} needs the lifecycle_gates policy (the results are rows of the sealed ledger)`);
@@ -100,7 +126,14 @@ export function mutantCommand(ctx, id, op, args) {
     /** @type {Map<string, { unit: string, result: string, cls: string, key: string }>} */ const latest = new Map();
     for (const r of results(ctx, id)) latest.set(`${r.unit}/${r.id}`, r);
     for (const l of summarize([...latest.values()], securityKeys(ctx, id))) ctx.out(`${l}\n`);
+    const pu = perUnitCap(ctx, dir);
+    if (pu !== null) ctx.out(`PER UNIT: at most ${pu} mutants per unit (PLAN ## Test review budget per_unit, A433); a unit at its cap takes no further mutant\n`);
     ctx.out(`${timeLine(ctx, dir, now().epoch)}\n`);
+    return 0;
+  }
+  if (op === 'mutant-list') {
+    if (args.length !== 0) fail('usage: agent.sh build-record <ID> mutant-list');
+    for (const l of mutantListLines(ctx, id)) ctx.out(`${l}\n`);
     return 0;
   }
   if (op === 'mutant-known') {
@@ -118,7 +151,13 @@ export function mutantCommand(ctx, id, op, args) {
   }
   if (pos.length !== 3 || !['killed', 'survived'].includes(pos[2]) || !['base', 'new'].includes(cls) || !NAME.test(pos[1]) || !(unit === '-' || NAME.test(unit))) fail('usage: agent.sh build-record <ID> mutant-record <file> <mutant-id> killed|survived [--unit U] [--class base|new]');
   const key = mutantKey(ctx, id, pos[0]);
-  led(ctx, id, 'mutant-result', '-', '-', `key=${key} id=${pos[1]} unit=${unit} result=${pos[2]} class=${cls}`);
+  // A433 (issue 447 AC-1): the plan's per-unit cap of the whole-unit sweep, counted by the control plane over the distinct mutants recorded for the unit (a re-run of one is no new mutant)
+  const pu = perUnitCap(ctx, dir);
+  if (pu !== null && unit !== '-') {
+    const ids = new Set(results(ctx, id).filter((r) => r.unit === unit).map((r) => r.id));
+    if (!ids.has(pos[1]) && ids.size >= pu) fail(`unit ${unit} has used its ${pu} mutants (PLAN ## Test review budget per_unit): run no further mutant of it; list what is left in scope.diff.not_examined with the reason per-unit budget`);
+  }
+  led(ctx, id, 'mutant-result', '-', '-', `key=${key} id=${pos[1]} unit=${unit} result=${pos[2]} class=${cls} file=${pos[0]}`);
   ctx.out(`recorded ${pos[2]} ${pos[1]} (unit ${unit})\n`);
   return 0;
 }

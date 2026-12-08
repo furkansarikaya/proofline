@@ -10,6 +10,9 @@ import { fileLines, gateField } from './records.mjs';
 /** One line of record text: the bytes of the UTF-8 text as a latin1 string, without quotes, bars, backslashes or control characters, at most 200 characters. @param {unknown} s */
 const flat = (s) => Buffer.from(String(s ?? ''), 'utf8').toString('latin1').replace(/[\x00-\x1f\x7f"|\\]+/g, ' ').replace(/ +/g, ' ').trim().slice(0, 200);
 
+/** A repository-relative product file as a unit names it (A433). */
+const UNIT_FILE = /^[A-Za-z0-9_.@#+/-]{1,200}$/;
+
 /**
  * The gate record lines of a tests review (record writes them): `mutants:` (the claim mutants killed and survived, the unit mutants run, from findings.json), one `mutant:` line per claim
  * (`AC-n|outcome|the one-sentence mutant`) and one `survivor:` line per blocking row whose finding text starts with the id of a confirmed hollow finding (`F001: ...`), only when findings.json names the record's fingerprint:
@@ -34,6 +37,10 @@ export function testReviewMutantLines(dir, rows, fingerprint) {
     const id = row.split('|')[0];
     taken.add(id);
     out.push(`survivor: "${id}|${f.id}|${flat(sm[0]?.summary) || flat(row.split('|')[3])}"`);
+    // A433 (issue 447 AC-4): the product file of the mutated unit (`file:name`), so that `next` can tell a survivor on code the fix round did not change
+    const unit = String(f?.observed?.unit ?? '');
+    const file = unit.includes(':') ? unit.slice(0, unit.lastIndexOf(':')) : '';
+    if (UNIT_FILE.test(file) && !file.split('/').some((x) => x === '' || x === '.' || x === '..')) out.push(`survivor_unit: "${id}|${file}"`);
   }
   return out;
 }
@@ -50,6 +57,20 @@ export function recordSurvivors(ctx, rec) {
   for (const l of lines) {
     const m = /^survivor: "([^|"]+)\|([^|"]+)\|([^"]*)"$/.exec(l);
     if (m && blocking.has(m[1]) && !out.some((s) => s.id === m[1])) out.push({ id: m[1], text: `${m[2]}: ${m[3]}` });
+  }
+  return out;
+}
+
+/**
+ * A433 (issue 447 AC-4): the product file of each surviving mutant a REVIEW_TESTS record lists (`survivor_unit:` lines, written from findings.json at record time): finding id -> file.
+ * @param {Context} ctx @param {string} rec @returns {Map<string, string>}
+ */
+export function recordSurvivorUnits(ctx, rec) {
+  /** @type {Map<string, string>} */ const out = new Map();
+  if (rec === '' || gateField(ctx, rec, 'gate') !== 'REVIEW_TESTS') return out;
+  for (const l of fileLines(ctx, rec)) {
+    const m = /^survivor_unit: "([^|"]+)\|([^|"]+)"$/.exec(l);
+    if (m && !out.has(m[1])) out.set(m[1], m[2]);
   }
   return out;
 }

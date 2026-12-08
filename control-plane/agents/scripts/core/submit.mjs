@@ -17,7 +17,7 @@ import { oneLine, readStdin } from './lifeutil.mjs';
 import { pipelineClass, riskFocusRole } from './signals.mjs';
 import { recordText } from './record.mjs';
 import { fileText, gateField, ledgerRows, textLines } from './records.mjs';
-import { NOT_MUTATED_EVIDENCE, NOT_MUTATED_TEXT, gatesDir, taskPatchFingerprint, testReviewClock, testReviewMinutesCap } from './gates.mjs';
+import { NOT_MUTATED_EVIDENCE, NOT_MUTATED_TEXT, carriedWaiversForRows, gatesDir, taskPatchFingerprint, testReviewClock, testReviewMinutesCap } from './gates.mjs';
 import { narrowClaimsDispatched, reviewMinutesUsed } from './testreviewbudget.mjs';
 import { listNames } from './ledger.mjs';
 import {
@@ -531,7 +531,10 @@ export function submitResult(ctx, id, args) {
     raw += '| id | severity | path:line | finding | evidence |\n|---|---|---|---|---|\n';
     const prefix = findingPrefix(role, resultKind(role, res), gate);
     const offset = gate !== '' && prefix === gate ? otherFocusMaxId(ctx, d, gate, focus) : 0;   // A362: ids of another focus of this gate are never reused
-    rows.forEach((r, i) => { const c = r.split('|'); raw += `| ${prefix}-${i + 1 + offset} | ${c[0]} | ${c[1]} | ${c[2]} | ${c[3]} |\n`; });
+    // A433 (issue 447 AC-3): a blocking row the user already waived on an earlier record of the gate (the same finding key, A414) is printed `waived (waivers/NNN)`, never `blocking`
+    // again; `record` reads that severity as blocking, so the gate record and every waiver rule are unchanged (findingWaived still decides on the record)
+    const carried = kind === 'gate' ? carriedWaiversForRows(ctx, d, gate, focus, gateFingerprint(ctx), rows) : rows.map(() => '');
+    rows.forEach((r, i) => { const c = r.split('|'); raw += `| ${prefix}-${i + 1 + offset} | ${carried[i] === '' ? c[0] : `waived (waivers/${carried[i].slice(0, 3)})`} | ${c[1]} | ${c[2]} | ${c[3]} |\n`; });
     if (evlines.length > 0) raw += `\n${evlines.map((l) => `EVIDENCE: ${l}\n`).join('')}`;
     if (notRerun !== '') raw += `\nNOT_RERUN: ${notRerun}\n`;
     if (res === 'BLOCKED') raw += `\nBLOCKED_REASON: ${oneLine(reason === '' ? `see ${norm}` : reason)}\n`;

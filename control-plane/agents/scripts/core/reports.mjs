@@ -5,7 +5,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { fail, ProoflineError, unsupported } from './errors.mjs';
 import { gateFingerprint } from './fingerprint.mjs';
 import { edgeCaseChainLines, followupNoteLines } from './edgecases.mjs';
-import { fixRoundsLedger, fixRoundsUsed, gateFocusStatus, gateStatus, gateUnsupportedFocuses, maxFixRounds, maxSecretsFixRounds, requiredGates, secretsFixRoundsLedger, secretsFixRoundsUsed, taskOwnedPaths } from './gates.mjs';
+import { fixRoundsFactsText, fixRoundsUsed, gateFocusStatus, gateStatus, gateUnsupportedFocuses, maxFixRounds, maxSecretsFixRounds, requiredGates, secretsFixRoundsLedger, secretsFixRoundsUsed, taskOwnedPaths } from './gates.mjs';
 import { listNames } from './ledger.mjs';
 import { DEFAULT_FALLBACK, knowledgeDefaultTaken, knowledgeSuggestions } from './ksuggest.mjs';
 import { gateFacts, knownIssuesListed } from './knownissues.mjs';
@@ -344,7 +344,8 @@ export function reportFacts(ctx, id) {
   const mark = ctx.chunks.length;
   const owned = taskOwnedPaths(ctx, d).length;
   ctx.chunks = ctx.chunks.filter((c, i) => i < mark || c[0] === 'out');
-  ctx.out(`- Fix rounds: ${fixRoundsLedger(ctx, d)} of ${maxFixRounds(ctx, d)}\n`);
+  // A433 (issue 447 AC-5): counted per reopen segment, each against its own bound (`3 of 3, then 3 of 3 after reopen 034`, not `6 of 3`)
+  ctx.out(`- Fix rounds: ${fixRoundsFactsText(ctx, d)}\n`);
   // A423 (issue 430 AC-5): the rounds SECRETS alone opened, on a line of their own; they are not counted against max_fix_rounds
   // A423: a run that took a SECRETS fix round states it on a line of its own (a run without one keeps the Facts block it had)
   const secretsRounds = secretsFixRoundsLedger(ctx, d);

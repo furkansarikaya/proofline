@@ -225,7 +225,9 @@ export function parseFindings(raw) {
     const low = asciiLower(id);
     if (low === '(none)' || low === 'none' || low === '-' || low === 'n/a') { out.push('NO_FINDINGS_PLACEHOLDER'); continue; }
     if (f.length < 7) { out.push('MALFORMED'); continue; }
-    out.push(`${id}|${trim(f[2])}|${trim(f[3])}|${trim(f[4])}|${trim(f[5])}`);
+    // A433 (issue 447 AC-3): `submit` prints a finding the user already waived as `waived (waivers/NNN)`; it is recorded as the blocking row it is (the waiver decides on the record)
+    const sev = /^waived \(waivers\/[0-9]{3}\)$/.test(trim(f[2])) ? 'blocking' : trim(f[2]);
+    out.push(`${id}|${sev}|${trim(f[3])}|${trim(f[4])}|${trim(f[5])}`);
   }
   return out;
 }

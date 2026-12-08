@@ -880,6 +880,10 @@
       "test_ms": 24000,
       "suite_ms": 100000
     },
+    "tests/core/test-review-converge-447.test.mjs": {
+      "test_ms": 35000,
+      "suite_ms": 130000
+    },
     "tests/core/test-scan.test.mjs": {
       "test_ms": 15000,
       "suite_ms": 40000
@@ -1083,6 +1087,10 @@
     "tests/hook/merge-guard.test.mjs": {
       "test_ms": 2000,
       "suite_ms": 10000
+    },
+    "tests/hook/mutant-copy-hook.test.mjs": {
+      "test_ms": 6000,
+      "suite_ms": 15000
     },
     "tests/hook/posix-paths.test.mjs": {
       "test_ms": 2000,

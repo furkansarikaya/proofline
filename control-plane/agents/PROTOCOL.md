@@ -168,4 +168,9 @@ a checked `edge_of` or `beyond_sufficiency` mark with `data_loss: no`, no SECRET
 control plane write ONE question (`kind: followups`, a `FOLLOWUP:` line per finding, options "accept as follow-up notes"
 | "one more fix round" | "stop"); after the user's own "accept as follow-up notes" `agent.sh waive <ID> <FINDING-ID>`
 records exactly those findings without a new approval.
+`agent.sh ask <ID> --survivors` (A433, only when `next` prints it: the second REVIEW_TESTS round since the last
+reopen whose only open findings are surviving mutants on product files the fix round did not change, no other gate
+failing on that content) writes the same kind of question (`trigger: survivors`, options "one more fix round" |
+"accept as follow-up notes" | "stop"); `handoff <ID> IMPLEMENTING` refuses the next fix round until the user's own
+answer is "one more fix round" (a further round of the same kind asks again).
 While a question is pending, `CODE_DONE` FAILS and `next` points to it.

@@ -119,6 +119,14 @@ When the review rounds are spent and every open finding is so marked (no data lo
 failing), `next` prints `agent.sh ask <ID> --followups`: ONE question, options "accept as follow-up notes" |
 "one more fix round" | "stop". Only the user's own answer counts; after "accept as follow-up notes" `waive <ID>
 <FINDING-ID>` needs no reason and no approval for exactly the listed findings, and the completion report lists them.
+A433: a REVIEW_TESTS round whose only open findings are surviving mutants (`survivor:` and `survivor_unit:` lines of the
+record, from findings.json) on product files whose bytes the fix round did not change, with no other gate failing on
+that content, is a stale round. After the second stale round since the last reopen `next` prints `agent.sh ask <ID>
+--survivors` instead of the fix round, and `handoff IMPLEMENTING` refuses the round until the user's own answer:
+"one more fix round" (the next round; it raises `max_fix_rounds` by one only when the question was asked with the review rounds spent; the next stale round asks again), "accept as follow-up notes" (`waive <ID>
+<FINDING-ID>` for exactly the listed survivors, no new approval) or "stop". A finding the user waived is printed
+`waived (waivers/NNN)` in a later result file of the gate (`submit` computes it with the A414 key); the record keeps
+the row blocking and the waiver decides there as before.
 
 Gate records (`gates/NNN-<GATE>.yaml` + `.manifest`) bind the content fingerprint, the task-owned patch,
 the frozen hashes, the pipeline, the author role, the artifact sha256 and the raw result sha256. Gates have

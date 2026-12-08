@@ -634,7 +634,7 @@ test('scenario_reopen_failed: approval, roles, scope, kept passes, fix rounds 0 
   expectState(d, 'execution', 'state', 'PLANNING');
   expectState(d, 'execution', 'knowledge_state', 'not_started');
   assert.equal(pipe(d, 'fix_round'), '0', `the reopen did not restart the fix rounds: ${pipe(d, 'fix_round')}`);
-  assert.ok(lines(A(d, ['report-facts', 'LC']).out).includes('- Fix rounds: 2 of 2'), 'C8c: the Facts line counts the ledger fix_round rows of the whole run (the two of the failed run), the reopen does not start it again');
+  assert.ok(lines(A(d, ['report-facts', 'LC']).out).some((l) => /^- Fix rounds: 2 of 2, then 0 of 2 after reopen [0-9]{3}$/.test(l)), 'C8c, A433: the Facts line counts the ledger fix_round rows of the whole run (the two of the failed run) per reopen segment; the reopen starts a new budget and the line says so');
   expectFail(reopen(d), 'the approval was reusable');
   const pl = A(d, ['pipeline', 'LC']).out;
   assert.ok(/^gate\.REVIEW_SMALL=pass/m.test(pl) && /^gate\.QA=pass/m.test(pl), `passing gates on unchanged inputs did not stay: ${pl}`);

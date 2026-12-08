@@ -21,6 +21,7 @@ import { planTestsWithoutDurationOf } from './testreview.mjs';
 import { ensurePlanningWindow } from './planningattest.mjs';
 import { settleSpecialists } from './specialists.mjs';
 import { recordSurvivors } from './survivors.mjs';
+import { survivorsStopText } from './edgecases.mjs';
 import { fixRoundsSpent, fixRoundsUsed, gateLatestFile, gateStatus, maxFixRounds, secretsFixRoundsUsed, notMutatedFinding, testReviewCap, testReviewCapReason, testReviewClock, testReviewMinutesCap, testReviewRounds, patchManifest, reopenedFindings, requiredGates, taskPatchFingerprint, verifyLifecycleGates, verifyMutationOwnership, verifyRequiredGates } from './gates.mjs';
 import { git } from './git.mjs';
 import { languageFailText, languageScanFiles } from './language.mjs';
@@ -275,6 +276,8 @@ function secretsOnlyRound(ctx, id, dir) {
 function reopenForFix(ctx, id) {
   const dir = runDir(ctx, id);
   testReviewCapStop(ctx, id, dir);
+  const sv = survivorsStopText(ctx, id, dir);   // A433 (issue 447 AC-4)
+  if (sv !== '') fail(sv);
   let any = false;
   for (const g of requiredGates(ctx, dir)) if (gateStatus(ctx, dir, id, g) === 'fail') any = true;
   // B4 (A353): after a terminal reopen the findings recorded before it still count for the unchanged content (no gate is dispatched only to record them again)

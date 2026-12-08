@@ -307,10 +307,18 @@ export function carriedWaiver(ctx, dir, rec, finding, bound) {
   const gate = gateField(ctx, rec, 'gate');
   if (gate === 'SECRETS' || gate === 'SECURITY') return '';
   if (gate === 'VERIFY') { const v = visualEntryWaiver(ctx, dir, rec, finding, bound); if (v !== '') return v; }
-  const same =bound.filter((n) => gateField(ctx, `${dir}/waivers/${n}`, 'gate') === gate);
-  if (same.length === 0) return '';
   const ck = findingWaiverKey(ctx, rec, finding);
   if (ck === '') return '';
+  return waiverByKey(ctx, dir, gate, ck, blockingFindingIds(ctx, rec).filter((x) => findingWaiverKey(ctx, rec, x) === ck).length, bound);
+}
+
+/**
+ * The bound waiver of GATE whose waived finding has the key CK (A414), when a record carries HERE blocking findings with that key and an earlier waived record had at least as many; '' else.
+ * @param {Context} ctx @param {string} dir @param {string} gate @param {string} ck @param {number} here @param {string[]} bound
+ */
+function waiverByKey(ctx, dir, gate, ck, here, bound) {
+  const same = bound.filter((n) => gateField(ctx, `${dir}/waivers/${n}`, 'gate') === gate);
+  if (same.length === 0) return '';
   /** @type {Map<string, Set<string>>} */ const perRecord = new Map();
   let first = '';
   for (const n of same) {
@@ -326,8 +334,26 @@ export function carriedWaiver(ctx, dir, rec, finding, bound) {
   }
   if (first === '') return '';
   const most = Math.max(...[...perRecord.values()].map((s) => s.size));
-  const here = blockingFindingIds(ctx, rec).filter((x) => findingWaiverKey(ctx, rec, x) === ck).length;
   return here <= most ? first : '';
+}
+
+/**
+ * A433 (issue 447 AC-3): the waiver that will carry each blocking row of a result before it is recorded, so the result file prints `waived (waivers/NNN)` for a finding the user
+ * already waived and never `blocking` again. The same key and the same count rule as `carriedWaiver` (the gate's own decision on the record, which this does not replace: the record
+ * keeps the row blocking and `findingWaived` still decides). SECRETS and SECURITY never; the not-mutated row of A402 never (its waiver stands only while SECRETS and SECURITY pass,
+ * which is decided on the record). @param {Context} ctx @param {string} dir @param {string} gate @param {string} focus @param {string} fp the content the result is for
+ * @param {string[]} rows `severity|path:line|finding|evidence` @returns {string[]} per row the waiver file name, or ''
+ */
+export function carriedWaiversForRows(ctx, dir, gate, focus, fp, rows) {
+  const none = rows.map(() => '');
+  if (gate === '' || gate === 'SECRETS' || gate === 'SECURITY') return none;
+  const bound = boundNames(ctx, dir, 'waivers', 'waive$', listNames(`${dir}/waivers`, /^[0-9]{3}-.*\.yaml$/));
+  if (bound.length === 0) return none;
+  const keys = rows.map((r) => {
+    const c = r.split('|');
+    return c[0] !== 'blocking' || (c[2] ?? '').startsWith(NOT_MUTATED_TEXT) ? '' : rowWaiverKey(ctx, gate, focus, fp, `-|${r}`);
+  });
+  return keys.map((k) => (k === '' ? '' : waiverByKey(ctx, dir, gate, k, keys.filter((x) => x === k).length, bound)));
 }
 
 /** The run-relative path a finding's location names (`.agents/runs/<ID>/` and a `:line` suffix dropped). @param {string} loc @param {string} id */
@@ -484,33 +510,39 @@ export function findingWaiverKey(ctx, rec, fid) {
   return ctx.once(`waiver-key:${rec}:${hashOnce(ctx, rec)}:${fid}`, () => {
     const row = findingRows(ctx, rec).find((r) => r.split('|')[0] === fid);
     if (row === undefined) return '';
-    const cols = row.split('|');
-    const loc = (cols[2] ?? '').replace(/ /g, '');
-    const fp = gateField(ctx, rec, 'fingerprint');
-    const fc = gateField(ctx, rec, 'focus');
-    if (!loc.includes(':')) return '';
-    const p = loc.slice(0, loc.lastIndexOf(':'));
-    const m = /^([0-9]+)(?:-([0-9]+))?$/.exec(loc.slice(loc.lastIndexOf(':') + 1));
-    if (m === null || p === '') return '';
-    const from = Number(m[1]); const to = m[2] === undefined ? from : Number(m[2]);
-    if (!(from >= 1 && to >= from && to - from < 2000)) return '';
-    const text = treeText(ctx, `${fp}:${p}`);
-    if (text === null) return '';
-    const lines = text.split('\n').map((l) => l.replace(/^[ \t\n\v\f\r]*/, '').replace(/[ \t\n\v\f\r]*$/, ''));
-    if (to > lines.length) return '';
-    const content = lines.slice(from - 1, to).join('\n');
-    if (!/[^ \t\n\v\f\r]/.test(content)) return '';
-    // the place among equal (trimmed) contents before it, counted on the same trimmed form the key hashes
-    let ord = 0;
-    for (let i = 0; i + (to - from) < from - 1; i++) if (lines.slice(i, i + (to - from) + 1).join('\n') === content) ord++;
-    // A424 (issue 421 AC-5): the reviewer's rule id from the shipped list (`rule:` in the evidence) is the stable part first, narrowed by the A414 code when the finding has one
-    // (`F004 over_budget` and `F004 real_wait` are both test-slow); `other` carries nothing (the words decide); `security` has no key: such a row is asked every round
-    const rule = findingRuleId(cols.slice(4).join('|')).id;
-    if (rule === 'security') return '';
-    const code = findingCode(cols[3] ?? '');
-    const what = rule !== '' && rule !== 'other' ? `rule ${rule}${code !== '' ? ` code ${code}` : ''}` : code !== '' ? `code ${code}` : `words ${wordsOf(cols[3] ?? '')}`;
-    return blobId(`${gateField(ctx, rec, 'gate')}\t${fc === '' ? '-' : fc}\t${p}@${blobId(content).slice(0, 12)}\t${ord}\t${what}\n`);
+    return rowWaiverKey(ctx, gateField(ctx, rec, 'gate'), gateField(ctx, rec, 'focus'), gateField(ctx, rec, 'fingerprint'), row);
   });
+}
+
+/**
+ * The key of `findingWaiverKey` for a row `id|severity|loc|text|evidence` of GATE and focus FC on the content FP (A433: also for a row not yet recorded).
+ * @param {Context} ctx @param {string} gate @param {string} fc @param {string} fp @param {string} row
+ */
+function rowWaiverKey(ctx, gate, fc, fp, row) {
+  const cols = row.split('|');
+  const loc = (cols[2] ?? '').replace(/ /g, '');
+  if (!loc.includes(':')) return '';
+  const p = loc.slice(0, loc.lastIndexOf(':'));
+  const m = /^([0-9]+)(?:-([0-9]+))?$/.exec(loc.slice(loc.lastIndexOf(':') + 1));
+  if (m === null || p === '') return '';
+  const from = Number(m[1]); const to = m[2] === undefined ? from : Number(m[2]);
+  if (!(from >= 1 && to >= from && to - from < 2000)) return '';
+  const text = treeText(ctx, `${fp}:${p}`);
+  if (text === null) return '';
+  const lines = text.split('\n').map((l) => l.replace(/^[ \t\n\v\f\r]*/, '').replace(/[ \t\n\v\f\r]*$/, ''));
+  if (to > lines.length) return '';
+  const content = lines.slice(from - 1, to).join('\n');
+  if (!/[^ \t\n\v\f\r]/.test(content)) return '';
+  // the place among equal (trimmed) contents before it, counted on the same trimmed form the key hashes
+  let ord = 0;
+  for (let i = 0; i + (to - from) < from - 1; i++) if (lines.slice(i, i + (to - from) + 1).join('\n') === content) ord++;
+  // A424 (issue 421 AC-5): the reviewer's rule id from the shipped list (`rule:` in the evidence) is the stable part first, narrowed by the A414 code when the finding has one
+  // (`F004 over_budget` and `F004 real_wait` are both test-slow); `other` carries nothing (the words decide); `security` has no key: such a row is asked every round
+  const rule = findingRuleId(cols.slice(4).join('|')).id;
+  if (rule === 'security') return '';
+  const code = findingCode(cols[3] ?? '');
+  const what = rule !== '' && rule !== 'other' ? `rule ${rule}${code !== '' ? ` code ${code}` : ''}` : code !== '' ? `code ${code}` : `words ${wordsOf(cols[3] ?? '')}`;
+  return blobId(`${gate}\t${fc === '' ? '-' : fc}\t${p}@${blobId(content).slice(0, 12)}\t${ord}\t${what}\n`);
 }
 
 /**
@@ -1006,25 +1038,54 @@ export function reopenedFindings(ctx, dir, id) {
  * @param {Context} ctx @param {string} [dir] the run folder (no folder: the global key)
  */
 export function maxFixRounds(ctx, dir) {
+  if (dir !== undefined) return baseMaxFixRounds(ctx, dir) + extraFixRounds(ctx, dir, lastRowSeq(ctx, dir, 'REOPEN'), Infinity);
+  const g = ctx.config().get('review.max_fix_rounds', '');
+  return Number(/^[0-9]+$/.test(g) ? g : '2');
+}
+
+/** `max_fix_rounds` of the run's class without the rounds the user added (A364). @param {Context} ctx @param {string} dir */
+function baseMaxFixRounds(ctx, dir) {
   const g = ctx.config().get('review.max_fix_rounds', '');
   let v = /^[0-9]+$/.test(g) ? g : '2';
-  if (dir !== undefined) {
-    const cls = pipelineClass(ctx, dir);
-    const c = pipelineClassValid(cls) ? ctx.config().get(`pipelines.${cls}.max_fix_rounds`, '') : '';
-    // the class default replaces the global value, except a global value LOWER than the built-in default 2: a stricter project setting wins (A364)
-    if (/^[0-9]+$/.test(c) && Number(c) >= 1 && Number(c) <= 10) v = /^[0-9]+$/.test(g) && Number(g) < 2 && Number(g) < Number(c) ? g : c;
-    return Number(v) + extraFixRounds(ctx, dir);
-  }
+  const cls = pipelineClass(ctx, dir);
+  const c = pipelineClassValid(cls) ? ctx.config().get(`pipelines.${cls}.max_fix_rounds`, '') : '';
+  // the class default replaces the global value, except a global value LOWER than the built-in default 2: a stricter project setting wins (A364)
+  if (/^[0-9]+$/.test(c) && Number(c) >= 1 && Number(c) <= 10) v = /^[0-9]+$/.test(g) && Number(g) < 2 && Number(g) < Number(c) ? g : c;
   return Number(v);
 }
 
 /**
- * A423 (issue 426 AC-4): the rounds the user added with "one more fix round" in a followups question since the last reopen: one per question whose LAST answer row is the user's and carries that
- * choice (the sealed row `answer.mjs` writes only for the user's own reply to the control plane's question). @param {Context} ctx @param {string} dir
+ * A433 (issue 447 AC-5): the fix rounds of the run per reopen segment, from the sealed ledger: the `handoff:IMPLEMENTING fix_round=N` rows (as `fixRoundsLedger` counts them) between two
+ * `REOPEN` rows, each segment with the bound it had (`max_fix_rounds` plus the rounds the user added in it) and the number of the reopen record that opened it ('' for the first).
+ * A reopen starts a new budget (`fixRoundsUsed` counts since the last one), so `6 of 3` over two segments is told as `3 of 3, then 3 of 3 after reopen 034`. @param {Context} ctx @param {string} dir
+ * @returns {Array<{ used: number, max: number, reopen: string }>}
  */
-function extraFixRounds(ctx, dir) {
-  const since = lastRowSeq(ctx, dir, 'REOPEN');
-  const asks = ledgerRows(ctx, dir, 'ask').filter((r) => r.seq > since && /(^| )followups=[0-9]+( |$)/.test(r.detail));
+export function fixRoundsSegments(ctx, dir) {
+  const base = baseMaxFixRounds(ctx, dir);
+  /** @type {Array<{ used: number, from: number, to: number, reopen: string }>} */ const segs = [{ used: 0, from: 0, to: Infinity, reopen: '' }];
+  for (const r of ledgerRows(ctx, dir, /^(handoff:IMPLEMENTING|REOPEN)$/)) {
+    const cur = segs[segs.length - 1];
+    if (r.event === 'REOPEN') { cur.to = r.seq; segs.push({ used: 0, from: r.seq, to: Infinity, reopen: /^gates\/([0-9]{3})-/.exec(r.detail)?.[1] ?? '?' }); continue; }
+    if (r.detail.startsWith('fix_round=')) cur.used++;
+  }
+  return segs.map((s) => ({ used: s.used, max: base + extraFixRounds(ctx, dir, s.from, s.to), reopen: s.reopen }));
+}
+
+/** A433 (issue 447 AC-5): the Facts text of the fix rounds: `N of M`, and for each reopen `, then N of M after reopen NNN`. @param {Context} ctx @param {string} dir */
+export function fixRoundsFactsText(ctx, dir) {
+  return fixRoundsSegments(ctx, dir).map((s, i) => (i === 0 ? `${s.used} of ${s.max}` : `then ${s.used} of ${s.max} after reopen ${s.reopen}`)).join(', ');
+}
+
+/**
+ * A423 (issue 426 AC-4): the rounds the user added with "one more fix round" in a followups question in the ledger rows after FROM and before TO (the current segment: since the last reopen):
+ * one per question whose LAST answer row is the user's and carries that choice (the sealed row `answer.mjs` writes only for the user's own reply to the control plane's question);
+ * a survivors question (A433) counts only when it was asked with the review rounds spent.
+ * @param {Context} ctx @param {string} dir @param {number} from @param {number} to
+ */
+function extraFixRounds(ctx, dir, from, to) {
+  // A433: a survivors question asked while review rounds were left (`survivors=1 spent=0`) adds none: its "one more fix round" is the next of those rounds
+  const asks = ledgerRows(ctx, dir, 'ask').filter((r) => r.seq > from && r.seq < to && /(^| )followups=[0-9]+( |$)/.test(r.detail)
+    && !(/(^| )survivors=1( |$)/.test(r.detail) && !/(^| )spent=1( |$)/.test(r.detail)));
   if (asks.length === 0) return 0;
   const answers = ledgerRows(ctx, dir, /^answer(-amend)?$/);
   let n = 0;

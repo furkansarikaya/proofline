@@ -17,7 +17,7 @@ import {
   requiredGates, reviewBudgetAboveDefaults, riskNotRerun, riskUnsupported, taskPatchFingerprint, unsupportedLabel, gateBoundToContract, validGateFile,
 } from './gates.mjs';
 import { inRanges, readSetDelta, recordCellLines, visualRerunScope } from './rerunscope.mjs';
-import { followupNext } from './edgecases.mjs';
+import { followupNext, survivorsNext } from './edgecases.mjs';
 import { budgetNote, inflightDispatch, inflightParts, removeMarkers, staleMarkers } from './dispatch.mjs';
 import { boundNames, listNames } from './ledger.mjs';
 import { isFile } from './paths.mjs';
@@ -520,6 +520,7 @@ function failing(ctx, id, d, fail, emit, o, r) {
   const failed = fail.trim().split(' ');
   const used = fixRoundsUsed(ctx, d);
   const spent = fixRoundsSpent(ctx, d);
+  /** @type {string[]} */ let sv = [];
   // A78: script findings are not fixed by the implementer: a missing flag is a plan amendment, UNSUPPORTED the user's call
   let scr = 0; let oth = 0; let pl = 0; let ac = 0; let cov = 0; let vp = 0;
   for (const g of failed) {
@@ -557,6 +558,9 @@ function failing(ctx, id, d, fail, emit, o, r) {
     if (cov !== 0) o('a row that says an AC maps to no scope path, or that command proof requires tdd_exemption, is fixed in PLAN.md front matter: add the AC to `criteria:` of the scope entries that implement it, and plan a command that proves it (not only a ## Verification commands line)');
     o(`the new plan hash voids the worker evidence and every gate: dispatch.sh ${id} implementer re-records RED and GREEN against it (a real failing test and a real change; a path with a tdd_exemption needs none), then agent.sh handoff ${id} IMPLEMENTED, then every gate again, VERIFY included`);
     o(`a commands-only amendment on a non-exempt path has no honest RED: complete Verification commands before freeze; if the verifier only failed to cite a planned or configured command, re-dispatch it instead (dispatch.sh ${id} verifier)`);
+  } else if ((sv = survivorsNext(ctx, id, d)).length > 0) {
+    // A433 (issue 447 AC-4): the second round whose only open findings are surviving mutants on code the fix round did not change goes to the user as ONE question, never a silent round
+    for (const l of sv) o(l);
   } else if (spent.kind === '') {
     const secretsOnly = failed.every((g) => g === 'SECRETS');
     o(`agent.sh handoff ${id} IMPLEMENTING (${secretsOnly ? `SECRETS fix round ${secretsFixRoundsUsed(ctx, d)} of ${maxSecretsFixRounds(ctx)}, not counted against max_fix_rounds` : `fix round ${used}`}; findings of:${fail})`); o(`dispatch.sh ${id} implementer (with the findings)`); emit(fixPathsLines(ctx, id, d));
