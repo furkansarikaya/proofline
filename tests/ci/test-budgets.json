@@ -293,8 +293,8 @@
       "suite_ms": 15300
     },
     "tests/core/green-control.test.mjs": {
-      "test_ms": 3000,
-      "suite_ms": 31100
+      "test_ms": 9500,
+      "suite_ms": 60000
     },
     "tests/core/batch-b5.test.mjs": {
       "test_ms": 6400,
@@ -1045,8 +1045,8 @@
       "suite_ms": 95000
     },
     "tests/hook/config-set-guard.test.mjs": {
-      "test_ms": 4500,
-      "suite_ms": 15000
+      "test_ms": 15000,
+      "suite_ms": 55000
     },
     "tests/hook/fscase.test.mjs": {
       "test_ms": 8500,

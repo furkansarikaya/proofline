@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.254 — 2026-12-09
+
+- Fix (A432, issue 450): the nightly CI of three nights failed on `OVER BUDGET` lines with every test passing. The rows of `green-control.test.mjs` and `config-set-guard.test.mjs` are the rows derived from the CI duration artifacts (they were older than the tests); a runner stall of the run6b leg is named in the record and changes nothing. Test budgets only.
+
 ## 0.0.253 — 2026-12-05
 
 - Fix (A431): the second full run still failed one Windows `core` test: the `discard-stray` absolute-path case whose path holds the hidden `.agents` part expects the `relative to the run directory` text on every host. Test only.

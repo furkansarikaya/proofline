@@ -4,7 +4,7 @@ description: Proves or refutes a performance regression by measurement, never by
 license: MIT
 disable-model-invocation: true
 metadata:
-  version: "0.0.253"
+  version: "0.0.254"
 ---
 
 # performance-proof
