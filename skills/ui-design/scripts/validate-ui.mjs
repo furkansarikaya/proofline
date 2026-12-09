@@ -7,7 +7,8 @@
 // creative_direction, ux_patterns, self_critique and criteria mandatory (A81).
 // --list-visual-proof: after a valid ui.json, prints {"schema":"ui-design.visual-proof/1","required":[AC ids]}.
 // Exit: 0 valid, 1 invalid, 2 usage/read error. No dependencies.
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { resolve, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deal, dealIds, loadLibrary, checkRedrawReason, HERO_RULE, applyOverrides, OVERRIDE_USER, roleKeys } from "./deal.mjs";
@@ -559,8 +560,9 @@ function craft(c, required, root, err, motion = () => ({ motion: null })) {
   const p = "$.craft";
   if (c === undefined) { if (required) err(p, "a persuade spec needs craft: live_thing, visual_plan, motion and fonts"); return; }
   if (!isObj(c)) return err(p, "expected object");
-  onlyKeys(c, ["live_thing", "visual_plan", "motion", "fonts", "budget"], p, err);
+  onlyKeys(c, ["live_thing", "visual_plan", "motion", "fonts", "budget", "comp"], p, err);
   if ("budget" in c) budget(c.budget, `${p}.budget`, err);
+  if ("comp" in c) comp(c.comp, `${p}.comp`, root, err);
   const need = (k) => { if (!(k in c)) { if (required) err(`${p}.${k}`, "required for a persuade surface"); return false; } return true; };
   if (need("live_thing")) {
     const l = c.live_thing, q = `${p}.live_thing`;
@@ -629,6 +631,27 @@ function budget(b, p, err) {
   if (!isObj(b) || !Object.keys(b).length) return err(p, `expected {${BUDGET_KEYS.join(", ")}} with at least one (bytes, a positive whole number)`);
   onlyKeys(b, BUDGET_KEYS, p, err);
   for (const k of BUDGET_KEYS) if (k in b && !(Number.isInteger(b[k]) && b[k] > 0)) err(`${p}.${k}`, "a positive whole number of bytes (the encoded size the browser transfers)");
+}
+
+// A447 (issue 465): the user's approval of the draft visual (DIRECTION.md step 7), optional. The comp is shown after the deal, so the
+// approval references the user's answer as an override does (QUESTION_REF; an INTENT.md decision predates it). The hash is checked only
+// when the file resolves in the project (a comp may stay in the run folder). Nothing here judges the comp or the idea (A82).
+export const COMP_SKIPPED = "skipped: no image tool";
+function comp(x, p, root, err) {
+  if (x === COMP_SKIPPED) return;
+  if (!isObj(x)) return err(p, `expected {file, sha256, user_approval} or "${COMP_SKIPPED}"`);
+  onlyKeys(x, ["file", "sha256", "user_approval"], p, err);
+  if (!isStr(x.user_approval)) err(`${p}.user_approval`, "the comp needs the user's approval (the answered question); ask with NEEDS_INPUT");
+  else if (NOT_USER.test(x.user_approval)) err(`${p}.user_approval`, "the approval must come from the user, not from the designer or an assumption");
+  else if (!QUESTION_REF.test(x.user_approval)) err(`${p}.user_approval`, "reference the user's answer to the comp question: questions/<NNN>.answer.md or Q<n> of the NEEDS_INPUT round (not a meeting or review; an INTENT.md decision predates the comp)");
+  const hashOk = typeof x.sha256 === "string" && /^[0-9a-f]{64}$/.test(x.sha256);
+  if (!hashOk) err(`${p}.sha256`, "the sha256 of the comp file: 64 lowercase hex characters");
+  if (!safeRel(x.file)) return err(`${p}.file`, "the comp image's path in the project or the run folder (relative, no ..)");
+  if (!root || !hashOk) return;
+  const f = resolve(root, x.file);
+  if (!existsSync(f) || !statSync(f).isFile()) return;
+  const got = createHash("sha256").update(readFileSync(f)).digest("hex");
+  if (got !== x.sha256) err(`${p}.sha256`, `does not match ${x.file} (sha256 ${got}): the approved comp was changed or another file is named`);
 }
 
 // A font in craft.fonts needs a verifiable licence reference: an open family of the bundled licence directory

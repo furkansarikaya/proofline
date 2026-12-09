@@ -2,7 +2,8 @@
 import { tempDir } from '../lib/tempdir.mjs';
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -245,4 +246,47 @@ test("A440 review: a kind's visitor_mode is one of the spec's own modes, and a k
   for (const g of ["**", "*", "**/*", "**/*.html", "*.html"]) { const x = withMenu(); x.page_kinds = kind([g], "operate"); has(errs(x), "$.page_kinds[0].paths"); }
   const ok = withMenu(); ok.page_kinds = kind(["menu/**"], "operate"); assert.deepEqual(errs(ok), []);
   const up = withMenu(); up.page_kinds = kind(["**"], "persuade"); assert.deepEqual(errs(up), [], "a kind that keeps the persuade mode may cover every page");
+});
+
+// A447 (issue 465): the user's comp approval is recorded in the spec (optional): {file, sha256, user_approval} or the recorded skip.
+const COMP_PNG = "docs/design/comp-first-screen.png";
+writeFileSync(join(repo, COMP_PNG), "comp image bytes");
+const COMP_SHA = createHash("sha256").update("comp image bytes").digest("hex");
+const COMP = { file: COMP_PNG, sha256: COMP_SHA, user_approval: "questions/006.answer.md (the user approved the comp)" };
+const withComp = (comp) => { const d = persuade(); d.craft.comp = comp; return d; };
+
+test("A447: an approved comp or the recorded skip is valid; a spec without comp validates as before", () => {
+  assert.deepEqual(errs(persuade()), [], "absent stays valid");
+  assert.deepEqual(errs(withComp(COMP)), []);
+  assert.deepEqual(errs(withComp({ ...COMP, user_approval: "Q3 of the NEEDS_INPUT round, answered by the user" })), []);
+  assert.deepEqual(errs(withComp("skipped: no image tool")), []);
+  // a file that does not resolve in the project: shape, hash format and approval are checked, the hash is not
+  assert.deepEqual(errs(withComp({ ...COMP, file: "docs/design/elsewhere.png" })), []);
+  assert.deepEqual(validate(withComp(COMP), {}), [], "no root: no file check");
+});
+
+test("A447: a comp with a wrong shape, hash or approval is refused", () => {
+  has(errs(withComp("skipped")), "$.craft.comp");
+  has(errs(withComp("comp: skipped, no image tool")), "$.craft.comp");
+  has(errs(withComp({ ...COMP, sha256: "0".repeat(64) })), "does not match");
+  has(errs(withComp({ ...COMP, sha256: "abc" })), "$.craft.comp.sha256");
+  has(errs(withComp({ ...COMP, sha256: COMP_SHA.toUpperCase() })), "$.craft.comp.sha256");
+  has(errs(withComp({ ...COMP, file: "../outside.png" })), "$.craft.comp.file");
+  has(errs(withComp({ ...COMP, file: "/abs/comp.png" })), "$.craft.comp.file");
+  has(errs(withComp({ ...COMP, extra: 1 })), 'unexpected "extra"');
+  const { user_approval: _drop, ...noApproval } = COMP;
+  has(errs(withComp(noApproval)), "$.craft.comp.user_approval");
+  for (const a of ["approved by the designer", "assumed fine", "Q3 planning review", "INTENT.md#look", "the user liked it", ""]) has(errs(withComp({ ...COMP, user_approval: a })), "$.craft.comp.user_approval");
+});
+
+test("A447: DIRECTION.md states the rival test's device and the thin-evidence rival; the schema records the comp", () => {
+  const dir = readFileSync(join(skill, "references/DIRECTION.md"), "utf8");
+  const s4 = dir.slice(dir.indexOf("## 4. Idea sentence"), dir.indexOf("## 5."));
+  assert.match(s4, /visible design device/);
+  assert.match(s4, /business rule \([^)]*\) is content for an `argument` row, not an idea/);
+  assert.match(s4, /category standard/);
+  const s7 = dir.slice(dir.indexOf("## 7."), dir.indexOf("## 8."));
+  assert.match(s7, /craft\.comp/);
+  const schema = JSON.parse(readFileSync(join(skill, "schema/ui.schema.json"), "utf8"));
+  assert.ok(schema.properties.craft.properties.comp, "craft.comp in the schema");
 });
