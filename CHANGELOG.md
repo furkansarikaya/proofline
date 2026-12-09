@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.265 — 2026-12-09
+
 - Fix (A444, issue 462): `check-prd.mjs` warns (`goal-coverage`, a warning: the check stays clean) when a `G-<n>` goal is named in no requirement, criterion or metric item and is not under `## Non-goals` or `## Deferred` (where `- G-<n>: <reason>` is now a valid item), and `goal-format` when a goal is not written as `- G-<n>: <outcome>`; the completeness topic `rollout and migration` is now `rollout, migration and initial data` (the old label is still accepted).
 
 ## 0.0.264 — 2026-12-09
