@@ -1380,6 +1380,10 @@
       "test_ms": 2000,
       "suite_ms": 10000
     },
+    "tests/skills/ui-design-stillness.test.mjs": {
+      "test_ms": 2000,
+      "suite_ms": 10000
+    },
     "tests/skills/ui-design.test.mjs": {
       "test_ms": 2000,
       "suite_ms": 10000

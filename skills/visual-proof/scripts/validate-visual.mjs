@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 import { dirname, join, resolve, isAbsolute, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DESIGN_CHECKS, DESIGN_STATIC_CHECKS, DESIGN_MODES, DESIGN_VIEWPORTS, DESIGN_STATUSES, DESIGN_NOT_APPLICABLE_NOTE, DESIGN_NA_NOTES, ENGLISH_PAGE_NOTE,
-  CRITIQUE_IDS, CRITIQUE_STATUSES, LIVE_THING_MODES, UX_REVIEW_STATUSES, CHART_TYPE_ID, NOTHING_TO_MEASURE, TEXT_ONLY_CHECKS, TEXT_ONLY_NOTE, designApplies, designHolds, designThresholdError, checkPageKinds, expectedChecks, lowerKindErrors, pageKindOf, pageModeOf } from "./design-audit.mjs";
+  CRITIQUE_IDS, CRITIQUE_STATUSES, LIVE_THING_MODES, UX_REVIEW_STATUSES, CHART_TYPE_ID, NOTHING_TO_MEASURE, TEXT_ONLY_CHECKS, TEXT_ONLY_NOTE, designApplies, designHolds, designMotionMin, designThresholdError, checkPageKinds, expectedChecks, lowerKindErrors, pageKindOf, pageModeOf } from "./design-audit.mjs";
 import { validateLint } from "./lint-source.mjs";
 
 export const SCHEMA = "visual-proof/1";
@@ -159,6 +159,27 @@ export function textOnlyError(m, page, kinds, design) {
   const moving = (Array.isArray(design?.items) ? design.items : []).filter((x) => isObj(x) && x.check === "design_motion_count" && (x.screen === page.screen || x.screen === page.path) && typeof x.value === "number" && x.value > 0);
   if (moving.length) return `page ${page.path} has a motion count item with ${moving[0].value} animated element(s): it is not text-only`;
   return null;
+}
+
+// A441 (issue 459): `design.motion_min` below the documented 3/3 is a deliberate stillness, never a choice: it is { load: 0, scroll: 0 }
+// exactly, and only when the deal of the UI spec, replayed by ui-design (--ui), gives the chosen alternative the stillness motion
+// (opt.motion). A replayed stillness requires 0/0; every other motion keeps 3/3 or a stricter minimum. A count that is not measured
+// stays not_measured (INCONCLUSIVE), whatever the minimum.
+export function motionMinError(mm, motion, why) {
+  if (!isObj(mm) || !Number.isInteger(mm.load) || !Number.isInteger(mm.scroll)) return null; // the shape is checked per item
+  const doc = designMotionMin({});
+  if (motion === "stillness") return mm.load === 0 && mm.scroll === 0 ? null : `the replayed deal (--ui) gives stillness: design.motion_min is { load: 0, scroll: 0 } (got ${JSON.stringify(mm)}); set it in the config and measure again`;
+  if (mm.load >= doc.load && mm.scroll >= doc.scroll) return null;
+  return `design.motion_min ${JSON.stringify(mm)} is weaker than the documented { load: ${doc.load}, scroll: ${doc.scroll} }: only a stillness deal replayed from the UI spec (--ui <ui.json>) takes { load: 0, scroll: 0 }${motion ? ` (the replayed motion is ${motion})` : why ? ` (${why})` : " (no --ui: nothing was replayed)"}`;
+}
+
+// The replayed chosen motion of a UI spec (A441): ui-design replays its own deal from its bundled library. visual-proof is installable alone,
+// so ui-design is loaded from the sibling skill folder when present; without it nothing is replayed (and 0/0 is refused).
+export async function uiMotion(ui) {
+  let mod;
+  try { mod = await import(new URL("../../ui-design/scripts/validate-ui.mjs", import.meta.url).href); } catch { return { motion: null, reason: "ui-design is not installed next to visual-proof: the deal cannot be replayed" }; }
+  if (typeof mod.replayedMotion !== "function") return { motion: null, reason: "the installed ui-design cannot replay the chosen motion (upgrade it)" };
+  try { return mod.replayedMotion(ui); } catch (e) { return { motion: null, reason: `deal replay failed: ${e.message}` }; }
 }
 
 export function validateReport(report, opt = {}) {
@@ -443,6 +464,8 @@ export function validateReport(report, opt = {}) {
     } else {
       const arr = (k) => (Array.isArray(design[k]) ? design[k] : design[k] === undefined ? [] : (err(`design.${k} must be an array`), []));
       const pages = arr("pages"), items = arr("items"), shots = arr("screenshots"), scenes = arr("scenes"), images = arr("images"), dnm = arr("not_measured");
+      const mme = motionMinError(design.motion_min, opt.motion, opt.motionWhy);
+      if (mme) err(mme);
       if (!Array.isArray(design.pages) || !Array.isArray(design.items)) err("design run needs pages[] and items[]");
       const same = Array.isArray(design.viewports) && design.viewports.length === DESIGN_VIEWPORTS.length && DESIGN_VIEWPORTS.every((v, i) => design.viewports[i]?.name === v.name && design.viewports[i]?.width === v.width);
       if (!same) err(`design.viewports must be ${DESIGN_VIEWPORTS.map((v) => `${v.name} ${v.width}`).join(", ")} (the design group's own viewports)`);
@@ -779,10 +802,10 @@ function rowsOf(report, fails, judged, seoItems = [], designItems = [], lintBloc
 
 export const submitReason = (r) => `visual INCONCLUSIVE: ${r.reasons.slice(0, 6).join("; ").replace(/["|\n]/g, "/")}${r.reasons.length > 6 ? `; +${r.reasons.length - 6} more` : ""}; not a FAIL; measure the missing cells or the user waives`;
 
-function main(argv) {
+async function main(argv) {
   const usage = "usage: validate-visual.mjs <report.json> [--class STANDARD|COMPLEX|CRITICAL] [--plan PLAN.md] [--spec FILE]... [--ui ui.json] [--base BASE/report.json] [--rows] [--json]";
   const read = (p) => { try { return readFileSync(p, "utf8"); } catch (e) { console.error(`cannot read ${p}: ${e.message}`); process.exit(2); } };
-  let file, cls, planText, basis, baseFile;
+  let file, cls, planText, basis, baseFile, ui;
   const specTexts = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -790,7 +813,7 @@ function main(argv) {
     else if (a === "--base") baseFile = argv[++i];
     else if (a === "--plan") planText = read(argv[++i]);
     else if (a === "--spec") specTexts.push(read(argv[++i]));
-    else if (a === "--ui") { try { basis = JSON.parse(read(argv[++i]))?.creative_direction?.basis; } catch (e) { console.error(`invalid JSON in --ui: ${e.message}`); return 2; } }
+    else if (a === "--ui") { try { ui = JSON.parse(read(argv[++i])); basis = ui?.creative_direction?.basis; } catch (e) { console.error(`invalid JSON in --ui: ${e.message}`); return 2; } }
     else if (a === "--rows" || a === "--json") continue;
     else if (a.startsWith("--") || file) { console.error(usage); return 2; }
     else file = a;
@@ -800,7 +823,8 @@ function main(argv) {
   try { report = JSON.parse(read(file)); } catch (e) { console.error(`invalid JSON in ${file}: ${e.message}`); return 2; }
   let baseReport;
   if (baseFile) { try { baseReport = JSON.parse(read(baseFile)); } catch (e) { console.error(`invalid JSON in ${baseFile}: ${e.message}`); return 2; } }
-  const r = validateReport(report, { cls, planText, specTexts, basis, root: dirname(resolve(file)), ...(baseFile ? { base: baseReport, baseRoot: dirname(resolve(baseFile)) } : {}) });
+  const m = ui === undefined ? undefined : await uiMotion(ui);
+  const r = validateReport(report, { cls, planText, specTexts, basis, ...(m ? { motion: m.motion, motionWhy: m.reason } : {}), root: dirname(resolve(file)), ...(baseFile ? { base: baseReport, baseRoot: dirname(resolve(baseFile)) } : {}) });
   if (argv.includes("--json")) console.log(JSON.stringify(r, null, 2));
   else {
     r.errors.forEach((e) => console.error(`error: ${e}`));
@@ -816,4 +840,4 @@ function main(argv) {
   return r.valid ? 0 : 1;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exit(main(process.argv.slice(2)));
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv.slice(2)).then((code) => process.exit(code));

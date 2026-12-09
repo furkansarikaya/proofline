@@ -358,6 +358,22 @@ function dealRecord(d, p, err, modes) {
   return exp;
 }
 
+// A441 (issue 459): the motion of the alternative the user chose, read from the replayed deal (never from the spec's own words).
+// { motion } when the deal replays and `chosen` names a dealt direction or the standard option; else { motion: null, reason }.
+export const STILLNESS = "stillness";
+export const STILL_VISUAL = "none: stillness";
+export function replayedMotion(doc) {
+  const cd = isObj(doc) ? doc.creative_direction : null;
+  if (!isObj(cd) || !("deal" in cd) || !isStr(cd.chosen)) return { motion: null, reason: "the UI spec records no dealt direction and choice" };
+  const errs = [];
+  const ids = dealRecord(cd.deal, "$.creative_direction.deal", (p, m) => errs.push(`${p}: ${m}`), null);
+  if (!ids) return { motion: null, reason: errs[0] || "the deal does not replay" };
+  const idOf = (x) => (isObj(x) ? x.direction || x.style : undefined);
+  const pick = ids.dealt.find((x) => idOf(x) === cd.chosen) || (ids.standard && cd.chosen === `standard-${idOf(ids.standard)}` ? ids.standard : null);
+  if (!pick) return { motion: null, reason: `the chosen "${cd.chosen}" is not a dealt alternative` };
+  return isStr(pick.motion) ? { motion: pick.motion } : { motion: null, reason: `the chosen "${cd.chosen}" carries no motion` };
+}
+
 const MODE_OF = new WeakMap();
 // Effective visitor mode per screen: the screen's own, else the spec's. Validates the shapes.
 function visitorModes(doc, screens, err) {
@@ -401,7 +417,7 @@ function craftChecks(doc, screens, modes, root, err) {
     if ("first_screen" in s || lead) firstScreen(s.first_screen, `${p}.first_screen`, lead, err);
   });
   // V4: persuade needs the craft block.
-  if ("craft" in doc || modes.has("persuade")) craft(doc.craft, modes.has("persuade"), root, err);
+  if ("craft" in doc || modes.has("persuade")) craft(doc.craft, modes.has("persuade"), root, err, () => replayedMotion(doc));
   // Library images never stand in for the project's own: a brief that claims project photos needs project images listed.
   const claimed = doc.creative_direction?.deal?.inputs?.imagery;
   const listed = doc.craft?.visual_plan?.images;
@@ -463,7 +479,8 @@ function firstScreen(f, p, required, err) {
 }
 
 // V4: live thing, visual plan, motion thesis, self-hosted font with a licence.
-function craft(c, required, root, err) {
+// A441: motion() is the replayed chosen motion; a deliberate stillness has no stagger and no moving visual.
+function craft(c, required, root, err, motion = () => ({ motion: null })) {
   const p = "$.craft";
   if (c === undefined) { if (required) err(p, "a persuade spec needs craft: live_thing, visual_plan, motion and fonts"); return; }
   if (!isObj(c)) return err(p, "expected object");
@@ -500,7 +517,14 @@ function craft(c, required, root, err) {
     else {
       onlyKeys(m, ["thesis", "signature", "stagger_ms", "feedback_all_controls", "moving_visual", "reduced_motion"], q, err);
       reqStr(m, ["thesis", "signature", "moving_visual", "reduced_motion"], q, err);
-      if (!Number.isFinite(m.stagger_ms) || m.stagger_ms < 60 || m.stagger_ms > 90) err(`${q}.stagger_ms`, "in-section stagger of 60-90 ms");
+      const r = motion();
+      if (r.motion === STILLNESS) {
+        if ("stagger_ms" in m) err(`${q}.stagger_ms`, "the replayed deal gives stillness (no load animation, no scroll reveals): omit stagger_ms");
+        if (m.moving_visual !== STILL_VISUAL) err(`${q}.moving_visual`, `the replayed deal gives stillness: "${STILL_VISUAL}"`);
+      } else {
+        if (isStr(m.moving_visual) && norm(m.moving_visual) === STILL_VISUAL) err(`${q}.moving_visual`, `claims stillness, but the replayed chosen motion is ${r.motion ?? `not stillness (${r.reason})`}`);
+        if (!Number.isFinite(m.stagger_ms) || m.stagger_ms < 60 || m.stagger_ms > 90) err(`${q}.stagger_ms`, "in-section stagger of 60-90 ms");
+      }
       if (m.feedback_all_controls !== true) err(`${q}.feedback_all_controls`, "every control gives hover/press feedback (true)");
     }
   }

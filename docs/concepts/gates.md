@@ -310,6 +310,10 @@ another threshold or another check is asked again). Only what the request showed
 wider glob, another page path), the waiver is for that run only. `standing list` and `standing revoke <check>` cover these rows. **Text-only pages (A380).** A page of a kind declared
 `text_only` is not asked for the hero, the motion layer and the image ledger when the measurement shows no visual medium or background image of 80 px or more, no hero visual, no
 raster image and no motion on it; a page that shows any of them is measured as before (see the visual-proof MEASURE reference).
+**Deliberate stillness (A441).** When the direction the user chose was dealt the `stillness` motion (the calm option, or a still direction), the UI spec records
+`craft.motion` with no stagger and `moving_visual: "none: stillness"`, and QA measures the page with `design.motion_min` `{load: 0, scroll: 0}`: both validators replay
+the deal to know it (`validate-visual.mjs --ui <ui.json>`), so a spec or a report that claims stillness the deal did not give is refused, every other motion keeps 3/3, and an
+unmeasured motion count is still INCONCLUSIVE.
 
 **Several approvals in one message (A202, A350).** When the whole message is not one approval, it is split only on commas, semicolons and newlines
 ("approve scope; approve budget") and each segment goes through the same strict check; every approved segment is its own record bound to the same captured message (at most

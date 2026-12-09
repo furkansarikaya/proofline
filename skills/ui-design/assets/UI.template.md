@@ -25,7 +25,7 @@ Avoided (required for new, and for redesign without DESIGN.md): <generic default
 ## Craft (persuade)
 Live thing: <what the visitor does with real content> | phone: <ok> | no-script fallback: <...> | does not block reading
 Visual plan: real = <own photos, real UI, tool, none> | images: <files> | ledger: docs/design/IMAGES.md
-Motion: thesis <focal moment, continuity, feedback, budget> | signature <...> | stagger <60-90 ms> | feedback on every control | moving visual <...> | reduced motion <...>
+Motion: thesis <focal moment, continuity, feedback, budget> | signature <...> | stagger <60-90 ms, or none for a dealt stillness> | feedback on every control | moving visual <..., or none: stillness> | reduced motion <...>
 Fonts: <family, self-hosted file, licence>
 First screen (per persuade/experience screen): headline <=48 chars (about 32) | subline | one primary action
 

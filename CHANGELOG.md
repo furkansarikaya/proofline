@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix (A441, issue 459): the calm (still) motion a deal offers can pass. When the replayed chosen motion is `stillness`, `validate-ui.mjs` takes `craft.motion` with `moving_visual: "none: stillness"` and no stagger (any other value refused; a stillness the deal did not give refused), and `validate-visual.mjs --ui` replays the deal and requires `design.motion_min` `{load: 0, scroll: 0}`; every other motion keeps 3/3, a minimum below 3/3 without that replay is refused, and an unmeasured count stays INCONCLUSIVE. SKILL rule 11 and `MOTION.md` name the three kinds of motion: functional, deliberate stillness, decorative.
+
 ## 0.0.261 — 2026-12-09
 
 - Fix (A440, issue 458): a menu, catalogue, ordering or reservation surface is dealt as what it is. `DIRECTION.md` gives such a surface `operate` or `read` (persuade only where the visitor has not yet decided to come); `deal.mjs` drops the `qr-menu` alias and answers a surface purpose named as the sector with the surface-purpose question (`status: "needs-input"`, exit 3); a read deal whose sections do not start with `intro` has `hero: null` (`hero_rule: "read-intro"`, replayed by the validator; a record without it still replays as dealt); a `page_kinds` entry may carry `visitor_mode`, copied into `visual.json`, and the design audit, motion audit and validator judge those pages in that mode (a mode the spec declares; a kind that lowers a persuade spec cannot cover every page with a wildcard-only glob). Records made before A440 (no `hero_rule`) replay by the old rules, a hero redraw and the `qr-menu` alias included.
