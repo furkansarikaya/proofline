@@ -40,7 +40,7 @@ An example of what this prevents: a criterion that asked for a `>` selector the 
 The validator's heuristics (observable-verb list, vague-word list) catch the obvious cases; it cannot judge the rest, so the self-check below is still required.
 
 ## Out of scope
-Things a reader could assume are included and are not; deliberately deferred behaviour; other components. At least one line.
+Things a reader could assume are included and are not; deliberately deferred behaviour; other components. At least one line. A deferred item that promises later work in a split names its task or PRD `FR-<n>` on a `Deferred to:` line ([PLANNING.md](PLANNING.md#dependency-check)).
 
 ## Constraints
 Only what the user stated or the repository forces (language, existing API shape, compatibility, deadline), each with its source. "None stated." is valid.
@@ -88,4 +88,4 @@ Run each item; any "no" is fixed before returning. Run `validate-task.mjs` befor
 9. The validator exits 0.
 10. Two-engineer test (A202, every source, not only a PRD): would two engineers who never spoke build the same thing from each criterion? A place where they would not is rewritten with a number, a path or an observable result, or asked as a question. The validator already refuses the ambiguous words of product-spec's list in a task that names no PRD.
 11. 3 to 6 criteria, or the reason for another count is in the report; each criterion that rests on a library, version or limit has its `Feasibility:` line.
-12. In a split: every `depends_on` was derived from the tasks' content and `validate-task.mjs --check-deps <dir>` exits 0 ([PLANNING.md](PLANNING.md#dependency-check)).
+12. In a split: every `depends_on` was derived from the tasks' content, everything consumed has a producer or a `producer: none` row, and `validate-task.mjs --check-deps <dir>` exits 0 ([PLANNING.md](PLANNING.md#dependency-check)).

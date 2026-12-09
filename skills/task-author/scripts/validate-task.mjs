@@ -203,6 +203,77 @@ export function depIds(value) {
   const v = String(value ?? "").replace(/#.*$/, "").replace(/\([^)]*\)/g, " ").replace(/\bn\/a\b/gi, " ");
   return [...new Set((v.match(/[A-Za-z0-9][A-Za-z0-9_-]*/g) || []).filter((w) => !/^(none|null|na)$/i.test(w)))];
 }
+// A443 (issue 461 AC-1): an Out of scope item that promises later work names where it went on its own line, `Deferred to: <id>[, <id>]` (optionally after `- ` or `* `): a
+// task id of the batch, or an `FR-<n>`/`NFR-<n>` that the task's PRD (front matter `prd:`) lists under `## Deferred`. Only that line form is read, as `Covers:` (A427): a
+// trailing `.` or `,` and backticks around an id are tolerated; the marker inside a sentence is prose, and no wording of an item is judged. A line of the section that STARTS
+// with the phrase in another shape (bold, other case, numbered, quoted, no colon) is refused with the form, never skipped. A deferral is no edge.
+const OWN_DEFERRED = /^\s*(?:[-*]\s+)?Deferred to:(.*)$/;
+const LEAD_MARKS = /^(?:\s+|>|[-*+](?=\s)|\d+[.)](?=\s)|\*\*|__|\*|_)+/;
+export const DEFERRED_FORM = "`Deferred to: <id>[, <id>]` on its own line (optionally after `- `)";
+export function deferredTo(lines) {
+  const out = [];
+  for (const l of lines) {
+    const m = OWN_DEFERRED.exec(l);
+    if (!m) {
+      if (/^deferred to\b/i.test(l.replace(LEAD_MARKS, ""))) out.push({ error: `is not in the form ${DEFERRED_FORM}: "${l.trim()}"` });
+      continue;
+    }
+    const rest = m[1].trim().replace(/[.,]$/, "").trim();
+    if (!rest) { out.push({ error: "names no id" }); continue; }
+    const ids = rest.split(/\s*,\s*/).map((x) => x.replace(/^`([^`]*)`$/, "$1").trim());
+    if (!ids.every((x) => /^[A-Za-z0-9][\w-]*$/.test(x))) { out.push({ error: `is not a list of ids: "${rest}"` }); continue; }
+    for (const id of ids) out.push({ id });
+  }
+  return out;
+}
+// The FR/NFR ids the PRD `slug` lists under `## Deferred` (A443), read from <project>/<product.dir, default docs/product>/<slug>/PRD.md. The project is the nearest folder
+// above FROM (then above the working directory) that holds `.agents/config.yaml`, as product.vague_words is found. { ids } or { error } naming the cause; read only.
+export function prdDeferred(from, slug) {
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(String(slug || ""))) return { error: "the task names no PRD (front matter `prd: <slug>`)" };
+  const root = [from, process.cwd()].map(projectRoot).find(Boolean);
+  if (!root) return { error: `no .agents/config.yaml above ${from}, so PRD "${slug}" cannot be found` };
+  let dir = "docs/product", inBlock = false;
+  for (const l of readFileSync(join(root, ".agents", "config.yaml"), "utf8").split(/\r?\n/)) {
+    if (/^\S/.test(l)) { inBlock = /^product:\s*(#.*)?$/.test(l); continue; }
+    const m = inBlock && /^  dir:\s*(.*?)\s*$/.exec(l);
+    if (m) { const v = m[1].replace(/\s+#.*$/, "").replace(/^"(.*)"$/, "$1"); if (v) dir = v; break; }
+  }
+  const file = join(root, dir, slug, "PRD.md");
+  let text; try { text = readFileSync(file, "utf8"); } catch { return { error: `PRD "${slug}" not found at ${file}` }; }
+  const ids = new Set();
+  let inside = false, fence = false;
+  for (const l of stripComments(text).split(/\r?\n/)) {
+    if (/^\s*(```|~~~)/.test(l)) { fence = !fence; continue; }
+    if (fence) continue;
+    const h = /^## (.+?)\s*$/.exec(l);
+    if (h) { inside = h[1] === "Deferred"; continue; }
+    const it = inside && /^\s*[-*]\s+(N?FR-\d+)\s*:/i.exec(l);
+    if (it) ids.add(it[1].toUpperCase());
+  }
+  return { ids, file };
+}
+function projectRoot(from) {
+  for (let d = resolve(from), i = 0; i < 12; d = dirname(d), i++) { if (existsSync(join(d, ".agents", "config.yaml"))) return d; if (dirname(d) === d) break; }
+  return null;
+}
+// The problems of a task's `Deferred to:` lines (A443). hasTask(id) -> true | false | string (an error naming why the id cannot be checked); prd(slug) -> prdDeferred result.
+export function deferralErrors(outOfScope, slug, hasTask, prd) {
+  const errors = [];
+  let deferred;
+  for (const p of deferredTo(outOfScope)) {
+    if (p.error) { errors.push(`Out of scope "Deferred to:" line ${p.error}`); continue; }
+    if (REQ_ID.test(p.id)) {
+      deferred ??= prd(slug);
+      if (deferred.error) errors.push(`Out of scope "Deferred to:" id "${p.id}" cannot be checked: ${deferred.error}`);
+      else if (!deferred.ids.has(p.id.toUpperCase())) errors.push(`Out of scope "Deferred to:" id "${p.id}" is not listed under "## Deferred" of PRD "${slug}" (${deferred.file})`);
+      continue;
+    }
+    const ok = hasTask(p.id);
+    if (typeof ok === "string") errors.push(`Out of scope "Deferred to:" id "${p.id}" ${ok}`);
+    else if (!ok) errors.push(`Out of scope "Deferred to:" id "${p.id}" matches no task`);
+  }
+  return errors;
+}
 export function checkDeps(dir) {
   const files = [];
   const add = (d) => { try { for (const n of readdirSync(d)) { const f = join(d, n); if (n.endsWith(".md")) files.push(f); } } catch {} };
@@ -221,6 +292,8 @@ export function checkDeps(dir) {
       if (d === id) errors.push(`${id} depends on itself`);
       else if (!known.has2(d)) errors.push(`${id}: depends_on id "${d}" matches no task in ${dir}`);
     }
+    const fm = frontMatter(text);
+    for (const e of deferralErrors(sections(fm.body).get("Out of scope") || [], fm.meta.prd, (d) => known.has2(d) || `matches no task in ${dir}`, (slug) => prdDeferred(dir, slug))) errors.push(`${id}: ${e}`);
   }
   const state = new Map();
   const walk = (n, stack) => {
@@ -293,6 +366,19 @@ export function validate(full, opts = {}) {
     }
   }
   const t = parseTask(text);
+  // A443: the Out of scope `Deferred to:` lines; a task id is looked up as depends_on is (only with tasksDirs, then the tracker), an FR id in the PRD when opts.prdDeferred is given
+  {
+    const known = opts.tasksDirs?.length ? knownIds(opts.tasksDirs) : null;
+    let tr;
+    const hasTask = (d) => {
+      if (!known || known.has2(d)) return true;
+      tr ??= typeof opts.tracker === "function" ? opts.tracker() : null;
+      if (tr?.error) return `matches no task in ${opts.tasksDirs.join(", ")} and cannot be checked on the tracker: ${tr.error}`;
+      return tr?.ids.has(d) || `matches no task in ${opts.tasksDirs.join(", ")}${tr ? ` or the ${tr.name} tracker` : ""}`;
+    };
+    const prd = typeof opts.prdDeferred === "function" ? opts.prdDeferred : () => ({ ids: { has: () => true } });
+    errors.push(...deferralErrors(t.secs.get("Out of scope") || [], meta.prd, hasTask, prd));
+  }
   validateOptionalFields(meta, t, errors, warnings, opts);   // A202
   if (!t.id) errors.push("H1 must be `# Task: <ID> — <title>`");
   for (const name of REQUIRED) {
@@ -578,7 +664,7 @@ function main(argv) {
   const text = read(file);
   // the tracker is asked only when no DIR is given and the task names depends_on ids (A427)
   const tracker = td ? null : () => trackerOf(resolve(file));
-  const r = validate(text, { bytes: (() => { try { return readFileSync(file, "latin1"); } catch { return undefined; } })(), tasksDirs, tracker, vagueWords: configVagueWords(resolve(file)), fileName: basename(file) });
+  const r = validate(text, { bytes: (() => { try { return readFileSync(file, "latin1"); } catch { return undefined; } })(), tasksDirs, tracker, vagueWords: configVagueWords(resolve(file)), fileName: basename(file), prdDeferred: (slug) => prdDeferred(own, slug) });
   if (argv.includes("--json")) console.log(JSON.stringify(r, null, 2));
   else { r.errors.forEach((e) => console.error(`error: ${e}`)); r.warnings.forEach((w) => console.error(`warning: ${w}`)); }
   return r.valid ? 0 : 1;

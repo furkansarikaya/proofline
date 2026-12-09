@@ -18,7 +18,7 @@ Decisions are either task-level (they stay in the task: criteria, constraints, o
 When a request or an imported issue set is SPLIT into tasks, `depends_on` comes from the CONTENT, not from the order the tasks were thought of (U4, A366):
 
 1. For each task list what it shows or consumes: data, behaviour, rendering, an endpoint, a file format.
-2. Check each item against what the OTHER tasks produce. A task that consumes an output another task creates `depends_on` that task. Example: a page that shows raw Markdown depends on the task that adds the Markdown converter.
+2. Check each item against what the OTHER tasks produce. A task that consumes an output another task creates `depends_on` that task. Example: a page that shows raw Markdown depends on the task that adds the Markdown converter. Something consumed that no task produces and the repository does not have (shared infrastructure, a config, a component two tasks use) becomes a foundation task the consumers depend on, or an `Assumption: <what is taken as given and why>` line in the consumer's `## Context`; either way it gets a table row with `producer: none` in the reason (A443).
 3. Write the result in the split output as a short `## Dependency check` section, one row per task, and say "none" with the reason for a task that depends on nothing:
 
        ## Dependency check
@@ -27,5 +27,10 @@ When a request or an imported issue set is SPLIT into tasks, `depends_on` comes 
        |---|---|---|
        | TASK-002 | TASK-001 | the page shows raw Markdown; TASK-001 adds the converter |
        | TASK-003 | none | reads only the config file |
+       | TASK-004 | TASK-007 | the page uses the shared layout; producer: none, so TASK-007 is the foundation task that creates it |
+       | TASK-005 | TASK-006 | TASK-006 is the decision task on the price wording; TASK-005 renders that wording, so its criterion can change with the answer |
+
+   A decision task (A200) gets an edge only from a code task whose content consumes its answer, as TASK-005 here; never one from every code task.
 
 4. Run `node <skill-dir>/scripts/validate-task.mjs --check-deps <draft folder or tasks.dir>`: exit 1 when a `depends_on` id matches no task or the tasks form a cycle (it prints the edges, one `A -> B` per line, and each problem). The batch reads the same `depends_on` (batch-plan orders by it and refuses a cycle), so a wrong edge here is a wrong order there. Checking one file (`validate-task.mjs TASK.md`, no `--tasks-dir`) in a project whose `tasks.adapter` is a tracker also looks a `depends_on` id up among the tracker's issues (`GH-49`), read through the project's control plane; a tracker that cannot be read is an error naming the cause, never a silent pass (A427).
+5. **Deferred work has a home (A443).** An Out of scope item that promises later work names where it went on its own line under the item, `Deferred to: <id>[, <id>]` (optionally after `- `): a task id of the batch (write that task too), or an `FR-<n>` that the task's PRD (front matter `prd:`) lists under `## Deferred`. `--check-deps` exits 1 when such a task id matches no task, an `FR-`/`NFR-` id is not under the PRD's `## Deferred` (or the task names no PRD), the line names no id, or a line of Out of scope starts with the phrase in another shape (bold, numbered, quoted, other case); single-file validation checks the same lines (task ids only with `--tasks-dir`, as `depends_on`). It reads only that line form, never the wording of an item, and a deferral adds no edge. An item that is simply not part of the work needs no line.
