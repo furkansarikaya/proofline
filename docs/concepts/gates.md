@@ -238,7 +238,7 @@ in the completion report; `review.waiver_followup: task` also creates a follow-u
 waiver with your reason and nobody asks again. The message must hold only such lines, each at the start of a line
 (a waive line inside a pasted report, a code block or a quote is never a waiver), and while another run is open the
 line names its run (`waive QA-1 for GH-50: <reason>`). An unknown id, a missing or short reason, a SECRETS or
-SECURITY finding or a row filed as `rule: security` records nothing, and a waive the lead types itself is refused.
+SECURITY finding or a row filed as `rule: security` records nothing, and a waive the lead types itself is refused. Since A435 the waive lines may follow one line of approvals (`approve qa-1, approve qa-2, approve qa-3` and then one `waive <ID>: <reason>` line per finding): each approval and each reason is recorded once, as if you had sent them separately; any other text in such a message makes it record nothing, and you are told so. A reason line never approves anything.
 
 A waiver follows the **finding**, not the gate record: its key is mechanical (gate and focus, the file, the cited line's or range's text and how many identical lines
 precede it, and the finding's leading rule code such as `R002`; a review's own sequential id such as `F004` counts only with the category word after it, `F004 over_budget`), computed from the waiver's own gate record; the finding's id is not part of it, and its wording only when it has no code (A414: reviewers reword and renumber the same finding

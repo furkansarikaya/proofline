@@ -65,13 +65,17 @@ function approvalMessages(out, prev) {
   const ok = prefixed(out, 'approved: ', 3);
   const bad = prefixed(out, 'not recorded: ', 1)[0] ?? '';
   if (ok.length) msgs = `proofline: approval recorded: ${ok.join(';')}`;
-  if (bad !== '') msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: approval NOT recorded: ${[...bad].slice(0, 240).join('')} (the lead retries at the next 'agent.sh next'; log: .agents/local/approve.log). No command is needed from you.`;
+  if (bad !== '') msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: approval NOT recorded: ${[...bad].slice(0, 240).join('')} (log: .agents/local/approve.log; nothing retries it: the lead asks you again when it is still needed). No command is needed from you.`;
+  // issue 448 (AC-1): the approval step met a busy lock after its retries: the user sends the approval again (nothing retries it later)
+  const rs = prefixed(out, 'resend: ', 3, 240);
+  if (rs.length) msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: approval NOT recorded: ${rs.join('; ')} (log: .agents/local/approve.log).`;
   const mu = prefixed(out, 'multi: ', 11, 200);
   if (mu.length) msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: several approvals in one message: ${mu.join(';')}`;
   // A410: a segment refused because several runs wait, with the run names to type; each run's step names it alike, so it is said once
   // issue 420: the user's "reject" closed the open batch request
-  const cl = prefixed(out, 'closed: ', 1, 300);
-  if (cl.length) msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: request ${cl[0]}`;
+  // issue 448 (AC-2): a request a record made unanswerable is closed, each with its one line
+  const cl = prefixed(out, 'closed: ', 3, 300);
+  if (cl.length) msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: request ${cl.join('; request ')}`;
   const ru = [...new Set(prefixed(out, 'runs: ', 20, 300))].slice(0, 5);
   if (ru.length) msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: ${ru.join('; ')}`;
   return msgs;
@@ -251,9 +255,13 @@ async function recordAcceptances(ctx, promptCapture, tree, run, opts) {
   for (const n of openQuestionFiles(dir)) {
     const qt = readText(`${dir}/${n}`);
     const userOnly = /^[ \t]*(ASSUMPTION: [^ \t]+|SPLIT: .*|USER_ONLY: .*)[ \t]*$/m.test(qt);
-    // A410: a question the lead or the control plane asked in this session with listed options is tried too (the core records only one of its answers)
-    if (!userOnly && !(/^asked_session: /m.test(qt) && /^[ \t]*(options|seçenekler|secenekler):/m.test(qt))) continue;
+    // A410: a question with listed options is tried too (the core records only one of its answers). Issue 448 (AC-3): also one without an asking session (a specialist's
+    // NEEDS_INPUT) and one whose options are lettered lines; the core then takes only the exact text of one option, unambiguous across the open questions
+    if (!userOnly && !/^[ \t]*(options|seçenekler|secenekler):/im.test(qt) && !/^[ \t]+\(?[a-z]\)[ \t]+\S/im.test(qt)) continue;
     const r = await ctx.agent(['answer', run, String(Number(n.slice(0, 3))), '--captured'], { promptCapture, ...opts });
+    // issue 448 (AC-3): the message is an option of several open questions: nothing is recorded, and the user is told how to name the one meant
+    const amb = /the answer is ambiguous: ([^\n]*)/.exec(r.stderr);
+    if (amb && hint === '') { hint = `proofline: nothing was recorded: ${amb[1].replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 300)}.`; continue; }
     const miss = /not one of the accepted answers of question ([0-9]+) \(accepted: ([^\n]*?); nothing is recorded/.exec(r.stderr);
     if (miss && short && hint === '' && userOnly) {
       miss[2] = miss[2].replace(/[\u0000-\u001f\u007f]/g, ' ');   // jesc (shared with the byte-exact capture) does not escape other control characters: a stray one in a form must not make the JSON invalid

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix (A435, issue 448): the approval capture. A captured approval that meets a busy lock is tried again within the prompt hook's budget, and when the lock stays busy the user is told in one line that it was not recorded and to send it again; a refusal is shown only for a request the message names. A pending request that a record made unanswerable (the run is FAILED or BLOCKED, the finding was waived, or a newer record of its gate no longer holds it) is closed once with one line and a closing record that names that record, and is never tried or listed again; a later round that reopens the finding is asked anew. The exact text of one option of an open question (`continue in risk order`) is captured as the user's answer, also for a question without an asking session, and an ambiguous match records nothing and says so. One line of approvals followed by `waive <ID>: <reason>` lines records each approval and each reason once; any other text still makes the message record nothing, and a reason line is never read as an approval.
+
 ## 0.0.256 — 2026-12-09
 
 - Fix (A434, issue 446): an artifact-only defect at DONE has a way out. `submit` judges a report as the snapshot it becomes, so a visual report with unquoted non-English text is refused at submit; the DONE language refusal names the role from the gate record and prints an artifact-only `amend` (`fix_scope` of `.agents/runs/<ID>/` artifacts), after which `handoff IMPLEMENTED` needs no code change, SECRETS and the named gate focuses run again and the other gates keep their records while the task-owned patch is unchanged; a run that ends after an amend shows `pass (before amend NNN)` in `summary` and the report facts; a qa DONE carries no `gate=QA` label.
