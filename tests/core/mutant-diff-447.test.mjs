@@ -106,19 +106,26 @@ test('AC-2 diff: a second record of the same mutant writes a new copy and keeps 
 
 // A439 (review of A438): a diff that creates content from nothing, an empty hunk, a `\` line outside a hunk and a CRLF diff (git apply refuses it: unreplayable) are refused;
 // a FIFO given as --diff is refused without being opened for a blocking read; a FIFO swapped in for a recorded copy makes mutant-list say so instead of hanging
-test('A439: creation and empty hunks, a stray backslash line, CRLF and a FIFO input are refused', () => {
+/** Windows has no named pipe made by mkfifo (A448: the FIFO checks run on POSIX only; the diff checks run everywhere). */
+const noFifo = process.platform === 'win32' ? 'mkfifo does not exist on Windows' : false;
+
+test('A439: creation and empty hunks, a stray backslash line and CRLF are refused', () => {
   const d = fresh();
   const H = '--- a/impl.txt\n+++ b/impl.txt\n';
   refused(BR(d, [...REC, '--diff', scratch(d, 'c.diff', `${H}@@ -0,0 +1 @@\n+x\n`)]), 'a creation hunk', 'removes or keeps no line');
   refused(BR(d, [...REC, '--diff', scratch(d, 'e.diff', `${H}@@ -1,0 +1,0 @@\n`)]), 'an empty hunk', 'removes or keeps no line');
   refused(BR(d, [...REC, '--diff', scratch(d, 'b.diff', `\\ No newline at end of file\n${mutantOf(d, 'X')}`)]), 'a backslash line outside a hunk', 'line 1 is not a plain unified diff');
   refused(BR(d, [...REC, '--diff', scratch(d, 'crlf.diff', mutantOf(d, 'X').replaceAll('\n', '\r\n'))]), 'a CRLF diff', 'carriage return');
+});
+
+test('A439: a FIFO input is refused', { skip: noFifo }, () => {
+  const d = fresh();
   mkdirSync(path.join(d, RUN, 'scratch'), { recursive: true });
   spawnSync('mkfifo', [path.join(d, RUN, 'scratch/fifo.diff')]);
   refused(BR(d, [...REC, '--diff', `${RUN}/scratch/fifo.diff`]), 'a FIFO', 'not a regular file');
 });
 
-test('A439: a FIFO swapped in for a recorded copy is reported by mutant-list, which does not block on it', () => {
+test('A439: a FIFO swapped in for a recorded copy is reported by mutant-list, which does not block on it', { skip: noFifo }, () => {
   const d = fresh();
   accepted(BR(d, [...REC, '--diff', scratch(d, 'm1.diff', mutantOf(d, 'X'))]), 'record');
   const dir = path.join(d, RUN, 'reviews/test-trust/tests/mutants');
@@ -130,7 +137,7 @@ test('A439: a FIFO swapped in for a recorded copy is reported by mutant-list, wh
 });
 
 // A448 (issue 475 AC-1): the post-open identity check of --diff. On POSIX the inode and device of the path and of the open descriptor must agree (a file swapped in between is
-// refused, A439); on Windows an lstat and an fstat of the same file do not report the same ino/dev (64-bit file ids lose precision, a 0 device), so there the size and mtime of
+// refused, A439); on Windows an lstat and an fstat of the same file do not report the same ino/dev (likely libuv reports another volume serial or file id through the path than through the handle; not shown), so there the size and mtime of
 // the two must agree (the real path is compared by the caller). Injected stat results: the Windows case is covered on every host.
 test('A448 sameOpenedFile: POSIX compares inode and device; Windows compares size and mtime, not the unreliable ino/dev', () => {
   const st = (/** @type {number} */ ino, /** @type {number} */ dev, /** @type {number} */ size, /** @type {number} */ mtimeMs) => ({ ino, dev, size, mtimeMs });

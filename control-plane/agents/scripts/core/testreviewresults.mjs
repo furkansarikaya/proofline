@@ -111,8 +111,8 @@ export function mutantDiffProblem(text, file) {
 
 /**
  * A448 (issue 475): is the path's stat A the same file as the open descriptor's stat B? On POSIX the inode and device must agree, exactly (A439: a file swapped in between the
- * check and the open is refused). On Windows an lstat and an fstat of one file do not report the same ino/dev (libuv's 64-bit file id loses precision as a number, the device can
- * be 0), so there the size and the mtime must agree; the caller has compared the real paths already, and the bytes read through the descriptor are what is judged.
+ * check and the open is refused). On Windows an lstat and an fstat of one file did not report the same ino/dev on the runner (the cause is
+ * not shown; likely libuv reports another volume serial or file id through the path than through the handle), so there the size and the mtime must agree; the caller has compared the real paths already, and the bytes read through the descriptor are what is judged.
  * @param {{ ino: number, dev: number, size: number, mtimeMs: number } | null} a @param {{ ino: number, dev: number, size: number, mtimeMs: number }} b @param {string} platform
  */
 export function sameOpenedFile(a, b, platform) {
