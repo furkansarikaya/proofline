@@ -4,7 +4,7 @@ description: Designs UI work. Reverse-engineers a DESIGN.md design system (token
 license: MIT
 disable-model-invocation: true
 metadata:
-  version: "0.0.261"
+  version: "0.0.262"
 ---
 
 # ui-design
@@ -29,7 +29,7 @@ Talk to the user in their language. Machine files (`ui.json`, `ledger.md`) are E
 8. **Direction, patterns, critique** (required for COMPLEX/CRITICAL, validated whenever present): a creative direction grounded in the users and the existing system ([CREATIVE-DIRECTION.md](references/CREATIVE-DIRECTION.md)); an existing `DESIGN.md` is conformed to, and a redesign happens only when the task asks for it and the user approved it (UI code without `DESIGN.md`: the user's explicit redesign request suffices, after an inventory of what is kept); for `new` and `redesign` direction alternatives go to the user, who chooses (2-3 derived from evidence; persuade and experience: three directions dealt by `scripts/deal.mjs` from the bundled library for a written brief, plus the calm standard option, never recommended; a redraw needs a closed-prefix reason). UX pattern alternatives compared ([UX-PATTERNS.md](references/UX-PATTERNS.md)). A self-critique of the spec ([SELF-CRITIQUE.md](references/SELF-CRITIQUE.md)).
 9. **Visual proof marking.** Each UI-facing acceptance criterion is listed in `criteria` with `visual_proof: required` (needs visual evidence: screenshot or measurement) or `not_required`, and the PLAN `## UI` text carries the line `visual_proof: <AC ids|none>` ([METHOD.md](references/METHOD.md#6-criteria-and-visual-proof)).
 10. **The designer never gives final quality approval of its own design.** DONE means the spec is complete and valid, not that the design is good; quality is judged independently (QA's visual focus, reviewers). An approval claim in `ui.json` fails validation.
-11. **Courage by visitor mode, not by default.** Each surface has a mode (`persuade`, `operate`, `read`, `experience`) with a reason. Persuade and experience surfaces need an idea that fails the rival test, an argument whose claims are all linked to facts, fullness, real imagery, a motion layer and a characterful self-hosted font; operate and read surfaces are measured in precision and restraint. Patterns that generated UIs converge on are defaults needing a written reason, not bans; when an ornament goes, something real goes in.
+11. **Courage by visitor mode, not by default.** Each surface has a mode (`persuade`, `operate`, `read`, `experience`) with a reason. Persuade and experience surfaces need an idea that fails the rival test, an argument whose claims are all linked to facts, fullness, real imagery, functional, still or decorative motion and a characterful self-hosted font; operate and read surfaces are measured in precision and restraint. Patterns that generated UIs converge on are defaults needing a written reason, not bans; when an ornament goes, something real goes in.
 
 12. **Design surfaces.** `design_docs.design` may be a mapping of surfaces with an optional `shared` base document ([SURFACES.md](references/SURFACES.md)). Use `agent.sh design-surface <PATH>` for the documents of a file; a contradiction with the shared base is a finding; a surface with no document yet is designed as a new direction on the shared base, never conformed to another surface. When one surface shows more than one visitor mode, propose the two modes with a single question.
 
