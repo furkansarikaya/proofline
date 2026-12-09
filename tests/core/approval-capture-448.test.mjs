@@ -15,6 +15,7 @@ import { A, accepted, buildState, cached, cleanEnv, codeKey, copyOf, gateStatus,
 import { run as runCore } from '../../control-plane/agents/scripts/proofline-core.mjs';
 import { exactOption, optionTexts } from '../../control-plane/agents/scripts/core/answerforms.mjs';
 import { namesRequest } from '../../control-plane/agents/scripts/core/approvals.mjs';
+import { A as BA, AB, bnew, binstall, fakes, mktask, real, wtp } from './batch-lib.mjs';
 
 useCoreRun(runCore);
 const RUN = '.agents/runs/LC';
@@ -69,12 +70,15 @@ function hookStep(d, budgetMs, lockWait) {
   } finally { process.chdir(before); }
   return Buffer.concat(out).toString('utf8');
 }
-/** Another command holds the shared lock: a process that lives SECS seconds (an orphan, so its end is seen by kill -0 while this process sleeps). @param {string} d @param {number} secs */
-function holdLock(d, secs) {
+/**
+ * Another command holds a lock of the tree D (default the shared lock): a process that lives SECS seconds (an orphan, so its end is seen by kill -0 while this process sleeps).
+ * @param {string} d @param {number} secs @param {string} [name]
+ */
+function holdLock(d, secs, name = 'shared.lock') {
   const r = spawnSync('sh', ['-c', `sleep ${secs} >/dev/null 2>&1 & echo $!`], { encoding: 'utf8' });
   const pid = Number(r.stdout.trim());
-  mkdirSync(`${d}/.agents/local/locks/shared.lock`, { recursive: true });
-  writeFileSync(`${d}/.agents/local/locks/shared.lock/pid`, `${pid}\n`);
+  mkdirSync(`${d}/.agents/local/locks/${name}`, { recursive: true });
+  writeFileSync(`${d}/.agents/local/locks/${name}/pid`, `${pid}\n`);
   return pid;
 }
 const stop = (/** @type {number} */ pid) => { try { process.kill(pid); } catch { /* ended */ } };
@@ -164,7 +168,7 @@ test('448 AC-1 (review): a busy lock is said for every kind the message meant, a
   }
 });
 
-test('448 AC-2 (review): a request is closed only under the lock, re-read there; a request the lead wrote in between survives', () => {
+test('448 AC-2 (review): a request is closed only under the lock, and a busy lock closes nothing without waiting; a request asked anew for a reopened finding stays open', () => {
   const base = implemented();
   rec(base, 'QA', 'FAIL', [qa('QA-1', 2)]);
   accepted(A(base, ['request-approval', 'LC', 'waive:QA-1']), 'the request');
@@ -177,6 +181,16 @@ test('448 AC-2 (review): a request is closed only under the lock, re-read there;
   try { out = hookStep(d, 3000, '2'); } finally { stop(pid); }
   assert.doesNotMatch(out, /^closed: /m, out);
   assert.deepEqual(names(d, 'approvals', /-closed-/), []);
+  // the closing does not wait for the lock: the approval attempts keep the whole budget (5.5 s, 2 s per attempt: two attempts; a closing that waited would leave one)
+  const t = copyOf(d);
+  accepted(A(t, ['request-approval', 'LC', 'tree']), 'the tree request');   // (under its lock this closes the stale request itself)
+  rec(t, 'QA', 'FAIL', [qa('QA-1', 2)]);
+  accepted(A(t, ['request-approval', 'LC', 'waive:QA-1']), 'a request to close');
+  rec(t, 'QA', 'FAIL', [qa('QA-2', 3)]);
+  say(t, 'approve tree');
+  const p2 = holdLock(t, 30);
+  try { out = hookStep(t, 5500, '4'); } finally { stop(p2); }
+  assert.match(out, /^resend: LC tree[^\n]*: the project was busy \(lock timeout after 2s, tried 2 times\)/m, out);
   // the lock is free again: the next message closes it, once
   assert.match(userSays(d, 'go on'), /^closed: 001-request-waive-QA-1\.yaml /m);
   assert.deepEqual(names(d, 'approvals', /-closed-/), ['002-closed-waive-QA-1.yaml']);
@@ -476,6 +490,36 @@ test('448 AC-1 for answers (review): an answer that meets a busy lock is said in
   const pid2 = holdLock(h, 60);
   try { out = hook(h, 'thanks\nI will read the report later', { PROOFLINE_HOOK_LOCK_WAIT: '4' }, 9000); } finally { stop(pid2); }
   assert.doesNotMatch(out, /answer NOT recorded/, out);
+});
+
+test('448 AC-1 for answers (review 2): a busy lock of one worktree stops only that worktree\'s answers; the free worktree\'s answer is recorded, and the line names the busy run', () => {
+  const F = fakes(); const dir = bnew();
+  for (const id of ['W-1', 'W-2']) mktask(dir, id, 'COMPLEX');
+  binstall(dir, { remote: false });
+  /** @type {Record<string, string>} */ const wt = {};
+  for (const r of ['W-1', 'W-2']) {
+    AB(F, dir, ['worktree-add', r]);
+    wt[r] = wtp(dir, r);
+    assert.equal(BA(wt[r], ['start', r, '--task-file', `.agents/tasks/${r}.md`]).status, 0, `start ${r}`);
+  }
+  const ask = (/** @type {string} */ w, /** @type {string} */ r, /** @type {string} */ q) => {
+    const a = BA(w, ['ask', r], { input: q, env: { CLAUDE_CODE_SESSION_ID: 's1' } });
+    assert.equal(a.status, 0, a.text);
+    const qd = `${w}/.agents/runs/${r}/questions`;
+    for (const n of readdirSync(qd)) writeFileSync(`${qd}/${n}`, readFileSync(`${qd}/${n}`, 'utf8').replace(/^asked_at: \d+$/m, 'asked_at: 1000'));
+  };
+  ask(wt['W-1'], 'W-1', '1. Which log format?\n   options: a) "json lines" | b) "plain text"\n');
+  ask(wt['W-2'], 'W-2', '1. Which branch?\n   options: a) "main" | b) "the release branch"\n');
+  const main = real(dir);
+  // W-1's own tree lock is held (W-1 comes first): its answer times out; W-2 needs other locks and is still tried
+  const pid = holdLock(wt['W-1'], 60, 'tree.lock');
+  let out;
+  try { out = hook(main, 'W-2: the release branch', { PROOFLINE_HOOK_LOCK_WAIT: '2' }); } finally { stop(pid); }
+  const ans = `${wt['W-2']}/.agents/runs/W-2/questions/001.answer.md`;
+  assert.ok(existsSync(ans), `the free worktree's answer was not tried: ${out}`);
+  assert.match(readFileSync(ans, 'utf8'), /^answered_by: user$/m);
+  assert.match(out, /proofline: answer NOT recorded: the project was busy \(lock timeout after 2s\): if this message answers a question of W-1, send it again\./, out);
+  assert.ok(!existsSync(`${wt['W-1']}/.agents/runs/W-1/questions/001.answer.md`));
 });
 
 test('448 AC-3 (boundary table): anything but the exact option text, an ambiguous match, a replay, the lead\'s own text and a question that needs its session record nothing as the user\'s', () => {

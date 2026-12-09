@@ -82,13 +82,13 @@ function namesKind(ctx, text, target, kinds) {
  * Issue 448 (AC-2, review): the closings of this step (a request a record made unanswerable, closeInapplicable; the user's "reject batch", closeRejectedBatch) write into approvals/,
  * so they run under the locks `approve` takes for the run (the shared lock and the run's), in their own context, re-reading every record there: a request the lead's locked
  * request-approval wrote a moment ago is seen and kept. The unlocked reads only decide whether the lock is worth taking (nothing to close: no lock wait). A busy lock closes nothing
- * now (the next message or request-approval does it), without a line. Returns { gone, rej } (the lines).
- * @param {Ctx} ctx @param {string} run @param {NodeJS.ProcessEnv} env
+ * now and costs no wait (the next message or request-approval does it), without a line. Returns { gone, rej } (the lines). @param {Ctx} ctx @param {string} run
  */
-function closeUnderLock(ctx, run, env) {
+function closeUnderLock(ctx, run) {
   if (closeInapplicable(ctx, run, true) === '' && closeRejectedBatch(ctx, run, true) === '') return { gone: '', rej: '' };
   let gone = ''; let rej = '';
-  inChild(ctx, 'approve', [run !== '' ? run : '-'], (child) => { gone = closeInapplicable(child, run); rej = closeRejectedBatch(child, run); return 0; }, env);
+  // the lock is tried once, never waited for (PROOFLINE_LOCK_TIMEOUT 0): the hook's budget is the approval attempts', and a busy lock leaves the closing to the next message
+  inChild(ctx, 'approve', [run !== '' ? run : '-'], (child) => { gone = closeInapplicable(child, run); rej = closeRejectedBatch(child, run); return 0; }, { ...ctx.env, PROOFLINE_LOCK_TIMEOUT: '0' });
   forgetFiles(ctx);
   return { gone, rej };
 }
@@ -105,7 +105,7 @@ function approvePendingCommand(ctx, args) {
   const logLines = (l) => { try { if (l !== '') appendFileSync(log, l.split('\n').filter((x) => x !== '').map((x) => `${now().iso} ${x}\n`).join('')); } catch { /* best effort */ } };
   // issue 448 (AC-2): a request a record made unanswerable (the run is terminal, the finding was waived or a newer record of its gate no longer holds it) is closed once, with one
   // line; issue 420 (AC-5): the user's "reject" closes the open batch request. Both under the lock (closeUnderLock), before the message is tried as an approval
-  const { gone, rej } = closeUnderLock(ctx, run, lockEnv(ctx));
+  const { gone, rej } = closeUnderLock(ctx, run);
   if (gone !== '') { ctx.out(gone); logLines(gone); }
   const cap = latestCapture(ctx, true);
   const said = cap === null ? '' : (captureField(readBytes(cap) ?? '', 'text') ?? '');

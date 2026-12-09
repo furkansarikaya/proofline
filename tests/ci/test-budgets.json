@@ -1433,8 +1433,8 @@
       "suite_ms": 125000
     },
     "tests/core/approval-capture-448.test.mjs": {
-      "test_ms": 50000,
-      "suite_ms": 240000
+      "test_ms": 45000,
+      "suite_ms": 220000
     }
   }
 }
