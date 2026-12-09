@@ -537,8 +537,6 @@ export function configCommandVerdict(cmd, specialist) {
   if (specialist) return 'read-only';
   return CONFIG_AGENT_SET.test(exact) ? '' : 'user-key';
 }
-const SPEC_GIT_RE = new RegExp(`(^|[;&|(]|${SP})git${SP}+(reset|clean|restore|switch|rebase|merge|cherry-pick|revert|am|apply|checkout${SP}+--)(${SP}|$)`);
-const SPEC_GIT_EXEMPT = new RegExp(`git${SP}+-C${SP}+|git${SP}+worktree|--work-tree`);
 const DISPATCH_GLOB = new RegExp(`\\.agents/[^/ \\t\\n\\v\\f\\r]*[*?[]|\\.agents/local/[^/ \\t\\n\\v\\f\\r]*[*?[]|find${SP}[^;&|]*\\.agents(/local)?/?(${SP}|$)`);
 
 /** A386: the message options of `git commit`, `git tag` and `gh pr|issue|release create|edit|comment|review`, whose value git or gh stores and never runs */
@@ -668,9 +666,13 @@ async function checkOne(ctx, cmd, folded = false) {
   if (cv === 'wrapper') deny(`a command that names proofline or config together with a terminal wrapper (${PTY_WRAPPERS.join(', ')}) or env -i / env - is refused (A376): they defeat the checks of proofline config. To change a setting, tell the user to edit .agents/config.yaml yourself or run this in your own terminal`);
   if (cv === 'read-only') deny('a command that names proofline and config: a specialist only reads the config, with exactly `proofline config` or `proofline config <key>` and nothing else on the line (A376). Report to the lead what should change; the user edits .agents/config.yaml');
   if (cv === 'user-key') deny(`a command that names proofline and config: the lead runs only \`proofline config\`, \`proofline config <key>\` or \`proofline config <key> <number>\` for ${AGENT_CONFIG_KEYS.join(', ')}, as the whole command with nothing else on the line (A376). Every other key (codex.*, commands.* and the rest) is the user's setting: tell the user to edit .agents/config.yaml yourself or run this in your own terminal`);
-  // A specialist never mutates the live tree with git: mutation evidence runs in a separate worktree
-  if (act !== '' && !ctx.ro && specialist && grepq(SPEC_GIT_RE, withoutDataBodies(cmd)) && !grepq(SPEC_GIT_EXEMPT, cmd)) {
-    deny(`git must not change the live working tree from a specialist (stash, reset, clean, restore, checkout --, switch, ...); run mutation evidence in a separate worktree (git worktree add, then git -C <worktree> ...) and leave the tree as you found it${roTail(ctx)}`);
+  // A specialist never mutates the live tree with git: mutation evidence runs in a separate worktree (A439: judged by the folder git acts on, stash.mjs liveGitGuard, run by stashGuard below)
+  // A439: a FIFO or device node made in a run's recorded mutation diffs folder (mkfifo/mknod are no writers to the general scanner; the strict roles' own scan sees them already)
+  for (const c of scan.commands) {
+    if (!/^(mkfifo|mknod)$/.test(c.word)) continue;
+    for (const a of c.args) {
+      if (/(^|\/)\.agents\/runs\/[^/]+\/reviews\/test-trust\/tests\/mutants(\/|$)/.test(a.replace(/\\/g, '/').replace(/\/\.\//g, '/'))) deny(`${a} is written only by agent.sh and the runtime hooks (the recorded mutation diffs, A439)`);
+    }
   }
   // A194: a command that produces evidence never runs through the user's rtk hook, which compresses output
   let rtkNeed = grepq(EV_RE, cmd);

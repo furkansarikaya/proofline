@@ -371,7 +371,8 @@ export async function pathOk(ctx, po) {
   if (po.startsWith(`${run}/scratch/`)) return null;
   if (['.claude/settings.json', '.claude/settings.local.json', '.codex/hooks.json', '.codex/config.toml', '.agents/hooks'].includes(po) || po.startsWith('.agents/hooks/')) return `${po} holds the runtime hooks; it is never edited during a run`;
   if ([`${run}/RUN.yaml`, `${run}/LEDGER.log`, `${run}/HOOKS.log`, `${run}/mutation_budget`, `${run}/ADVISORY_CHECK.json`].includes(po)
-    || ['gates/', 'approvals/', 'waivers/', 'questions/', 'decisions/', 'dispatch/', 'worker-evidence/', 'ci-fix/'].some((d) => po.startsWith(`${run}/${d}`))
+    || ['gates/', 'approvals/', 'waivers/', 'questions/', 'decisions/', 'dispatch/', 'worker-evidence/', 'ci-fix/', 'reviews/test-trust/tests/mutants/'].some((d) => po.startsWith(`${run}/${d}`))
+    || po === `${run}/reviews/test-trust/tests/mutants`   // A439: the recorded mutation diffs, sealed by their sha; build-record mutant-record is their only writer
     || (po.startsWith(`${run}/results/`) && (po.endsWith('.result.md') || po.slice(run.length + 9).startsWith('dispatch-')))
     || po === '.agents/local' || po.startsWith('.agents/local/')) {
     return `${po} is written only by agent.sh and the runtime hooks`;
@@ -438,7 +439,7 @@ async function planScope(ctx, plan) {
   return out;
 }
 
-const NR_STATE = ['.agents/runs/*/RUN.yaml', '.agents/runs/*/LEDGER.log', '.agents/runs/*/HOOKS.log', '.agents/runs/*/mutation_budget', '.agents/runs/*/ADVISORY_CHECK.json', '.agents/runs/*/gates/*', '.agents/runs/*/approvals/*', '.agents/runs/*/waivers/*', '.agents/runs/*/questions/*', '.agents/runs/*/decisions/*', '.agents/runs/*/dispatch/*', '.agents/runs/*/worker-evidence/*', '.agents/runs/*/ci-fix/*', '.agents/runs/*/results/*.result.md', '.agents/runs/*/results/dispatch-*', '.agents/hooks', '.agents/hooks/*'];
+const NR_STATE = ['.agents/runs/*/reviews/test-trust/tests/mutants', '.agents/runs/*/reviews/test-trust/tests/mutants/*', '.agents/runs/*/RUN.yaml', '.agents/runs/*/LEDGER.log', '.agents/runs/*/HOOKS.log', '.agents/runs/*/mutation_budget', '.agents/runs/*/ADVISORY_CHECK.json', '.agents/runs/*/gates/*', '.agents/runs/*/approvals/*', '.agents/runs/*/waivers/*', '.agents/runs/*/questions/*', '.agents/runs/*/decisions/*', '.agents/runs/*/dispatch/*', '.agents/runs/*/worker-evidence/*', '.agents/runs/*/ci-fix/*', '.agents/runs/*/results/*.result.md', '.agents/runs/*/results/dispatch-*', '.agents/hooks', '.agents/hooks/*'];
 
 /** `nr_path_ok REL` (A169): may the lead (main session) write REL while NO run is active? @param {import('../lib/context.mjs').HookContext} ctx @param {string} np @returns {Promise<string | null>} */
 export async function nrPathOk(ctx, np) {

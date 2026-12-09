@@ -51,6 +51,17 @@ function results(ctx, id) {
   return out;
 }
 
+/**
+ * A439: '' when the recorded copy F is still a regular file with the sealed sha SUM, else the reason. It is lstat-ed first and never read unless it is a regular file of at most
+ * MUTANT_DIFF_MAX bytes, so a FIFO, a link or a folder an agent swapped in cannot block or redirect the list. @param {string} f @param {string} sum
+ */
+function diffState(f, sum) {
+  let st = null; try { st = lstatSync(f); } catch { return ' (altered: the file is gone)'; }
+  if (!st.isFile()) return ' (altered: not a regular file)';
+  if (st.size > MUTANT_DIFF_MAX) return ' (altered: the file no longer matches the sealed sha)';
+  return sha256File(f) === sum ? '' : ' (altered: the file no longer matches the sealed sha)';
+}
+
 /** A438: the control plane's folder of the recorded mutation diffs, run-relative (inside the tests focus folder, which the run's artifact list already knows and the archive keeps). */
 export const MUTANT_DIFFS = 'reviews/test-trust/tests/mutants';
 /** A438: the size cap of one mutation diff (a single-point mutant is a few lines; the cap keeps an agent's file from filling the run folder). */
@@ -71,20 +82,26 @@ export function mutantDiffProblem(text, file) {
   /** @param {string} p */
   const touches = (p) => `the diff touches ${p.replace(/^[ab]\//, '')}; a mutation diff may change only ${file} (git paths a/${file} and b/${file})`;
   for (let i = 0; i < lines.length; i++) {
-    const l = lines[i].replace(/\r$/, '');
+    const l = lines[i];
+    if (l.includes('\r')) return `line ${i + 1} holds a carriage return (a CRLF diff records but git apply refuses it): write the diff with LF line ends`;
     if (oldLeft > 0 || newLeft > 0) {
       const c = l[0];
       if (c === ' ' || l === '') { oldLeft--; newLeft--; } else if (c === '-') oldLeft--; else if (c === '+') newLeft--; else if (c !== '\\') return `line ${i + 1} is no context, removed or added line of a hunk`;
       if (oldLeft < 0 || newLeft < 0) return `line ${i + 1}: a hunk is longer than its header says`;
       continue;
     }
-    if (l.startsWith('\\')) continue;
+    if (l.startsWith('\\') && hunks > 0 && i > 0 && /^[ +-]/.test(lines[i - 1])) continue;   // `\ No newline at end of file` right after a hunk line
     if (l.startsWith('diff --git ')) { if (l !== `diff --git a/${file} b/${file}`) return touches(l.slice(11).split(' ')[0]); hdr = 0; continue; }
     if (/^index [0-9a-f]{4,64}\.\.[0-9a-f]{4,64}( [0-7]{6})?$/.test(l) && hdr === 0) continue;
     if (l.startsWith('--- ') && (hdr === 0 || (hdr === 2 && hunks > 0))) { const p = l.slice(4).split('\t')[0]; if (p !== `a/${file}`) return touches(p); hdr = 1; continue; }
     if (l.startsWith('+++ ') && hdr === 1) { const p = l.slice(4).split('\t')[0]; if (p !== `b/${file}`) return touches(p); hdr = 2; continue; }
     const h = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(l);
-    if (h && hdr === 2) { oldLeft = h[1] === undefined ? 1 : Number(h[1]); newLeft = h[2] === undefined ? 1 : Number(h[2]); hunks++; continue; }
+    if (h && hdr === 2) {
+      oldLeft = h[1] === undefined ? 1 : Number(h[1]); newLeft = h[2] === undefined ? 1 : Number(h[2]); hunks++;
+      // A439: a mutant changes lines that exist: a hunk that removes or keeps no line (a creation, an empty hunk) is no mutation of the named file
+      if (oldLeft === 0) return `line ${i + 1}: the hunk removes or keeps no line of ${file} (a creation or an empty hunk is no mutant)`;
+      continue;
+    }
     return `line ${i + 1} is not a plain unified diff of ${file} (accepted: diff --git, index, --- a/${file}, +++ b/${file} and @@ hunks)`;
   }
   if (oldLeft > 0 || newLeft > 0) return 'the last hunk is shorter than its header says';
@@ -110,10 +127,16 @@ function recordDiff(ctx, id, p, file, unit, mid) {
   if (!inRun || real.startsWith(`${realDir}${path.sep}${MUTANT_DIFFS.split('/').join(path.sep)}${path.sep}`)) fail(`mutant-record: --diff ${p} must be inside the run folder .agents/runs/${id}/ (your scratch or evidence folder), not in ${MUTANT_DIFFS}/`);
   if (st.size > MUTANT_DIFF_MAX) fail(`mutant-record: --diff ${p} is larger than ${MUTANT_DIFF_MAX} bytes; a mutation diff is a few lines`);
   // read through a descriptor that does not follow a link, and judge the bytes read, not the earlier stat
-  const fd = openSync(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  // A439: O_NONBLOCK so a FIFO swapped in after the lstat cannot block the open; O_NOFOLLOW so a link swapped in is not followed; then the descriptor must still be a regular
+  // file and the path must still resolve inside the run folder to that same file (a parent folder swapped for a link between the check and the open)
+  const fd = openSync(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   let buf;
   try {
-    if (!fstatSync(fd).isFile()) fail(`mutant-record: --diff ${p} is not a regular file (a link or a folder is refused)`);
+    const fst = fstatSync(fd);
+    if (!fst.isFile()) fail(`mutant-record: --diff ${p} is not a regular file (a link or a folder is refused)`);
+    let again = ''; try { again = realpathSync(full); } catch { again = ''; }
+    let ast = null; try { ast = lstatSync(again); } catch { ast = null; }
+    if (again !== real || ast === null || ast.ino !== fst.ino || ast.dev !== fst.dev) fail(`mutant-record: --diff ${p} changed while it was read; nothing is recorded`);
     buf = Buffer.alloc(MUTANT_DIFF_MAX + 1);
     let n = 0; let r;
     while (n < buf.length && (r = readSync(fd, buf, n, buf.length - n, null)) > 0) n += r;
@@ -156,7 +179,7 @@ export function mutantListLines(ctx, id) {
   };
   const runRel = path.relative(ctx.root, runDir(ctx, id)).split(path.sep).join('/');
   // A438: the recorded diff, checked against its sealed sha each time (a copy that no longer matches is reported, never trusted)
-  const diffCol = (/** @type {MutantRow} */ r) => (r.diff === '' ? 'diff missing' : `diff=${runRel}/${r.diff} sha=${r.diffSha.slice(0, 12)}${sha256File(`${runDir(ctx, id)}/${r.diff}`) === r.diffSha ? '' : ' (altered: the file no longer matches the sealed sha)'}`);
+  const diffCol = (/** @type {MutantRow} */ r) => (r.diff === '' ? 'diff missing' : `diff=${runRel}/${r.diff} sha=${r.diffSha.slice(0, 12)}${diffState(`${runDir(ctx, id)}/${r.diff}`, r.diffSha)}`);
   const lines = rows.map((r) => `${r.file === '' ? '-' : r.file} ${r.unit} ${r.id} ${r.result} ${r.cls} ${r.file === '' ? '-' : now0(r.file) === r.key ? 'current' : 'changed'} ${diffCol(r)}`);
   return [`MUTANTS: ${rows.length} recorded by the tests reviewer (file unit mutant-id result class now diff); now=changed: the product file or a file of the task changed since, run that mutant again; diff=PATH: replay it in the copy (build-record ${id} mutant-copy) with \`git -C ${runRel}/${MUTANT_COPY_DIR} apply ../../<PATH without ${runRel}/>\` and run the covering tests there`, ...lines];
 }

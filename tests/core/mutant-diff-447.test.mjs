@@ -4,12 +4,12 @@
 // traversal), copies it to a control-plane place under the run (`reviews/test-trust/tests/mutants/`, a new file per content, never rewritten) and seals its sha256 in the ledger
 // row; `mutant-list` prints the copy's path and sha (or `diff missing`), and the implementer replays it with plain `git apply` inside `scratch/mutant-copy/`.
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { before, test } from 'node:test';
-import { project, refused, useCoreRun } from '../lib/harness.mjs';
+import { cleanEnv, project, refused, useCoreRun } from '../lib/harness.mjs';
 import { run as runCore } from '../../control-plane/agents/scripts/proofline-core.mjs';
 import { accepted, warm } from './evidence-repair-lib.mjs';
 import { A } from './lifecycle-s2-lib.mjs';
@@ -101,4 +101,29 @@ test('AC-2 diff: a second record of the same mutant writes a new copy and keeps 
   assert.match(list, new RegExp(`sha=${sha(t2).slice(0, 12)}$`, 'm'), 'the list shows the latest row');
   writeFileSync(path.join(dir, files.find((f) => f !== first) ?? ''), 'tampered\n');
   assert.match(BR(d, ['mutant-list'], 'implementer').out, /diff=\S+ sha=[0-9a-f]{12} \(altered: the file no longer matches the sealed sha\)$/m, 'a changed copy is reported, not trusted');
+});
+
+// A439 (review of A438): a diff that creates content from nothing, an empty hunk, a `\` line outside a hunk and a CRLF diff (git apply refuses it: unreplayable) are refused;
+// a FIFO given as --diff is refused without being opened for a blocking read; a FIFO swapped in for a recorded copy makes mutant-list say so instead of hanging
+test('A439: creation and empty hunks, a stray backslash line, CRLF and a FIFO input are refused', () => {
+  const d = fresh();
+  const H = '--- a/impl.txt\n+++ b/impl.txt\n';
+  refused(BR(d, [...REC, '--diff', scratch(d, 'c.diff', `${H}@@ -0,0 +1 @@\n+x\n`)]), 'a creation hunk', 'removes or keeps no line');
+  refused(BR(d, [...REC, '--diff', scratch(d, 'e.diff', `${H}@@ -1,0 +1,0 @@\n`)]), 'an empty hunk', 'removes or keeps no line');
+  refused(BR(d, [...REC, '--diff', scratch(d, 'b.diff', `\\ No newline at end of file\n${mutantOf(d, 'X')}`)]), 'a backslash line outside a hunk', 'line 1 is not a plain unified diff');
+  refused(BR(d, [...REC, '--diff', scratch(d, 'crlf.diff', mutantOf(d, 'X').replaceAll('\n', '\r\n'))]), 'a CRLF diff', 'carriage return');
+  mkdirSync(path.join(d, RUN, 'scratch'), { recursive: true });
+  spawnSync('mkfifo', [path.join(d, RUN, 'scratch/fifo.diff')]);
+  refused(BR(d, [...REC, '--diff', `${RUN}/scratch/fifo.diff`]), 'a FIFO', 'not a regular file');
+});
+
+test('A439: a FIFO swapped in for a recorded copy is reported by mutant-list, which does not block on it', () => {
+  const d = fresh();
+  accepted(BR(d, [...REC, '--diff', scratch(d, 'm1.diff', mutantOf(d, 'X'))]), 'record');
+  const dir = path.join(d, RUN, 'reviews/test-trust/tests/mutants');
+  const [name] = readdirSync(dir);
+  rmSync(path.join(dir, name)); spawnSync('mkfifo', [path.join(dir, name)]);
+  const r = spawnSync('sh', ['.agents/scripts/agent.sh', 'build-record', 'LC', 'mutant-list'], { cwd: d, encoding: 'utf8', env: cleanEnv({ AGENT_ROLE: 'implementer' }), timeout: 20000 });
+  assert.equal(r.signal, null, 'mutant-list did not hang');
+  assert.match(`${r.stdout}${r.stderr}`, /diff=\S+ sha=[0-9a-f]{12} \(altered: not a regular file\)$/m, `${r.stdout}${r.stderr}`);
 });

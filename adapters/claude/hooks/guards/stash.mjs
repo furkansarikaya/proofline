@@ -6,7 +6,8 @@
 //   stashNetCount(cmd)            how many `git [options] stash` (or a `$`/backtick where the subcommand goes) sit in command position, not after a
 //                                 printing or searching word. The awk of the shell hook matched with POSIX leftmost-longest; this is a matcher that
 //                                 explores every path of the same expression and takes the longest (tests/hook/stash-net.test.mjs runs both)
-import { cParts, deny, envChdirOpt, grepq, stashPath, worktrees } from './kit.mjs';
+import path from 'node:path';
+import { cParts, deny, envChdirOpt, grepq, isAbsolute, physDir, stashPath, worktrees } from './kit.mjs';
 import { fold } from '../lib/fscase.mjs';
 import { roTail } from './paths.mjs';
 import { withoutDataBodies } from './readonly-git.mjs';
@@ -47,6 +48,7 @@ const VALUE_OPTS = ['--namespace', '--config-env', '--super-prefix', '--git-dir'
 
 /** @param {import('../lib/context.mjs').HookContext} ctx @param {string} cmd @param {import('../command-scan.mjs').ScanResult} scan */
 export async function stashGuard(ctx, cmd, scan) {
+  if (!ctx.ro) liveGitGuard(ctx, cmd, scan);
   const wts = await worktrees(ctx);
   let cd = ctx.cwd;
   let cdseen = false; let ok = 0; let rok = 0; let force = false;
@@ -134,6 +136,95 @@ export async function stashGuard(ctx, cmd, scan) {
     for (const l of text.split('\n')) rn += l.match(re)?.length ?? 0;
     if (rn > rok) deny(`git changes the project working tree, or a wrapper hides which directory it runs in; use git -C <evidence worktree> or cd there with a literal path${roTail(ctx)}`);
   }
+}
+
+/** A439: the git subcommands that change a working tree (checkout only with `--`), refused to a specialist in the project's live tree. */
+const LIVE_GIT = ['reset', 'clean', 'restore', 'switch', 'rebase', 'merge', 'cherry-pick', 'revert', 'am', 'apply', 'checkout'];
+/** A439: a -C value that names the working directory or the project through a variable: read as the project. */
+const PWDISH = /^(\$PWD|\$\{PWD\}|\$\(pwd\)|`pwd`|\$CLAUDE_PROJECT_DIR|\$\{CLAUDE_PROJECT_DIR\})(\/|$)/;
+export const LIVE_GIT_MSG = 'git must not change the live working tree from a specialist (stash, reset, clean, restore, checkout --, switch, apply, ...): the project root, a folder inside it and an ancestor of it are the live tree, also through git -C or --work-tree; run mutation evidence in a separate worktree (git worktree add, then git -C <worktree> ...) and leave the tree as you found it. The one git writer allowed in the project is the replay of a recorded mutation diff in the mutation copy, exactly: git -C .agents/runs/<ID>/scratch/mutant-copy apply [-R] ../../reviews/test-trust/tests/mutants/<name>.diff';
+const LIVE_NET = new RegExp(`(^|[^A-Za-z0-9_.-])git([${S}]+(-C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env|--super-prefix|--attr-source)[${S}]+[^${S}]+|[${S}]+--?[A-Za-z][^${S}]*)*[${S}]+(reset|clean|restore|switch|rebase|merge|cherry-pick|revert|am|apply|checkout[${S}]+(--[${S}]|--$|[^${S}-][^${S}]*[${S}]+--([${S}]|$)))([${S}]|$)`, 'g');
+
+/**
+ * A439 (review of A438): a specialist's git writer (LIVE_GIT) is judged by the folder it acts on, not by the spelling `git -C`: the shell's folder moved by a literal `cd`,
+ * then `-C` (each resolved against the last) and `--work-tree`. Refused when that folder is the project root, the main tree or the run's worktree, a folder inside one of
+ * them or an ancestor of one, or cannot be read from the text (an unresolvable cd, `$PWD`, core.worktree, GIT_WORK_TREE). Allowed: a folder outside them (an evidence
+ * worktree, a clone), a literal -C folder that does not exist (git cannot run there), a -C value behind another variable (`git -C $W`, A132: a trap for honest mistakes, not a
+ * boundary), and inside the project exactly `git -C <root>/.agents/runs/<ID>/scratch/mutant-copy apply [-R] <diff>` whose one diff resolves, from the copy, to a `.diff` file directly
+ * in `<root>/.agents/runs/<ID>/reviews/test-trust/tests/mutants/` (no other option: `--directory`, `--index` and a second patch are refused). A text net counts the git writers in
+ * command position (with any global options) and refuses when the records did not judge as many (a wrapper or a shell string hides one).
+ * @param {import('../lib/context.mjs').HookContext} ctx @param {string} cmd @param {import('../command-scan.mjs').ScanResult} scan
+ */
+export function liveGitGuard(ctx, cmd, scan) {
+  const f = (/** @type {string} */ x) => (ctx.lower ? fold(x) : x).replace(/^\/private/, '').replace(/\/+$/, '');
+  const roots = [...new Set([ctx.root, ctx.mainRoot, ctx.sroot].filter((r) => r !== '').map((r) => f(physDir(r) || r)))];
+  const live = (/** @type {string} */ d) => roots.some((r) => `${d}/`.startsWith(`${r}/`) || `${r}/`.startsWith(`${d}/`));
+  const text = withoutDataBodies(cmd);
+  const nl = text.split('\n').map((l) => l.replace(/&&/g, '').replace(/[0-9]*>&[0-9-]*/g, '').replace(/&>/g, '')).join('\n');
+  const nonlin = /[(|&{`]/.test(nl);
+  let cd = ctx.cwd; let cdseen = false; let force = false; let ok = 0;
+  if (cmd.split('\n').some((l) => envChdirOpt(l, true))) cd = '';
+  for (const rec of scan.records) {
+    if (rec.kind !== 'C') continue;
+    const { cw, rest } = cParts(rec);
+    if (cw === 'cd') {
+      cdseen = true;
+      const a = splitSep(rest);
+      while (a.length > 0 && ['-P', '-L', '-e', '-@', '--'].includes(/** @type {string} */ (a[0]))) a.shift();
+      cd = a.length === 0 ? '' : stashPath(ctx, /** @type {string} */ (a[0]), cd);
+      continue;
+    }
+    if (cw === 'pushd' || cw === 'popd') { cdseen = true; cd = ''; continue; }
+    if (cw === 'env') { if (rest.startsWith('GIT_WORK_TREE=') || rest.startsWith('GIT_DIR=')) force = true; continue; }
+    if (cw !== 'git') continue;
+    const a = splitSep(rest);
+    /** @type {string} 'unknown' (the project), 'free' (a folder git cannot be in, or one this hook does not read) or a physical path */
+    let dir = cdseen && nonlin ? 'unknown' : (cd === '' ? 'unknown' : cd);
+    if (force) dir = 'unknown';
+    /** @param {string} v */
+    const move = (v) => {
+      if (/[$`]/.test(v) && !/^(\$TMPDIR|\$\{TMPDIR\}|\$HOME|\$\{HOME\})\//.test(v)) { dir = PWDISH.test(v) ? 'unknown' : 'free'; return; }
+      if (dir === 'free' && !isAbsolute(v) && !v.startsWith('$')) return;
+      const base = dir === 'unknown' || dir === 'free' ? '' : dir;
+      if (!isAbsolute(v) && !v.startsWith('$') && !v.startsWith('~') && base === '') { dir = 'unknown'; return; }
+      const r = stashPath(ctx, v, base);
+      dir = r === '' ? 'free' : r;   // a literal folder that does not exist: git cannot change into it
+    };
+    let i = 0; let sub = '';
+    for (; i < a.length; i++) {
+      const w = /** @type {string} */ (a[i]);
+      if (w === '-C' || w === '--work-tree') { if (i + 1 >= a.length) break; move(/** @type {string} */ (a[++i])); continue; }
+      if (w.startsWith('--work-tree=')) { move(w.slice(12)); continue; }
+      if (w === '-c') { if (i + 1 >= a.length) break; i++; if (/^core\.worktree=/i.test(/** @type {string} */ (a[i]))) dir = 'unknown'; continue; }
+      if (VALUE_OPTS.includes(w)) { i++; continue; }
+      if (w.startsWith('-')) continue;
+      sub = w; break;
+    }
+    const args = a.slice(i + 1);
+    if (!LIVE_GIT.includes(sub) || (sub === 'checkout' && !args.includes('--'))) continue;
+    if (dir === 'free' || (dir !== 'unknown' && !live(f(dir)))) { ok++; continue; }
+    if (dir !== 'unknown' && sub === 'apply' && replayOk(f(dir), args, roots)) { ok++; continue; }
+    deny(LIVE_GIT_MSG);
+  }
+  let n = 0;
+  for (const l of text.split('\n')) n += l.match(LIVE_NET)?.length ?? 0;
+  if (n > ok) deny(LIVE_GIT_MSG);
+}
+
+/** A439: is `git -C DIR apply ARGS` the replay of a recorded mutation diff in a run's mutation copy (see liveGitGuard)? @param {string} dir @param {string[]} args @param {string[]} roots */
+function replayOk(dir, args, roots) {
+  const rest = args[0] === '-R' ? args.slice(1) : args;
+  if (rest.length !== 1) return false;
+  const p = /** @type {string} */ (rest[0]);
+  if (p.startsWith('-') || /[$`~*?[]/.test(p)) return false;
+  for (const r of roots) {
+    const m = new RegExp(`^${r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/\\.agents/runs/([A-Za-z0-9._-]+)/scratch/mutant-copy$`).exec(dir);
+    if (!m) continue;
+    const want = `${r}/.agents/runs/${m[1]}/reviews/test-trust/tests/mutants/`;
+    const got = path.posix.resolve(dir, p.replace(/\\/g, '/')).replace(/^\/private/, '');
+    if (got.startsWith(want) && !got.slice(want.length).includes('/') && got.endsWith('.diff')) return true;
+  }
+  return false;
 }
 
 const VOPT = ['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--exec-path', '--config-env', '--attr-source', '--list-cmds', '--exec'];

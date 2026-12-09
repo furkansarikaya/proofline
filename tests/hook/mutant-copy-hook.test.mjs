@@ -44,3 +44,37 @@ test('the rules around it are unchanged: node on the control plane and a write o
   assert.match(await pre(d, 'Bash', { command: 'echo x > .agents/runs/LC/LEDGER.log' }) ?? '', /written only by agent.sh/);
   assert.notEqual(await pre(d, 'Bash', { command: 'echo x > /var/proofline-mutant-copy-outside/x' }), null, 'a write outside the project');
 });
+
+// A439 (review of A438): `git -C <dir>` is no blanket exemption from the live-tree rule of a specialist. The target is resolved: the project root, an ancestor of it or a
+// folder inside it is the live tree, and the only git writer allowed there is the replay of a recorded mutation diff in exactly this form
+//   git -C .agents/runs/<ID>/scratch/mutant-copy apply [-R] ../../reviews/test-trust/tests/mutants/<name>.diff
+// An evidence worktree or a clone outside the project stays free.
+const DIFF = '../../reviews/test-trust/tests/mutants/impl.txt_fitSize-L1.lit-0123456789ab.diff';
+test('A439: git -C into the live tree is refused for a specialist; only the exact replay of a recorded diff in the copy passes', async () => {
+  const d = copyProject(withRun, base);
+  mkdirSync(`${d}/${COPY}`, { recursive: true });
+  for (const c of [
+    'git -C . reset --hard', 'git -C . clean -fdx', 'git -C . checkout -- .', 'git -C . apply x.diff', `git -C ${d} apply x.diff`, 'git -C .agents reset --hard',
+    'git -C .agents/runs/LC apply x.diff', `git -C ${COPY}/../../../.. apply x.diff`, `git -C ${COPY} apply --directory=../../../../.. ${DIFF}`,
+    `git -C ${COPY} apply --index ${DIFF}`, `git -C ${COPY} apply ../../scratch/mine.diff`, `git -C ${COPY} apply ${DIFF} ${DIFF}`, `git -C ${COPY} reset --hard`,
+    `git -C ${COPY} apply ../../reviews/test-trust/tests/mutants/../../../../scratch/mine.diff`, `git -C ${d}/.. apply x.diff`,
+  ]) assert.match(await pre(d, 'Bash', { command: c }) ?? '(allowed)', /must not change the live working tree/, c);
+  for (const c of [`git -C ${COPY} apply ${DIFF}`, `git -C ${COPY} apply -R ${DIFF}`, `git -C ${d}/${COPY} apply ${d}/.agents/runs/LC/reviews/test-trust/tests/mutants/x.diff`]) {
+    assert.equal(await pre(d, 'Bash', { command: c }), null, c);
+  }
+  // an evidence worktree or a clone outside the project stays free
+  for (const c of [`git -C ${base}/elsewhere-wt reset --hard`, 'git -C "$TMPDIR/wt" checkout -- src/service.js', 'git -C $W apply x.diff']) assert.equal(await pre(d, 'Bash', { command: c }), null, c);
+});
+
+test('A439: the recorded diff copies are written by the control plane alone: every role is refused a write, a removal or a FIFO there', async () => {
+  const d = copyProject(withRun, base);
+  const M = '.agents/runs/LC/reviews/test-trust/tests/mutants';
+  for (const who of [WHO, { agent_type: 'proofline-reviewer', agent_id: 'r1' }]) {
+    const p = async (/** @type {string} */ tool, /** @type {Record<string, string>} */ input) => {
+      const r = await runHook('node', d, 'pretool', { hook_event_name: 'PreToolUse', tool_name: tool, tool_input: input, ...who });
+      return r.stdout === '' ? null : /** @type {string} */ (JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason);
+    };
+    assert.match(await p('Write', { file_path: `${d}/${M}/a.diff`, content: 'x\n' }) ?? '(allowed)', /written only by agent.sh/, `${who.agent_type} Write`);
+    for (const c of [`echo x > ${M}/a.diff`, `rm -f ${M}/a.diff`, `mkfifo ${M}/a.diff`]) assert.match(await p('Bash', { command: c }) ?? '(allowed)', /written only by agent.sh/, `${who.agent_type}: ${c}`);
+  }
+});
