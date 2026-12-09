@@ -161,7 +161,7 @@
           "properties": { "sentence": { "type": "string", "minLength": 1 }, "rival": { "type": "string", "minLength": 1 }, "rival_swap": { "const": "no_longer_true" }, "note": { "type": "string", "minLength": 1 } }
         },
         "deal": {
-          "$comment": "Record of scripts/deal.mjs: the brief it was given, the seed, the ids it dealt (three directions, fewer only when the library has fewer that satisfy the brief) plus the calm standard option, and every redraw with its reason. The validator replays deal(inputs, seed, redraws) and rejects any mismatch; nothing is chosen by hand. hero_rule (A440): read-intro as deal.mjs prints it, a read deal whose sections do not start with intro has hero null; a record without it (made before A440) also replays the rule it was dealt by.",
+          "$comment": "Record of scripts/deal.mjs: the brief it was given, the seed, the ids it dealt (three directions, fewer only when the library has fewer that satisfy the brief) plus the calm standard option, and every redraw with its reason. The validator replays deal(inputs, seed, redraws) and rejects any mismatch; nothing is chosen by hand (A445: only the user directs a part, through overrides). hero_rule (A440): read-intro as deal.mjs prints it, a read deal whose sections do not start with intro has hero null; a record without it (made before A440) also replays the rule it was dealt by.",
           "type": "object", "additionalProperties": false, "required": ["inputs", "seed", "dealt", "standard"],
           "properties": {
             "inputs": {
@@ -182,6 +182,11 @@
             "redraws": {
               "type": "array",
               "items": { "type": "object", "additionalProperties": false, "required": ["slot", "reason"], "properties": { "slot": { "type": "string", "minLength": 1 }, "reason": { "type": "string", "pattern": "^(brand-constraint|missing-imagery|content-misfit): .{8,}" } } }
+            },
+            "overrides": {
+              "$comment": "A445: user-directed overrides of one part of the chosen alternative, applied after the replay (the recorded deal is never rewritten). part: hero|type|palette|motion|section:<role>[#n] (operate: shell|pattern:<screen>), once each; value: a library id of that part the brief can carry, or \"user\" (declared in the existing fields: argument row, first_screen, craft.fonts, craft.motion, visual_character, layout; at most 2 per deal); never stillness. user_approval references the user's answer to the override question (questions/<NNN>.answer.md or Q<n> of the NEEDS_INPUT round; not the redesign's question), never the designer.",
+              "type": "array", "minItems": 1,
+              "items": { "type": "object", "additionalProperties": false, "required": ["part", "value", "reason", "user_approval"], "properties": { "part": { "type": "string", "pattern": "^(hero|type|palette|motion|shell|section:[A-Za-z0-9_-]+(#[0-9]+)?|pattern:[A-Za-z0-9_-]+(#[0-9]+)?)$" }, "value": { "type": "string", "minLength": 1 }, "reason": { "type": "string", "minLength": 1 }, "user_approval": { "type": "string", "minLength": 1 } } }
             }
           }
         },

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.266 — 2026-12-09
+
+- Fix (A445, issue 463): the user can direct one part of the chosen dealt direction. `creative_direction.deal.overrides [{part, value, reason, user_approval}]` set a hero, type, palette, motion or section (operate: shell, pattern) to a library id of that part or to `"user"`; the validator replays the deal unchanged, then applies them, and refuses an approval that is not the user's answer to the override question (or is the redesign's question), an unknown or inherited part name, an id of another part or one the brief cannot carry, an empty reason, `stillness` and more than 2 `"user"` parts; every other check still runs. The answer's existence is not checked (docs/limits.md A445.1). `DIRECTION.md` documents keep-identity-change-layout and merge-with-rationale; the ledger records overrides next to redraws.
+
 ## 0.0.265 — 2026-12-09
 
 - Fix (A444, issue 462): `check-prd.mjs` warns (`goal-coverage`, a warning: the check stays clean) when a `G-<n>` goal is named in no requirement, criterion or metric item and is not under `## Non-goals` or `## Deferred` (where `- G-<n>: <reason>` is now a valid item), and `goal-format` when a goal is not written as `- G-<n>: <outcome>`; the completeness topic `rollout and migration` is now `rollout, migration and initial data` (the old label is still accepted).

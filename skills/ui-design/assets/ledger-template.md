@@ -15,7 +15,7 @@ Always English. Update after every step; this is the resume point. Never record 
 | Visitor mode per surface | |
 | Topic inventory count | |
 | Idea sentence and rival test | |
-| Brief / deal seed / dealt / standard / redraws | |
+| Brief / deal seed / dealt / standard / redraws / overrides (part, value, reason, user's answer) | |
 | Argument rows with proof checked | |
 | Image ledger path | |
 
