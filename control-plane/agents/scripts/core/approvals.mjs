@@ -266,6 +266,19 @@ export function approvalSentences(kind, runId = '-') {
   return out;
 }
 
+/**
+ * Issue 448 (AC-1, review): did the user's message mean a request of this kind? The same two ways textHasApproval accepts one: a word of the kind (`kindWords`, whole word), or one
+ * segment of the message (split on `,` `;` and lines) that IS a full approval sentence of the kind (`approvalSentences`; the Turkish ones carry the kind with a suffix, `planı
+ * onaylıyorum`, so no kind word is in them). Only decides whether a refusal or a busy lock is told to the user; it never approves. @param {string} text the message (a byte string)
+ * @param {string} kind the kind as approvalWords gives it @param {string} [runId]
+ */
+export function namesRequest(text, kind, runId = '-') {
+  const said = ` ${approvalNorm(`${text}\n`)} `;
+  if (approvalNorm(`${kindWords(kind)}\n`).split(' ').some((w) => w !== '' && said.includes(` ${w} `))) return true;
+  const full = new Set(approvalSentences(kind, runId === '' ? '-' : runId).map(approvalNorm));
+  return text.split(/[,;\n]/).some((seg) => { const n = approvalNorm(`${seg}\n`); return n !== '' && full.has(n); });
+}
+
 /** `approval_example KIND`: `"English sentence" | "Turkish sentence"`, first letters upper case. @param {string} kind */
 export function approvalExample(kind) {
   const cap = (/** @type {string} */ s) => (s === '' ? '' : s[0].replace(/[a-z]/, (c) => c.toUpperCase()) + s.slice(1));

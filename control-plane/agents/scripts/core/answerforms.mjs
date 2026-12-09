@@ -144,6 +144,38 @@ export function closedQuestion(lines) {
 }
 
 /**
+ * Issue 448 (AC-3): the option texts of a question with ONE numbered question, as text: the items of its options line (split on `|`, `;` and an `(a)` / `a)` letter marker) and its
+ * lettered option lines (`   a) text`, `   (b) text`); of each item the quoted part when it has one, else the item without its letter marker, quotes, backticks and ONE trailing
+ * parenthetical remark (`continue in risk order (recommended)` gives `continue in risk order`). Fewer than two options: none (a free-text question). @param {string[]} lines
+ */
+export function optionTexts(lines) {
+  const blocks = questionBlocks(lines);
+  if (blocks.length !== 1) return [];
+  /** @type {string[]} */ const items = [];
+  const opt = optionsLine(lines);
+  if (opt !== null) items.push(...opt.slice(opt.indexOf(':') + 1).split(/[|;]|(?:^|\s)(?=\(?[a-z]\)\s)/i));
+  for (const l of blocks[0].lines.slice(1)) { const t = text(l); if (/^[ \t]+\(?[a-z]\)[ \t]+\S/i.test(t)) items.push(t); }
+  /** @type {string[]} */ const out = [];
+  for (const it of items) {
+    const q = /"([^"]+)"/.exec(it);
+    const o = (q ? q[1] : it.trim().replace(/^\(?[a-z]\)\s*/i, '').replace(/[`'"]/g, '').replace(/\s*\([^()]*\)\s*$/, '')).replace(/[\s.,;:]+$/, '').replace(/\s+/g, ' ').trim();
+    if (o !== '' && !out.some((x) => fold(x) === fold(o))) out.push(o);
+  }
+  return out.length >= 2 ? out : [];
+}
+
+/**
+ * Issue 448 (AC-3): the option of a question the message IS, or null: the message with white space folded, case folded (fold) and a final `.` or `!` removed equals exactly one
+ * option text (optionTexts). Strict on purpose: no first line, no sentence around it, no hedge (nothing is around it), no letter. @param {string} message byte string @param {string[]} lines
+ */
+export function exactOption(message, lines) {
+  const m = fold(text(approvalNormSpace(message))).replace(/[.!]+$/, '').trim();
+  if (m === '' || m.includes('?')) return null;
+  const hits = optionTexts(lines).filter((o) => fold(o) === m);
+  return hits.length === 1 ? hits[0] : null;
+}
+
+/**
  * A run prefix `<RUN>:` at the start of a piece (A410): `named` when it is RUNID (removed from `rest`), null when it is another real run of the project (the piece is for that run),
  * else the piece as it is. @param {Context} ctx @param {string} piece byte string @param {string} runId
  * @returns {{ rest: string, named: boolean } | null}

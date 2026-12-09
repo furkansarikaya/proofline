@@ -18,7 +18,7 @@ import {
 } from './approvals.mjs';
 import { answersOpenQuestion } from './answerforms.mjs';
 import { recordSurvivors } from './survivors.mjs';
-import { blockingFindingIds, carriedWaiver, gateFocusStatus, gateLatestFile, notMutatedFinding, requiredGates, reviewBudgetAboveDefaults, taskPatchFingerprint, testReviewConfigCaps } from './gates.mjs';
+import { blockingFindingIds, carriedWaiver, gateFocusStatus, gateLatestFile, gateNames, notMutatedFinding, requiredGates, reviewBudgetAboveDefaults, taskPatchFingerprint, testReviewConfigCaps } from './gates.mjs';
 import { forecastRows, readTail } from './forecast.mjs';
 import { gateFingerprint } from './fingerprint.mjs';
 import { sha256, sha256File } from './hash.mjs';
@@ -398,7 +398,8 @@ export function approvalScanLatest(ctx, runId) {
   if (text === null) return null;
   const h = sha256(text);
   if (h !== (captureField(buf ?? '', 'sha256') ?? '')) return null;
-  return approvalMultiScan(ctx, text, runId, h);
+  // issue 448 (AC-4): the approval lines of a message that also holds reason lines are scanned without them
+  return approvalMultiScan(ctx, approvalPart(ctx, text, runId, `${captureField(buf ?? '', 'session') ?? 'unknown'}:${captureField(buf ?? '', 'time') ?? ''}:${h}`).text, runId, h);
 }
 
 /** `approval_scan_report SCAN NRECORDED`: the user-facing lines of a multi-approval message. @param {string | null} scan @param {number} nrec */
@@ -667,14 +668,15 @@ export function requestApprovals(ctx, id, kinds0) {
   for (const kind of kinds) if (kind.startsWith('waive:') && id !== '-') waiveAlreadyDecided(ctx, id, kind.slice(6));
   for (const kind of kinds) approvalBound(ctx, id, kind);   // a kind that cannot be bound refuses before the first request is written
   const tr = runLanguage(ctx, id) === 'tr';
-  let out = '';
+  // issue 448 (AC-2): an earlier request a record made unanswerable is closed first, so the list of open requests below never names it
+  let out = closeInapplicable(ctx, id);
   let first = '';
   // A410 (issue 402): while other runs wait, the reply must name this run, so every phrase shown here carries the run id
   const waitRuns = id === '-' ? [] : otherWaitingRuns(ctx, id).map((o) => o.id);
   const runSfx = waitRuns.length > 0 ? ` ${id}` : '';
   kinds.forEach((kind, i) => {
     const q = requestOne(ctx, id, kind, i + 1, tr, runSfx);
-    out += i === 0 ? q : q.replace(/^QUESTIONS:\n/, '');
+    out += i === 0 ? q : q.replace(/^QUESTIONS:\n/, '');   // (a closing line of closeInapplicable stands above the first)
     if (i === 0) first = `${kindWords(kind).split(' ')[0]}${runSfx}`;
   });
   // A202 item 31: several open requests are answered by one message, one exact phrase per comma or line
@@ -779,8 +781,9 @@ function closeRequest(ctx, id, kind, req, fields) {
  * Issue 420 (AC-5): the user's reply "reject" to the open batch request closes it, with a record that names the reply; it approves nothing and only the user's captured message can do it (the
  * capture the approvals read, newer than the request, its hash intact). The reply is exactly "reject batch" (alone, or as one segment of a reply split on commas, semicolons and lines), or
  * exactly "reject" while the batch request is the only open request. Returns the line for the lead and approve.log, or ''. @param {Context} ctx @param {string} run the run approve-pending checks
+ * @param {boolean} [dry] decide only, write nothing (a non-empty return: it would close; approve-pending then takes the lock and decides again there, issue 448)
  */
-export function closeRejectedBatch(ctx, run) {
+export function closeRejectedBatch(ctx, run, dry = false) {
   const req = pendingRequest(ctx, '-', 'batch');
   if (req === null) return '';
   const cap = latestCapture(ctx, true);
@@ -796,9 +799,67 @@ export function closeRejectedBatch(ctx, run) {
   // a bare "reject" is read as the batch's only while nothing else waits: no other request here and no open request of any run of the project (a reply meant for another run's request)
   const only = approvalPendingPairs(ctx, run).every(([t, k]) => t === '-' && k === 'batch') && !anyRunWaiting(ctx);
   if (!(segs.includes('reject batch') || (segs.length === 1 && segs[0] === 'reject' && only))) return '';
+  if (dry) return 'would close';
   const session = captureField(buf, 'session') ?? 'unknown';
   const name = closeRequest(ctx, '-', 'batch', req, { closed: 'rejected', closed_by: 'user', source: 'prompt_capture', capture_id: `${session}:${time}:${sha256(text)}`, capture_time: time, reply: text });
   return `closed: ${req.slice(req.lastIndexOf('/') + 1)} (batch ${gateField(ctx, req, 'bound').slice(0, 12)}) rejected by the user's reply (${name}); nothing is approved and no later question asks for it; a new batch is planned with agent.sh batch-plan`;
+}
+
+/**
+ * Issue 448 (AC-2): the record that makes an open request of the run unanswerable, or null. Only a record closes a request, never the state of the moment (a finding that is not open
+ * on the current content while a fix round edits it may come back): (1) RUN.yaml `execution.state` FAILED or BLOCKED for a kind `approve` refuses on a terminal run (all but
+ * `reopen:` and `mutation_budget`, approvalTarget); (2) for `waive:<ID>`, a waiver of that finding on the gate record the request is bound to (`waivers/NNN-<ID>.yaml`), or the newest
+ * gate record of the same gate and focus that is newer than that record (higher `seq`) and does not hold the finding as blocking. A newer record that holds the finding again (a later
+ * fix round reopened it) closes nothing. @param {Context} ctx @param {string} runId @param {string} kind @param {string} req the request file
+ * @returns {{ record: string, why: string } | null}
+ */
+export function requestClosedBy(ctx, runId, kind, req) {
+  const dir = runDir(ctx, runId);
+  const st = sectionValue(ctx, dir, 'execution', 'state');
+  if ((st === 'FAILED' || st === 'BLOCKED') && !kind.startsWith('reopen:') && kind !== 'mutation_budget') return { record: `RUN.yaml execution.state=${st}`, why: `run ${runId} is ${st} (terminal)` };
+  if (!kind.startsWith('waive:')) return null;
+  const m = /^([0-9]{3}-[A-Za-z0-9_.-]+\.yaml)@[0-9a-f]+#(.+)$/.exec(gateField(ctx, req, 'bound'));
+  if (m === null || !isFile(`${dir}/gates/${m[1]}`)) return null;
+  const fid = m[2];
+  const r1 = `${dir}/gates/${m[1]}`;
+  // only a waiver the control plane wrote (ledger-bound, on the same bytes of the record) closes: a hand-written file counts for nothing here either (Core invariant 3)
+  const r1sha = sha256File(r1);
+  for (const n of boundNames(ctx, dir, 'waivers', 'waive$', listNames(`${dir}/waivers`, /^[0-9]{3}-.*\.yaml$/))) {
+    const w = `${dir}/waivers/${n}`;
+    if (gateField(ctx, w, 'gate_record') === m[1] && gateField(ctx, w, 'gate_record_sha256') === r1sha && gateField(ctx, w, 'finding') === fid) return { record: `waivers/${n}`, why: `${fid} is already waived` };
+  }
+  const gate = gateField(ctx, r1, 'gate'); const focus = gateField(ctx, r1, 'focus'); const seq = Number(gateField(ctx, r1, 'seq'));
+  if (!/^[0-9]+$/.test(gateField(ctx, r1, 'seq'))) return null;
+  let newest = ''; let newestSeq = seq;
+  for (const n of gateNames(ctx, dir)) {
+    const f = `${dir}/gates/${n}`;
+    const s = gateField(ctx, f, 'seq');
+    if (gateField(ctx, f, 'gate') !== gate || gateField(ctx, f, 'focus') !== focus || !/^[0-9]+$/.test(s) || Number(s) <= newestSeq) continue;
+    newest = n; newestSeq = Number(s);
+  }
+  if (newest === '' || blockingFindingIds(ctx, `${dir}/gates/${newest}`).includes(fid)) return null;
+  return { record: `gates/${newest}`, why: `${fid} is not an open finding of the newer ${gate} record` };
+}
+
+/**
+ * Issue 448 (AC-2): close every open request of the run that a record made unanswerable (`requestClosedBy`), with a closing record that names that record; it is then neither tried
+ * with the user's later messages nor listed by request-approval. Returns one line per closed request. Writes into approvals/: the caller holds the run's locks (request-approval;
+ * approve-pending through inChild); `dry` decides only and writes nothing. @param {Context} ctx @param {string} runId @param {boolean} [dry]
+ */
+export function closeInapplicable(ctx, runId, dry = false) {
+  if (runId === '' || runId === '-' || !validTaskId(runId) || !isDir(runDir(ctx, runId))) return '';
+  let out = '';
+  for (const [t, k] of approvalPendingPairs(ctx, runId)) {
+    if (t !== runId) continue;
+    const req = pendingRequest(ctx, t, k);
+    if (req === null) continue;
+    const by = requestClosedBy(ctx, t, k, req);
+    if (by === null) continue;
+    if (dry) return 'would close';
+    const name = closeRequest(ctx, t, k, req, { closed: 'inapplicable', closed_by: 'control-plane', because: by.record, why: by.why });
+    out += `closed: ${req.slice(req.lastIndexOf('/') + 1)} (${t} ${k}) no longer applies: ${by.why} (${by.record}); ${name} records it, it is not tried or asked again\n`;
+  }
+  return out;
 }
 
 const EXC_SHOW_LINE = 1000; const EXC_SHOW_LINES = 50;
@@ -955,7 +1016,9 @@ export function approveOne(ctx, id, kind0, st) {
   const cid = `${session}:${time}:${csha}`;
   const multi = st.multiSha === csha && ` ${st.multiOk ?? ''} `.includes(` ${id}|${kind} `);
   // A410: while other runs wait, the whole reply approves here only when it names this run; else only the segment scan (approvalMultiScan) decides
-  const whole = textHasApproval(ctx, text, words, id) && (id === '-' || otherWaitingRuns(ctx, id).length === 0 || ` ${approvalNorm(`${text}\n`)} `.includes(` ${approvalNorm(id)} `));
+  // issue 448 (AC-4): a message with reason lines is judged by its approval lines only (approvalPart), never by a reason; a terminal line is judged as typed
+  const judged = src === 'prompt_capture' ? approvalPart(ctx, text, id, cid).text : text;
+  const whole = textHasApproval(ctx, judged, words, id) && (id === '-' || otherWaitingRuns(ctx, id).length === 0 || ` ${approvalNorm(`${judged}\n`)} `.includes(` ${approvalNorm(id)} `));
   if (!whole && !multi) {
     fail(`approval refused: the user's words contain no approval phrase for ${words} (an explicit approval phrase from approval.phrases and the kind word '${kindWords(words)}', and no other word; the question stays pending)`);
   }
@@ -1063,25 +1126,39 @@ export function approvalConsume(ctx, args) {
 
 /**
  * One `agent.sh approve TARGET KIND...` the way approve-pending ran it: its own context and locks, stdin not a terminal, stdout and stderr
- * merged. @param {Context} parent @param {string} target @param {string[]} kinds @returns {{ rc: number, output: string }}
+ * merged. `busy` (issue 448 AC-1): the locks could not be taken in the lock wait, so nothing was read or written and the step may be tried again.
+ * @param {Context} parent @param {string} target @param {string[]} kinds @param {NodeJS.ProcessEnv} [env] the environment of the step (its lock wait) @returns {{ rc: number, output: string, busy: boolean }}
  */
-export function approveInChild(parent, target, kinds) {
+export function approveInChild(parent, target, kinds, env = parent.env) {
+  return inChild(parent, 'approve', [target, ...kinds], (child) => approveKinds(child, target, kinds), env);
+}
+
+/**
+ * One command step with its own context and locks (the way a separate process ran it), stdout and stderr merged. `busy`: the lock wait ended before the locks were taken (the error
+ * of `LockSet.acquire`), so the step did nothing and can be tried again. @param {Context} parent @param {string} command the command whose locks are taken @param {string[]} args
+ * @param {(child: Context) => number} body @param {NodeJS.ProcessEnv} [env] the environment of the step (default: the parent's) @returns {{ rc: number, output: string, busy: boolean }}
+ */
+export function inChild(parent, command, args, body, env = parent.env) {
   /** @type {Buffer[]} */ const sink = [];
-  const io = { env: parent.env, cwd: parent.cwd, stdout: { write: (/** @type {Buffer} */ b) => sink.push(b) }, stderr: { write: (/** @type {Buffer} */ b) => sink.push(b) }, scriptPath: parent.scriptPath, isProcess: false, promptCapture: /** @type {{ promptCapture?: unknown }} */ (parent.io).promptCapture, cancel: /** @type {{ cancel?: Int32Array }} */ (parent.io).cancel };
+  const io = { env, cwd: parent.cwd, stdout: { write: (/** @type {Buffer} */ b) => sink.push(b) }, stderr: { write: (/** @type {Buffer} */ b) => sink.push(b) }, scriptPath: parent.scriptPath, isProcess: false, promptCapture: /** @type {{ promptCapture?: unknown }} */ (parent.io).promptCapture, cancel: /** @type {{ cancel?: Int32Array }} */ (parent.io).cancel };
   const child = new Context(io, parent.scriptPath);
   const locks = new LockSet(child);
-  let rc = 0;
+  let rc = 0; let busy = false; let locked = false;
   try {
     child.fpMode = 'refresh';
-    takeCommandLocks(locks, child, 'approve', [target, ...kinds]);
-    rc = approveKinds(child, target, kinds);
+    takeCommandLocks(locks, child, command, args);
+    locked = true;
+    rc = body(child);
     child.flush();
   } catch (e) {
-    if (e instanceof ProoflineError) { child.flush(); sink.push(Buffer.from(`${e.message}\n`, 'latin1')); rc = e.exitCode; } else throw e;
+    if (e instanceof ProoflineError) {
+      child.flush(); sink.push(Buffer.from(`${e.message}\n`, 'latin1')); rc = e.exitCode;
+      busy = !locked && e.message.startsWith('lock timeout after ');
+    } else throw e;
   } finally {
     locks.releaseAll();
   }
-  return { rc, output: Buffer.concat(sink).toString('latin1') };
+  return { rc, output: Buffer.concat(sink).toString('latin1'), busy };
 }
 
 
@@ -1099,7 +1176,8 @@ export function approvalWaitO(ctx, req, kind, id, o) {
     const t = captureField(buf, 'time');
     const asked = gateField(ctx, req, 'requested_at');
     if (t === null || !/^[0-9]+$/.test(t) || !/^[0-9]+$/.test(asked) || !(BigInt(t) > BigInt(asked))) return null;
-    return { approves: textHasApproval(ctx, captureField(buf, 'text') ?? '', kind, id) };
+    const tx = captureField(buf, 'text') ?? '';
+    return { approves: textHasApproval(ctx, approvalPart(ctx, tx, id, `${captureField(buf, 'session') ?? 'unknown'}:${t}:${sha256(tx)}`).text, kind, id) };
   };
   const n = newest();
   if (n !== null && !n.approves) {
@@ -1120,25 +1198,75 @@ export function approvalWaitO(ctx, req, kind, id, o) {
 const WAIVE_LINE = /^waive[ \t]+([A-Za-z][A-Za-z0-9_]*-[0-9]+(?:[ \t]*,[ \t]*[A-Za-z][A-Za-z0-9_]*-[0-9]+)*)(?:[ \t]+for[ \t]+([A-Za-z0-9][A-Za-z0-9._-]*))?[ \t]*:[ \t]*(.*?)[ \t\r]*$/i;
 
 /**
- * The reasoned waivers of a user's message (A424, review round 1: as strict as an approval phrase). The message holds nothing but waive lines, blank lines and lines of filler words
- * (APPROVAL_FILLERS): each waive line starts at column 0 with "waive", one or more finding ids, optionally `for <RUN>`, a colon and the reason (`waive QA-1: <reason>`,
- * `waive QA-4, QA-5 for GH-52: <reason>`). Any other line (a pasted report, an indented code line, a fence, a quote, a sentence around it) makes the whole message no waiver: the
- * finding is asked as usual. @param {string} text @returns {Array<{ fid: string, reason: string, run: string }>}
+ * The parts of a message (A424; issue 448 AC-4): its waive lines and every other line that is not blank and not filler words only (APPROVAL_FILLERS) (`rest`, as written). A waive
+ * line starts at column 0 with "waive", one or more finding ids, optionally `for <RUN>`, a colon and the reason (`waive QA-1: <reason>`, `waive QA-4, QA-5 for GH-52: <reason>`); an
+ * indented, quoted or fenced line is no waive line. Whether the waive lines count is approvalPart's decision (a pasted report or a sentence around them makes the message no waiver).
+ * Null for a message over 8 KB or 64 lines (never read as a waiver). Nothing is judged here. @param {string} text a byte string
+ * @returns {{ waives: Array<{ fid: string, reason: string, run: string }>, rest: string[] } | null}
  */
-export function reasonedWaiveLines(text) {
-  /** @type {Array<{ fid: string, reason: string, run: string }>} */ const out = [];
+export function splitWaiveMessage(text) {
+  /** @type {Array<{ fid: string, reason: string, run: string }>} */ const waives = [];
+  /** @type {string[]} */ const rest = [];
   const fillers = new Set(bs(APPROVAL_FILLERS).split(/,[ ]*/));
   const lines = text.split('\n');
-  if (text.length > 8192 || lines.length > 64) return [];
+  if (text.length > 8192 || lines.length > 64) return null;
   for (const line of lines) {
     if (/^[ \t\r]*$/.test(line)) continue;
     const m = WAIVE_LINE.exec(line);
-    if (m) { for (const fid of m[1].split(',').map((x) => x.trim())) out.push({ fid, reason: m[3], run: m[2] ?? '' }); continue; }
+    if (m) { for (const fid of m[1].split(',').map((x) => x.trim())) waives.push({ fid, reason: m[3], run: m[2] ?? '' }); continue; }
     const words = asciiLower(line).replace(/[.!,;]+/g, ' ').split(/[ \t\r]+/).filter((w) => w !== '');
     if (words.length > 0 && words.every((w) => fillers.has(w))) continue;
-    return [];
+    rest.push(line);
   }
-  return out;
+  return { waives, rest };
+}
+
+/**
+ * The open requests of the run a message may approve, and those THIS message already approved there (each target is approved in its own step, so a request the same message answered a
+ * moment ago still counts): [target, words, kind]. The no-run scope (`-`: commit, push ...) is not among them: a message with reason lines approves only requests of its run.
+ * @param {Context} ctx @param {string} runId a run with a folder @param {string} captureId
+ * @returns {Array<[string, string, string]>}
+ */
+function approvableBy(ctx, runId, captureId) {
+  /** @type {Map<string, [string, string, string]>} */ const out = new Map();
+  for (const [t, k] of approvalPendingPairs(ctx, runId)) if (t === runId) out.set(`${t} ${k}`, [t, approvalWords(ctx, t, k), k]);
+  const ad = approvalsDirOf(ctx, runId);
+  for (const n of sortedNames(ad, /^[0-9]{3}-(?!request-|closed-).*\.yaml$/)) {
+    const f = `${ad}/${n}`;
+    const k = gateField(ctx, f, 'kind');
+    if (!validApprovalKind(k) || n !== `${n.slice(0, 3)}-${kindSlug(k)}.yaml` || gateField(ctx, f, 'capture_id') !== captureId || gateField(ctx, f, 'answered_by') !== 'user') continue;
+    if (!/^[0-9]{3}-request-/.test(gateField(ctx, f, 'request'))) continue;   // a reasoned waive's own approval answered no request
+    out.set(`${runId} ${k}`, [runId, approvalWords(ctx, runId, k), k]);
+  }
+  return [...out.values()];
+}
+
+/**
+ * Issue 448 (AC-4): the part of the user's message that the approval grammar judges. A message without a waive line at column 0 is judged whole, as before. A message with one is
+ * judged WITHOUT its waive lines (a reason is never read as an approval), and only when it is "approval lines plus reason lines": every other line is plain text (no quote, fence or
+ * indent) and each of its segments (split on `,` `;`) is exactly one approval of a request this message may approve (`approvableBy`). Any other text makes the whole message ambiguous: `text` is then '' (no approval) and `waivesOk` false (no reasoned waiver). `waivesOk` is also true for a
+ * message of waive lines only (A424). Several waiting runs (A410) keep the combined form out: each run's reply is sent on its own.
+ * @param {Context} ctx @param {string} text the message (a byte string) @param {string} runId @param {string} captureId
+ * @returns {{ text: string, waivesOk: boolean, mixed: boolean }}
+ */
+export function approvalPart(ctx, text, runId, captureId) {
+  const sp = splitWaiveMessage(text);
+  if (sp === null || sp.waives.length === 0) return { text, waivesOk: false, mixed: false };
+  if (sp.rest.length === 0) return { text: '', waivesOk: true, mixed: false };
+  const none = { text: '', waivesOk: false, mixed: true };
+  if (runId === '' || runId === '-' || otherWaitingRuns(ctx, runId).length > 0) return none;
+  const cand = approvableBy(ctx, runId, captureId);
+  if (cand.length === 0) return none;
+  const named = [...new Set(cand.map(([, w]) => w))];
+  for (const line of sp.rest) {
+    if (/^[ \t>`~]/.test(line)) return none;
+    for (const seg of line.split(/[,;]/)) {
+      if (seg.trim() === '') continue;
+      if (!cand.some(([t, w]) => textHasApproval(ctx, `${seg}\n`, w, t, named))) return none;
+    }
+  }
+  // (a reason line is not judged here: it is removed from the judged text, so whatever words it holds it approves nothing; its own finding is checked by approveReasonedWaive)
+  return { text: `${sp.rest.join('\n')}\n`, waivesOk: true, mixed: true };
 }
 
 /**
@@ -1163,13 +1291,14 @@ export function approveReasonedWaive(ctx, id, fid0, reason) {
   const time = captureField(buf, 'time') ?? '';
   const session = captureField(buf, 'session') ?? 'unknown';
   if (text === null || sha256(text) !== (captureField(buf, 'sha256') ?? '')) fail('the capture does not match its hash');
-  if (!reasonedWaiveLines(text).some((w) => waiveCanon(ctx, id, w.fid) === fid && w.reason === reason)) fail('the newest user message does not say this waiver');
+  const csha = sha256(text);
+  const cid = `${session}:${time}:${csha}`;
+  // issue 448 (AC-4): the waive lines count when the message is waive lines only, or approval lines plus waive lines (approvalPart); any other text makes it no waiver
+  if (!approvalPart(ctx, text, id, cid).waivesOk || !(splitWaiveMessage(text)?.waives ?? []).some((w) => waiveCanon(ctx, id, w.fid) === fid && w.reason === reason)) fail('the newest user message does not say this waiver');
   let ge = gateField(ctx, rec, 'epoch');
   if (!/^[0-9]+$/.test(ge)) ge = String(now().epoch);
   if (!/^[0-9]+$/.test(time) || !(BigInt(time) > BigInt(ge))) fail(`the message is older than the failing gate record ${path.basename(rec)}`);
   const kind = `waive:${fid}`;
-  const csha = sha256(text);
-  const cid = `${session}:${time}:${csha}`;
   for (const f of approvalFiles(ctx, id, kind)) if (fileLines(ctx, f).some((l) => l === `capture_id: "${cid}"`)) fail('this message already granted this waiver (single-use)');
   const bound = approvalBound(ctx, id, kind);
   const ad = approvalsDirOf(ctx, id);

@@ -4,14 +4,12 @@
 // order of the delivery steps, each with its own locks and its own context (nothing is shared between the targets, as when each was a process).
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
 import { now } from '../clock.mjs';
-import { approvalConsume, approvalScanLatest, closeRejectedBatch, approvalScanReport, approveInChild, approveKinds, approveReasonedWaive, forgetFiles, reasonedWaiveLines, requestApproval, requestApprovals, requireLead } from '../approve.mjs';
-import { latestCapture, projectRuns } from '../approvals.mjs';
-import { sectionValue } from '../records.mjs';
+import { approvalConsume, approvalPart, approvalScanLatest, closeInapplicable, closeRejectedBatch, approvalScanReport, approveInChild, approveKinds, approveReasonedWaive, forgetFiles, inChild, requestApproval, requestApprovals, requireLead, splitWaiveMessage, waiveCanon } from '../approve.mjs';
+import { approvalFiles, approvalWords, latestCapture, namesRequest, projectRuns } from '../approvals.mjs';
+import { gateField, sectionValue } from '../records.mjs';
+import { sha256 } from '../hash.mjs';
 import { captureField } from '../capture.mjs';
-import { Context } from '../context.mjs';
-import { ProoflineError } from '../errors.mjs';
 import { waiveCommand } from '../gatecmd.mjs';
-import { LockSet, takeCommandLocks } from '../lock.mjs';
 import { readBytes } from '../records.mjs';
 import { isDir } from '../paths.mjs';
 import { runDir } from '../runs.mjs';
@@ -47,16 +45,74 @@ const RANK = /** @type {Record<string, number>} */ ({ commit: 1, push: 2, pr: 3,
 /** `now_iso` @param {string} text */
 const tail = (text) => text.replace(/\n+$/, '').replace(/\n/g, ' ').replace(/ +/g, ' ').slice(0, 300);
 
+/** Issue 448 (AC-1): the attempts of one approval step that meets a busy lock. */
+const MAX_TRIES = 3;
+
+/**
+ * Issue 448 (AC-1): a step that met a busy lock did nothing, so it is tried again while the prompt hook's time budget (`io.budgetMs`, set by the hook) leaves room for one more
+ * attempt as long as the last one. Under a budget each attempt waits half the lock wait for each lock it takes, one after the other (two in the main tree, up to five in a worktree, so
+ * one attempt can last longer than one lock wait); the first attempt always runs, at most MAX_TRIES in all; without a budget (a command line) it is tried once, with the lock wait as given. @param {Ctx} ctx @param {number} t0 when the approval step started
+ * @param {(env: NodeJS.ProcessEnv) => { rc: number, output: string, busy: boolean }} step @returns {{ rc: number, output: string, busy: boolean, tries: number }}
+ */
+function withLockRetry(ctx, t0, step) {
+  const budget = /** @type {{ budgetMs?: unknown }} */ (ctx.io).budgetMs;
+  const env = lockEnv(ctx);
+  let tries = 0;
+  for (;;) {
+    const t1 = Date.now();
+    const r = step(env);
+    tries++;
+    const took = Date.now() - t1;
+    if (!r.busy || typeof budget !== 'number' || tries >= MAX_TRIES || ctx.cancelled() || Date.now() - t0 + took + 500 >= budget) return { ...r, tries };
+  }
+}
+
+/** The environment of one locked step: under the hook's budget the lock wait is halved for each lock (see withLockRetry), else as given. @param {Ctx} ctx @returns {NodeJS.ProcessEnv} */
+function lockEnv(ctx) {
+  const given = ctx.env.PROOFLINE_LOCK_TIMEOUT ?? '';
+  return typeof (/** @type {{ budgetMs?: unknown }} */ (ctx.io).budgetMs) === 'number' && /^[0-9]+$/.test(given) ? { ...ctx.env, PROOFLINE_LOCK_TIMEOUT: String(Math.max(1, Math.floor(Number(given) / 2))) } : ctx.env;
+}
+
+/** Did the message mean one of these requests (a kind word, or a full approval sentence of the kind: `namesRequest`)? @param {Ctx} ctx @param {string} text @param {string} target @param {string[]} kinds */
+function namesKind(ctx, text, target, kinds) {
+  return kinds.some((k) => namesRequest(text, approvalWords(ctx, target, k), target));
+}
+
+/**
+ * Issue 448 (AC-2, review): the closings of this step (a request a record made unanswerable, closeInapplicable; the user's "reject batch", closeRejectedBatch) write into approvals/,
+ * so they run under the locks `approve` takes for the run (the shared lock and the run's), in their own context, re-reading every record there: a request the lead's locked
+ * request-approval wrote a moment ago is seen and kept. The unlocked reads only decide whether the lock is worth taking (nothing to close: no lock wait). A busy lock closes nothing
+ * now and costs no wait (the next message or request-approval does it), without a line. Returns { gone, rej } (the lines). @param {Ctx} ctx @param {string} run
+ */
+function closeUnderLock(ctx, run) {
+  if (closeInapplicable(ctx, run, true) === '' && closeRejectedBatch(ctx, run, true) === '') return { gone: '', rej: '' };
+  let gone = ''; let rej = '';
+  // the lock is tried once, never waited for (PROOFLINE_LOCK_TIMEOUT 0): the hook's budget is the approval attempts', and a busy lock leaves the closing to the next message
+  inChild(ctx, 'approve', [run !== '' ? run : '-'], (child) => { gone = closeInapplicable(child, run); rej = closeRejectedBatch(child, run); return 0; }, { ...ctx.env, PROOFLINE_LOCK_TIMEOUT: '0' });
+  forgetFiles(ctx);
+  return { gone, rej };
+}
+
 /** `approve_pending [ID]` @param {Ctx} ctx @param {string[]} args */
 function approvePendingCommand(ctx, args) {
   requireLead(ctx);
+  const t0 = Date.now();
   const run = args[0] ?? '';
   const main = ctx.sharedMain();
   const log = `${main}/.agents/local/approve.log`;
   try { mkdirSync(`${main}/.agents/local`, { recursive: true }); } catch { /* the log is best effort */ }
+  /** @param {string} l */
+  const logLines = (l) => { try { if (l !== '') appendFileSync(log, l.split('\n').filter((x) => x !== '').map((x) => `${now().iso} ${x}\n`).join('')); } catch { /* best effort */ } };
+  // issue 448 (AC-2): a request a record made unanswerable (the run is terminal, the finding was waived or a newer record of its gate no longer holds it) is closed once, with one
+  // line; issue 420 (AC-5): the user's "reject" closes the open batch request. Both under the lock (closeUnderLock), before the message is tried as an approval
+  const { gone, rej } = closeUnderLock(ctx, run);
+  if (gone !== '') { ctx.out(gone); logLines(gone); }
+  const cap = latestCapture(ctx, true);
+  const said = cap === null ? '' : (captureField(readBytes(cap) ?? '', 'text') ?? '');
+  // issue 448 (AC-4): whether the waive lines of the message count is decided on the requests open BEFORE this step records anything (approvalPart also counts what this message approved)
+  const capId = cap === null ? '' : `${captureField(readBytes(cap) ?? '', 'session') ?? 'unknown'}:${captureField(readBytes(cap) ?? '', 'time') ?? ''}:${sha256(said)}`;
+  const part = run !== '' && run !== '-' && isDir(runDir(ctx, run)) ? approvalPart(ctx, said, run, capId) : { text: said, waivesOk: false, mixed: false };
   const scan = approvalScanLatest(ctx, run);
-  // issue 420 (AC-5): the user's "reject" closes the open batch request first, so it is not tried as an approval of this message or listed in a later question
-  const rej = closeRejectedBatch(ctx, run);
   if (rej !== '') {
     ctx.out(`${rej}\n`);
     try { appendFileSync(log, `${now().iso} target=- kinds=batch rc=0 output: ${rej}\n`); } catch { /* best effort */ }
@@ -69,16 +125,20 @@ function approvePendingCommand(ctx, args) {
   let lines = '';
   let nrec = 0;
   for (const [t, ks] of groups) {
-    const { rc, output } = approveInChild(ctx, t, ks);
+    const { rc, output, busy, tries } = withLockRetry(ctx, t0, (env) => approveInChild(ctx, t, ks, env));
     const l = tail(output);
-    try { appendFileSync(log, `${now().iso} target=${t} kinds=${ks.join(' ')} rc=${rc} output: ${l}\n`); } catch { /* best effort */ }
+    try { appendFileSync(log, `${now().iso} target=${t} kinds=${ks.join(' ')} rc=${rc} output: ${tries > 1 ? `(tried ${tries} times) ` : ''}${l}\n`); } catch { /* best effort */ }
     nrec += output.split('\n').filter((x) => x.startsWith('approval recorded')).length;
     const shown = t === '-' ? '' : t;
     if (rc === 0) lines += `approved: ${shown} ${ks.join(' ')}: ${l}\n`;
+    // issue 448: a refusal is said only for a request the message names (a message about something else is no approval of it, whatever the step met); a busy lock asks for the message again
+    // (only when the capture could be read: a capture refused as unsafe, a link or a hard link, is said for every request, as before issue 448; it approves nothing)
+    else if (cap !== null && !namesKind(ctx, part.text, t, ks)) { /* not meant for these requests */ }
+    else if (busy) lines += `resend: ${shown} ${ks.join(' ')}: the project was busy (${l.replace(/:.*$/, '')}, tried ${tries} time${tries > 1 ? 's' : ''}): your approval was not recorded, send it again\n`;
     else if (!output.includes('contain no approval phrase') && !output.includes('none of the open requests')) lines += `not recorded: ${shown} ${ks.join(' ')}: ${l}\n`;
   }
   ctx.out(lines);
-  if (run !== '' && run !== '-') { const rw = reasonedWaives(ctx, run); ctx.out(rw); try { if (rw !== '') appendFileSync(log, rw.split('\n').filter((x) => x !== '').map((x) => `${now().iso} ${x}\n`).join('')); } catch { /* best effort */ } }
+  if (run !== '' && run !== '-') { const rw = reasonedWaives(ctx, run, part, t0); ctx.out(rw); logLines(rw); }
   const rep = approvalScanReport(scan, nrec);
   if (rep !== '') {
     ctx.out(rep);
@@ -107,36 +167,54 @@ function approvePendingCommand(ctx, args) {
  * A424 (issue 421 AC-1 to AC-3): each "waive <FINDING-ID>: <reason>" line of the user's captured message is the approval of that waiver, and the waiver is recorded at once: one
  * approval record whose source is that message (no request, no second reply), then `waive` with the user's reason, each in its own context and locks as `approve` is. A finding id the
  * run does not have, a line without a specific reason, or a SECRETS or SECURITY finding records nothing (the line says why; the finding is asked or refused as before). Only this hook
- * step reads the message: text the lead pipes into `waive` is no approval. @param {Ctx} parent @param {string} run
+ * step reads the message: text the lead pipes into `waive` is no approval.
+ * Issue 448 (AC-4): the lines may stand below approval lines (`approvalPart` decides, on the requests open before this step; other text makes the whole message ambiguous, said in one
+ * line). When the approval line of the same message already approved the request of that finding, the reason line is that waiver's reason: `waive` uses that approval and no second
+ * approval is written (each recorded once). A busy lock is tried again like an approval (AC-1).
+ * @param {Ctx} parent @param {string} run @param {{ waivesOk: boolean, mixed: boolean }} part @param {number} t0
  */
-function reasonedWaives(parent, run) {
+function reasonedWaives(parent, run, part, t0) {
   if (!isDir(runDir(parent, run))) return '';
   const cap = latestCapture(parent, true);
-  const text = cap === null ? null : captureField(readBytes(cap) ?? '', 'text');
+  const buf = cap === null ? '' : (readBytes(cap) ?? '');
+  const text = cap === null ? null : captureField(buf, 'text');
   if (text === null) return '';
+  const sp = splitWaiveMessage(text);
+  if (sp === null || sp.waives.length === 0) return '';
+  if (!part.waivesOk) return part.mixed ? `not recorded: ${run} waive:${sp.waives.map((w) => w.fid).join(',')}: the message holds other text beside the waive lines (only exact approval phrases of open requests may stand above them), so nothing of it is recorded; send the approvals and the "waive <ID>: <reason>" lines alone\n` : '';
+  const cid = `${captureField(buf, 'session') ?? 'unknown'}:${captureField(buf, 'time') ?? ''}:${sha256(text)}`;
   let out = '';
   // review round 1: a line that names no run waives only when no other open run could be meant (one line never waives in two runs); a line for another run is that run's
   const others = projectRuns(parent).filter((r) => r.id !== run && !['FAILED', 'BLOCKED'].includes(sectionValue(parent, r.dir, 'execution', 'state')) && sectionValue(parent, r.dir, 'handoff', 'state') !== 'DONE').map((r) => r.id);
-  for (const w of reasonedWaiveLines(text)) {
+  for (const w of sp.waives) {
     if (w.run !== '' && w.run !== run) continue;
     if (w.run === '' && others.length > 0) { out += `not recorded: ${run} waive:${w.fid}: other runs are open (${others.join(' ')}): name the run, for example "waive ${w.fid} for ${run}: ${w.reason}"\n`; continue; }
-    /** @type {Buffer[]} */ const sink = [];
-    const io = { env: parent.env, cwd: parent.cwd, stdout: { write: (/** @type {Buffer} */ b) => sink.push(b) }, stderr: { write: (/** @type {Buffer} */ b) => sink.push(b) }, scriptPath: parent.scriptPath, isProcess: false, promptCapture: /** @type {{ promptCapture?: unknown }} */ (parent.io).promptCapture, cancel: /** @type {{ cancel?: Int32Array }} */ (parent.io).cancel };
-    const child = new Context(io, parent.scriptPath);
-    const locks = new LockSet(child);
-    try {
-      child.fpMode = 'refresh';
-      takeCommandLocks(locks, child, 'waive', [run, w.fid]);
-      const fid = approveReasonedWaive(child, run, w.fid, w.reason);
+    /** @type {string} */ let fid = w.fid;
+    const r = withLockRetry(parent, t0, (env) => inChild(parent, 'waive', [run, w.fid], (child) => {
+      // the approval line of this very message approved this finding's request: the reason line gives that waiver its reason (one approval, one waiver)
+      const given = approvedHere(child, run, w.fid, cid);
+      fid = given === null ? approveReasonedWaive(child, run, w.fid, w.reason) : given;
       waiveCommand(child, [run, fid, '--reason', w.reason]);
-      child.flush();
-      out += `approved: ${run} waive:${fid}: the user's reasoned waiver, recorded: ${Buffer.concat(sink).toString('latin1').replace(/\n+$/, '').replace(/\n/g, ' ')}\n`;
-    } catch (e) {
-      if (!(e instanceof ProoflineError)) throw e;
-      out += `not recorded: ${run} waive:${w.fid}: ${e.message.replace(/\n/g, ' ')}\n`;
-    } finally { locks.releaseAll(); }
+      return 0;
+    }, env));
+    const o = r.output.replace(/\n+$/, '').replace(/\n/g, ' ');
+    if (r.rc === 0) out += `approved: ${run} waive:${fid}: the user's reasoned waiver, recorded: ${o}\n`;
+    else if (r.busy) out += `resend: ${run} waive:${w.fid}: the project was busy (${o.replace(/:.*$/, '')}, tried ${r.tries} time${r.tries > 1 ? 's' : ''}): your waiver was not recorded, send it again\n`;
+    else out += `not recorded: ${run} waive:${w.fid}: ${o}\n`;
   }
   return out;
+}
+
+/**
+ * The canonical finding id when THIS message (capture id) already approved the open request of that finding and the approval is unused, else null. @param {Ctx} ctx @param {string} run
+ * @param {string} fid0 @param {string} cid
+ */
+function approvedHere(ctx, run, fid0, cid) {
+  const fid = waiveCanon(ctx, run, fid0);
+  for (const f of approvalFiles(ctx, run, `waive:${fid}`)) {
+    if (gateField(ctx, f, 'capture_id') === cid && gateField(ctx, f, 'answered_by') === 'user' && gateField(ctx, f, 'consumed') === 'false' && /^[0-9]{3}-request-/.test(gateField(ctx, f, 'request'))) return fid;
+  }
+  return null;
 }
 
 /** `find DIR -type f -mtime +2 -exec rm -f` @param {string} dir */

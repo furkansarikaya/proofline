@@ -1431,6 +1431,10 @@
     "tests/core/knowledge-writes-429.test.mjs": {
       "test_ms": 32000,
       "suite_ms": 125000
+    },
+    "tests/core/approval-capture-448.test.mjs": {
+      "test_ms": 45000,
+      "suite_ms": 220000
     }
   }
 }

@@ -4,7 +4,8 @@
 // lib/context.mjs before anything else), prompts/<session>.json `{"session","time","sha256","text"}`, the history copy prompts/history/<time>-<sha8>.txt,
 // the capture id <session>:<time>:<sha256>. The order is fixed: 1. the critical records (nothing else before them); 2. housekeeping; 3. the
 // approval, bounded in time; 4. the ledger flush.
-import { readFileSync, statSync, rmSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync, rmSync } from 'node:fs';
+import { basename, dirname } from 'node:path';
 import { append, isDir, isFile, mkdirp, names, put, putAtomic, readText, rmf } from '../lib/fsx.mjs';
 import { jesc, jgetRaw, safe, sha256 } from '../lib/text.mjs';
 
@@ -65,13 +66,17 @@ function approvalMessages(out, prev) {
   const ok = prefixed(out, 'approved: ', 3);
   const bad = prefixed(out, 'not recorded: ', 1)[0] ?? '';
   if (ok.length) msgs = `proofline: approval recorded: ${ok.join(';')}`;
-  if (bad !== '') msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: approval NOT recorded: ${[...bad].slice(0, 240).join('')} (the lead retries at the next 'agent.sh next'; log: .agents/local/approve.log). No command is needed from you.`;
+  if (bad !== '') msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: approval NOT recorded: ${[...bad].slice(0, 240).join('')} (log: .agents/local/approve.log; nothing retries it: the lead asks you again when it is still needed). No command is needed from you.`;
+  // issue 448 (AC-1): the approval step met a busy lock after its retries: the user sends the approval again (nothing retries it later)
+  const rs = prefixed(out, 'resend: ', 3, 240);
+  if (rs.length) msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: approval NOT recorded: ${rs.join('; ')} (log: .agents/local/approve.log).`;
   const mu = prefixed(out, 'multi: ', 11, 200);
   if (mu.length) msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: several approvals in one message: ${mu.join(';')}`;
   // A410: a segment refused because several runs wait, with the run names to type; each run's step names it alike, so it is said once
   // issue 420: the user's "reject" closed the open batch request
-  const cl = prefixed(out, 'closed: ', 1, 300);
-  if (cl.length) msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: request ${cl[0]}`;
+  // issue 448 (AC-2): a request a record made unanswerable is closed, each with its one line
+  const cl = prefixed(out, 'closed: ', 3, 300);
+  if (cl.length) msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: request ${cl.join('; request ')}`;
   const ru = [...new Set(prefixed(out, 'runs: ', 20, 300))].slice(0, 5);
   if (ru.length) msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: ${ru.join('; ')}`;
   return msgs;
@@ -192,7 +197,10 @@ export async function handle(ctx) {
   }
   rmf(marker);
   let hint = '';
-  if (ctx.act !== '' && ctx.act !== 'INVALID') hint = await recordAcceptances(ctx, promptCapture, ctx.sroot, ctx.act, {});
+  // issue 448 (review): a lock an answer step met busy is not waited for again by this message: the questions that need it are not tried (one lock wait, not one per question),
+  // the questions of trees and runs whose locks are free still are
+  const answerState = { busy: /** @type {Set<string>} */ (new Set()), sharedLocal: ctx.sharedLocal };
+  if (ctx.act !== '' && ctx.act !== 'INVALID') hint = await recordAcceptances(ctx, promptCapture, ctx.sroot, ctx.act, {}, answerState);
   // A410 (issue 402): the open questions of a run in a worktree (night mode) are answered from the user's message too, by THAT worktree's agent.sh after
   // agent.sh worktree-root confirmed the folder (as for its approvals); the core refuses an answer that does not name its run while another run asks too
   if (ctx.act !== 'INVALID') {
@@ -200,10 +208,10 @@ export async function handle(ctx) {
       const wlD = `${ctx.sharedLocal}/worktrees/${d}`;
       if (wlD === ctx.sroot) continue;
       for (const run of names(`${wlD}/.agents/runs`)) {
-        if (run === '' || /[^A-Za-z0-9_-]/.test(run) || !openQuestionFiles(`${wlD}/.agents/runs/${run}/questions`).length) continue;
+        if (run === '' || /[^A-Za-z0-9_-]/.test(run) || !openQuestionFiles(`${wlD}/.agents/runs/${run}/questions`).length || lockBlocked(answerState, wlD, run)) continue;
         const w = await ctx.agent(['worktree-root', wlD], { keepRole: true });
         if (w.status !== 0 || w.stdout.replace(/\n+$/, '') !== wlD || !isFile(`${wlD}/.agents/scripts/agent.sh`)) continue;
-        const h2 = await recordAcceptances(ctx, promptCapture, wlD, run, { agentPath: `${wlD}/.agents/scripts/agent.sh` });
+        const h2 = await recordAcceptances(ctx, promptCapture, wlD, run, { agentPath: `${wlD}/.agents/scripts/agent.sh` }, answerState);
         if (hint === '') hint = h2;
       }
     }
@@ -213,6 +221,22 @@ export async function handle(ctx) {
   if (warn !== '') msgs = `${warn}${msgs !== '' ? ` ${msgs}` : ''}`;
   if (msgs === '') return undefined;
   return `{"systemMessage":"${jesc(msgs)}","hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"${jesc(msgs)}"}}\n`;
+}
+
+/** A lock path as the core names it, with its folder resolved (a symlinked temp or project folder names the same lock). @param {string} p */
+function canonLock(p) { try { return `${realpathSync(dirname(p))}/${basename(p)}`; } catch { return p; } }
+
+/**
+ * Issue 448 (review): does an answer step of RUN in TREE need a lock this message already met busy? The locks it takes (core lock.mjs takeCommandLocks): the old `.lock` and the
+ * tree's own lock (`shared.lock` in the main tree, `tree.lock` in a worktree), in a worktree also the main tree's `.lock` and `shared.lock`, then the run's `.lock`. So a busy
+ * main lock stops every tree, a worktree's own lock only that worktree, a run's lock only that run.
+ * @param {{ busy: Set<string>, sharedLocal: string }} st @param {string} tree @param {string} run
+ */
+function lockBlocked(st, tree, run) {
+  if (st.busy.size === 0) return false;
+  const needs = [`${st.sharedLocal}/.lock`, `${st.sharedLocal}/locks/shared.lock`, `${tree}/.agents/local/.lock`, `${tree}/.agents/local/locks/shared.lock`,
+    `${tree}/.agents/local/locks/tree.lock`, `${tree}/.agents/runs/${run}/.lock`];
+  return needs.some((p) => st.busy.has(canonLock(p)));
 }
 
 /** The open question files of a questions folder (`NNN.md` without `NNN.answer.md`). @param {string} dir */
@@ -242,18 +266,31 @@ function trimSpool(file) {
  * Returns that line, or ''. A410: also the closed questions of the lead and the control plane (asked in a session, with listed options; no line on a miss: the lead
  * can still type the answer), for the run of this tree and for each run of a worktree (TREE and RUN; OPTS carries that worktree's agent.sh).
  * @param {import('../lib/context.mjs').HookContext} ctx @param {{ session: string, time: number, sha256: string, text: string }} promptCapture @param {string} tree @param {string} run
- * @param {{ agentPath?: string }} opts
+ * @param {{ agentPath?: string }} opts @param {{ busy: Set<string>, sharedLocal: string }} st the locks an answer step of this message met busy (issue 448): a question whose step
+ * needs one of them is not tried
  */
-async function recordAcceptances(ctx, promptCapture, tree, run, opts) {
+async function recordAcceptances(ctx, promptCapture, tree, run, opts, st) {
   const dir = `${tree}/.agents/runs/${run}/questions`;
   let hint = '';
   const short = promptCapture.text.trim().length <= 80 && !promptCapture.text.trim().includes('\n');
   for (const n of openQuestionFiles(dir)) {
+    if (lockBlocked(st, tree, run)) break;
     const qt = readText(`${dir}/${n}`);
     const userOnly = /^[ \t]*(ASSUMPTION: [^ \t]+|SPLIT: .*|USER_ONLY: .*)[ \t]*$/m.test(qt);
-    // A410: a question the lead or the control plane asked in this session with listed options is tried too (the core records only one of its answers)
-    if (!userOnly && !(/^asked_session: /m.test(qt) && /^[ \t]*(options|seçenekler|secenekler):/m.test(qt))) continue;
+    // A410: a question with listed options is tried too (the core records only one of its answers). Issue 448 (AC-3): also one without an asking session (a specialist's
+    // NEEDS_INPUT) and one whose options are lettered lines; the core then takes only the exact text of one option, unambiguous across the open questions
+    if (!userOnly && !/^[ \t]*(options|seçenekler|secenekler):/im.test(qt) && !/^[ \t]+\(?[a-z]\)[ \t]+\S/im.test(qt)) continue;
     const r = await ctx.agent(['answer', run, String(Number(n.slice(0, 3))), '--captured'], { promptCapture, ...opts });
+    // issue 448 (AC-3): the message is an option of several open questions: nothing is recorded, and the user is told how to name the one meant
+    // issue 448 (review, AC-1 for answers): the answer step met a busy lock and did nothing: said once (no retry) for a one-line message (an answer is one line; chat gets no line)
+    const busy = /lock timeout after ([0-9]+)s: ([^\n]+)/.exec(r.stderr);
+    if (busy) {
+      st.busy.add(canonLock(busy[2].trim()));
+      if (hint === '' && !promptCapture.text.trim().includes('\n') && promptCapture.text.trim().length <= 200) hint = `proofline: answer NOT recorded: the project was busy (lock timeout after ${busy[1]}s): if this message answers a question of ${run}, send it again.`;
+      break;
+    }
+    const amb = /the answer is ambiguous: ([^\n]*)/.exec(r.stderr);
+    if (amb && hint === '') { hint = `proofline: nothing was recorded: ${amb[1].replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 300)}.`; continue; }
     const miss = /not one of the accepted answers of question ([0-9]+) \(accepted: ([^\n]*?); nothing is recorded/.exec(r.stderr);
     if (miss && short && hint === '' && userOnly) {
       miss[2] = miss[2].replace(/[\u0000-\u001f\u007f]/g, ' ');   // jesc (shared with the byte-exact capture) does not escape other control characters: a stray one in a form must not make the JSON invalid

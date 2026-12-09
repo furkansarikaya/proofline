@@ -1,6 +1,6 @@
 {
   "name": "reading-list",
-  "version": "0.0.256",
+  "version": "0.0.257",
   "private": true,
   "type": "module",
   "description": "A small reading list service with a JSON API and a web page.",

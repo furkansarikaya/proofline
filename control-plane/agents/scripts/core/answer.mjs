@@ -5,7 +5,7 @@ import { statusBlockUpdate } from './statusblock.mjs';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { now } from './clock.mjs';
 import { approvalNormSpace, latestCapture, projectRuns, quoteLines, sortedNames } from './approvals.mjs';
-import { acceptedForms, closedQuestion, findAnswer, hedged, matchesAcceptedForm, optionLetters, userOnlyKind } from './answerforms.mjs';
+import { acceptedForms, afterPrefix, bytes, closedQuestion, exactOption, findAnswer, hedged, matchesAcceptedForm, optionLetters, optionTexts, runPrefix, userOnlyKind } from './answerforms.mjs';
 import { captureField, safeSession } from './capture.mjs';
 import { requireLead } from './approve.mjs';
 import { fail } from './errors.mjs';
@@ -85,7 +85,7 @@ export function answer(ctx, args) {
   if (amend) { if (!existsSync(prev)) fail(`question ${n} has no answer to amend`); } else if (existsSync(prev)) fail(`question ${n} is already answered (a wrong answer is corrected with: agent.sh answer ${id} ${n} --amend, after the user's new message)`);
   const prompts = sharedDirOf(ctx, 'prompts');
   const consumed = () => (readBytes(`${prompts}/consumed`) ?? '').split('\n');
-  let text = ''; let cm = false; let used = ''; let src = ''; let pick = '';
+  let text = ''; let cm = false; let used = ''; let src = ''; let pick = ''; let strict = false;
   const handed = /** @type {{ promptCapture?: { session: string, time: number, sha256: string, text: string } }} */ (ctx.io).promptCapture;
   if (mode === '--captured' || amend) {
     // A210, #187 (option 2): an answer is the user's ONLY when the prompt hook records it, in process, from the message it is handling; the core never
@@ -102,6 +102,9 @@ export function answer(ctx, args) {
     const askedSession = gateField(ctx, q, 'asked_session');
     if (askedSession === '') fail(`question ${n} has no asking session on record: the user's answer is not recorded from a message (ask again with ask)`);
     if (safeSession(askedSession) !== handed.session) fail(`this message is from another session than the one that asked question ${n}`);
+    // issue 448 (AC-3): a question asked in this session whose options the A410 forms do not read (lettered option lines, several items) is answered by the exact text of one
+    // option (exactAnswer). A question without an asking session stays the lead's to record (A171, #187: the safe side)
+    strict = !closedQuestion(fileLines(ctx, q));
     // a question mark anywhere: the user is asking, not answering (as for approvals); A410: an answer form in the first line or sentence of a longer message is judged on its own (findAnswer)
     if (handed.text.includes('?') && fileLines(ctx, q).some((l) => TOKEN_LINE.test(l))) fail(`this message holds a question mark, so it is not an answer to question ${n}`);
     // strictly newer than the question (a message of the same second as the question is not its answer)
@@ -125,7 +128,12 @@ export function answer(ctx, args) {
   if (cm) {
     by = 'user';
     if (tok !== '' && assumptionPromptAccepts(norm, tokId)) acc = true;
-    else if (tok === '' && (userOnlyKind(qtext) !== '' || closedQuestion(qtext))) {
+    else if (tok === '' && userOnlyKind(qtext) === '' && strict) {
+      if (optionTexts(qtext).length < 2) fail(`question ${n} is not a question the user answers through the prompt hook (the lead types the answer; it is recorded as the lead's)`);
+      const found = exactAnswer(ctx, id, text, qtext, Number(n.replace(/^0+/, '') || '0'));
+      if (found.trim() !== text.trim()) resolved = found;
+      acc = true;
+    } else if (tok === '' && (userOnlyKind(qtext) !== '' || closedQuestion(qtext))) {
       // a split override or another user-only question: the single open one, answered by one of the forms the question lists. A410 (issue 402): a closed question of the
       // lead or the control plane too (one numbered question with listed options): the user's typed answer is the user's, not the lead's
       if ((userOnlyKind(qtext) !== '' ? openUserOnly(ctx, dir) : openQuestions(dir)) !== 1) fail(`question ${n} is not the only open ${userOnlyKind(qtext) !== '' ? 'user-only ' : ''}question: ask the user again`);
@@ -190,6 +198,39 @@ export function answer(ctx, args) {
   if (src !== '') ctx.out(`answer source: the user's message ${src} (${epochIso(src.slice(0, src.indexOf('-')))}): ${text.replace(/[ \t\n\v\f\r]+/g, ' ').slice(0, 80)}\n`);
   if (as !== '' && by !== 'user') ctx.out(`note:${as}: not an acceptance the user's own prompt carries (answered_by=${by}; the prompt must start with 'accept <id>' and hold no negation or condition), so the assumption stays unaccepted\n`);
   return 0;
+}
+
+/**
+ * Issue 448 (AC-3): the user's answer to question N by the exact text of one of its options (exactOption), or a refusal. The message may start with the run (`<RUN>:`) and with
+ * `question N:` (`soru N:`); nothing else may stand around the option. It is unambiguous or nothing is recorded: when the same text is an option of another open question of this run, or
+ * of an open question of another run, the message must name the question or the run. Returns the option text (a byte string). @param {Context} ctx @param {string} id
+ * @param {string} message byte string @param {string[]} lines the question file @param {number} n
+ */
+function exactAnswer(ctx, id, message, lines, n) {
+  const rp = runPrefix(ctx, message.trim(), id);
+  if (rp === null) fail(`this message names another run, so it is not an answer to question ${n} of ${id}`);
+  const a = afterPrefix(rp.rest, lines, n);
+  if (a === null) fail(`this message names another question, so it is not an answer to question ${n}`);
+  const opt = exactOption(a.rest, lines);
+  if (opt === null) fail(`this message is not one of the accepted answers of question ${n} (accepted: ${optionTexts(lines).map((x) => `"${bytes(x)}"`).join(' | ')}; nothing is recorded; ask the user again)`);
+  /** @type {string[]} */ const also = [];
+  if (!a.prefixed) {
+    const dir = runDir(ctx, id);
+    for (const f of sortedNames(`${dir}/questions`, /^[0-9]{3}\.md$/)) {
+      if (Number(f.slice(0, 3)) === n || existsSync(`${dir}/questions/${f.slice(0, -3)}.answer.md`)) continue;
+      if (exactOption(a.rest, fileLines(ctx, `${dir}/questions/${f}`)) !== null) also.push(`question ${Number(f.slice(0, 3))} of ${id}`);
+    }
+  }
+  if (!rp.named) {
+    for (const r of projectRuns(ctx)) {
+      if (r.id === id) continue;
+      for (const f of sortedNames(`${r.dir}/questions`, /^[0-9]{3}\.md$/)) {
+        if (!existsSync(`${r.dir}/questions/${f.slice(0, -3)}.answer.md`) && exactOption(a.rest, fileLines(ctx, `${r.dir}/questions/${f}`)) !== null) also.push(`question ${Number(f.slice(0, 3))} of ${r.id}`);
+      }
+    }
+  }
+  if (also.length > 0) fail(`the answer is ambiguous: "${a.rest.trim()}" is also an option of ${also.join(', ')}, so nothing is recorded for question ${n}; answer with "${id}: question ${n}: ${bytes(opt)}"`);
+  return bytes(opt);
 }
 
 /**
