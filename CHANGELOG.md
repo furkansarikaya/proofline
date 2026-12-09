@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.271 — 2026-12-09
+
 - Fix (A450, issue 475): the busy-lock tests of #448 accept one attempt when the lock stays busy for the whole budget, since a slow Windows runner fits only one; the retry stays proven by the freed-lock case; test only, the product is unchanged.
 
 ## 0.0.270 — 2026-12-09
