@@ -314,6 +314,10 @@ raster image and no motion on it; a page that shows any of them is measured as b
 `craft.motion` with no stagger and `moving_visual: "none: stillness"`, and QA measures the page with `design.motion_min` `{load: 0, scroll: 0}`: both validators replay
 the deal to know it (`validate-visual.mjs --ui <ui.json>`, which also validates the whole spec), so a spec or a report that claims stillness the deal did not give is refused, a spec recorded before A441 with a full motion layer stays valid but is measured with the moving thresholds, every other motion keeps 3/3, and an
 unmeasured motion count is still INCONCLUSIVE.
+**Scripts and a byte budget (A446).** The deal brief may name the font subsets the UI languages need (`scripts`: `latin-ext` for Turkish, `cyrillic`, `arabic`, ...): a type
+system whose faces lack one is never dealt, one whose coverage the library does not know is dealt last and flagged, and a right-to-left script asks the RTL, licence, fallback and
+loading questions before anything is dealt. The UI spec may set `craft.budget {font_bytes, image_bytes_first_screen}`; QA measures it on the local build with the browser's
+Resource Timing (`design.budget`), and a budget that could not be measured, or that the report does not carry, keeps the visual result INCONCLUSIVE, never PASS.
 
 **Several approvals in one message (A202, A350).** When the whole message is not one approval, it is split only on commas, semicolons and newlines
 ("approve scope; approve budget") and each segment goes through the same strict check; every approved segment is its own record bound to the same captured message (at most

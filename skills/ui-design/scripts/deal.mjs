@@ -3,7 +3,7 @@
 // Usage: node deal.mjs --brief <brief.json> [--seed N] [--redraw <slot> --reason "<text>"]...
 //   brief: {mode: persuade|experience|read|operate, sector, tone?, imagery: [project-photos|product-photo|real-ui|
 //           illustration|video|none], sections: [roles in the argument's order], brand?: {palette?, font?},
-//           subject_colours?, kind? (operate only)}
+//           subject_colours?, kind? (operate only), scripts?: [font subset names], rtl?: {layout, licence, fallback, loading}}
 //   slot : 1..3 (a whole direction) or <1..3>.<part>, part = hero | type | palette | motion | section:<role>[#n]
 //          (operate: shell | pattern:<role>). A redraw changes exactly that slot and needs a reason that starts with
 //          brand-constraint: | missing-imagery: | content-misfit: followed by the specifics. Reasons about comfort or
@@ -14,6 +14,9 @@
 // gets no hero (`hero: null`, `hero_rule: "read-intro"` in the output); persuade, experience and a read intro keep it.
 // A445: a user-directed override of one part of the chosen alternative is recorded in the spec (deal.overrides) and applied by
 // applyOverrides after the replay; the deal output itself never changes.
+// A446: `scripts` (font subsets, as named in adapt/scripts.json) filters the type systems: a system with a face whose known subsets lack a script
+// is never dealt, one with unknown coverage only after every covering one (flagged scripts-unknown). A right-to-left script needs the brief's
+// `rtl` answers first (status needs-input with the questions). A brief without `scripts` is dealt exactly as before.
 // Exit: 0 ok, 2 usage/read/brief error, 3 no direction can satisfy the brief or the surface purpose is asked (the JSON says why; nothing is relaxed).
 import { readFileSync } from "node:fs";
 import { randomInt } from "node:crypto";
@@ -109,12 +112,31 @@ export function loadLibrary(dir = join(here, "..", "library")) {
     directions: rd("directions.json").sort(byId), heroes: rd("heroes.json").sort(byId), sections: rd("sections.json").sort(byId),
     type: rd("type.json").sort(byId), palettes: rd("palettes.json").sort(byId), motions: rd("motions.json").sort(byId),
     app: rd("app.json"), photos: rd("photos.json"), licences: rd("google-font-licenses.json"),
-    fonts: rd("adapt/fonts.json"), photoMap: rd("adapt/photos.json"),
+    fonts: rd("adapt/fonts.json"), photoMap: rd("adapt/photos.json"), scripts: rd("adapt/scripts.json"),
   };
 }
 
+// ---------- scripts (A446) ----------
+let SCRIPTS = null;
+const scriptMap = () => (SCRIPTS ||= JSON.parse(readFileSync(join(here, "..", "library", "adapt", "scripts.json"), "utf8")));
+export const RTL_KEYS = ["layout", "licence", "fallback", "loading"];
+const rtlOf = (scripts, map) => (Array.isArray(scripts) ? scripts.filter((x) => (map?.rtl || []).includes(x)) : []);
+// The scripts a family supports (null: unknown) and the coverage of a set of families for the wanted scripts.
+const familyScripts = (map, family) => (map && Object.hasOwn(map.families || {}, family) ? map.families[family] : null);
+function coverageOf(families, wanted, map) {
+  const faces = families.map((f) => ({ ...f, scripts: familyScripts(map, f.family) }));
+  const missing = [...new Set(faces.flatMap((f) => (f.scripts ? wanted.filter((w) => !f.scripts.includes(w)) : [])))];
+  return { coverage: missing.length ? "missing" : faces.some((f) => f.scripts === null) ? "unknown" : "covered", missing, faces };
+}
+const systemFaces = (t) => ["display", "text", "mono", "accent"].filter((r) => t[r]).map((role) => ({ role, family: t[role].family }));
+const systemCoverage = (t, ctx) => coverageOf(systemFaces(t), ctx.scripts, ctx.lib.scripts);
+const COVER_RANK = { covered: 0, unknown: 1, missing: 2 };
+const scriptsFlag = (cov, wanted) => (cov.coverage === "unknown"
+  ? `scripts-unknown: the library has no subset data for ${cov.faces.filter((f) => f.scripts === null).map((f) => f.family).join(", ")}; check that the font files cover ${wanted.join(", ")} (render the UI's own text in each script) before use, or deal again`
+  : cov.coverage === "missing" ? `scripts-missing: ${cov.faces.filter((f) => f.scripts && cov.missing.some((m) => !f.scripts.includes(m))).map((f) => f.family).join(", ")} does not cover ${cov.missing.join(", ")}; ask the user for a face or a fallback that does` : null);
+
 // ---------- brief ----------
-export function checkBrief(b) {
+export function checkBrief(b, map = null) {
   const e = [];
   if (!isObj(b)) return ["brief must be an object"];
   if (!MODES.includes(b.mode)) e.push(`mode must be one of ${MODES.join("|")}`);
@@ -132,7 +154,31 @@ export function checkBrief(b) {
     }
   }
   if ("subject_colours" in b && colourList(b.subject_colours).length === 0) e.push("subject_colours needs at least one #rrggbb colour");
-  for (const k of Object.keys(b)) if (!["mode", "sector", "tone", "imagery", "sections", "brand", "subject_colours", "kind"].includes(k)) e.push(`unknown brief field "${k}"`);
+  if ("scripts" in b || "rtl" in b) e.push(...checkScripts(b, map || scriptMap()));
+  for (const k of Object.keys(b)) if (!["mode", "sector", "tone", "imagery", "sections", "brand", "subject_colours", "kind", "scripts", "rtl"].includes(k)) e.push(`unknown brief field "${k}"`);
+  return e;
+}
+// A446: scripts are font subset names of the library's vocabulary; rtl answers exist exactly when a right-to-left script is named.
+function checkScripts(b, map) {
+  const e = [];
+  const voc = map?.vocabulary || [];
+  if ("scripts" in b) {
+    if (!Array.isArray(b.scripts) || b.scripts.length === 0 || !b.scripts.every(isStr)) e.push("scripts must be a non-empty array of font subset names (latin, latin-ext, cyrillic, greek, arabic, hebrew, ...)");
+    else {
+      if (new Set(b.scripts).size !== b.scripts.length) e.push("scripts lists a name twice");
+      const unknown = b.scripts.filter((x) => !voc.includes(x));
+      if (unknown.length) e.push(`scripts: ${unknown.join(", ")} is not a font subset name of the library (adapt/scripts.json vocabulary, e.g. latin-ext for Turkish, cyrillic, arabic)`);
+    }
+  }
+  const rtl = rtlOf(b.scripts, map);
+  if ("rtl" in b) {
+    if (!rtl.length) e.push("rtl answers belong to a brief whose scripts name a right-to-left script (arabic, hebrew, ...)");
+    else if (!isObj(b.rtl)) e.push(`rtl must be {${RTL_KEYS.join(", ")}}`);
+    else {
+      for (const k of Object.keys(b.rtl)) if (!RTL_KEYS.includes(k)) e.push(`rtl.${k} is not an RTL question (${RTL_KEYS.join(", ")})`);
+      for (const k of RTL_KEYS) if (!isStr(b.rtl[k])) e.push(`rtl.${k} needs the answer (a non-empty string)`);
+    }
+  }
   return e;
 }
 
@@ -168,6 +214,10 @@ function context(brief, seed, lib, opt = {}) {
     provided: new Set([...(im.has("product-photo") ? ["product-photo"] : []), ...(im.has("real-ui") ? ["product-ui"] : [])]),
     realUi: im.has("real-ui"),
     tone: brief.tone ? brief.tone.trim().toLowerCase() : null,
+    // A446: the wanted scripts filter library type systems; a brand font is the user's constant and is only reported on
+    scripts: Array.isArray(brief.scripts) ? brief.scripts : null,
+    scriptFilter: Array.isArray(brief.scripts) && !brief.brand?.font,
+    rtl: rtlOf(brief.scripts, lib.scripts),
   };
 }
 const needsOk = (ctx, needs) => (needs || []).every((n) => ctx.provided.has(n));
@@ -215,13 +265,15 @@ function typePool(d, ctx, opt) {
   if (opt.calm || ctx.mode === "read") { const c = classes.filter((x) => CALM_CLASSES.has(x)); if (c.length) classes = c; }
   const v = (t) => lib.fonts.systems[t.id]?.verdict;
   const of = (cls, verdict) => lib.type.filter((t) => cls.includes(t.class) && v(t) === verdict);
-  const list = [...of(classes, "directory-verified"), ...of(classes, "needs-package-licence")];
-  return list.length ? list : of(d.typeClasses, "directory-verified").concat(of(d.typeClasses, "needs-package-licence"));
+  // A446: with scripts, a system that lacks one is dropped and the covering ones come before those of unknown coverage (licence order kept inside)
+  const cover = (l) => (ctx.scriptFilter ? l.map((t) => [t, COVER_RANK[systemCoverage(t, ctx).coverage]]).filter(([, r]) => r < 2).sort((a, b) => a[1] - b[1]).map(([t]) => t) : l);
+  const list = cover([...of(classes, "directory-verified"), ...of(classes, "needs-package-licence")]);
+  return list.length ? list : cover(of(d.typeClasses, "directory-verified").concat(of(d.typeClasses, "needs-package-licence")));
 }
-// The draw is made inside the best licence tier only.
+// The draw is made inside the best licence tier only (with scripts: the best coverage tier, then the best licence tier).
 function tierPick(list, rnd, ctx) {
   if (!list.length) return null;
-  const v = (t) => ctx.lib.fonts.systems[t.id].verdict;
+  const v = (t) => ctx.lib.fonts.systems[t.id].verdict + (ctx.scriptFilter ? `|${systemCoverage(t, ctx).coverage}` : "");
   return pick(list.filter((t) => v(t) === v(list[0])), rnd);
 }
 function typeOut(t, ctx) {
@@ -229,6 +281,12 @@ function typeOut(t, ctx) {
   const face = (x) => ({ family: x.family, weights: x.weights, italic: x.italic, settings: x.settings });
   const out = { id: t.id, name: t.name, class: t.class, display: face(t.display), text: face(t.text), scale: t.scale, note: t.note, licence: { status: f.verdict, faces: f.faces.map((x) => ({ role: x.role, family: x.family, verdict: x.verdict, ...(x.license ? { license: x.license } : {}) })) }, loading: "self-host the font files in the project; read the licence from the package or the licence directory; write it to the ledger (## Fonts)" };
   if (f.verdict === "needs-package-licence") out.flag = "needs-package-licence: read the licence file of the package you self-host before use; if it is not open, deal again";
+  if (ctx.scripts) {
+    const cov = ctx.scriptFilter ? systemCoverage(t, ctx) : coverageOf([{ role: "brand", family: ctx.brief.brand.font }], ctx.scripts, ctx.lib.scripts);
+    out.scripts = { wanted: ctx.scripts, coverage: cov.coverage, faces: cov.faces.map((x) => ({ role: x.role, family: x.family, scripts: x.scripts })) };
+    const flag = scriptsFlag(cov, ctx.scripts);
+    if (flag) out.scripts_flag = flag;
+  }
   const brand = ctx.brief.brand?.font;
   if (brand) { out.brand_font = brand; out.note = `brand constant: set the display and text faces in "${brand}" (its licence goes to the ledger); the library system supplies scale, weights and settings only. ${t.note || ""}`.trim(); }
   return out;
@@ -350,7 +408,7 @@ function directionView(b, ctx) {
     direction: { id: d.id, name: d.name, idea: d.idea, composition: d.composition, imagery: d.imagery, richness: d.richness, pitfalls: d.pitfalls, tones: d.tones },
     hero: hero ? { id: hero.id, name: hero.name, archetype: hero.archetype, blueprint: hero.blueprint, mobile: hero.mobile, headline: hero.headline, ...(b.heroNote ? { note: b.heroNote } : {}) } : null,
     sections: b.sections,
-    type: b.typeSys ? typeOut(b.typeSys, ctx) : { unavailable: "no type system with a verifiable licence fits this direction's voice" },
+    type: b.typeSys ? typeOut(b.typeSys, ctx) : { unavailable: ctx.scriptFilter ? `no type system of this direction's voice with a verifiable licence covers ${ctx.scripts.join(", ")}: set brand.font to a family that covers them, or redraw the direction` : "no type system with a verifiable licence fits this direction's voice" },
     palette: paletteOut(b.pal, ctx),
     motion: motionOut(b.mot, ctx),
   };
@@ -483,7 +541,9 @@ function dealOperate(ctx, redraws) {
   for (const k of kinds) for (const sid of lib.app.kinds[k].styles) if (!ordered.find((x) => x.id === sid)) ordered.push({ id: sid, kind: k, rank: kinds.indexOf(k) });
   for (const st of lib.app.styles) if (!ordered.find((x) => x.id === st.id) && (st.suits || []).some((k) => kinds.includes(k))) ordered.push({ id: st.id, kind: "suits", rank: kinds.length });
   const styleOf = (id) => lib.app.styles.find((s) => s.id === id);
-  const fontOk = (s) => fontVerdict(s.tokens.font.family, lib).status !== "unverifiable";
+  // A446: with scripts, a style whose font lacks one is not dealt; one of unknown coverage only after the covering ones
+  const opCover = (s) => (ctx.scriptFilter ? COVER_RANK[coverageOf([{ role: "font", family: s.tokens.font.family }], ctx.scripts, lib.scripts).coverage] : 0);
+  const fontOk = (s) => fontVerdict(s.tokens.font.family, lib).status !== "unverifiable" && opCover(s) < 2;
   const pool = ordered.map((x) => ({ ...x, s: styleOf(x.id) })).filter((x) => x.s && (ctx.brief.brand?.font || fontOk(x.s)));
   if (!pool.length) return { status: "unsatisfiable", reason: `no library app style is listed for ${kinds.join("/")} with a verifiable font` };
   const calmId = pool.find((x) => x.id === "achromatic-ledger") ? "achromatic-ledger" : [...pool].sort((a, b) => (a.id < b.id ? -1 : 1))[0].id;
@@ -496,7 +556,7 @@ function dealOperate(ctx, redraws) {
     const ok = extra.filter((x) => x.s && (ctx.brief.brand?.font || fontOk(x.s)));
     if (ok.length) { rest = [...rest, ...ok.slice(0, 3 - rest.length + 2)]; ctx.notes.push(`fewer than three app styles are written for ${kinds.join("/")}; the remainder suit adjacent kinds (${[...new Set(ok.map((x) => x.kind))].join(", ")})`); }
   }
-  const order = shuffled([...rest].sort((a, b) => (a.id < b.id ? -1 : 1)), prng(hash(`${ctx.seed}|styles`))).sort((a, b) => a.rank - b.rank);
+  const order = shuffled([...rest].sort((a, b) => (a.id < b.id ? -1 : 1)), prng(hash(`${ctx.seed}|styles`))).sort((a, b) => (brandFontOf(ctx) ? 0 : opCover(a.s) - opCover(b.s)) || a.rank - b.rank);
   rest.forEach((x) => { if (!pool.includes(x)) pool.push(x); });
   let chosen = order.slice(0, 3);
   if (chosen.length < 3) ctx.notes.push(`only ${chosen.length} app style(s) suit ${kinds.join("/")}; fewer than three dealt, nothing relaxed`);
@@ -555,6 +615,7 @@ function dealOperate(ctx, redraws) {
   return { status: "ok", dealt: slots, standard: { ...view(calmX, "standard", null, true), standard: true }, redraws: log };
 }
 
+const brandFontOf = (ctx) => ctx.brief.brand?.font || null;
 function buildOperateView(x, shellId, ctx, kinds, calm) {
   const { lib } = ctx;
   const s = x.s;
@@ -591,7 +652,7 @@ function buildOperateView(x, shellId, ctx, kinds, calm) {
     style: { id: s.id, name: s.name, theme: s.theme, idea: s.idea, colourBudget: s.colourBudget, signature: s.signature, avoid: s.avoid },
     shell: { id: shell.id, name: shell.name, numbers: shell.numbers, blueprint: shell.blueprint, phone: shell.phone },
     palette: { source: notes.some((n) => n.startsWith("brand palette")) ? "brand" : notes.some((n) => n.includes("conflicts")) ? "subject-adapted" : "library", tokens, ...(notes.length ? { note: notes.join("; ") } : {}) },
-    type: { family: tokens.font.family, second: tokens.font.second, sizes: tokens.font.sizes, weights: tokens.font.weights, licence: fv, loading: "self-host; write the licence to the ledger (## Fonts)", ...(fv.status === "needs-package-licence" ? { flag: "needs-package-licence: read the licence file of the package you self-host before use" } : {}) },
+    type: { family: tokens.font.family, second: tokens.font.second, sizes: tokens.font.sizes, weights: tokens.font.weights, licence: fv, loading: "self-host; write the licence to the ledger (## Fonts)", ...(fv.status === "needs-package-licence" ? { flag: "needs-package-licence: read the licence file of the package you self-host before use" } : {}), ...opScripts(tokens.font.family, ctx) },
     patterns,
     kinds,
   };
@@ -599,14 +660,21 @@ function buildOperateView(x, shellId, ctx, kinds, calm) {
   return view;
 }
 
+function opScripts(family, ctx) {
+  if (!ctx.scripts) return {};
+  const cov = coverageOf([{ role: "font", family }], ctx.scripts, ctx.lib.scripts);
+  const flag = scriptsFlag(cov, ctx.scripts);
+  return { scripts: { wanted: ctx.scripts, coverage: cov.coverage, faces: cov.faces.map((x) => ({ role: x.role, family: x.family, scripts: x.scripts })) }, ...(flag ? { scripts_flag: flag } : {}) };
+}
+
 // ---------- entry ----------
 // opt.legacy: the pre-A440 rules (the qr-menu alias, no purpose question, a read deal always has a hero), for replaying a record without hero_rule.
 export function deal(brief, seed, redraws = [], library = loadLibrary(), opt = {}) {
-  const bad = checkBrief(brief);
+  const bad = checkBrief(brief, library.scripts);
   if (bad.length) throw new Error(`brief: ${bad.join("; ")}`);
   if (!Number.isInteger(seed) || seed < 0 || seed > 4294967295) throw new Error("seed must be an integer from 0 to 4294967295");
   const ctx = context(brief, seed, library, opt);
-  const body = ctx.purpose ? purposeQuestion(ctx) : brief.mode === "operate" ? dealOperate(ctx, redraws) : dealCreative(ctx, redraws);
+  const body = ctx.purpose ? purposeQuestion(ctx) : ctx.rtl.length && !isObj(brief.rtl) ? rtlQuestion(ctx) : brief.mode === "operate" ? dealOperate(ctx, redraws) : dealCreative(ctx, redraws);
   return { schema: "ui-design.deal/1", seed, inputs: brief, ...body, ...(ctx.notes.length ? { notes: ctx.notes } : {}) };
 }
 // A440: a menu, catalogue, ordering or reservation surface is dealt as what it is, never as a landing page of a sector.
@@ -617,6 +685,17 @@ function purposeQuestion(ctx) {
     ? ` The brief's mode is ${ctx.mode}: that fits only where the visitor has not yet decided to come; a ${ctx.purpose} the visitor has come to scan, choose from and act on is operate, one read through is read.`
     : ` The brief's mode ${ctx.mode} stays.`;
   return { status: "needs-input", reason, question: `Which business is this ${ctx.purpose} surface for? Give its sector (restaurant, hospitality, ecommerce, ...) and deal again.${fits}` };
+}
+// A446: a right-to-left script is asked about before anything is dealt; the answers go into the brief's `rtl` and the deal runs again.
+function rtlQuestion(ctx) {
+  const s = ctx.rtl.join(", ");
+  const questions = [
+    { id: "layout", question: `How does the layout turn for ${s} pages: dir on which pages or elements, logical CSS properties instead of left and right, which icons and arrows mirror, how left-to-right runs (numbers, brand names, code) are isolated?` },
+    { id: "licence", question: `Which face renders ${s}, and where is its licence read (the bundled licence directory or the licence file of the package you self-host; written to the ledger ## Fonts)?` },
+    { id: "fallback", question: `What is the fallback stack for ${s} when the face lacks a glyph or does not load, and does the fallback keep the type scale readable?` },
+    { id: "loading", question: `How is the ${s} face loaded: self-hosted subset files, unicode-range, font-display, and only on the pages that need it?` },
+  ];
+  return { status: "needs-input", reason: `scripts names the right-to-left script(s) ${s}: the brief answers the RTL, licence, fallback and loading questions before a type system is dealt`, question: `Answer the ${questions.length} questions in the brief's rtl {${RTL_KEYS.join(", ")}} and deal again.`, questions };
 }
 // A445 (issue 463): user-directed overrides. After the replay, one part of the chosen alternative (its `ids`) is set to a library id of
 // that part or to "user" (the user's own content, declared in the spec's existing fields). The deal itself is never rewritten. Only the
@@ -669,8 +748,16 @@ export function applyOverrides(inputs, ids, overrides, library = loadLibrary()) 
       if (kind === "type") {
         const verdict = (id) => (Object.hasOwn(library.fonts.systems, id) ? library.fonts.systems[id].verdict : null);
         if (!["directory-verified", "needs-package-licence"].includes(verdict(v))) return bad("value", `${v} has no verifiable licence`);
-        // as the deal: a system that needs a package licence only when no directory-verified system of that voice (class) exists
-        const verified = library.type.find((t) => t.class === item.class && verdict(t.id) === "directory-verified");
+        // A446: as the deal: with scripts, coverage is judged first (a system that lacks a brief script never, one of unknown coverage only when
+        // no covering system of that voice exists), and the licence rule then compares only with systems whose coverage is at least as good
+        const scripted = Array.isArray(inputs?.scripts) && !inputs?.brand?.font && library.scripts;
+        const cov = (t) => (scripted ? coverageOf(systemFaces(t), inputs.scripts, library.scripts) : { coverage: "covered", missing: [] });
+        const c = cov(item);
+        if (c.coverage === "missing") return bad("value", `${v} does not cover ${c.missing.join(", ")} (the brief's scripts): the deal never takes it, an override does not either`);
+        const covering = c.coverage === "unknown" && library.type.find((t) => t.class === item.class && ["directory-verified", "needs-package-licence"].includes(verdict(t.id)) && cov(t).coverage === "covered");
+        if (covering) return bad("value", `${v}: the library does not know whether it covers ${inputs.scripts.join(", ")} (scripts coverage unknown) while ${covering.id} of the same voice (${item.class}) covers them: the deal never takes it, an override does not either`);
+        // as the deal: a system that needs a package licence only when no directory-verified system of that voice (class) with coverage as good exists
+        const verified = library.type.find((t) => t.class === item.class && verdict(t.id) === "directory-verified" && COVER_RANK[cov(t).coverage] <= COVER_RANK[c.coverage]);
         if (verdict(v) === "needs-package-licence" && verified) return bad("value", `${v} needs a package licence while ${verified.id} of the same voice (${item.class}) is directory-verified: the deal never takes it, an override does not either`);
       }
     } else if (++userParts > USER_PART_CAP) return bad("value", `at most ${USER_PART_CAP} parts of one deal are the user's own ("${OVERRIDE_USER}"); more is a different surface: change the brief honestly and deal again, or ask for a redesign`);

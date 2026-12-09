@@ -1,0 +1,472 @@
+{
+  "schemaVersion": 1,
+  "basis": "derived from the Subsets column of google-fonts.csv for the families of type.json and app.json by build-script-map.mjs; null: no subset data, coverage unknown",
+  "vocabulary": [
+    "adlam",
+    "ahom",
+    "anatolian-hieroglyphs",
+    "arabic",
+    "armenian",
+    "avestan",
+    "balinese",
+    "bamum",
+    "bassa-vah",
+    "batak",
+    "bengali",
+    "beria-erfe",
+    "bhaiksuki",
+    "brahmi",
+    "braille",
+    "buginese",
+    "buhid",
+    "canadian-aboriginal",
+    "carian",
+    "caucasian-albanian",
+    "chakma",
+    "cham",
+    "cherokee",
+    "chinese-hongkong",
+    "chinese-simplified",
+    "chinese-traditional",
+    "chorasmian",
+    "coptic",
+    "cuneiform",
+    "cypriot",
+    "cypro-minoan",
+    "cyrillic",
+    "cyrillic-ext",
+    "deseret",
+    "devanagari",
+    "dives-akuru",
+    "dogra",
+    "duployan",
+    "egyptian-hieroglyphs",
+    "elbasan",
+    "elymaic",
+    "emoji",
+    "ethiopic",
+    "georgian",
+    "glagolitic",
+    "gothic",
+    "grantha",
+    "greek",
+    "greek-ext",
+    "gujarati",
+    "gunjala-gondi",
+    "gurmukhi",
+    "hanifi-rohingya",
+    "hanunoo",
+    "hatran",
+    "hebrew",
+    "imperial-aramaic",
+    "indic-siyaq-numbers",
+    "inscriptional-pahlavi",
+    "inscriptional-parthian",
+    "japanese",
+    "javanese",
+    "kaithi",
+    "kana-extended",
+    "kannada",
+    "kawi",
+    "kayah-li",
+    "kharoshthi",
+    "khitan-small-script",
+    "khmer",
+    "khojki",
+    "khudawadi",
+    "kirat-rai",
+    "korean",
+    "lao",
+    "latin",
+    "latin-ext",
+    "lepcha",
+    "limbu",
+    "linear-a",
+    "linear-b",
+    "lisu",
+    "lycian",
+    "lydian",
+    "mahajani",
+    "makasar",
+    "malayalam",
+    "mandaic",
+    "manichaean",
+    "marchen",
+    "masaram-gondi",
+    "math",
+    "mayan-numerals",
+    "medefaidrin",
+    "meetei-mayek",
+    "mende-kikakui",
+    "meroitic",
+    "meroitic-cursive",
+    "meroitic-hieroglyphs",
+    "miao",
+    "modi",
+    "mongolian",
+    "mro",
+    "multani",
+    "music",
+    "myanmar",
+    "nabataean",
+    "nag-mundari",
+    "nandinagari",
+    "new-tai-lue",
+    "newa",
+    "nko",
+    "nushu",
+    "nyiakeng-puachue-hmong",
+    "ogham",
+    "ol-chiki",
+    "old-hungarian",
+    "old-italic",
+    "old-north-arabian",
+    "old-permic",
+    "old-persian",
+    "old-sogdian",
+    "old-south-arabian",
+    "old-turkic",
+    "old-uyghur",
+    "oriya",
+    "osage",
+    "osmanya",
+    "ottoman-siyaq-numbers",
+    "pahawh-hmong",
+    "palmyrene",
+    "pau-cin-hau",
+    "phags-pa",
+    "phoenician",
+    "psalter-pahlavi",
+    "rejang",
+    "runic",
+    "samaritan",
+    "saurashtra",
+    "sharada",
+    "shavian",
+    "siddham",
+    "signwriting",
+    "sinhala",
+    "sogdian",
+    "sora-sompeng",
+    "soyombo",
+    "sundanese",
+    "sunuwar",
+    "syloti-nagri",
+    "symbols",
+    "symbols2",
+    "syriac",
+    "tagalog",
+    "tagbanwa",
+    "tai-le",
+    "tai-tham",
+    "tai-viet",
+    "takri",
+    "tamil",
+    "tamil-supplement",
+    "tangsa",
+    "tangut",
+    "telugu",
+    "thaana",
+    "thai",
+    "tibetan",
+    "tifinagh",
+    "tirhuta",
+    "todhri",
+    "toto",
+    "ugaritic",
+    "vai",
+    "vietnamese",
+    "vithkuqi",
+    "wancho",
+    "warang-citi",
+    "yezidi",
+    "yi",
+    "zanabazar-square",
+    "znamenny"
+  ],
+  "rtl": [
+    "adlam",
+    "arabic",
+    "avestan",
+    "chorasmian",
+    "cypriot",
+    "elymaic",
+    "hanifi-rohingya",
+    "hatran",
+    "hebrew",
+    "imperial-aramaic",
+    "indic-siyaq-numbers",
+    "inscriptional-pahlavi",
+    "inscriptional-parthian",
+    "kharoshthi",
+    "lydian",
+    "mandaic",
+    "manichaean",
+    "mende-kikakui",
+    "nabataean",
+    "nko",
+    "old-hungarian",
+    "old-north-arabian",
+    "old-sogdian",
+    "old-south-arabian",
+    "old-turkic",
+    "old-uyghur",
+    "ottoman-siyaq-numbers",
+    "palmyrene",
+    "phoenician",
+    "psalter-pahlavi",
+    "samaritan",
+    "sogdian",
+    "syriac",
+    "thaana",
+    "yezidi"
+  ],
+  "families": {
+    "Albert Sans": [
+      "latin",
+      "latin-ext"
+    ],
+    "Anton": [
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "Archivo": [
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "Barlow": [
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "Barlow Condensed": [
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "Bebas Neue": [
+      "latin",
+      "latin-ext"
+    ],
+    "Besley": [
+      "latin",
+      "latin-ext"
+    ],
+    "Big Shoulders": [
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "Bodoni Moda": [
+      "latin",
+      "latin-ext",
+      "math",
+      "symbols"
+    ],
+    "Boska": null,
+    "Bricolage Grotesque": [
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "Cabinet Grotesk": null,
+    "Chillax": null,
+    "Chivo": [
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "Clash Grotesk": null,
+    "DM Sans": [
+      "latin",
+      "latin-ext"
+    ],
+    "EB Garamond": [
+      "cyrillic",
+      "cyrillic-ext",
+      "greek",
+      "greek-ext",
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "Epilogue": [
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "Erode": null,
+    "Figtree": [
+      "latin",
+      "latin-ext"
+    ],
+    "Gambarino": null,
+    "Geist": [
+      "cyrillic",
+      "cyrillic-ext",
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "General Sans": null,
+    "Hanken Grotesk": [
+      "cyrillic-ext",
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "IBM Plex Sans": [
+      "cyrillic",
+      "cyrillic-ext",
+      "greek",
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "Imbue": [
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "Instrument Sans": [
+      "latin",
+      "latin-ext"
+    ],
+    "Inter": [
+      "cyrillic",
+      "cyrillic-ext",
+      "greek",
+      "greek-ext",
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "Jost": [
+      "cyrillic",
+      "latin",
+      "latin-ext"
+    ],
+    "League Spartan": [
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "Libre Franklin": [
+      "cyrillic",
+      "cyrillic-ext",
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "Literata": [
+      "cyrillic",
+      "cyrillic-ext",
+      "greek",
+      "greek-ext",
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "Manrope": [
+      "cyrillic",
+      "cyrillic-ext",
+      "greek",
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "Newsreader": [
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "Onest": [
+      "cyrillic",
+      "cyrillic-ext",
+      "latin",
+      "latin-ext"
+    ],
+    "Panchang": null,
+    "Pilcrow Rounded": null,
+    "Public Sans": [
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "Red Hat Display": [
+      "latin",
+      "latin-ext"
+    ],
+    "Red Hat Text": [
+      "latin",
+      "latin-ext"
+    ],
+    "Rokkitt": [
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "Roundo": null,
+    "STIX Two Text": [
+      "cyrillic",
+      "cyrillic-ext",
+      "greek",
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "Schibsted Grotesk": [
+      "latin",
+      "latin-ext"
+    ],
+    "Sentient": null,
+    "Source Serif 4": [
+      "cyrillic",
+      "cyrillic-ext",
+      "greek",
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "Stack Sans Headline": [
+      "latin",
+      "latin-ext"
+    ],
+    "Stack Sans Text": [
+      "latin",
+      "latin-ext"
+    ],
+    "Switzer": null,
+    "TikTok Sans": [
+      "cyrillic",
+      "cyrillic-ext",
+      "greek",
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "Unbounded": [
+      "cyrillic",
+      "cyrillic-ext",
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "Work Sans": [
+      "latin",
+      "latin-ext",
+      "vietnamese"
+    ],
+    "Young Serif": [
+      "latin",
+      "latin-ext"
+    ],
+    "Zilla Slab": [
+      "latin",
+      "latin-ext"
+    ],
+    "Zodiak": null
+  }
+}

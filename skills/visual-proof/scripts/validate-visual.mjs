@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 import { dirname, join, resolve, isAbsolute, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DESIGN_CHECKS, DESIGN_STATIC_CHECKS, DESIGN_MODES, DESIGN_VIEWPORTS, DESIGN_STATUSES, DESIGN_NOT_APPLICABLE_NOTE, DESIGN_NA_NOTES, ENGLISH_PAGE_NOTE,
-  CRITIQUE_IDS, CRITIQUE_STATUSES, LIVE_THING_MODES, UX_REVIEW_STATUSES, CHART_TYPE_ID, NOTHING_TO_MEASURE, TEXT_ONLY_CHECKS, TEXT_ONLY_NOTE, designApplies, designHolds, designMotionMin, designThresholdError, checkPageKinds, expectedChecks, lowerKindErrors, pageKindOf, pageModeOf } from "./design-audit.mjs";
+  CRITIQUE_IDS, CRITIQUE_STATUSES, LIVE_THING_MODES, UX_REVIEW_STATUSES, CHART_TYPE_ID, NOTHING_TO_MEASURE, TEXT_ONLY_CHECKS, TEXT_ONLY_NOTE, designApplies, designHolds, designMotionMin, designThresholdError, BUDGET_KEY, checkPageKinds, expectedChecks, lowerKindErrors, pageKindOf, pageModeOf } from "./design-audit.mjs";
 import { validateLint } from "./lint-source.mjs";
 
 export const SCHEMA = "visual-proof/1";
@@ -465,6 +465,9 @@ export function validateReport(report, opt = {}) {
     } else {
       const arr = (k) => (Array.isArray(design[k]) ? design[k] : design[k] === undefined ? [] : (err(`design.${k} must be an array`), []));
       const pages = arr("pages"), items = arr("items"), shots = arr("screenshots"), scenes = arr("scenes"), images = arr("images"), dnm = arr("not_measured");
+      // A446: the optional byte budget (the UI spec's craft.budget): positive whole bytes per key
+      const budget = design.budget;
+      if (budget !== undefined && !(isObj(budget) && Object.keys(budget).length && Object.entries(budget).every(([k, v]) => Object.values(BUDGET_KEY).includes(k) && Number.isInteger(v) && v > 0))) err(`design.budget must be {${Object.values(BUDGET_KEY).join(", ")}} with positive whole numbers of bytes`);
       const mme = motionMinError(design.motion_min, opt.motion, opt.motionWhy);
       if (mme) err(mme);
       // the deal was run for the surface this report measures: its mode is the group's or a page's own
@@ -507,7 +510,8 @@ export function validateReport(report, opt = {}) {
         if (!str(m.threshold)) err(`${w}: threshold is required`);
         if (!DESIGN_STATUSES.includes(m.status)) { err(`${w}: status must be ${DESIGN_STATUSES.join("|")}`); continue; }
         const mmode = modeAt(m.screen);
-        if (str(m.threshold)) { const te = designThresholdError(m.check, mmode, m.viewport, m.threshold); if (te) err(`${w}: ${te}`); }
+        if (BUDGET_KEY[m.check] && (!pageOf(m.screen) || pageOf(m.screen).status !== "measured" || !pageOf(m.screen).static || m.viewport !== "wide")) err(`${w}: a budget item names a measured static page at wide`);
+        if (str(m.threshold)) { const te = designThresholdError(m.check, mmode, m.viewport, m.threshold, isObj(design.budget) ? design.budget : undefined); if (te) err(`${w}: ${te}`); }
         if (m.status === "pass" || m.status === "fail") {
           if (typeof m.value !== "number" || !Number.isFinite(m.value)) err(`${w}: a ${m.status} item needs a numeric value (got ${JSON.stringify(m.value)})`);
           const holds = designHolds(m.value, m.threshold);
@@ -532,7 +536,7 @@ export function validateReport(report, opt = {}) {
           if (own && m.screenshot === undefined) err(`${w}: a measured ${m.check} item needs the page screenshot`);
         } else if (m.status === "not_measured") {
           if (!str(m.reason ?? m.note)) err(`${w}: not_measured needs a reason`);
-          else if (!NOTHING_TO_MEASURE.includes(m.reason ?? m.note)) designNm.push(`${m.id} ${m.check} at ${m.screen}/${m.viewport}`);
+          else if (BUDGET_KEY[m.check] || !NOTHING_TO_MEASURE.includes(m.reason ?? m.note)) designNm.push(`${m.id} ${m.check} at ${m.screen}/${m.viewport}`);   // A446: an unmeasured budget is never "nothing to measure"
         }
         else {
           const byMode = !designApplies(m.check, mmode) && DESIGN_NA_NOTES[m.check] !== undefined && m.note === DESIGN_NA_NOTES[m.check];
@@ -561,6 +565,7 @@ export function validateReport(report, opt = {}) {
         if (p.static) {
           for (const c of ["design_motion_count", "design_reduced_motion", "design_no_script_visible"]) if (!accounted(c, p)) err(`design page ${p.screen}: ${c} is neither measured nor listed as not_measured`);
           if (str(design.image_ledger) && !accounted("design_image_ledger", p)) err(`design page ${p.screen}: design_image_ledger is neither measured nor listed as not_measured (an image ledger is configured)`);
+          if (isObj(design.budget)) for (const [check, key] of Object.entries(BUDGET_KEY)) if (key in design.budget && !accounted(check, p, "wide")) err(`design page ${p.screen}: ${check} is neither measured nor listed as not_measured (design.budget.${key} is set)`);
         }
       }
       for (const [i, n] of dnm.entries()) { if (!isObj(n) || !DESIGN_CHECKS.includes(n.check) || !str(n.reason)) err(`design.not_measured[${i}]: needs a known design check and a reason`); else designNm.push(`${n.check} at ${n.screen ?? n.scene ?? "?"}/${n.viewport ?? "-"}`); }
@@ -658,6 +663,12 @@ export function validateReport(report, opt = {}) {
     lintBlocking = (isObj(lint) && Array.isArray(lint.findings) ? lint.findings : []).filter((f) => isObj(f) && f.severity === "blocking");
   }
 
+  // A446: a budget the UI spec sets (--ui craft.budget) is measured by this report with that budget or a stricter one, else the result is not PASS
+  if (isObj(opt.budget)) for (const [check, key] of Object.entries(BUDGET_KEY)) {
+    if (!Number.isInteger(opt.budget[key])) continue;
+    const set = isObj(report.design) && isObj(report.design.budget) ? report.design.budget[key] : undefined;
+    if (!(Number.isInteger(set) && set <= opt.budget[key])) designNm.push(`craft.budget.${key} ${opt.budget[key]} of the UI spec is not measured (design.budget.${key} is ${set ?? "absent"}; ${check})`);
+  }
   // --- result --------------------------------------------------------------------------------------------
   // A428 (issue 422): with opt.base, a failed measured, seo or design item measured with the same result on the base revision under the same
   // command (baseSame) is information; `base.computed` is the result without those items. `computed` itself never changes.
@@ -827,7 +838,7 @@ async function main(argv) {
   let baseReport;
   if (baseFile) { try { baseReport = JSON.parse(read(baseFile)); } catch (e) { console.error(`invalid JSON in ${baseFile}: ${e.message}`); return 2; } }
   const m = ui === undefined ? undefined : await uiMotion(ui);
-  const r = validateReport(report, { cls, planText, specTexts, basis, ...(m ? { motion: m.motion, motionMode: m.mode, motionWhy: m.reason } : {}), root: dirname(resolve(file)), ...(baseFile ? { base: baseReport, baseRoot: dirname(resolve(baseFile)) } : {}) });
+  const r = validateReport(report, { cls, planText, specTexts, basis, ...(isObj(ui?.craft?.budget) ? { budget: ui.craft.budget } : {}), ...(m ? { motion: m.motion, motionMode: m.mode, motionWhy: m.reason } : {}), root: dirname(resolve(file)), ...(baseFile ? { base: baseReport, baseRoot: dirname(resolve(baseFile)) } : {}) });
   if (argv.includes("--json")) console.log(JSON.stringify(r, null, 2));
   else {
     r.errors.forEach((e) => console.error(`error: ${e}`));
