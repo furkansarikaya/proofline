@@ -439,8 +439,8 @@ test("A443 (#461 AC-1, AC-4): --check-deps checks the ids an Out of scope `Defer
   mk("T-1", "- Other components.");
   // no id: an Out of scope line that promises nothing in the documented form is not read (no word matching)
   mk("T-2", "- Dark mode comes later in another task.\n- A sentence naming the marker Deferred to: inside prose is not the form.");
-  // existing id (task of the batch) and a PRD requirement id (tracked by the PRD's ## Deferred and check-coverage)
-  mk("T-3", "- Dark mode.\n  Deferred to: T-1\n- Export.\n  Deferred to: FR-4");
+  // existing id, with the tolerated trailing period, comma and backticks (as Covers:, A427)
+  mk("T-3", "- Dark mode.\n  Deferred to: T-1\n- Export.\n  - Deferred to: T-1.\n- Print.\n  Deferred to: `T-1`, `T-2`,");
   const ok = checkDeps(d);
   assert.deepEqual(ok.errors, []); assert.equal(ok.ok, true);
   // missing id
@@ -460,6 +460,46 @@ test("A443 (#461 AC-1, AC-4): --check-deps checks the ids an Out of scope `Defer
   mk("T-4", "- Search.\n  Deferred to: T-9");
   const run = spawnSync("node", [SCRIPT, "--check-deps", d], { encoding: "utf8" });
   assert.equal(run.status, 1); assert.match(run.stderr, /error: T-4: Out of scope "Deferred to:" id "T-9" matches no task/);
+});
+
+test("A443 (#461 review): a line that starts with the phrase in another markdown shape is refused with the form; the phrase mid-sentence is prose", () => {
+  const d = tempDir("oos-shape-");
+  const mk = (oos) => writeFileSync(join(d, "T-1.md"), `# Task: T-1 — title\n\n## Out of scope\n${oos}\n`);
+  for (const l of ["**Deferred to:** T-1", "- **Deferred to**: T-1", "deferred to: T-1", "1. Deferred to: T-1", "> Deferred to: T-1", "- Deferred to T-1", "  _Deferred to:_ T-1"]) {
+    mk(`- Search.\n${l}`);
+    const r = checkDeps(d);
+    assert.equal(r.ok, false, l);
+    assert.match(r.errors.join("\n"), /T-1: Out of scope "Deferred to:" line is not in the form `Deferred to: <id>\[, <id>\]` on its own line/, l);
+  }
+  mk("- Search is not here; it is deferred to the next release by the owner.\n- Not deferred to anyone.");
+  assert.deepEqual(checkDeps(d).errors, []);
+});
+
+test("A443 (#461 review): an FR/NFR id on a `Deferred to:` line passes only when the task's PRD lists it under ## Deferred", () => {
+  const root = tempDir("oos-prd-");
+  mkdirSync(join(root, ".agents"), { recursive: true });
+  writeFileSync(join(root, ".agents", "config.yaml"), "product:\n  dir: docs/product\n");
+  mkdirSync(join(root, "docs", "product", "menu"), { recursive: true });
+  writeFileSync(join(root, "docs", "product", "menu", "PRD.md"), "# PRD: menu\n\n## Functional requirements\n- FR-1: a\n- FR-2: b\n\n## Deferred\n- FR-2: next phase\n- nfr-3: later\n");
+  const d = join(root, ".agents", "local", "task-author", "menu");
+  mkdirSync(d, { recursive: true });
+  const mk = (prd, line) => writeFileSync(join(d, "T-1.md"), `# Task: T-1 — title\n${prd ? `\n---\nprd: ${prd}\n---\n` : ""}\n## Out of scope\n- Export.\n  ${line}\n`);
+  mk("menu", "Deferred to: FR-2, NFR-3");
+  assert.deepEqual(checkDeps(d).errors, []);
+  mk("menu", "Deferred to: FR-999");
+  assert.match(checkDeps(d).errors.join("\n"), /T-1: Out of scope "Deferred to:" id "FR-999" is not listed under "## Deferred" of PRD "menu"/);
+  mk("menu", "Deferred to: FR-1");
+  assert.match(checkDeps(d).errors.join("\n"), /id "FR-1" is not listed under "## Deferred"/, "a requirement the PRD has but does not defer passed");
+  mk(null, "Deferred to: FR-2");
+  assert.match(checkDeps(d).errors.join("\n"), /id "FR-2" cannot be checked: the task names no PRD/);
+  mk("other", "Deferred to: FR-2");
+  assert.match(checkDeps(d).errors.join("\n"), /id "FR-2" cannot be checked: PRD "other" not found/);
+  // single-file validation reads the same lines (task ids with --tasks-dir, as depends_on; FR ids in the PRD)
+  writeFileSync(join(d, "T-1.md"), GOOD.replace("# Task: T-1 — Rate limit login\n", "# Task: T-1 — Rate limit login\n\n---\nprd: menu\n---\n").replace("## Out of scope\n", "## Out of scope\n- Export.\n  Deferred to: FR-999\n- Search.\n  Deferred to: T-7\n"));
+  const one = spawnSync("node", [SCRIPT, join(d, "T-1.md"), "--tasks-dir", d], { encoding: "utf8" });
+  assert.equal(one.status, 1);
+  assert.match(one.stderr, /error: Out of scope "Deferred to:" id "FR-999" is not listed under "## Deferred"/);
+  assert.match(one.stderr, /error: Out of scope "Deferred to:" id "T-7" matches no task in/);
 });
 
 test("A427 (#427 AC-6): requirement ids come only from a criterion's own marker line; a sentence that mentions the marker is prose, a malformed own marker line is still refused", () => {
