@@ -212,15 +212,9 @@ export function liveGitGuard(ctx, cmd, scan) {
     if (sub === 'apply' && args.some((x) => /^--(directory|unsafe-paths)(=|$)/.test(x))) deny(LIVE_GIT_MSG);
     if (dir === 'free' || (dir !== 'unknown' && !liveFolder(key(dir), roots))) { ok++; continue; }
     if (dir !== 'unknown' && sub === 'apply') {
-      // the diff's folder made physical too (an absolute path the runtime spells /var/... or with an 8.3 name), resolved from the physical folder git runs in
+      // the diff made physical the same way as the folder (physicalPath), resolved from the physical folder git runs in
       const d0 = dir;
-      const phys = (/** @type {string} */ x) => {
-        if (x.startsWith('-') || /[$`~*?[]/.test(x)) return x;
-        let cur = path.dirname(path.resolve(d0, x)); const tail = [path.basename(path.resolve(d0, x))];
-        while (physDir(cur) === '' && path.dirname(cur) !== cur) { tail.unshift(path.basename(cur)); cur = path.dirname(cur); }   // the deepest folder that exists
-        const pd = physDir(cur); return pd ? [pd, ...tail].join('/') : path.resolve(d0, x);
-      };
-      if (replayOk(key(dir), args.map(phys), roots, ci)) { ok++; continue; }
+      if (replayOk(key(dir), args.map((x) => physicalPath(x, d0)), roots, ci)) { ok++; continue; }
     }
     deny(LIVE_GIT_MSG);
   }
@@ -271,6 +265,23 @@ export function folderKey(p, ci) { return fold(p.replace(/\\/g, '/').replace(/^\
 /** A439: is the folder D (a key) the live tree: a root R (a key), a folder inside it or an ancestor of it? Pure. @param {string} d @param {string[]} roots */
 export function liveFolder(d, roots) { return roots.some((r) => d === r || d.startsWith(`${r}/`) || r.startsWith(`${d}/`)); }
 
+/** A439: a word git takes as a path that the hook cannot place: a variable, a substitution, a glob, or a leading `~` (an 8.3 name such as RUNNER~1 has a `~` inside and is a plain path). @param {string} x */
+const unplaced = (x) => /[$`*?[]/.test(x) || x.startsWith('~');
+
+/**
+ * A439: the physical spelling of the path X (resolved from BASE with the path module PM): the deepest folder of it that exists made physical by PD (physDir: realpath native, which
+ * expands a Windows 8.3 name such as RUNNER~1), the rest appended with `/`. An option or a word the hook cannot place is returned as given. PM and PD are seams for the tests.
+ * @param {string} x @param {string} base @param {typeof path} [pm] @param {(p: string) => string} [pd]
+ */
+export function physicalPath(x, base, pm = path, pd = physDir) {
+  if (x.startsWith('-') || unplaced(x)) return x;
+  const abs = pm.resolve(base, x);
+  let cur = pm.dirname(abs); const tail = [pm.basename(abs)];
+  while (pd(cur) === '' && pm.dirname(cur) !== cur) { tail.unshift(pm.basename(cur)); cur = pm.dirname(cur); }
+  const p = pd(cur);
+  return p ? [p, ...tail].join('/') : abs;
+}
+
 /**
  * A439: is `git -C DIR apply ARGS` the replay of a recorded mutation diff in a run's mutation copy (see liveGitGuard)? DIR and ROOTS are keys (folderKey); the one diff is
  * resolved from DIR with the path module PM (win32 on Windows: a drive letter, backslashes) and keyed the same way. Pure, so the Windows semantics are tested on every host.
@@ -280,7 +291,7 @@ export function replayOk(dir, args, roots, ci, pm = path) {
   const rest = args[0] === '-R' ? args.slice(1) : args;
   if (rest.length !== 1) return false;
   const p = /** @type {string} */ (rest[0]);
-  if (p.startsWith('-') || /[$`~*?[]/.test(p)) return false;
+  if (p.startsWith('-') || unplaced(p)) return false;
   for (const r of roots) {
     const pre = `${r}/.agents/runs/`;
     if (!dir.startsWith(pre)) continue;

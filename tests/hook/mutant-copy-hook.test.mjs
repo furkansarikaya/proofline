@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { tempDir } from '../lib/tempdir.mjs';
 import path from 'node:path';
-import { folderKey, liveFolder, replayOk } from '../../adapters/claude/hooks/guards/stash.mjs';
+import { folderKey, liveFolder, physicalPath, replayOk } from '../../adapters/claude/hooks/guards/stash.mjs';
 import { buildTemplate, copyProject, runHook, rmSync, mkdirSync } from './harness.mjs';
 
 const COPY = '.agents/runs/LC/scratch/mutant-copy';
@@ -126,4 +126,21 @@ test('A439: the folder keys under win32 semantics: the live tree, a folder outsi
   assert.ok(!replayOk(folderKey('C:/Users/runneradmin/AppData/Local/Temp/proofline-t-x/p3', true), [DIFF], roots, true, path.win32), 'not from the copy');
   // a volume that keeps case (Linux): another case is another folder
   assert.ok(!liveFolder(folderKey('/home/u/P3', false), [folderKey('/home/u/p3', false)]));
+});
+
+test('A439: an absolute replay diff spelled with the 8.3 short temp root (RUNNER~1) matches the copy and the root resolved to the long name', () => {
+  // the resolver seam: a fake Windows volume where only these folders exist, each reported by its long, physical name (what realpath native gives); the mutants folder does not exist
+  const long = 'C:/Users/runneradmin/AppData/Local/Temp/proofline-t-hook-mutant-copy-X/p3';
+  const exists = new Set([long, `${long}/.agents`, `${long}/.agents/runs`, `${long}/.agents/runs/LC`, `${long}/.agents/runs/LC/scratch`, `${long}/.agents/runs/LC/scratch/mutant-copy`].map((x) => x.toLowerCase()));
+  const pd = (/** @type {string} */ p) => { const q = p.replace(/\\/g, '/').replace(/RUNNER~1/gi, 'runneradmin').replace(/\/+$/, ''); return exists.has(q.toLowerCase()) ? q : ''; };
+  const short = 'C:/Users/RUNNER~1/AppData/Local/Temp/proofline-t-hook-mutant-copy-X/p3';
+  const roots = [folderKey(pd(long), true)];
+  const copy = pd(`${short}/.agents/runs/LC/scratch/mutant-copy`);
+  assert.notEqual(copy, '', 'the copy folder resolves to its long name');
+  const diff = physicalPath(`${short}/.agents/runs/LC/reviews/test-trust/tests/mutants/x.diff`, copy, path.win32, pd);
+  assert.match(diff, /runneradmin/, diff);
+  assert.ok(replayOk(folderKey(copy, true), [diff], roots, true, path.win32), 'the absolute short-name diff is the replay');
+  assert.ok(replayOk(folderKey(copy, true), [physicalPath(DIFF, copy, path.win32, pd)], roots, true, path.win32), 'the relative form too');
+  assert.ok(!replayOk(folderKey(copy, true), [physicalPath(`${short}/.agents/runs/LC/scratch/mine.diff`, copy, path.win32, pd)], roots, true, path.win32), 'a short-name diff outside the mutants folder');
+  assert.equal(physicalPath('~/x.diff', copy, path.win32, pd), '~/x.diff', 'a leading tilde is not placed');
 });
