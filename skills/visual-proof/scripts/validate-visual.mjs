@@ -178,8 +178,9 @@ export function motionMinError(mm, motion, why) {
 export async function uiMotion(ui) {
   let mod;
   try { mod = await import(new URL("../../ui-design/scripts/validate-ui.mjs", import.meta.url).href); } catch { return { motion: null, reason: "ui-design is not installed next to visual-proof: the deal cannot be replayed" }; }
-  if (typeof mod.replayedMotion !== "function") return { motion: null, reason: "the installed ui-design cannot replay the chosen motion (upgrade it)" };
-  try { return mod.replayedMotion(ui); } catch (e) { return { motion: null, reason: `deal replay failed: ${e.message}` }; }
+  // A441 review: never the bare replay of whatever deal a file names; the whole spec must be valid (deliberateStillness)
+  if (typeof mod.deliberateStillness !== "function") return { motion: null, reason: "the installed ui-design cannot replay the chosen motion (upgrade it)" };
+  try { const r = mod.deliberateStillness(ui); return r.still ? { motion: "stillness", mode: r.mode } : { motion: null, reason: r.reason }; } catch (e) { return { motion: null, reason: `deal replay failed: ${e.message}` }; }
 }
 
 export function validateReport(report, opt = {}) {
@@ -466,6 +467,8 @@ export function validateReport(report, opt = {}) {
       const pages = arr("pages"), items = arr("items"), shots = arr("screenshots"), scenes = arr("scenes"), images = arr("images"), dnm = arr("not_measured");
       const mme = motionMinError(design.motion_min, opt.motion, opt.motionWhy);
       if (mme) err(mme);
+      // the deal was run for the surface this report measures: its mode is the group's or a page's own
+      if (opt.motion === "stillness" && opt.motionMode !== undefined && design.mode !== opt.motionMode && !pages.some((x) => isObj(x) && x.mode === opt.motionMode)) err(`the UI spec's stillness deal was run for mode ${opt.motionMode}, which no page of design (mode ${design.mode}) is measured in`);
       if (!Array.isArray(design.pages) || !Array.isArray(design.items)) err("design run needs pages[] and items[]");
       const same = Array.isArray(design.viewports) && design.viewports.length === DESIGN_VIEWPORTS.length && DESIGN_VIEWPORTS.every((v, i) => design.viewports[i]?.name === v.name && design.viewports[i]?.width === v.width);
       if (!same) err(`design.viewports must be ${DESIGN_VIEWPORTS.map((v) => `${v.name} ${v.width}`).join(", ")} (the design group's own viewports)`);
@@ -658,7 +661,7 @@ export function validateReport(report, opt = {}) {
   // --- result --------------------------------------------------------------------------------------------
   // A428 (issue 422): with opt.base, a failed measured, seo or design item measured with the same result on the base revision under the same
   // command (baseSame) is information; `base.computed` is the result without those items. `computed` itself never changes.
-  const base = opt.base !== undefined ? baseComparison(report, opt.base, opt.baseRoot ?? ".", { measured, seoItems, designItems }) : null;
+  const base = opt.base !== undefined ? baseComparison(report, opt.base, opt.baseRoot ?? ".", { measured, seoItems, designItems, motion: { motion: opt.motion, motionMode: opt.motionMode, motionWhy: opt.motionWhy } }) : null;
   const result = (skip) => {
     const reasons = [];
     let computed;
@@ -729,12 +732,12 @@ const itemKey = (kind, m) => JSON.stringify([kind, m.check, m.screen ?? m.page ?
  * the task is never one (a criterion is not proven by "the base fails too"). `usable` is false, with `why`, when the base report is invalid, was measured under
  * another command or does not name its revision (40 hex). Everything that is not matched stays as it is.
  */
-export function baseComparison(report, base, baseRoot, { measured, seoItems, designItems }) {
+export function baseComparison(report, base, baseRoot, { measured, seoItems, designItems, motion = {} }) {
   const out = { usable: false, why: "", revision: "", same: [], computed: "", reasons: [] };
   if (!isObj(base)) { out.why = "the base report is not a JSON object"; return out; }
   out.revision = typeof base.revision === "string" ? base.revision : "";
   if (!/^[0-9a-f]{40}$/.test(out.revision)) { out.why = "the base report does not name the revision it measured (revision: 40 hex; measure.mjs --revision)"; return out; }
-  const v = validateReport(base, { root: baseRoot });
+  const v = validateReport(base, { root: baseRoot, ...motion }); // A441: the base is judged with the same replayed motion (--ui)
   if (!v.valid) { out.why = `the base report is invalid: ${v.errors.slice(0, 3).join("; ")}`; return out; }
   if (commandOf(base) !== commandOf(report)) { out.why = "the base report was measured under another command (class, tool, scanner, viewports, screens or interactions differ)"; return out; }
   if (base.revision_checked !== REVISION_CHECKED) { out.why = `the base report does not say its revision was checked (revision_checked: "${REVISION_CHECKED}", written by measure.mjs --revision)`; return out; }
@@ -824,7 +827,7 @@ async function main(argv) {
   let baseReport;
   if (baseFile) { try { baseReport = JSON.parse(read(baseFile)); } catch (e) { console.error(`invalid JSON in ${baseFile}: ${e.message}`); return 2; } }
   const m = ui === undefined ? undefined : await uiMotion(ui);
-  const r = validateReport(report, { cls, planText, specTexts, basis, ...(m ? { motion: m.motion, motionWhy: m.reason } : {}), root: dirname(resolve(file)), ...(baseFile ? { base: baseReport, baseRoot: dirname(resolve(baseFile)) } : {}) });
+  const r = validateReport(report, { cls, planText, specTexts, basis, ...(m ? { motion: m.motion, motionMode: m.mode, motionWhy: m.reason } : {}), root: dirname(resolve(file)), ...(baseFile ? { base: baseReport, baseRoot: dirname(resolve(baseFile)) } : {}) });
   if (argv.includes("--json")) console.log(JSON.stringify(r, null, 2));
   else {
     r.errors.forEach((e) => console.error(`error: ${e}`));

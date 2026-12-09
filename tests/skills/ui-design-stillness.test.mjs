@@ -9,7 +9,7 @@ import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { validate, replayedMotion } from "../../skills/ui-design/scripts/validate-ui.mjs";
+import { validate, replayedMotion, deliberateStillness } from "../../skills/ui-design/scripts/validate-ui.mjs";
 import { deal, dealIds, loadLibrary } from "../../skills/ui-design/scripts/deal.mjs";
 import { validateReport, CORE } from "../../skills/visual-proof/scripts/validate-visual.mjs";
 import { assemble } from "../../skills/visual-proof/scripts/measure.mjs";
@@ -78,12 +78,12 @@ test("AC-1: the calm option is dealt stillness and the replay names the chosen m
   assert.equal(replayedMotion(none).motion, null);
 });
 
-test("AC-1: a replayed stillness takes moving_visual \"none: stillness\" with no stagger; any other value is refused", () => {
+test("AC-1: a replayed stillness takes moving_visual \"none: stillness\" with no stagger; a half form is refused", () => {
   assert.equal(errs(spec(STD, STILL)), "");
-  assert.match(errs(spec(STD, LAYER)), /stillness/, "a motion layer on a stillness deal");
   assert.match(errs(spec(STD, { ...STILL, stagger_ms: 70 })), /stagger_ms: .*stillness/);
-  assert.match(errs(spec(STD, { ...STILL, moving_visual: "the printing receipt" })), /moving_visual: .*none: stillness/);
-  assert.match(errs(spec(STD, { ...STILL, moving_visual: "none" })), /moving_visual: .*none: stillness/);
+  assert.match(errs(spec(STD, { ...STILL, moving_visual: "the printing receipt" })), /stagger_ms: .*none: stillness/, "a moving visual without a stagger");
+  assert.match(errs(spec(STD, { ...STILL, moving_visual: "none" })), /stagger_ms: .*none: stillness/);
+  assert.match(errs(spec(STD, { ...STILL, moving_visual: "None: Stillness" })), /moving_visual: write exactly "none: stillness"/);
   assert.match(errs(spec(STD, { ...STILL, feedback_all_controls: false })), /feedback_all_controls/, "feedback on every control stays");
 });
 
@@ -169,11 +169,59 @@ test("AC-2: validate-visual --ui replays the deal of the UI spec; a forged or mo
   assert.equal(ok.status, 0, ok.stderr + ok.stdout);
   const mov = run(ui(spec(MOVING, LAYER), "moving.json"));
   assert.equal(mov.status, 1);
-  assert.match(mov.stderr, /weaker than the documented .*the replayed motion is /);
+  assert.match(mov.stderr, /weaker than the documented .*the replayed chosen motion is /);
   const forged = spec(STD, STILL); forged.creative_direction.deal.standard.motion = "ink-fill";
   const fg = run(ui(forged, "forged.json"));
   assert.equal(fg.status, 1);
   assert.match(fg.stderr, /does not match the deal/);
   const plain = spawnSync(process.execPath, [VALIDATE_VISUAL, join(dir, "report.json")], { encoding: "utf8" });
   assert.equal(plain.status, 1, "without --ui the 0/0 minimum has no replay");
+});
+
+// --- A441 review -----------------------------------------------------------------------------------------------
+test("A441 review: a persuade spec recorded before A441 that chose stillness with a full motion layer stays valid, but buys no 0/0", async () => {
+  assert.equal(errs(spec(STD, LAYER)), "", "the pre-A441 form of a stillness choice");
+  assert.deepEqual(deliberateStillness(spec(STD, STILL)), { still: true, motion: "stillness", mode: "persuade" });
+  assert.match(deliberateStillness(spec(STD, LAYER)).reason, /pre-A441 form/);
+  const { dir } = build(ZERO);
+  const f = join(dir, "legacy.json"); writeFileSync(f, JSON.stringify(spec(STD, LAYER)));
+  const r = spawnSync(process.execPath, [VALIDATE_VISUAL, join(dir, "report.json"), "--ui", f], { encoding: "utf8" });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /weaker than the documented .*pre-A441 form/);
+});
+
+test("A441 review: a read spec whose deal gives stillness to every option keeps its old motion layer and may use the stillness form", () => {
+  const brief = { mode: "read", sector: "restaurant", imagery: ["none"], sections: ["intro", "proof", "cta"] };
+  const d = { inputs: brief, seed: 7, ...dealIds(deal(brief, 7, [], lib)) };
+  assert.ok(d.dealt.every((x) => x.motion === "stillness"));
+  const read = (motion) => {
+    const x = spec(d.dealt[0].direction, motion);
+    x.visitor_mode = { mode: "read", reason: "the menu a guest reads at the table" };
+    delete x.screens[0].first_screen;
+    Object.assign(x.creative_direction, { deal: d, alternatives: d.dealt.slice(0, 3).map((y) => ({ name: y.direction, summary: `direction ${y.direction}`, trade_off: "plain" })), chosen: d.dealt[0].direction });
+    return x;
+  };
+  assert.equal(errs(read(LAYER)), "", "recorded before A441");
+  assert.equal(errs(read(STILL)), "");
+  assert.match(errs(read({ ...STILL, stagger_ms: 70 })), /stagger_ms/);
+  assert.match(deliberateStillness(read(STILL)).reason, /not run for a persuade or experience surface/, "a read deal never buys 0/0");
+});
+
+test("A441 review: --ui needs a valid UI spec; a bare deal-and-choice file does not buy 0/0", () => {
+  const { dir } = build(ZERO);
+  const f = join(dir, "bare.json");
+  writeFileSync(f, JSON.stringify({ creative_direction: { deal: rec, chosen: STD } }));
+  assert.equal(replayedMotion({ creative_direction: { deal: rec, chosen: STD } }).motion, "stillness", "the bare replay alone would say stillness");
+  const r = spawnSync(process.execPath, [VALIDATE_VISUAL, join(dir, "report.json"), "--ui", f], { encoding: "utf8" });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /weaker than the documented .*the UI spec is not valid/);
+});
+
+test("A441 review: the stillness deal's mode must be a measured mode; the base report is judged with the same replay", () => {
+  const { report, check } = build(ZERO);
+  assert.match(check({ motion: "stillness", motionMode: "experience" }).errors.join("\n"), /stillness deal was run for mode experience/);
+  assert.equal(check({ motion: "stillness", motionMode: "persuade" }).valid, true);
+  const base = { ...structuredClone(report), revision: "a".repeat(40) };
+  assert.match(check({ base, baseRoot: report && build(ZERO).dir }).base.why, /weaker than the documented/, "without the replay the 0/0 base is invalid");
+  assert.doesNotMatch(check({ base, baseRoot: build(ZERO).dir, motion: "stillness", motionMode: "persuade" }).base.why, /motion_min|weaker/);
 });

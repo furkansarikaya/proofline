@@ -312,7 +312,7 @@ wider glob, another page path), the waiver is for that run only. `standing list`
 raster image and no motion on it; a page that shows any of them is measured as before (see the visual-proof MEASURE reference).
 **Deliberate stillness (A441).** When the direction the user chose was dealt the `stillness` motion (the calm option, or a still direction), the UI spec records
 `craft.motion` with no stagger and `moving_visual: "none: stillness"`, and QA measures the page with `design.motion_min` `{load: 0, scroll: 0}`: both validators replay
-the deal to know it (`validate-visual.mjs --ui <ui.json>`), so a spec or a report that claims stillness the deal did not give is refused, every other motion keeps 3/3, and an
+the deal to know it (`validate-visual.mjs --ui <ui.json>`, which also validates the whole spec), so a spec or a report that claims stillness the deal did not give is refused, a spec recorded before A441 with a full motion layer stays valid but is measured with the moving thresholds, every other motion keeps 3/3, and an
 unmeasured motion count is still INCONCLUSIVE.
 
 **Several approvals in one message (A202, A350).** When the whole message is not one approval, it is split only on commas, semicolons and newlines
