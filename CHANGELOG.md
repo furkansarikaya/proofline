@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.262 — 2026-12-09
+
 - Fix (A441, issue 459): the calm (still) motion a deal offers can pass. When the replayed chosen motion is `stillness`, `validate-ui.mjs` takes `craft.motion` with `moving_visual: "none: stillness"` and no stagger (a half form refused; a stillness the deal did not give refused; a full motion layer recorded before A441 stays valid), and `validate-visual.mjs --ui` validates the whole UI spec, replays its deal and requires `design.motion_min` `{load: 0, scroll: 0}` for the stillness form of a persuade or experience deal; every other motion keeps 3/3, a minimum below 3/3 without that replay is refused, and an unmeasured count stays INCONCLUSIVE. SKILL rule 11 and `MOTION.md` name the three kinds of motion: functional, deliberate stillness, decorative.
 
 ## 0.0.261 — 2026-12-09
