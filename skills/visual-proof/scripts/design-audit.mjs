@@ -98,6 +98,15 @@ export function pageKindOf(kinds, path) {
 // group's. A page of no kind, or of two, keeps the group's mode.
 export const pageModeOf = (kinds, path, mode) => pageKindOf(kinds, path)?.visitor_mode ?? mode;
 export const designPageMode = (c, path) => pageModeOf(c?.page_kinds, path, c?.design?.visitor_mode);
+// A440 review: a kind that lowers a persuade or experience group (operate, read) names some pages, never every page: a wildcard-only glob
+// (`**`, `*`, `**/*`, `**/*.html`) would drop the hero, motion and measure rows of the persuade pages too. The UI spec's validator refuses
+// the same; the report's kinds are QA's copy of the spec (A380.1), so the visual validator and the config check repeat it.
+const CATCH_ALL = /^[*?/]+(\.[A-Za-z0-9]+)?$/;
+export function lowerKindErrors(kinds, mode) {
+  if (!Array.isArray(kinds) || !["persuade", "experience"].includes(mode)) return [];
+  return kinds.flatMap((k, i) => k && typeof k === "object" && ["operate", "read"].includes(k.visitor_mode) && Array.isArray(k.paths) && k.paths.some((g) => typeof g === "string" && CATCH_ALL.test(g))
+    ? [`page_kinds[${i}]: a kind in ${k.visitor_mode} mode on a ${mode} design group covers every page with a wildcard-only glob; name the pages of the kind`] : []);
+}
 // Page kinds (A380, issue 338 U7 and C3), copied from the UI spec: [{ kind, paths: [glob], text_only?, visitor_mode? }]. A kind id is lower case, a glob is relative
 // (`*` inside a segment, `**` across segments, `?` one character), and a kind is listed once. report.json carries the list as given. visitor_mode: A440.
 export function checkPageKinds(k) {

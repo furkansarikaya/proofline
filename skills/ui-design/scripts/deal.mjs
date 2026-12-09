@@ -47,6 +47,8 @@ const SECTOR_ALIASES = { "dev-tools": "dev-tool", developer: "dev-tool", devtool
 // A440: words that name what a surface is for, not whose it is: the visitor scans it to choose and act (operate) or to read, never a sector.
 const SURFACE_PURPOSES = new Set(["menu", "qr-menu", "digital-menu", "catalogue", "catalog", "ordering", "order", "orders", "reservation", "reservations"]);
 export const HERO_RULE = "read-intro";
+// The pre-A440 rules, for replaying a record made before it (no hero_rule): the qr-menu alias, no purpose question, a hero in every read deal.
+const LEGACY_ALIASES = { "qr-menu": "restaurant" };
 // Operate surfaces: which app kinds a sector's back office or tool usually is (first = closest).
 const SECTOR_KINDS = { restaurant: ["commerce", "smb-admin"], hospitality: ["smb-admin", "commerce"], ecommerce: ["commerce"], saas: ["analytics", "smb-admin", "devtools"], "dev-tool": ["devtools"], "ai-product": ["devtools", "analytics"], finance: ["finance", "analytics"], health: ["smb-admin", "workspace"], education: ["workspace", "community"], nonprofit: ["community", "smb-admin"], culture: ["community", "workspace"], event: ["community"], music: ["creator", "community"], "consumer-app": ["wallet", "workspace"], "physical-product": ["commerce"], agency: ["workspace", "builder"], "real-estate": ["smb-admin", "commerce"], fashion: ["commerce"], architecture: ["workspace"], "studio-portfolio": ["creator"], "personal-portfolio": ["creator"], other: ["smb-admin", "workspace"] };
 
@@ -150,15 +152,16 @@ function parseSlot(slot) {
 function context(brief, seed, lib, opt = {}) {
   const notes = [];
   let sector = brief.sector.trim().toLowerCase();
-  const purpose = SURFACE_PURPOSES.has(sector) ? sector : null;
+  if (opt.legacy) sector = LEGACY_ALIASES[sector] || sector;
+  const purpose = !opt.legacy && SURFACE_PURPOSES.has(sector) ? sector : null;
   sector = SECTOR_ALIASES[sector] || sector;
   const known = new Set(lib.directions.flatMap((d) => d.sectors));
   if (!purpose && !known.has(sector)) { notes.push(`sector "${brief.sector}" is not in the library's vocabulary; dealt as "other"`); sector = "other"; }
   const im = new Set(brief.imagery);
   return {
     brief, seed, lib, notes, sector, purpose, mode: brief.mode,
-    // A440: a read page that does not open with an intro has no hero (pre-A440 records replay with readHero "always")
-    heroLess: brief.mode === "read" && opt.readHero !== "always" && brief.sections[0] !== "intro",
+    // A440: a read page that does not open with an intro has no hero (pre-A440 records replay with opt.legacy)
+    heroLess: brief.mode === "read" && !opt.legacy && brief.sections[0] !== "intro",
     ownPhotos: im.has("project-photos") || im.has("product-photo") || im.has("video"),
     provided: new Set([...(im.has("product-photo") ? ["product-photo"] : []), ...(im.has("real-ui") ? ["product-ui"] : [])]),
     realUi: im.has("real-ui"),
@@ -595,7 +598,7 @@ function buildOperateView(x, shellId, ctx, kinds, calm) {
 }
 
 // ---------- entry ----------
-// opt.readHero "always": the pre-A440 rule (a read deal always has a hero), for replaying a record without hero_rule.
+// opt.legacy: the pre-A440 rules (the qr-menu alias, no purpose question, a read deal always has a hero), for replaying a record without hero_rule.
 export function deal(brief, seed, redraws = [], library = loadLibrary(), opt = {}) {
   const bad = checkBrief(brief);
   if (bad.length) throw new Error(`brief: ${bad.join("; ")}`);
@@ -607,7 +610,11 @@ export function deal(brief, seed, redraws = [], library = loadLibrary(), opt = {
 // A440: a menu, catalogue, ordering or reservation surface is dealt as what it is, never as a landing page of a sector.
 function purposeQuestion(ctx) {
   const reason = `sector "${ctx.brief.sector}" names the surface purpose, not a sector: a menu, catalogue, ordering or reservation surface is not dealt as a landing page`;
-  return { status: "needs-input", reason, question: `What is this ${ctx.purpose} surface for? (1) operate: the visitor has come and scans it to choose and act (order, book) - recommended for a menu or catalogue; (2) read: the visitor reads it through; (3) persuade: only where the visitor has not yet decided to come. Then give the business's sector (restaurant, hospitality, ecommerce, ...) and deal again with that mode.` };
+  // the brief's mode is kept; a persuade or experience brief is also asked whether that mode fits (operate or read is what a visitor who has come needs)
+  const fits = ctx.mode === "persuade" || ctx.mode === "experience"
+    ? ` The brief's mode is ${ctx.mode}: that fits only where the visitor has not yet decided to come; a ${ctx.purpose} the visitor has come to scan, choose from and act on is operate, one read through is read.`
+    : ` The brief's mode ${ctx.mode} stays.`;
+  return { status: "needs-input", reason, question: `Which business is this ${ctx.purpose} surface for? Give its sector (restaurant, hospitality, ecommerce, ...) and deal again.${fits}` };
 }
 // What ui.json records and the validator compares: ids only.
 export function dealIds(result) {

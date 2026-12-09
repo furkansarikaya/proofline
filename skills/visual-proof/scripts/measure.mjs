@@ -26,7 +26,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { REVISION_CHECKED, CORE, CLASSES, MIN_VIEWPORTS, INTERACTION_CHECKS, SCHEMA, SEO_NOT_APPLICABLE_NOTE, SEO_SITE, requiredCells, validateReport } from "./validate-visual.mjs";
-import { DESIGN_MODES, DESIGN_PROBE, DESIGN_VIEWPORTS, assembleDesign, checkPageKinds, designPages, reusableJudgments } from "./design-audit.mjs";
+import { DESIGN_MODES, DESIGN_PROBE, DESIGN_VIEWPORTS, assembleDesign, checkPageKinds, designPages, lowerKindErrors, reusableJudgments } from "./design-audit.mjs";
 // A172: the project's visual.ascii_turkish_words / visual.ascii_turkish_allow (.agents/config.yaml, the keys `cfg` reads), else the
 // defaults of design-audit.mjs. The file is looked for from the working directory and from the report folder upwards.
 export function asciiConfig(dirs) {
@@ -888,7 +888,7 @@ export function checkConfig(c) {
     }
   }
   if (c.design !== undefined) e.push(...checkDesignConfig(c, u));
-  if (c.page_kinds !== undefined) e.push(...checkPageKinds(c.page_kinds));
+  if (c.page_kinds !== undefined) e.push(...checkPageKinds(c.page_kinds), ...lowerKindErrors(c.page_kinds, c.design?.visitor_mode));
   for (const it of c.interactions || []) if (!it?.name || !INTERACTION_CHECKS.includes(it.check) || !it.screen || !it.state) e.push(`interaction ${it?.name}: needs name, check (${INTERACTION_CHECKS.join("|")}), screen, state`);
   for (const k of c.criteria || []) if (!/^AC-\d+$/.test(k?.id || "") || !Array.isArray(k.checks)) e.push("each criterion needs id AC-<n> and checks[]");
   return e;

@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 import { dirname, join, resolve, isAbsolute, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DESIGN_CHECKS, DESIGN_STATIC_CHECKS, DESIGN_MODES, DESIGN_VIEWPORTS, DESIGN_STATUSES, DESIGN_NOT_APPLICABLE_NOTE, DESIGN_NA_NOTES, ENGLISH_PAGE_NOTE,
-  CRITIQUE_IDS, CRITIQUE_STATUSES, LIVE_THING_MODES, UX_REVIEW_STATUSES, CHART_TYPE_ID, NOTHING_TO_MEASURE, TEXT_ONLY_CHECKS, TEXT_ONLY_NOTE, designApplies, designHolds, designThresholdError, checkPageKinds, expectedChecks, pageKindOf, pageModeOf } from "./design-audit.mjs";
+  CRITIQUE_IDS, CRITIQUE_STATUSES, LIVE_THING_MODES, UX_REVIEW_STATUSES, CHART_TYPE_ID, NOTHING_TO_MEASURE, TEXT_ONLY_CHECKS, TEXT_ONLY_NOTE, designApplies, designHolds, designThresholdError, checkPageKinds, expectedChecks, lowerKindErrors, pageKindOf, pageModeOf } from "./design-audit.mjs";
 import { validateLint } from "./lint-source.mjs";
 
 export const SCHEMA = "visual-proof/1";
@@ -166,6 +166,7 @@ export function validateReport(report, opt = {}) {
   const err = (m) => errors.push(m);
   if (!isObj(report)) return { valid: false, errors: ["report must be a JSON object"] };
   if (report.page_kinds !== undefined) for (const e of checkPageKinds(report.page_kinds)) err(e);
+  if (isObj(report.design)) for (const e of lowerKindErrors(report.page_kinds, report.design.mode)) err(e); // A440 review
   const root = opt.root ?? ".";
   const hashes = new Map();
   const checkFile = (where, ev) => {

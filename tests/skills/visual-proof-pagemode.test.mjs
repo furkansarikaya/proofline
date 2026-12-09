@@ -93,3 +93,12 @@ test("page_kinds visitor_mode is checked in the config; the content key of a pag
   assert.match(keys.S2, /^operate\|/);
   assert.match(keys.S1, /^persuade\|/);
 });
+
+test("a kind that lowers a persuade or experience group cannot cover every page, in the config and in the report", () => {
+  const all = [{ ...MENU[0], paths: ["**"] }];
+  const { config, report, check } = build(MENU);
+  assert.match(checkConfig({ ...config, page_kinds: all }).join("\n"), /covers every page/);
+  const r = structuredClone(report); r.page_kinds = all;
+  assert.match(check(r).errors.join("\n"), /covers every page/);
+  assert.deepEqual(checkConfig({ ...config, page_kinds: [{ ...all[0], visitor_mode: "experience" }] }).filter((e) => /covers every page/.test(e)), [], "a kind that does not lower the mode");
+});

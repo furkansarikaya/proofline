@@ -49,7 +49,7 @@
   (`allow_text`: strings that stay English). `image_ledger`: a path relative to the repo root (`--repo`, default the working directory); absent: the ledger check is not requested.
 - `page_kinds` (optional, A380): `[{ "kind": "legal", "paths": ["legal/*.html"], "text_only": true, "reason": "privacy and terms" }]`, copied from the UI spec's `page_kinds`.
   `visitor_mode` (optional, A440, `persuade|operate|read|experience`): the pages of the kind are judged in that mode instead of `design.visitor_mode` (mode-dependent checks,
-  thresholds and the motion count); such a page's `design.pages[]` entry carries `mode`, and the validator judges each item by the mode its page's kind declares in the report.
+  thresholds and the motion count); such a page's `design.pages[]` entry carries `mode`, and the validator judges each item by the mode its page's kind declares in the report. A kind in operate or read mode on a persuade or experience group may not have a wildcard-only glob (`**`, `*`, `**/*`, `**/*.html`): the config check and the validator refuse it.
   A kind id is lower case and listed once; a path glob is relative (`*` inside a segment, `**` across segments, `?` one character; no `..` segment, no leading `/`; at most 16 wildcards). A page is of
   the one kind whose glob matches its path (two matching kinds: none; the root page's path is `/`). `report.json` carries the list as given: the text-only profile ([Design audit](#design-audit)) and a
   standing waiver of a measured item kept per page kind read it.

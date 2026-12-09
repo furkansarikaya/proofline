@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Fix (A440, issue 458): a menu, catalogue, ordering or reservation surface is dealt as what it is. `DIRECTION.md` gives such a surface `operate` or `read` (persuade only where the visitor has not yet decided to come); `deal.mjs` drops the `qr-menu` alias and answers a surface purpose named as the sector with the surface-purpose question (`status: "needs-input"`, exit 3); a read deal whose sections do not start with `intro` has `hero: null` (`hero_rule: "read-intro"`, replayed by the validator; a record without it still replays as dealt); a `page_kinds` entry may carry `visitor_mode`, copied into `visual.json`, and the design audit, motion audit and validator judge those pages in that mode.
+- Fix (A440, issue 458): a menu, catalogue, ordering or reservation surface is dealt as what it is. `DIRECTION.md` gives such a surface `operate` or `read` (persuade only where the visitor has not yet decided to come); `deal.mjs` drops the `qr-menu` alias and answers a surface purpose named as the sector with the surface-purpose question (`status: "needs-input"`, exit 3); a read deal whose sections do not start with `intro` has `hero: null` (`hero_rule: "read-intro"`, replayed by the validator; a record without it still replays as dealt); a `page_kinds` entry may carry `visitor_mode`, copied into `visual.json`, and the design audit, motion audit and validator judge those pages in that mode (a mode the spec declares; a kind that lowers a persuade spec cannot cover every page with a wildcard-only glob). Records made before A440 (no `hero_rule`) replay by the old rules, a hero redraw and the `qr-menu` alias included.
 
 ## 0.0.260 — 2026-12-09
 
