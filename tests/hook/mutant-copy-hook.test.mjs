@@ -78,3 +78,28 @@ test('A439: the recorded diff copies are written by the control plane alone: eve
     for (const c of [`echo x > ${M}/a.diff`, `rm -f ${M}/a.diff`, `mkfifo ${M}/a.diff`]) assert.match(await p('Bash', { command: c }) ?? '(allowed)', /written only by agent.sh/, `${who.agent_type}: ${c}`);
   }
 });
+
+// A439 round 2: the text net counts a git writer only where a shell can run it (command position, after a wrapper, inside sh -c / eval), never in a quoted or printed
+// argument of another command; a substitution as the -C or cd folder, a GIT_WORK_TREE / GIT_DIR assignment anywhere and `git apply --directory|--unsafe-paths` are refused
+test('A439: a git writer named as data stays allowed; the documented worktree flows stay allowed', async () => {
+  const d = copyProject(withRun, base);
+  mkdirSync(`${base}/outside-wt2`, { recursive: true });
+  for (const c of [
+    'rg -n "git apply -R" skills', "grep -rn 'git -C . reset --hard' tests", 'node --test --test-name-pattern="git reset --hard" x', 'git -C "$TMPDIR/wt" log --grep="git apply x"',
+    'echo git -C . reset --hard', 'git commit -m "fix: git reset --hard was allowed"',
+    'git -C "$TMPDIR/verify-LC" checkout -- src/a.js', 'git -C $W apply x.diff', 'git diff --binary HEAD | git -C "$wt/change" apply', `git -C ${base}/outside-wt2 apply --index --binary -`,
+    'git worktree add "$TMPDIR/wt" HEAD', 'git worktree remove --force "$TMPDIR/wt"', 'git -C . log', 'git -C . status', 'git -C . diff', 'git -C . show HEAD',
+  ]) assert.equal(await pre(d, 'Bash', { command: c }), null, c);
+});
+
+test('A439: a substitution as the folder, a GIT_WORK_TREE or GIT_DIR assignment, and git apply --directory or --unsafe-paths are refused', async () => {
+  const d = copyProject(withRun, base);
+  mkdirSync(`${base}/outside-wt3`, { recursive: true });
+  const W = `${base}/outside-wt3`;
+  for (const c of [
+    'git -C $(git rev-parse --show-toplevel) reset --hard', 'git -C "$(cd . && pwd)" reset --hard', 'git -C `pwd` checkout -- .', 'cd $(git rev-parse --show-toplevel) && git reset --hard',
+    `GIT_WORK_TREE=$PWD git -C ${W} checkout -- .`, `export GIT_WORK_TREE=$PWD; git -C ${W} reset --hard`, `GIT_DIR=.git git -C ${W} reset --hard`,
+    `git -C ${W} apply --unsafe-paths --directory=${d}/src x.diff`, `git -C ${W} apply --directory=sub x.diff`, `git -C ${W} apply --unsafe-paths x.diff`,
+    'sh -c "git -C . reset --hard"', 'bash -c \'git reset --hard\'', 'eval "git reset --hard"',
+  ]) assert.match(await pre(d, 'Bash', { command: c }) ?? '(allowed)', /must not change the live working tree/, c);
+});

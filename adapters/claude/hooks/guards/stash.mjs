@@ -143,7 +143,7 @@ const LIVE_GIT = ['reset', 'clean', 'restore', 'switch', 'rebase', 'merge', 'che
 /** A439: a -C value that names the working directory or the project through a variable: read as the project. */
 const PWDISH = /^(\$PWD|\$\{PWD\}|\$\(pwd\)|`pwd`|\$CLAUDE_PROJECT_DIR|\$\{CLAUDE_PROJECT_DIR\})(\/|$)/;
 export const LIVE_GIT_MSG = 'git must not change the live working tree from a specialist (stash, reset, clean, restore, checkout --, switch, apply, ...): the project root, a folder inside it and an ancestor of it are the live tree, also through git -C or --work-tree; run mutation evidence in a separate worktree (git worktree add, then git -C <worktree> ...) and leave the tree as you found it. The one git writer allowed in the project is the replay of a recorded mutation diff in the mutation copy, exactly: git -C .agents/runs/<ID>/scratch/mutant-copy apply [-R] ../../reviews/test-trust/tests/mutants/<name>.diff';
-const LIVE_NET = new RegExp(`(^|[^A-Za-z0-9_.-])git([${S}]+(-C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env|--super-prefix|--attr-source)[${S}]+[^${S}]+|[${S}]+--?[A-Za-z][^${S}]*)*[${S}]+(reset|clean|restore|switch|rebase|merge|cherry-pick|revert|am|apply|checkout[${S}]+(--[${S}]|--$|[^${S}-][^${S}]*[${S}]+--([${S}]|$)))([${S}]|$)`, 'g');
+const LIVE_NET = new RegExp(`(^|[^A-Za-z0-9_.-])git([${S}]+(-C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env|--super-prefix|--attr-source)[${S}]+[^${S}]+|[${S}]+--?[A-Za-z][^${S}]*)*[${S}]+(reset|clean|restore|switch|rebase|merge|cherry-pick|revert|am|apply|checkout[${S}]+(--|[^${S}-][^${S}]*[${S}]+--))([${S}]|$)`, 'g');
 
 /**
  * A439 (review of A438): a specialist's git writer (LIVE_GIT) is judged by the folder it acts on, not by the spelling `git -C`: the shell's folder moved by a literal `cd`,
@@ -162,7 +162,8 @@ export function liveGitGuard(ctx, cmd, scan) {
   const text = withoutDataBodies(cmd);
   const nl = text.split('\n').map((l) => l.replace(/&&/g, '').replace(/[0-9]*>&[0-9-]*/g, '').replace(/&>/g, '')).join('\n');
   const nonlin = /[(|&{`]/.test(nl);
-  let cd = ctx.cwd; let cdseen = false; let force = false; let ok = 0;
+  // a GIT_WORK_TREE or GIT_DIR assignment or export anywhere in the text moves every git command of it to a folder this hook does not read: the project
+  let cd = ctx.cwd; let cdseen = false; let force = /(^|[^A-Za-z0-9_])GIT_(WORK_TREE|DIR)=|(^|[^A-Za-z0-9_])export[ \t]+[^;&|\n]*\bGIT_(WORK_TREE|DIR)\b/.test(cmd); let ok = 0;
   if (cmd.split('\n').some((l) => envChdirOpt(l, true))) cd = '';
   for (const rec of scan.records) {
     if (rec.kind !== 'C') continue;
@@ -183,6 +184,8 @@ export function liveGitGuard(ctx, cmd, scan) {
     if (force) dir = 'unknown';
     /** @param {string} v */
     const move = (v) => {
+      // a substitution (`$(...)`, a backtick) is read as the project: `git -C $(git rev-parse --show-toplevel)` is the project root; a plain variable (`$W`, A132) stays free
+      if (/\$\(|`/.test(v)) { dir = 'unknown'; return; }
       if (/[$`]/.test(v) && !/^(\$TMPDIR|\$\{TMPDIR\}|\$HOME|\$\{HOME\})\//.test(v)) { dir = PWDISH.test(v) ? 'unknown' : 'free'; return; }
       if (dir === 'free' && !isAbsolute(v) && !v.startsWith('$')) return;
       const base = dir === 'unknown' || dir === 'free' ? '' : dir;
@@ -201,14 +204,50 @@ export function liveGitGuard(ctx, cmd, scan) {
       sub = w; break;
     }
     const args = a.slice(i + 1);
+    if (force) dir = 'unknown';   // GIT_WORK_TREE / GIT_DIR outrank -C
     if (!LIVE_GIT.includes(sub) || (sub === 'checkout' && !args.includes('--'))) continue;
+    // `git apply --directory` / `--unsafe-paths` writes where the patch says, not in the folder git runs in: refused wherever it runs (the replay takes neither)
+    if (sub === 'apply' && args.some((x) => /^--(directory|unsafe-paths)(=|$)/.test(x))) deny(LIVE_GIT_MSG);
     if (dir === 'free' || (dir !== 'unknown' && !live(f(dir)))) { ok++; continue; }
     if (dir !== 'unknown' && sub === 'apply' && replayOk(f(dir), args, roots)) { ok++; continue; }
     deny(LIVE_GIT_MSG);
   }
+  if (liveNetCount(text) > ok) deny(LIVE_GIT_MSG);
+}
+
+/** The words that may stand before a command word and still let it run (assignments aside): wrappers, keywords and their option or number arguments. */
+const RUN_PREFIX = /^(env|command|exec|nohup|time|sudo|doas|xargs|nice|ionice|timeout|setsid|stdbuf|then|do|else|elif|if|while|until|!|\{|-\S*|[0-9][0-9.]*[smhd]?)$/;
+/** A shell that runs its quoted program text (`sh -c "..."`, `eval "..."`): the text before the quote ends with it. */
+const SHELL_TEXT = /(^|[^A-Za-z0-9_.-])((sh|bash|zsh|dash|ksh|mksh)([ \t]+-[A-Za-z]+)*[ \t]+-[A-Za-z]*c[A-Za-z]*|eval)[ \t]+$/;
+
+/**
+ * A439 round 2: how many git writers (LIVE_NET) stand where a shell can run them. Quoted text is data (a search pattern, a test name, a commit message, `--grep=`) and is blanked,
+ * except the program text of `sh -c` / `eval`, which is read as commands; a substitution becomes one word; a match counts only when the words before it in its command are
+ * assignments, wrappers or keywords (RUN_PREFIX), so `echo git reset --hard` and `rg "git apply -R"` are not counted. Escaped quotes and here-strings are not modelled.
+ * @param {string} text
+ */
+export function liveNetCount(text) {
+  let t = '';
+  for (let i = 0; i < text.length;) {
+    const c = /** @type {string} */ (text[i]);
+    if (c === "'" || c === '"') {
+      const j = text.indexOf(c, i + 1);
+      if (j < 0) { t += text.slice(i); break; }
+      t += SHELL_TEXT.test(t) ? `; ${text.slice(i + 1, j)} ;` : `${c}q${c}`;
+      i = j + 1; continue;
+    }
+    t += c; i++;
+  }
+  t = t.replace(/\$\([^()]*\)|`[^`]*`/g, '$SUBST');
   let n = 0;
-  for (const l of text.split('\n')) n += l.match(LIVE_NET)?.length ?? 0;
-  if (n > ok) deny(LIVE_GIT_MSG);
+  for (const m of t.matchAll(LIVE_NET)) {
+    const at = (m.index ?? 0) + (m[1] ?? '').length;
+    let k = at - 1;
+    while (k >= 0 && !';&|(\n`'.includes(/** @type {string} */ (t[k]))) k--;
+    const before = t.slice(k + 1, at).trim().split(/[ \t]+/).filter((w) => w !== '' && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w));
+    if (before.every((w) => RUN_PREFIX.test(w))) n++;
+  }
+  return n;
 }
 
 /** A439: is `git -C DIR apply ARGS` the replay of a recorded mutation diff in a run's mutation copy (see liveGitGuard)? @param {string} dir @param {string[]} args @param {string[]} roots */
