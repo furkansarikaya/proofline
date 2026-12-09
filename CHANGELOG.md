@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix (A444, issue 462): `check-prd.mjs` warns (`goal-coverage`, a warning: the check stays clean) when a `G-<n>` goal is named by no FR, NFR, US, AC or M line and is not under `## Non-goals` or `## Deferred`; the completeness topic `rollout and migration` is now `rollout, migration and initial data` (the old label is still accepted).
+
 ## 0.0.264 — 2026-12-09
 
 - Fix (A443, issue 461): split completeness. An Out of scope item that promises later work names its task (or PRD `FR-<n>` under `## Deferred`) on a `Deferred to: <id>` line, and `validate-task.mjs --check-deps` exits 1 when that task id matches no task, an FR id there is not under `## Deferred` of the task's PRD, or the line is malformed (single-file validation checks the same lines); the Dependency check turns something consumed that no task produces into a foundation task or an `Assumption:` line with a `producer: none` row, and `PLANNING.md` shows a decision-task row.

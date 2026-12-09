@@ -24,7 +24,7 @@ round: <1|2>
 - accessibility: <covered | missing -- what | not applicable>
 - multilingual: <covered | missing -- what | not applicable>
 - analytics events: <covered | missing -- what | not applicable>
-- rollout and migration: <covered | missing -- what | not applicable>
+- rollout, migration and initial data: <covered | missing -- what | not applicable>
 - dependencies: <covered | missing -- what | not applicable>
 
 ## Never mentioned

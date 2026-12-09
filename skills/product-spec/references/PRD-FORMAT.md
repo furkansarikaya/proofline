@@ -10,7 +10,7 @@ Location: `<product.dir>/<slug>/PRD.md` (config `product.dir`, default `docs/pro
 |---|---|---|
 | `# PRD: <title>` | title | present |
 | `## Problem` | the problem as claims with markers, and one `Who: <whose problem it is>` line | `Who:` line, markers |
-| `## Goals` | `- G-<n>: <outcome>` | present |
+| `## Goals` | `- G-<n>: <outcome>` | present; each `G-<n>` named on an FR, NFR, US, AC or M line, or under `## Non-goals` or `## Deferred` (warning) |
 | `## Non-goals` | what a reader might assume is included and is not | at least one item that is not `none` |
 | `## User stories` | one `### US-<n>: As a <role>, I want <x>, so that <y>` per story, each followed by `- AC-<n>: <criterion>` items | every story has criteria; no unmeasurable word |
 | `## Functional requirements` | `- FR-<n>: <requirement>` | every item has an id, ids unique |
@@ -37,11 +37,11 @@ A plain PRD stays short, and still answers ten questions in one line each. The t
 - accessibility: not applicable to this project
 - multilingual: not applicable to this project
 - analytics events: M-1
-- rollout and migration: FR-4
+- rollout, migration and initial data: FR-4
 - dependencies: A-1
 ```
 
-Topics: `error and empty states`, `permissions and roles`, `personal data and retention`, `security`, `performance`, `accessibility`, `multilingual`, `analytics events`, `rollout and migration`, `dependencies`. The spec reviewer checks its "never mentioned" topics against this list.
+Topics: `error and empty states`, `permissions and roles`, `personal data and retention`, `security`, `performance`, `accessibility`, `multilingual`, `analytics events`, `rollout, migration and initial data` (seed data, reference data, the first records a user sees), `dependencies`. The former label `rollout and migration` is still accepted. The spec reviewer checks its "never mentioned" topics against this list.
 
 ## 2. Rules the check applies
 
@@ -62,7 +62,7 @@ Topics: `error and empty states`, `permissions and roles`, `personal data and re
 | `placeholder` | a template `<...>` remains outside code; an HTML tag (`<table>`, `</td>`, `<br/>`) and an autolink are none |
 | `claim` | an invalid marker ([EVIDENCE.md](EVIDENCE.md#2-rules)) |
 
-An unmarked claim is a warning, not a finding.
+Warnings, not findings (the check stays clean): an unmarked claim (`unmarked-claim`), and a goal no line covers (`goal-coverage`: a `G-<n>` that appears as an id on no FR, NFR, US, AC or M line and not under `## Non-goals` or `## Deferred`; ids only, the words of a goal are never matched; the warning names the goal).
 
 **Unmeasurable words** (built in, matched as whole words, case-insensitive): robust, seamless, seamlessly, etc., etc, and so on, user-friendly, user friendly, fast, faster, quick, quickly, intuitive, easy, easily, simple, simply, scalable, flexible, efficient, efficiently, modern, powerful, smooth, smoothly, properly, appropriate, appropriately, as needed, optimal, reasonable; kullanıcı dostu, hızlı, hızlıca, çabuk, sağlam, kolay, kolayca, sezgisel, basit, esnek, ölçeklenebilir, verimli, sorunsuz, kusursuz, güçlü, uygun, makul, vb., vs., gibi şeyler. Config `product.vague_words` adds words, comma-separated: `vague_words: snappy, anında`.
 

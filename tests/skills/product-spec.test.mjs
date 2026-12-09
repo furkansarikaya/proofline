@@ -305,3 +305,57 @@ test("a PRD with an agent assumption the user accepted is clean; a pending propo
   const pending = checkPrd(withA.replace("source agent accepted by user]", "] [proposal: risk]"));
   assert.ok(pending.findings.some((f) => f.rule === "claim"));
 });
+
+// A444 (#462 AC-1): every G-n goal is named by an FR, NFR, US/AC or M line, or listed under ## Non-goals or ## Deferred;
+// the first release only warns (the check stays clean), and the warning names the goal. Ids only, no word matching.
+test("A444 goal coverage: an uncovered goal is a warning naming it; covered or deferred goals are none", () => {
+  const goalWarnings = (t) => checkPrd(t).warnings.filter((w) => w.rule === "goal-coverage");
+  assert.deepEqual(goalWarnings(PRD), [], "the fixture names G-1 on a requirement");
+  const two = PRD.replace(/^(- G-1: .*)$/m, "$1\n- G-2: Finance sees the export history of the last year.");
+  const w = goalWarnings(two);
+  assert.equal(w.length, 1);
+  assert.match(w[0].message, /G-2/);
+  assert.doesNotMatch(w[0].message, /G-1/);
+  assert.equal(w[0].line, two.split("\n").findIndex((l) => l.startsWith("- G-2:")) + 1);
+  const r = checkPrd(two);
+  assert.equal(r.clean, true, "a warning, not a finding: existing PRDs stay green");
+  assert.deepEqual(r.findings, []);
+  // covered on each kind of line: FR, NFR, a story heading, an acceptance criterion, a metric (id key: case and leading zeros)
+  for (const covered of [
+    two.replace("- FR-2: The file has", "- FR-2: (G-2) The file has"),
+    two.replace("- NFR-1: An export", "- NFR-1: [g-02] An export"),
+    two.replace("### US-1: As a finance clerk", "### US-1: G-2 As a finance clerk"),
+    two.replace("- AC-2: A month", "- AC-2: G-2: A month"),
+    two.replace("- M-1: Exports per month", "- M-1: Exports per month for G-2"),
+    two.replace("- File formats other than CSV.", "- File formats other than CSV.\n- G-2 waits for the archive."),
+    `${two}\n## Deferred\n\n- FR-2: the history page of G-2 waits for Q-1\n`,
+  ]) assert.deepEqual(goalWarnings(covered), [], JSON.stringify(goalWarnings(covered)));
+  // a word of the goal elsewhere, a longer id (G-20), or the id in another section does not cover it
+  for (const uncovered of [
+    two.replace("- FR-2: The file has", "- FR-2: The export history of the last year; the file has"),
+    two.replace("- FR-2: The file has", "- FR-2: G-20 The file has"),
+    two.replace("- A-1: Finance accepts", "- A-1: G-2 Finance accepts"),
+  ]) assert.equal(goalWarnings(uncovered).length, 1);
+  const { root } = project({ prd: two });
+  const cli = spawnSync("node", [join(SKILL, "scripts/check-prd.mjs"), "orders-export", "--root", root], { encoding: "utf8" });
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.match(cli.stderr, /warning: .*\[goal-coverage\] .*G-2/);
+  rmSync(root, { recursive: true, force: true });
+});
+
+// A444 (#462 AC-2): the topic reads "rollout, migration and initial data"; a PRD or review with the old label still passes.
+test("A444 completeness: the rollout topic covers initial data, the old label still counts, no eleventh topic", async () => {
+  const { COMPLETENESS } = await import(join(SKILL, "scripts/check-review.mjs"));
+  assert.equal(COMPLETENESS.length, 10);
+  assert.ok(COMPLETENESS.includes("rollout, migration and initial data"));
+  assert.ok(!COMPLETENESS.includes("rollout and migration"));
+  assert.match(PRD, /^- rollout, migration and initial data: /m);
+  assert.deepEqual(checkPrd(PRD).findings, []);
+  const old = PRD.replace("- rollout, migration and initial data:", "- rollout and migration:");
+  assert.deepEqual(checkPrd(old).findings, []);
+  const none = PRD.replace(/^- rollout, migration and initial data: .*\n/m, "");
+  assert.match(checkPrd(none).findings.map((f) => f.message).join("\n"), /lacks: rollout, migration and initial data/);
+  assert.deepEqual(checkReview(REVIEW).findings, []);
+  assert.match(REVIEW, /^- rollout, migration and initial data: /m);
+  assert.deepEqual(checkReview(REVIEW.replace("- rollout, migration and initial data:", "- rollout and migration:")).findings, []);
+});

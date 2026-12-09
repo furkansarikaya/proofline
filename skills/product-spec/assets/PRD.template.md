@@ -21,7 +21,7 @@ Who: <whose problem it is> [fact: interview <id> "<quote>"]
 
 ## Functional requirements
 
-- FR-1: <what the product does>
+- FR-1: <what the product does> (G-1)
 
 ## Non-functional requirements
 
@@ -39,7 +39,7 @@ Who: <whose problem it is> [fact: interview <id> "<quote>"]
 - accessibility: <id> or not applicable to this project
 - multilingual: <id> or not applicable to this project
 - analytics events: <id> or not applicable to this project
-- rollout and migration: <id> or not applicable to this project
+- rollout, migration and initial data: <id> or not applicable to this project
 - dependencies: <id> or not applicable to this project
 
 ## Success metrics

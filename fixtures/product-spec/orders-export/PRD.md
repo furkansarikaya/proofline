@@ -24,7 +24,7 @@ Who: the finance team that closes the month. [fact: interview INT-1 "we close th
 
 ## Functional requirements
 
-- FR-1: The orders page has an "Export CSV" control that exports the orders of the selected month.
+- FR-1: The orders page has an "Export CSV" control that exports the orders of the selected month (G-1).
 - FR-2: The file has the columns id, date, total, currency, status.
 
 ## Non-functional requirements
@@ -41,7 +41,7 @@ Who: the finance team that closes the month. [fact: interview INT-1 "we close th
 - accessibility: not applicable to this project
 - multilingual: not applicable to this project
 - analytics events: M-1
-- rollout and migration: not applicable to this project
+- rollout, migration and initial data: not applicable to this project
 - dependencies: FR-1
 
 ## Success metrics

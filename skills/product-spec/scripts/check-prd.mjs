@@ -10,7 +10,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validateClaims } from "./validate-product-claims.mjs";
-import { checkReview, COMPLETENESS } from "./check-review.mjs";
+import { checkReview, COMPLETENESS, topicKey } from "./check-review.mjs";
 
 // A172: ids (FR-n, NFR-n, US-n, AC-n) compare by key: case-insensitive, leading zeros ignored; a document keeps the spelling its author wrote.
 export const idKey = (s) => String(s).toUpperCase().replace(/-0+(?=\d)/g, "-");
@@ -187,7 +187,7 @@ export function checkPrd(text, opts = {}) {
     const lines = new Map();
     for (const it of p.items(comp.lines)) {
       const m = /^([^:]+):\s*(.*)$/.exec(it.text);
-      if (m) lines.set(m[1].trim().toLowerCase(), { n: it.n, value: m[2].trim() });
+      if (m) lines.set(topicKey(m[1]), { n: it.n, value: m[2].trim() });
     }
     const missing = COMPLETENESS.filter((t) => !lines.has(t));
     if (missing.length) add("completeness", comp.line, `## Completeness lacks: ${missing.join(", ")} (one line each: \`- <topic>: <FR-n, NFR-n, US-n, AC-n, Q-n or A-n that covers it>\` or \`- <topic>: not applicable to this project\`)`);
@@ -199,6 +199,20 @@ export function checkPrd(text, opts = {}) {
       if (!ids.length) add("completeness", l.n, `${t}: name the requirement, story or question that covers it, or write "not applicable to this project"`);
       else for (const id of ids) if (!defined.has(idKey(id))) add("completeness", l.n, `${t}: ${id} is not defined in this PRD`);
     }
+  }
+  // A444: each `G-<n>` goal is named (as an id token) on an FR, NFR, story or criterion, or metric line, or under ## Non-goals
+  // or ## Deferred. A warning for now (the check stays clean); ids only, the words of a goal are never matched.
+  const named = new Set();
+  const note = (s) => { for (const m of s.matchAll(/(?<![\p{L}\p{N}-])G-\d+(?![\p{N}.-]?\p{N})/giu)) named.add(idKey(m[0])); };
+  for (const name of ["Functional requirements", "Non-functional requirements", "User stories", "Success metrics", "Non-goals", "Deferred"]) {
+    const s = p.secs.get(name);
+    if (!s) continue;
+    for (const r of s.lines) note(r.text);
+    for (const h of s.subs.keys()) note(h);
+  }
+  for (const it of p.items(p.secs.get("Goals")?.lines || [])) {
+    const g = /^(G-\d+):/i.exec(it.text)?.[1];
+    if (g && !named.has(idKey(g))) warnings.push({ rule: "goal-coverage", line: it.n, message: `${g} is named by no FR, NFR, US, AC or M line and is not listed under ## Non-goals or ## Deferred: name it on the line that delivers it, or move it out` });
   }
   const ph = placeholders(text);
   if (ph.length) add("placeholder", 1, `unfilled template placeholder remains: ${ph.slice(0, 3).join(", ")}`);
