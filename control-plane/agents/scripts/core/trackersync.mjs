@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { runTaskAdapter, userScript } from './adapters/index.mjs';
-import { STATUS_STATES, adapterArgs, bodyLabels, createdHere, recordCreated, recordedKey, recordedSource, statusMapOf } from './adapters/lib.mjs';
+import { STATUS_STATES, adapterArgs, bodyLabels, editByRecord, recordCreated, recordedKey, recordedSource, statusMapOf } from './adapters/lib.mjs';
 import { ledgerAppend } from './lock.mjs';
 import { isMcp, mcpSync, mcpTaskOp } from './mcpsource.mjs';
 import { runDir } from './runs.mjs';
@@ -165,7 +165,8 @@ export function taskOpCommand(ctx, args, opt = {}) {
     // A442 (issue 460 P9): no label argument: the labels of the body's `## Labels` section (an unreadable body is the adapter's refusal)
     let body = '';
     try { body = readFileSync(path.resolve(ctx.cwd, args[2]), 'utf8'); } catch { body = ''; }
-    const labels = bodyLabels(body);
+    const { labels, ignored } = bodyLabels(body);
+    for (const x of ignored) ctx.err(`warning: task-op create: "${Buffer.from(x, 'utf8').toString('latin1')}" under ## Labels is not a label (a list item of one or two words); it was left out\n`);
     if (labels !== '') args = [...args, labels];
   }
   if (isMcp(ctx)) {
@@ -188,7 +189,8 @@ export function taskOpCommand(ctx, args, opt = {}) {
     }
     for (const e of err.slice(0, 3)) ctx.err(`warning: ${ref}: ${e}\n`);
     // A442: the issue proofline made here may be edited with no run (requireRunOrCreated); a record that cannot be written only costs that
-    if (!recordCreated(ctx.root, ctx.env, adapter, ref)) ctx.err(`warning: ${ref}: the record of the issues created here (.agents/local/tracker/created.tsv) was not written; an edit of ${ref} needs its run\n`);
+    const local = ctx.config().get('local_state', 'on') !== 'off';
+    if (!recordCreated(ctx.root, ctx.env, adapter, ref, local)) ctx.err(`warning: ${ref}: the record of the issues created here (.agents/local/tracker/created.tsv) was not written${local ? '' : ' (local_state is off)'}; an edit of ${ref} needs its run\n`);
     ctx.out(`created ${ref}\n`);
     return 0;
   }
@@ -201,7 +203,7 @@ export function taskOpCommand(ctx, args, opt = {}) {
   const dir = runDir(ctx, id);
   let task = '';
   try { task = readFileSync(`${dir}/TASK.md`, 'latin1'); } catch { task = ''; }
-  if (task === '' && op === 'edit' && createdHere(ctx.root, ctx.env, adapter, id)) {
+  if (task === '' && op === 'edit' && editByRecord(ctx.root, ctx.env, adapter, id)) {
     // A442 (amends A393 SEC-1 for edit): an issue task-op create made here, with no run: sent on the user's request like a run's edit; a failure is one warning, exit 0
     const r = (opt.run ?? runTaskAdapter)(ctx, adapter, adapterArgs([op, id, ...rest]), { timeoutMs: callSeconds(ctx) * 1000 });
     const out = r === null ? [] : r.stdout.toString('latin1').split('\n').map(line).filter((l) => l !== '');

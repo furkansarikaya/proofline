@@ -106,14 +106,17 @@ export const labelList = (s) => (s ?? '').split(',').map((l) => l.trim()).filter
 
 /**
  * A442 (issue 460): the labels of a task text's `## Labels` section (the section the github, gitlab, jira and linear templates write), as the comma separated `create`
- * argument, or '' when it has none: list items (`- bug`) or comma separated words, backticks dropped, a `{{...}}` placeholder, an HTML comment and anything inside a code
- * fence left out; the section ends at the next heading of level 1 or 2. Text from a body file the user approved; the adapter still checks it (typedText) and leaves out a
- * label the tracker does not have. @param {string} text
+ * argument (`labels`, '' when none), and the items that are not a label (`ignored`, each named in a warning by the caller). Only `-` or `*` list items count; a leading
+ * `[ ]`/`[x]` checkbox, backticks and surrounding `**` are dropped; `None`, `n/a` and an empty item mean none; an item is a label only when it is one or two words of
+ * letters, digits and `_ . / : -` (it starts with a letter or digit). Prose, numbered items, quotes, HTML comments (on several lines too), `{{...}}` placeholders and code
+ * fences are left out; the section ends at the next heading of level 1 or 2. GitLab and Jira create a label they do not have, so nothing loose becomes one.
+ * @param {string} text @returns {{ labels: string, ignored: string[] }}
  */
 export function bodyLabels(text) {
-  /** @type {string[]} */ const got = [];
-  let fence = ''; let inside = false;
+  /** @type {string[]} */ const got = []; /** @type {string[]} */ const ignored = [];
+  let fence = ''; let inside = false; let comment = false;
   for (const l of text.split(/\r?\n/)) {
+    if (comment) { if (l.includes('-->')) comment = false; continue; }
     const f = /^ {0,3}(`{3,}|~{3,})/.exec(l);
     if (f) { if (fence === '') fence = f[1]; else if (f[1][0] === fence[0] && f[1].length >= fence.length) fence = ''; continue; }
     if (fence !== '') continue;
@@ -123,11 +126,17 @@ export function bodyLabels(text) {
       if (!inside && h[1].length === 2 && asciiLower(h[2]) === 'labels') inside = true;
       continue;
     }
-    if (!inside || /^\s*<!--/.test(l) || /^\s*\{\{.*\}\}\s*$/.test(l)) continue;
-    const item = /^\s*[-*+][ \t]+(.*)$/.exec(l);
-    got.push((item ? item[1] : l).replace(/`/g, ''));
+    if (!inside) continue;
+    if (/^\s*<!--/.test(l)) { if (!l.includes('-->')) comment = true; continue; }
+    const item = /^\s*[-*][ \t]+(.*)$/.exec(l);
+    if (!item) continue;
+    let x = item[1].replace(/^\[[ xX]\][ \t]+/, '').replace(/`/g, '').trim();
+    const bold = /^\*\*(.*)\*\*$/.exec(x);
+    if (bold) x = bold[1].trim();
+    if (x === '' || /^(none|n\/a)$/i.test(x) || /^\{\{.*\}\}$/.test(x)) continue;
+    if (/^[A-Za-z0-9][\w./:-]*( [\w./:-]+)?$/.test(x)) { if (!got.includes(x)) got.push(x); } else ignored.push(x.replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 80));
   }
-  return [...new Set(labelList(got.join(',')))].join(',');
+  return { labels: got.join(','), ignored };
 }
 
 /**
@@ -209,25 +218,47 @@ export function createdHere(root, env, adapter, id) {
   return (readText(f) ?? '').split('\n').includes(`${adapter}\t${id}`);
 }
 
-/** A442: record that `task-op create` made the ADAPTER issue ID (best effort: a folder or file that is a link is left alone). @param {string} root @param {NodeJS.ProcessEnv | undefined} env @param {string} adapter @param {string} id */
-export function recordCreated(root, env, adapter, id) {
+/**
+ * A442: record that `task-op create` made the ADAPTER issue ID. Best effort, false when not written: a `.agents/local`, `tracker` folder or record that is a link (checked
+ * before anything is made and again after), or `local_state: off` (LOCAL false: nothing is written under `.agents/local/`).
+ * @param {string} root @param {NodeJS.ProcessEnv | undefined} env @param {string} adapter @param {string} id @param {boolean} [local]
+ */
+export function recordCreated(root, env, adapter, id, local = true) {
+  if (!local) return false;
   const f = createdRecord(root, env);
   const d = path.dirname(f);
+  const ok = () => [[path.dirname(d), true], [d, true], [f, false]].every(([p, dir]) => !existsSync(/** @type {string} */ (p)) && !isLinkPath(/** @type {string} */ (p)) || plain(/** @type {string} */ (p), /** @type {boolean} */ (dir)));
   try {
+    if (!ok()) return false;
     mkdirSync(d, { recursive: true });
-    if (!plain(path.dirname(d), true) || !plain(d, true) || (existsSync(f) && !plain(f, false))) return false;
+    if (!ok()) return false;
     if (createdHere(root, env, adapter, id)) return true;
     appendFileSync(f, `${adapter}\t${id}\n`);
     return true;
   } catch { return false; }
 }
 
+/** Is P a link (a dangling one included)? @param {string} p */
+function isLinkPath(p) { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } }
+
 /**
- * A442 (amends A393 SEC-1 for `edit` only): an issue with no run here may be edited when `task-op create` made it here (createdRecord); a run of ID, or no record,
- * keeps requireRun. @param {Adapter} a @param {string} adapter @param {string} id
+ * A442: is there a run folder of ID anywhere the control plane keeps runs (this tree, the main tree, the main tree's run worktree of ID)? Then the record is not read and
+ * the A393 rule decides. @param {string} root @param {NodeJS.ProcessEnv | undefined} env @param {string} id
+ */
+export function runAnywhere(root, env, id) {
+  const main = sharedRoot(root, env);
+  return [`${root}/.agents/runs/${id}`, `${main}/.agents/runs/${id}`, `${main}/.agents/local/worktrees/${id}/.agents/runs/${id}`].some((p) => existsSync(p) || isLinkPath(p));
+}
+
+/** A442: may `edit` reach the ADAPTER issue ID with no run (no run folder of it anywhere, and the record names it)? @param {string} root @param {NodeJS.ProcessEnv | undefined} env @param {string} adapter @param {string} id */
+export const editByRecord = (root, env, adapter, id) => !runAnywhere(root, env, id) && createdHere(root, env, adapter, id);
+
+/**
+ * A442 (amends A393 SEC-1 for `edit` only): an issue with no run folder anywhere may be edited when `task-op create` made it here (createdRecord); a run of ID, or no
+ * record, keeps requireRun. @param {Adapter} a @param {string} adapter @param {string} id
  */
 export function requireRunOrCreated(a, adapter, id) {
-  if (readText(`${a.root}/.agents/runs/${id}/TASK.md`) === null && createdHere(a.root, a.env, adapter, id)) return;
+  if (editByRecord(a.root, a.env, adapter, id)) return;
   requireRun(a, adapter, id);
 }
 

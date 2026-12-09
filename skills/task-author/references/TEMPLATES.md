@@ -31,8 +31,8 @@ Bundled mappings:
 | Target | Shape |
 |---|---|
 | markdown | the canonical sections as `##` headings |
-| github | markdown body with the canonical sections, plus `## Labels` (the issue's labels on import; `task-op create` and `issue-create` with no label argument send them as labels, a label the repository does not have is left out with a warning, A442) |
-| gitlab | the same as github (markdown description plus `## Labels`) |
+| github | markdown body with the canonical sections, plus `## Labels` (the issue's labels on import; `task-op create` and `issue-create` with no label argument send its `-` list items of one or two words as labels, other text is left out with a warning; a label the repository does not have is left out with a warning, A442) |
+| gitlab | the same as github (markdown description plus `## Labels`; GitLab creates a label it does not have) |
 | jira | Summary (title), Description (goal), canonical sections, Labels, Components |
 | linear | canonical sections plus Labels |
 

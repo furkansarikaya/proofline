@@ -38,11 +38,13 @@ export function alwaysProtected(rel0) {
 /**
  * A442 (issue 460): the record of the tracker issues proofline created (`.agents/local/tracker/`, core adapters/lib.mjs createdRecord) lets `task-op edit` reach an issue
  * with no run, so no agent writes it, in a run or not, the lead and every role alike (with no run the other `.agents/local/` rules hold for the lead's session only).
- * @param {string} rel0
+ * A folder that holds it (`.agents`, `.agents/local`) is refused too as a written operand (a mv, cp, rsync, ln, tar -C or unzip -d destination, a mv or rm source), so
+ * a record made elsewhere is not moved or copied into place. Lower case on every platform (a volume that folds case reaches the same folder; on another it only
+ * over-refuses a spelling nobody uses). @param {string} rel0
  */
 export function controlRecord(rel0) {
-  const rel = isWin() ? lowerAscii(rel0) : rel0;
-  return rel === '.agents/local/tracker' || rel.startsWith('.agents/local/tracker/');
+  const rel = lowerAscii(rel0).replace(/\/+$/, '');
+  return rel === '.agents' || rel === '.agents/local' || rel === '.agents/local/tracker' || rel.startsWith('.agents/local/tracker/');
 }
 
 /**
