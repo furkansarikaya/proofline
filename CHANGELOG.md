@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.271 — 2026-12-09
+
+- Fix (A450, issue 475): the busy-lock tests of #448 accept one attempt when the lock stays busy for the whole budget, since a slow Windows runner fits only one; the retry stays proven by the freed-lock case; test only, the product is unchanged.
+
 ## 0.0.270 — 2026-12-09
 
 - Fix (A449, issue 475): the 447 replay test reads the mutated line of the copy without its line ending, since `git apply` on Windows writes the patched file with CRLF (core.autocrlf); test only, the product and the A439 CRLF refusal of a diff are unchanged.

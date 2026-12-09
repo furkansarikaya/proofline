@@ -102,16 +102,17 @@ test('448 AC-1: a busy lock is tried again within the budget; still busy, the us
   const base = implemented();
   rec(base, 'QA', 'FAIL', [qa('QA-1', 2)]);
   accepted(A(base, ['request-approval', 'LC', 'waive:QA-1']), 'the request');
-  // busy for the whole budget: two attempts of 1 s each fit in 3 s, then the one line; nothing is written
+  // busy for the whole budget: up to three attempts of 1 s fit in 3 s, then the one line; nothing is written. The count depends on the runner's speed (a slow
+  // Windows runner fits one, A450); the retry itself is proven by the freed-lock case below, which needs a second attempt
   const d = copyOf(base);
   say(d, 'approve qa-1');
   const pid = holdLock(d, 30);
   let out;
   try { out = hookStep(d, 3000, '2'); } finally { stop(pid); }
-  assert.match(out, /^resend: LC waive:QA-1: the project was busy \(lock timeout after 1s, tried [2-3] times\): your approval was not recorded, send it again$/m, out);
+  assert.match(out, /^resend: LC waive:QA-1: the project was busy \(lock timeout after 1s, tried (1 time|[2-3] times)\): your approval was not recorded, send it again$/m, out);
   assert.doesNotMatch(out, /^not recorded: /m, out);
   assert.deepEqual(approvals(d), []);
-  assert.match(log(d), / target=LC kinds=waive:QA-1 rc=[0-9]+ output: \(tried [2-3] times\) lock timeout after 1s: /);
+  assert.match(log(d), / target=LC kinds=waive:QA-1 rc=[0-9]+ output: \(tried (1 time|[2-3] times)\) lock timeout after 1s: /);
   // freed during the retry: the holder ends after 1.5 s, the second attempt takes the lock and the approval is recorded once
   const e = copyOf(base);
   say(e, 'approve qa-1');
@@ -143,7 +144,7 @@ test('448 AC-1 (the real prompt hook): the busy lock ends in one line that says 
   let out;
   try { out = hook(d, 'approve qa-1', { PROOFLINE_HOOK_APPROVE_BUDGET: '5', PROOFLINE_HOOK_LOCK_WAIT: '2' }); } finally { stop(pid); }
   const msg = (/"systemMessage":"([^"]*)"/.exec(out) ?? ['', ''])[1];
-  assert.match(msg, /^proofline: approval NOT recorded: LC waive:QA-1: the project was busy \(lock timeout after 1s, tried [23] times\): your approval was not recorded, send it again \(log: \.agents\/local\/approve\.log\)\.$/, out);
+  assert.match(msg, /^proofline: approval NOT recorded: LC waive:QA-1: the project was busy \(lock timeout after 1s, tried (1 time|[2-3] times)\): your approval was not recorded, send it again \(log: \.agents\/local\/approve\.log\)\.$/, out);
   assert.deepEqual(approvals(d), []);
 });
 
