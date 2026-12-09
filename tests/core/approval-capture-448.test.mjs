@@ -72,13 +72,20 @@ function hookStep(d, budgetMs, lockWait) {
 }
 /**
  * Another command holds a lock of the tree D (default the shared lock): a process that lives SECS seconds (an orphan, so its end is seen by kill -0 while this process sleeps).
+ * A448 (issue 475 AC-2): the holder is a Node process started by a short-lived Node parent, so its pid is the one `process.kill(pid, 0)` of the lock check sees on every platform
+ * (an MSYS shell's `$!` is no Windows pid: the lock looked dead and was taken, A267). The parent writes the pid to a file and has no pipe the holder could keep open (spawnSync
+ * would wait for a detached grandchild that inherited it on Windows).
  * @param {string} d @param {number} secs @param {string} [name]
  */
 function holdLock(d, secs, name = 'shared.lock') {
-  const r = spawnSync('sh', ['-c', `sleep ${secs} >/dev/null 2>&1 & echo $!`], { encoding: 'utf8' });
-  const pid = Number(r.stdout.trim());
-  mkdirSync(`${d}/.agents/local/locks/${name}`, { recursive: true });
-  writeFileSync(`${d}/.agents/local/locks/${name}/pid`, `${pid}\n`);
+  const dir = `${d}/.agents/local/locks/${name}`;
+  mkdirSync(dir, { recursive: true });
+  const park = `setTimeout(() => {}, ${Math.round(secs * 1000)})`;
+  const starter = `const c = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(park)}], { detached: true, stdio: 'ignore' }); c.unref(); require('node:fs').writeFileSync(process.argv[1], c.pid + '\\n');`;
+  const r = spawnSync(process.execPath, ['-e', starter, `${dir}/pid`], { stdio: 'ignore' });
+  assert.equal(r.status, 0, 'the lock holder was started');
+  const pid = Number(readFileSync(`${dir}/pid`, 'utf8').trim());
+  assert.doesNotThrow(() => process.kill(pid, 0), 'premise: the holder is alive');
   return pid;
 }
 const stop = (/** @type {number} */ pid) => { try { process.kill(pid); } catch { /* ended */ } };

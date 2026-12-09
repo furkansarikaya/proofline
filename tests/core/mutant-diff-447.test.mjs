@@ -11,6 +11,7 @@ import path from 'node:path';
 import { before, test } from 'node:test';
 import { cleanEnv, project, refused, useCoreRun } from '../lib/harness.mjs';
 import { run as runCore } from '../../control-plane/agents/scripts/proofline-core.mjs';
+import { sameOpenedFile } from '../../control-plane/agents/scripts/core/testreviewresults.mjs';
 import { accepted, warm } from './evidence-repair-lib.mjs';
 import { A } from './lifecycle-s2-lib.mjs';
 
@@ -105,19 +106,26 @@ test('AC-2 diff: a second record of the same mutant writes a new copy and keeps 
 
 // A439 (review of A438): a diff that creates content from nothing, an empty hunk, a `\` line outside a hunk and a CRLF diff (git apply refuses it: unreplayable) are refused;
 // a FIFO given as --diff is refused without being opened for a blocking read; a FIFO swapped in for a recorded copy makes mutant-list say so instead of hanging
-test('A439: creation and empty hunks, a stray backslash line, CRLF and a FIFO input are refused', () => {
+/** Windows has no named pipe made by mkfifo (A448: the FIFO checks run on POSIX only; the diff checks run everywhere). */
+const noFifo = process.platform === 'win32' ? 'mkfifo does not exist on Windows' : false;
+
+test('A439: creation and empty hunks, a stray backslash line and CRLF are refused', () => {
   const d = fresh();
   const H = '--- a/impl.txt\n+++ b/impl.txt\n';
   refused(BR(d, [...REC, '--diff', scratch(d, 'c.diff', `${H}@@ -0,0 +1 @@\n+x\n`)]), 'a creation hunk', 'removes or keeps no line');
   refused(BR(d, [...REC, '--diff', scratch(d, 'e.diff', `${H}@@ -1,0 +1,0 @@\n`)]), 'an empty hunk', 'removes or keeps no line');
   refused(BR(d, [...REC, '--diff', scratch(d, 'b.diff', `\\ No newline at end of file\n${mutantOf(d, 'X')}`)]), 'a backslash line outside a hunk', 'line 1 is not a plain unified diff');
   refused(BR(d, [...REC, '--diff', scratch(d, 'crlf.diff', mutantOf(d, 'X').replaceAll('\n', '\r\n'))]), 'a CRLF diff', 'carriage return');
+});
+
+test('A439: a FIFO input is refused', { skip: noFifo }, () => {
+  const d = fresh();
   mkdirSync(path.join(d, RUN, 'scratch'), { recursive: true });
   spawnSync('mkfifo', [path.join(d, RUN, 'scratch/fifo.diff')]);
   refused(BR(d, [...REC, '--diff', `${RUN}/scratch/fifo.diff`]), 'a FIFO', 'not a regular file');
 });
 
-test('A439: a FIFO swapped in for a recorded copy is reported by mutant-list, which does not block on it', () => {
+test('A439: a FIFO swapped in for a recorded copy is reported by mutant-list, which does not block on it', { skip: noFifo }, () => {
   const d = fresh();
   accepted(BR(d, [...REC, '--diff', scratch(d, 'm1.diff', mutantOf(d, 'X'))]), 'record');
   const dir = path.join(d, RUN, 'reviews/test-trust/tests/mutants');
@@ -126,4 +134,23 @@ test('A439: a FIFO swapped in for a recorded copy is reported by mutant-list, wh
   const r = spawnSync('sh', ['.agents/scripts/agent.sh', 'build-record', 'LC', 'mutant-list'], { cwd: d, encoding: 'utf8', env: cleanEnv({ AGENT_ROLE: 'implementer' }), timeout: 20000 });
   assert.equal(r.signal, null, 'mutant-list did not hang');
   assert.match(`${r.stdout}${r.stderr}`, /diff=\S+ sha=[0-9a-f]{12} \(altered: not a regular file\)$/m, `${r.stdout}${r.stderr}`);
+});
+
+// A448 (issue 475 AC-1): the post-open identity check of --diff. On POSIX the inode and device of the path and of the open descriptor must agree (a file swapped in between is
+// refused, A439); on Windows an lstat and an fstat of the same file do not report the same ino/dev (likely libuv reports another volume serial or file id through the path than through the handle; not shown), so there the size and mtime of
+// the two must agree (the real path is compared by the caller). Injected stat results: the Windows case is covered on every host.
+test('A448 sameOpenedFile: POSIX compares inode and device; Windows compares size and mtime, not the unreliable ino/dev', () => {
+  const st = (/** @type {number} */ ino, /** @type {number} */ dev, /** @type {number} */ size, /** @type {number} */ mtimeMs) => ({ ino, dev, size, mtimeMs });
+  const opened = st(4242, 16777220, 88, 1765296000123.5);
+  assert.equal(sameOpenedFile(st(4242, 16777220, 88, 1765296000123.5), opened, 'linux'), true, 'posix: the same file is accepted');
+  assert.equal(sameOpenedFile(st(4243, 16777220, 88, 1765296000123.5), opened, 'linux'), false, 'posix: another inode (a swapped file of the same size and mtime) is refused');
+  assert.equal(sameOpenedFile(st(4242, 16777221, 88, 1765296000123.5), opened, 'darwin'), false, 'posix: another device is refused');
+  assert.equal(sameOpenedFile(st(4242, 16777220, 89, 1765296000999), opened, 'linux'), true, 'posix: identity is the inode, size and mtime are not consulted (the bytes read are judged)');
+  // win32: the lstat and the fstat of one file differ in ino and dev (seen on the Windows runner, run 48337358561)
+  const winOpened = st(2814749767106560, 0, 88, 1765296000123.5);
+  assert.equal(sameOpenedFile(st(2814749767106561, 3043215660, 88, 1765296000123.5), winOpened, 'win32'), true, 'win32: the same file with differing ino/dev is accepted');
+  assert.equal(sameOpenedFile(st(2814749767106561, 3043215660, 89, 1765296000123.5), winOpened, 'win32'), false, 'win32: a different size is refused');
+  assert.equal(sameOpenedFile(st(2814749767106561, 3043215660, 88, 1765296000124), winOpened, 'win32'), false, 'win32: a different mtime is refused');
+  assert.equal(sameOpenedFile(null, winOpened, 'win32'), false, 'win32: no stat of the path is refused');
+  assert.equal(sameOpenedFile(null, opened, 'linux'), false, 'posix: no stat of the path is refused');
 });
