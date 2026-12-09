@@ -154,3 +154,27 @@ test('AC-5: the lead\'s knowledge step and its role file name agent.sh issue-cre
   const lead = readFileSync(path.join(repo, 'roles/lead.md'), 'utf8');
   assert.match(lead, /A tracker issue you open yourself \(a follow-up\) goes only through `agent\.sh issue-create "<title>" <body-file>`, which runs the task validator before the tracker sees it/);
 });
+
+test('A442 (issue #460 AC-3, AC-1): with no label argument the body\'s `## Labels` become the issue\'s labels, an unknown one is left out with a warning and the issue is still created; the lead may then edit it with no run', () => {
+  const dir = project();
+  try {
+    writeFileSync(path.join(dir, 'followup.md'), `${BODY_FULL}\n## Labels\n\n- bug\n- nope\n`);
+    const g = fakeGh();
+    const r = C(dir, ['issue-create', TITLE, 'followup.md'], { gh: g.gh });
+    assert.equal(r.status, 0, r.text);
+    assert.equal(r.out, 'created GH-43\n');
+    assert.deepEqual(g.st.created[0].labels, ['bug']);
+    assert.match(r.err, /^warning: GH-43: github adapter: the repository has no label named nope; it was left out$/m);
+    assert.equal(readFileSync(path.join(dir, '.agents/local/tracker/created.tsv'), 'utf8'), 'github\tGH-43\n');
+    g.st.calls = [];
+    const e = C(dir, ['cli', 'task-op', 'edit', 'GH-43', 'A better title', '-'], { gh: g.gh });
+    assert.equal(e.status, 0, e.text);
+    assert.match(e.out, /^edited$/m);
+    assert.ok(g.st.calls.includes('issue edit 43 --title A better title'), g.st.calls.join('\n'));
+    // an issue proofline did not create keeps the A393 refusal
+    g.st.calls = [];
+    const x = C(dir, ['cli', 'task-op', 'edit', 'GH-44', 'T', '-'], { gh: g.gh });
+    assert.match(x.err, /^warning: GH-44: task-op edit needs the run of GH-44 \(its recorded source names the issue\); nothing was sent; the run goes on$/m);
+    assert.ok(!g.st.calls.some((c) => c.startsWith('issue edit')), g.st.calls.join('\n'));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

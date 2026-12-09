@@ -8,7 +8,7 @@
 //   create <title> <body-file> [labels] | edit <ID> <title|-> <body-file|-> | comments <ID> | cancel <ID>   (A393, both)
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { MAP_STATES, MAX_STEPS, STATUS_STATES, checkId, commentsText, die, importEngine, isFile, labelList, printSteps, readText, requireRun, sha, statusCheck, statusComment, taskText, typedText, usage } from './lib.mjs';
+import { MAP_STATES, MAX_STEPS, STATUS_STATES, checkId, commentsText, die, importEngine, isFile, labelList, printSteps, readText, requireRun, requireRunOrCreated, sha, statusCheck, statusComment, taskText, typedText, usage } from './lib.mjs';
 import { latin1Buf } from '../wirebytes.mjs';
 import { asciiLower, asciiUpper } from '../shellglob.mjs';
 
@@ -211,7 +211,7 @@ export async function runJira(a, argv) {
       keyOk(id);
       const w = taskArgs(a, argv[2], argv[3]);
       if (w.title === undefined && w.body === undefined) usage(a, 'jira.sh edit <KEY-N> <title|-> <body-file|->  (at least one of the two)');
-      requireRun(a, 'jira', id);
+      requireRunOrCreated(a, 'jira', id); // A442: or an issue task-op create made here
       ready();
       done(a, id, 'edit', await ops.edit(id, w), 'edited');
       return;
@@ -455,7 +455,7 @@ export async function runLinear(a, argv) {
       keyOk(id);
       const w = taskArgs(a, argv[2], argv[3]);
       if (w.title === undefined && w.body === undefined) usage(a, 'linear.sh edit <TEAM-N> <title|-> <body-file|->  (at least one of the two)');
-      requireRun(a, 'linear', id);
+      requireRunOrCreated(a, 'linear', id); // A442: or an issue task-op create made here
       ready();
       done(a, id, 'edit', await ops.edit(id, w), 'edited');
       return;

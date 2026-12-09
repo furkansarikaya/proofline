@@ -36,6 +36,16 @@ export function alwaysProtected(rel0) {
 }
 
 /**
+ * A442 (issue 460): the record of the tracker issues proofline created (`.agents/local/tracker/`, core adapters/lib.mjs createdRecord) lets `task-op edit` reach an issue
+ * with no run, so no agent writes it, in a run or not, the lead and every role alike (with no run the other `.agents/local/` rules hold for the lead's session only).
+ * @param {string} rel0
+ */
+export function controlRecord(rel0) {
+  const rel = isWin() ? lowerAscii(rel0) : rel0;
+  return rel === '.agents/local/tracker' || rel.startsWith('.agents/local/tracker/');
+}
+
+/**
  * The spelling the deny-lists use for the names they know. A volume that folds case (NTFS always; elsewhere what the probe of lib/fscase.mjs finds, A278) lets a
  * file that does not exist yet keep the case it was typed with: `.CLAUDE/Settings.Local.json` and `.agents/runs/ID/Gates/x` become `.claude/settings.local.json` and
  * `.agents/runs/ID/gates/x` before any comparison. Names fold by NFC and lower case (lib/fscase.mjs fold), so a different Unicode normalization form is fixed too.

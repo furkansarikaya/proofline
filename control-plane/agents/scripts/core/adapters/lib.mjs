@@ -3,8 +3,9 @@
 // STRINGS (latin1) for file contents, so that UTF-8 text passes through untouched. Issue and task text is data: it is copied, never evaluated.
 // Exit codes of every adapter: 0 ok, 1 failure, 2 usage, 3 import is missing canonical fields.
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { sharedRoot } from '../paths.mjs';
 import { asciiLower, asciiUpper } from '../shellglob.mjs';
 import { latin1Buf } from '../wirebytes.mjs';
 import { textHoldsSecret } from '../secretscan.mjs';
@@ -104,6 +105,32 @@ export function adapterArgs(argv, back = false) {
 export const labelList = (s) => (s ?? '').split(',').map((l) => l.trim()).filter((l) => l !== '' && !/[\x00-\x1f\x7f]/.test(l));
 
 /**
+ * A442 (issue 460): the labels of a task text's `## Labels` section (the section the github, gitlab, jira and linear templates write), as the comma separated `create`
+ * argument, or '' when it has none: list items (`- bug`) or comma separated words, backticks dropped, a `{{...}}` placeholder, an HTML comment and anything inside a code
+ * fence left out; the section ends at the next heading of level 1 or 2. Text from a body file the user approved; the adapter still checks it (typedText) and leaves out a
+ * label the tracker does not have. @param {string} text
+ */
+export function bodyLabels(text) {
+  /** @type {string[]} */ const got = [];
+  let fence = ''; let inside = false;
+  for (const l of text.split(/\r?\n/)) {
+    const f = /^ {0,3}(`{3,}|~{3,})/.exec(l);
+    if (f) { if (fence === '') fence = f[1]; else if (f[1][0] === fence[0] && f[1].length >= fence.length) fence = ''; continue; }
+    if (fence !== '') continue;
+    const h = /^ {0,3}(#{1,6})[ \t]+(.*?)[ \t#]*$/.exec(l);
+    if (h) {
+      if (inside && h[1].length <= 2) break;
+      if (!inside && h[1].length === 2 && asciiLower(h[2]) === 'labels') inside = true;
+      continue;
+    }
+    if (!inside || /^\s*<!--/.test(l) || /^\s*\{\{.*\}\}\s*$/.test(l)) continue;
+    const item = /^\s*[-*+][ \t]+(.*)$/.exec(l);
+    got.push((item ? item[1] : l).replace(/`/g, ''));
+  }
+  return [...new Set(labelList(got.join(',')))].join(',');
+}
+
+/**
  * The source a run's task was imported from (A390): the first non-empty line after the first `## Context` heading outside a code fence must be the importer's
  * `Source: <tracker> <url>` line. An issue's own text comes before it (the Goal) or later, and a look-alike inside a fence or elsewhere never takes its place.
  * @param {string} text the run's TASK.md @returns {{ tracker: string, url: string } | null}
@@ -160,6 +187,48 @@ export function requireRun(a, adapter, id) {
   const t = readText(`${a.root}/.agents/runs/${id}/TASK.md`);
   if (t === null) die(a, `${id} has no run here, so its issue cannot be told from a recorded source; nothing was sent`);
   if (recordedKey(adapter, t) !== id) die(a, `the run of ${id} did not record the ${adapter} issue ${id} as its source; nothing was sent`);
+}
+
+/**
+ * A442 (issue 460, amends A393 SEC-1): the record of the tracker issues `cli task-op create` made in this project, one `<adapter><TAB><ID>` line each, in the main
+ * tree's `.agents/local/tracker/created.tsv` (never tracked). Only the control plane writes it: the runtime hook refuses every agent write under `.agents/local/`
+ * outside its few agent folders (adapters/claude/hooks/guards/paths.mjs pathOk, nrPathOk). @param {string} root @param {NodeJS.ProcessEnv | undefined} env
+ */
+export const createdRecord = (root, env) => `${sharedRoot(root, env)}/.agents/local/tracker/created.tsv`;
+
+/** Is P a plain file or folder (no link) on a chain without links from `.agents/local` down? @param {string} p @param {boolean} dir */
+function plain(p, dir) {
+  try { const st = lstatSync(p); return dir ? st.isDirectory() : st.isFile() && st.nlink === 1; } catch { return false; }
+}
+
+/** A442: did `task-op create` make the ADAPTER issue ID here (the record names it; a record that is a link or a hard-linked file names nothing)? @param {string} root @param {NodeJS.ProcessEnv | undefined} env @param {string} adapter @param {string} id */
+export function createdHere(root, env, adapter, id) {
+  const f = createdRecord(root, env);
+  const d = path.dirname(f);
+  if (!plain(path.dirname(d), true) || !plain(d, true) || !plain(f, false)) return false;
+  return (readText(f) ?? '').split('\n').includes(`${adapter}\t${id}`);
+}
+
+/** A442: record that `task-op create` made the ADAPTER issue ID (best effort: a folder or file that is a link is left alone). @param {string} root @param {NodeJS.ProcessEnv | undefined} env @param {string} adapter @param {string} id */
+export function recordCreated(root, env, adapter, id) {
+  const f = createdRecord(root, env);
+  const d = path.dirname(f);
+  try {
+    mkdirSync(d, { recursive: true });
+    if (!plain(path.dirname(d), true) || !plain(d, true) || (existsSync(f) && !plain(f, false))) return false;
+    if (createdHere(root, env, adapter, id)) return true;
+    appendFileSync(f, `${adapter}\t${id}\n`);
+    return true;
+  } catch { return false; }
+}
+
+/**
+ * A442 (amends A393 SEC-1 for `edit` only): an issue with no run here may be edited when `task-op create` made it here (createdRecord); a run of ID, or no record,
+ * keeps requireRun. @param {Adapter} a @param {string} adapter @param {string} id
+ */
+export function requireRunOrCreated(a, adapter, id) {
+  if (readText(`${a.root}/.agents/runs/${id}/TASK.md`) === null && createdHere(a.root, a.env, adapter, id)) return;
+  requireRun(a, adapter, id);
 }
 
 /**
