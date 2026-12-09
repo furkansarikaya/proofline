@@ -100,12 +100,11 @@ export function answer(ctx, args) {
     // bound to the ASKING session: the question names the session that asked it (the lead's run); a prompt of another session is not its answer, and a
     // question without a known asking session records nothing
     const askedSession = gateField(ctx, q, 'asked_session');
-    // issue 448 (AC-3): a question without an asking session (a specialist's NEEDS_INPUT, an ask where the session was unknown) is answered only by the exact text of one of its
-    // options (exactAnswer); an assumption or another user-only question still needs the asking session
-    const qlines = fileLines(ctx, q);
-    if (askedSession === '' && (qlines.some((l) => TOKEN_LINE.test(l)) || userOnlyKind(qlines) !== '')) fail(`question ${n} has no asking session on record: the user's answer is not recorded from a message (ask again with ask)`);
-    if (askedSession !== '' && safeSession(askedSession) !== handed.session) fail(`this message is from another session than the one that asked question ${n}`);
-    strict = askedSession === '' || !closedQuestion(qlines);
+    if (askedSession === '') fail(`question ${n} has no asking session on record: the user's answer is not recorded from a message (ask again with ask)`);
+    if (safeSession(askedSession) !== handed.session) fail(`this message is from another session than the one that asked question ${n}`);
+    // issue 448 (AC-3): a question asked in this session whose options the A410 forms do not read (lettered option lines, several items) is answered by the exact text of one
+    // option (exactAnswer). A question without an asking session stays the lead's to record (A171, #187: the safe side)
+    strict = !closedQuestion(fileLines(ctx, q));
     // a question mark anywhere: the user is asking, not answering (as for approvals); A410: an answer form in the first line or sentence of a longer message is judged on its own (findAnswer)
     if (handed.text.includes('?') && fileLines(ctx, q).some((l) => TOKEN_LINE.test(l))) fail(`this message holds a question mark, so it is not an answer to question ${n}`);
     // strictly newer than the question (a message of the same second as the question is not its answer)

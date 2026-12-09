@@ -2,7 +2,7 @@
 // Issue 448: the approval capture of the prompt hook. AC-1: a busy lock is tried again within the hook's budget and, when it stays busy, the user is told in one line to send the
 // approval again (never silent). AC-2: a request that a record made unanswerable (the run is terminal, the finding waived, or a newer record of its gate no longer holds it) is closed
 // once, naming that record, and is never tried or listed again; a request a later fix round needs again is not closed. AC-3: the exact text of one option of an open question is the
-// user's answer (answered_by=user), also for a question without an asking session; anything ambiguous records nothing and says so. AC-4: approval lines plus "waive <ID>: <reason>"
+// user's answer (answered_by=user) for a question asked in this session (a question without an asking session stays the lead's); anything ambiguous records nothing and says so. AC-4: approval lines plus "waive <ID>: <reason>"
 // lines record each approval and each reason once, as if sent separately; any other text makes the whole message ambiguous, and a reason is never read as an approval.
 // The approval boundary: every way to forge or double-record an approval through these paths is a row of a table here.
 import assert from 'node:assert/strict';
@@ -422,12 +422,17 @@ test('448 AC-4 (approval boundary table): per line as if sent separately: an unk
   assert.deepEqual(waivers(r), []);
 });
 
-/** A question file as a specialist's NEEDS_INPUT writes it (no asking session). @param {string} d @param {string} n @param {string} body */
-function plantQuestion(d, n, body) {
+/**
+ * A question file: the lead relayed it with `ask` in the session s1 (asked_session), or, with SESSION '', as a specialist's NEEDS_INPUT writes it (no asking session: the user's
+ * answer is never recorded from a message, A171, #187). @param {string} d @param {string} n @param {string} body @param {string} [session]
+ */
+function plantQuestion(d, n, body, session = 's1') {
   mkdirSync(`${d}/${RUN}/questions`, { recursive: true });
-  writeFileSync(`${d}/${RUN}/questions/${n}.md`, `from: reviewer\nfocus: rules\ngrill: no\nresult: results/001-reviewer.result.md\nasked_at: 1000\n---\n${body}`);
+  writeFileSync(`${d}/${RUN}/questions/${n}.md`, `from: reviewer\nfocus: rules\ngrill: no\nresult: results/001-reviewer.result.md\nasked_at: 1000\n${session !== '' ? `asked_session: ${session}\n` : ''}---\n${body}`);
 }
 const SIZEQ = '1. Review size: 41 files, 2300 lines counted. How should the review go on?\n   options: (a) continue in risk order; (b) narrow the scope to the changed module\n   recommended: (a)\n';
+/** The same question with lettered option lines: the A410 forms do not read it, so only the exact text of an option answers it (exactAnswer). */
+const LETQ = '1. Review size: 41 files, 2300 lines counted. How should the review go on?\n   a) continue in risk order\n   b) narrow the scope to the changed module\n';
 
 /** `answer N --captured` the way the prompt hook runs it, with the message it handles. @param {string} d @param {string} n @param {string} text */
 function hookAnswer(d, n, text) {
@@ -443,7 +448,7 @@ function hookAnswer(d, n, text) {
   return { status, text: Buffer.concat(out).toString('utf8') };
 }
 
-test('448 AC-3: the exact text of one option of the open question is the user\'s answer (answered_by=user), also without an asking session; the real hook records it', () => {
+test('448 AC-3: the exact text of one option of the open question asked in this session is the user\'s answer (answered_by=user); the real hook records it', () => {
   assert.deepEqual(optionTexts(SIZEQ.split('\n')), ['continue in risk order', 'narrow the scope to the changed module']);
   assert.deepEqual(optionTexts('1. Go on?\n   options: "continue in risk order" (recommended) | "stop"\n'.split('\n')), ['continue in risk order', 'stop']);
   assert.deepEqual(optionTexts('1. Go on?\n   a) continue in risk order (recommended)\n   b) narrow the scope\n'.split('\n')), ['continue in risk order', 'narrow the scope']);
@@ -453,7 +458,7 @@ test('448 AC-3: the exact text of one option of the open question is the user\'s
   const r = hookAnswer(d, '1', 'continue in risk order');
   assert.equal(r.status, 0, r.text);
   assert.match(file(d, 'questions/001.answer.md'), /^answered_by: user$/m);
-  // the real prompt hook (the question has no asking session, as a reviewer's NEEDS_INPUT)
+  // the real prompt hook (the lead relayed the question in this session, the T-1 case)
   const h = implemented();
   writeFileSync(`${h}/.agents/local/ACTIVE_RUN`, 'LC\n');
   plantQuestion(h, '001', SIZEQ);
@@ -523,22 +528,30 @@ test('448 AC-1 for answers (review 2): a busy lock of one worktree stops only th
 });
 
 test('448 AC-3 (boundary table): anything but the exact option text, an ambiguous match, a replay, the lead\'s own text and a question that needs its session record nothing as the user\'s', () => {
+  const a410 = implemented();
+  plantQuestion(a410, '001', SIZEQ);
   const base = implemented();
-  plantQuestion(base, '001', SIZEQ);
+  plantQuestion(base, '001', LETQ);
+  // (an options line is an A410 closed question: its own forms answer it too, a bare letter among them; the lettered lines only by the exact text)
+  for (const msg of ['a', '(a)']) {
+    const d = copyOf(a410);
+    assert.equal(hookAnswer(d, '1', msg).status, 0, `${msg}: the A410 letter form`);
+    assert.match(file(d, 'questions/001.answer.md'), /^answer: continue in risk order$/m);
+  }
   /** @type {string[]} */ const rows = [
     'continue in risk order please', 'continue in risk order?', "don't continue in risk order", 'continue', 'a', '(a)', 'risk order',
     '> continue in risk order', 'continue in risk order\nnarrow the scope to the changed module', 'yes', 'continue in risk order, but not now',
     'continue in risk order or narrow the scope to the changed module', 'GH-9: continue in risk order', 'question 2: continue in risk order',
   ];
-  for (const msg of rows) {
-    const d = copyOf(base);
+  for (const [b, msg] of [...rows.map((m) => /** @type {[string, string]} */ ([base, m])), ...rows.filter((m) => !['a', '(a)'].includes(m)).map((m) => /** @type {[string, string]} */ ([a410, m]))]) {
+    const d = copyOf(b);
     const r = hookAnswer(d, '1', msg);
     assert.notEqual(r.status, 0, `${msg}: recorded: ${r.text}`);
     assert.ok(!existsSync(`${d}/${RUN}/questions/001.answer.md`), `${msg}: an answer was written`);
   }
   // two open questions share the option: nothing is recorded and the refusal says how to name the one meant; naming it records that one only
   const two = copyOf(base);
-  plantQuestion(two, '002', SIZEQ.replace('41 files', '12 files'));
+  plantQuestion(two, '002', LETQ.replace('41 files', '12 files'));
   const amb = hookAnswer(two, '1', 'continue in risk order');
   assert.notEqual(amb.status, 0);
   assert.match(amb.text, /the answer is ambiguous: "continue in risk order" is also an option of question 2 of LC, so nothing is recorded for question 1; answer with "LC: question 1: continue in risk order"/, amb.text);
@@ -555,7 +568,7 @@ test('448 AC-3 (boundary table): anything but the exact option text, an ambiguou
   assert.deepEqual(names(h, 'questions', /\.answer\.md$/), []);
   // the same message twice: the second is refused (one message answers once)
   const rp = copyOf(base);
-  plantQuestion(rp, '002', '1. And the docs?\n   options: (a) continue in risk order; (b) skip them\n');
+  plantQuestion(rp, '002', '1. And the docs?\n   a) continue in risk order\n   b) skip them\n');
   assert.equal(hookAnswer(rp, '2', 'question 2: continue in risk order').status, 0);
   /** replay: the hook hands over the same capture again */
   const again = hookAnswer(rp, '2', 'question 2: continue in risk order');
@@ -564,9 +577,23 @@ test('448 AC-3 (boundary table): anything but the exact option text, an ambiguou
   const l = copyOf(base);
   accepted(A(l, ['answer', 'LC', '1'], { input: 'continue in risk order\n' }), 'the lead types');
   assert.match(file(l, 'questions/001.answer.md'), /^answered_by: lead$/m);
+  // a question without an asking session (a specialist's NEEDS_INPUT the lead did not relay with ask) records nothing from a message, the exact option neither (A171, #187);
+  // the real hook records nothing either: the lead records it as the lead's
+  const ns = implemented();
+  plantQuestion(ns, '001', SIZEQ, '');
+  const nr = hookAnswer(ns, '1', 'continue in risk order');
+  assert.notEqual(nr.status, 0); assert.match(nr.text, /has no asking session on record/);
+  writeFileSync(`${ns}/.agents/local/ACTIVE_RUN`, 'LC\n');
+  hook(ns, 'continue in risk order');
+  assert.ok(!existsSync(`${ns}/${RUN}/questions/001.answer.md`), 'a question without an asking session was answered from a message');
+  // a question asked in another session records nothing from this one
+  const os = implemented();
+  plantQuestion(os, '001', SIZEQ, 's2');
+  const or = hookAnswer(os, '1', 'continue in risk order');
+  assert.notEqual(or.status, 0); assert.match(or.text, /another session than the one that asked/);
   // an assumption question without an asking session still records nothing from a message
   const s = copyOf(base);
-  plantQuestion(s, '002', '1. High-risk assumption AS-1 is unverified\n   ASSUMPTION: AS-1@abc123def456\n   options: "accept AS-1" | the corrected fact\n');
+  plantQuestion(s, '002', '1. High-risk assumption AS-1 is unverified\n   ASSUMPTION: AS-1@abc123def456\n   options: "accept AS-1" | the corrected fact\n', '');
   const as = hookAnswer(s, '2', 'accept AS-1');
   assert.notEqual(as.status, 0); assert.match(as.text, /no asking session on record/);
 });

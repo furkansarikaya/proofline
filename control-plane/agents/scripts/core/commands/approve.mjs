@@ -132,7 +132,8 @@ function approvePendingCommand(ctx, args) {
     const shown = t === '-' ? '' : t;
     if (rc === 0) lines += `approved: ${shown} ${ks.join(' ')}: ${l}\n`;
     // issue 448: a refusal is said only for a request the message names (a message about something else is no approval of it, whatever the step met); a busy lock asks for the message again
-    else if (!namesKind(ctx, part.text, t, ks)) { /* not meant for these requests */ }
+    // (only when the capture could be read: a capture refused as unsafe, a link or a hard link, is said for every request, as before issue 448; it approves nothing)
+    else if (cap !== null && !namesKind(ctx, part.text, t, ks)) { /* not meant for these requests */ }
     else if (busy) lines += `resend: ${shown} ${ks.join(' ')}: the project was busy (${l.replace(/:.*$/, '')}, tried ${tries} time${tries > 1 ? 's' : ''}): your approval was not recorded, send it again\n`;
     else if (!output.includes('contain no approval phrase') && !output.includes('none of the open requests')) lines += `not recorded: ${shown} ${ks.join(' ')}: ${l}\n`;
   }
