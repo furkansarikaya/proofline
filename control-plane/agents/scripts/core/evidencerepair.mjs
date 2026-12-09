@@ -64,6 +64,29 @@ export function parseRunnerDurations(text, keepDuplicates = false) {
   return out;
 }
 
+/**
+ * A437 (issue 449): the names of the failing tests a runner's output shows, in order, each once, at most MAX: the line shapes parseRunnerDurations reads, failed (`✖ name (12ms)`,
+ * `not ok 3 - name`, `--- FAIL: name (0.01s)`, `✕ name`, `× name`, `FAILED path::name`). A summary that repeats a name adds nothing. @param {string} text @param {number} [max]
+ */
+export function parseRunnerFailures(text, max = 5) {
+  /** @type {string[]} */ const out = [];
+  /** the indent of the last failed line: a failed line less indented than it closes a suite (node's spec and TAP print the parent after its children) */
+  let last = -1;
+  // eslint-disable-next-line no-control-regex
+  for (const line of text.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').split('\n')) {
+    const m = /^(\s*)(?:[✖✕×]|--- FAIL:)\s*(.+?)\s*(?:\((\d+(?:\.\d+)?)\s*(?:ms|s)\))?\s*$/.exec(line) ?? /^(\s*)not ok \d+ - (.+?)(?: # .*)?\s*$/.exec(line) ?? /^()FAILED (\S+)/.exec(line);
+    if (!m) { if (/^\S/.test(line) && !/^test at /.test(line)) last = -1; continue; }
+    const indent = m[1].length; const name = m[2].trim();
+    const parent = indent < last;
+    last = indent;
+    // a suite that closes, the file line of node's runner, the summary heading, a name already listed
+    if (parent || name === '' || /^failing tests:?$/i.test(name) || /^\S+\.(?:[cm]?[jt]sx?)$/.test(name) || out.includes(name)) continue;
+    out.push(name);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
 /** Every result line of a runner's output, duplicates kept, names as byte strings (a test body can echo a line that looks like a result: A358 refuses a name that shows twice). @param {string} text */
 export function runnerEntriesAll(text) { return parseRunnerDurations(text, true).map((e) => ({ name: bytes(e.name), ms: e.ms })); }
 

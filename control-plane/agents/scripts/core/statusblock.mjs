@@ -204,6 +204,14 @@ export function statusBlockBody(ctx, id, event0, prArg) {
   return out;
 }
 
+/**
+ * A437 (issue 449): the task adapter of a run: `markdown` when the run recorded it as its task source (RUN.yaml `completion_report.adapter`; a local task started from free text
+ * under a tracker), else `tasks.adapter`. The status blocks, the completion report and the delivery's task-file steps read it. @param {Context} ctx @param {string} dir
+ */
+export function runSourceAdapter(ctx, dir) {
+  return sectionValue(ctx, dir, 'completion_report', 'adapter') === 'markdown' ? 'markdown' : ctx.config().get('tasks.adapter', 'markdown');
+}
+
 /** @param {string} f */
 function readJsonl(f) { try { return readFileSync(f, 'latin1'); } catch { return ''; } }
 
@@ -214,7 +222,7 @@ function readJsonl(f) { try { return readFileSync(f, 'latin1'); } catch { return
  */
 function run(ctx, id, event, pr, seconds) {
   if (!validTaskId(id)) return 'invalid task id';
-  const adapter = ctx.config().get('tasks.adapter', 'markdown');
+  const adapter = runSourceAdapter(ctx, runDir(ctx, id));
   if (!adapterExists(ctx.root, adapter)) return `unknown task-integration adapter: ${adapter}`;
   // A396: a tracker's issue gets the block only when the run records it as its source (the same check as every tracker sync)
   const unrecorded = unrecordedIssue(ctx, adapter, id, fileText(ctx, `${runDir(ctx, id)}/TASK.md`) ?? '');

@@ -39,7 +39,7 @@ import { sharedDirOf, sortedNames } from './approvals.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 import { bytes } from './config.mjs';
 import { rebindQaPlan, recordQaBind } from './qarebind.mjs';
-import { coverText, recordPlanRest, siblingClass, siblingScan } from './siblingscope.mjs';
+import { coverText, recordPlanRest, siblingClass, siblingInClass, siblingScan } from './siblingscope.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -174,9 +174,14 @@ function planRollbackPresent(text) {
   return false;
 }
 
-/** `split_token ID COUNT` @param {Context} ctx @param {string} dir @param {number} n */
+/**
+ * `split_token ID COUNT`. A437 (issue 449): the paths of `## Sibling tests` that are in-class siblings (`siblingInClass` of A403: an existing test or fixture data under a top-level test
+ * folder) are left out, so an amendment that only adds such tests keeps the split answer the user gave for the plan; any other scope path, a product file with a test-like name listed
+ * there included, is part of the token and asks again. @param {Context} ctx @param {string} dir @param {number} n
+ */
 function splitToken(ctx, dir, n) {
-  const paths = sorted(scopePaths(planScope(ctx, dir).rows));
+  const pk = new PathKinds(ctx);
+  const paths = sorted(scopePaths(planScope(ctx, dir).rows.filter(([p, c]) => c !== 'SIBLING' || !siblingInClass(pk, p))));
   return `${n}@${sha256(paths.length === 0 ? '' : `${paths.join('\n')}\n`).slice(0, 12)}`;
 }
 

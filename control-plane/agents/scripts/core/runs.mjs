@@ -204,6 +204,7 @@ export function knownControlArtifact(ctx, id, p) {
   }
   const rel = p.slice(`.agents/runs/${id}/`.length);
   if (['TASK.md', 'PLAN.md', 'RUN.yaml', 'COMPLETION_REPORT.md', 'LEDGER.log', 'HOOKS.log', 'VERIFY.md', 'mutation_budget', 'ADVISORY_CHECK.json', 'test-exceptions.base', '.lock/pid'].includes(rel)) return true;
+  if (/^logs\/plan-command-[0-9]+\.log$/.test(rel)) return true; // A437: the output of a plan-listed command the control plane ran and that failed
   if (/^(amendments|dispatch|worker-evidence|decisions|gates|results|reports|questions|approvals|waivers|security|ci-fix|scratch)\//.test(rel)) return true;
   if (/^reviews\/(proof-review\/(plan|rules|small)|test-trust\/(tests|qa)|data-design|proof-review\/config|contract-proof|concurrency-proof|performance-proof|data-migration|visual-proof)\//.test(rel)) return true;
   if (/^design\/[^]*\.(md|json)$/.test(rel)) return true; // the shell's `case` pattern design/*.md also matches design/adr/0001-x.md

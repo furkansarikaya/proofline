@@ -206,7 +206,7 @@ asked (questions plus approval requests; an answer counts as the user's when the
 dispatch timeouts, fix rounds (the `handoff:IMPLEMENTING fix_round=N` rows of the ledger, as the completion report counts them, A410; not the run record's `fix_rounds`, which a waiver or reopen lowers) and delegated steps, run duration, and tokens (sums of the reported values only,
 `n/a` when none). It holds counts and controlled identifiers only: no run id, no path, no name, no free text.
 A scrub check refuses to write it when a line has a character outside a small set or mentions the project
-directory, the repository user, the repository email or `$USER`. `agent.sh friction show [ID]` prints the latest report, or the one of that run.
+directory, the repository user, the repository email or `$USER`. `agent.sh friction show [ID]` prints the latest report, or the one of that run. `friction report` takes no text: text on its stdin is refused with the command that records a note, `agent.sh friction-note <ID> proofline_bug` (A437).
 
 Sending is never automatic. `agent.sh friction issue-cmd` prints the `gh issue create` command a send would run.
 `agent.sh request-approval - report` asks the user; only after their `report` approval (bound to the sha256 of the

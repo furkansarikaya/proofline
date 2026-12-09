@@ -189,7 +189,9 @@ function deliver(dir, id, tools, view, beforeCleanup = () => {}) {
   M(dir, ['deliver-plan', id], { tools });
   say(dir, 'approve delivery', { time: newestRequest(dir, id) + 1 });
   S(dir, ['approve-pending', id]);
-  M(dir, ['deliver-step', id, 'commit'], { tools });
+  const commit = M(dir, ['deliver-step', id, 'commit'], { tools });
+  // a run whose source is its task file (A437) moves it to done/ first, as the commit step's line says
+  if (commit.text.includes(`task-source-done ${id}`)) M(dir, ['task-source-done', id], { tools });
   G(dir, ['add', '-A']);
   G(dir, ['commit', '-qF', `.agents/local/deliver/${id}/COMMIT_MSG`]);
   M(dir, ['deliver-step', id, 'push'], { tools });
@@ -660,6 +662,30 @@ test('an issue started from a rewritten text without the import\'s Source line i
   const local = C(dir, ['publish-completion-report', 'GH-42', 'markdown'], { tools });
   assert.equal(local.status, 0, local.text);
   assert.deepEqual(writes(f.st.calls), [], 'the markdown publish reached the issue');
+});
+
+test('A437: a local task started from free text while tasks.adapter is a tracker records markdown as its task source: every status block and the report go to the task file', () => {
+  const dir = project('github', 'https://github.com/o/r.git');
+  const f = gh42();
+  const tools = { gh: f.gh };
+  const s = C(dir, ['start', 'T-1', '--title', 'Lookup default'], { tools, input: BODY });
+  assert.equal(s.status, 0, s.text);
+  assert.doesNotMatch(s.err, /status block of T-1 was not updated/, s.text);
+  assert.match(readFileSync(path.join(dir, '.agents/runs/T-1/RUN.yaml'), 'utf8'), /^completion_report:\n(?: {2}.*\n)*? {2}adapter: markdown$/m);
+  const pub = toDone(dir, 'T-1', tools); // publish-completion-report T-1 without an adapter argument
+  assert.doesNotMatch(pub.text, /not the recorded source/, pub.text);
+  assert.deepEqual(writes(f.st.calls), [], 'a run with no issue wrote to the tracker');
+  const task = readdirSync(path.join(dir, '.agents/tasks'), { recursive: true }).map(String).find((p) => /T-1-[^/]*\.md$/.test(p));
+  assert.ok(task, 'no task file of T-1');
+  assert.match(readFileSync(path.join(dir, '.agents/tasks', task), 'utf8'), /^<!-- PROOFLINE-STATUS:BEGIN:T-1 -->$/m, 'the task file got no status block');
+  assert.equal(existsSync(path.join(dir, '.agents/local/status-block.log')) ? readFileSync(path.join(dir, '.agents/local/status-block.log'), 'utf8') : '', '', 'a status block update failed');
+  // the delivery treats the task file as the run's source too: it moves to done/ in the commit and gets the final MERGED block
+  const done = deliver(dir, 'T-1', tools, (st, h, b) => { f.pr.state = st; f.pr.head = h; f.pr.branch = b; });
+  assert.match(done.out, /delivery of T-1 complete/, done.text);
+  assert.deepEqual(writes(f.st.calls), [], 'the delivery of a run with no issue wrote to the tracker');
+  assert.ok(G(dir, ['ls-files', '.agents/tasks']).split('\n').includes('.agents/tasks/done/T-1-lookup-default.md'), `the task file was not moved to done/ in the commit: ${G(dir, ['ls-files', '.agents/tasks'])}`);
+  const final = readFileSync(path.join(dir, '.agents/tasks/done/T-1-lookup-default.md'), 'utf8');
+  assert.match(final.slice(final.indexOf('<!-- PROOFLINE-STATUS:BEGIN:T-1 -->')), /MERGED/i, 'the final MERGED status block was not placed');
 });
 
 // ---- A396: the defects a real GitHub trial found (fresh repository labels, leftovers of a worktree run, a never-frozen reopen) ---------------------------------------

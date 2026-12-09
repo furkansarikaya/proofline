@@ -9,11 +9,13 @@
 //   calibrate              print config suggestions from metrics and plans. Read-only: it never edits a file.
 // The report holds counts and controlled identifiers only (roles, gates, runtimes, models). It never holds the run id, a path, a name or free text, and a scrub
 // check refuses to write it if a line has a character outside a small set or mentions the project directory, the git user, the git email or $USER.
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, fstatSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { isatty } from 'node:tty';
 import { approvalConsume, planTestAcs, requireLead } from './approve.mjs';
 import { ProoflineError } from './errors.mjs';
 import { withCommandLocks } from './lessons.mjs';
+import { readStdin } from './lifeutil.mjs';
 import { isFile } from './paths.mjs';
 import { asciiLower } from './shellglob.mjs';
 import * as proc from './proc.mjs';
@@ -209,11 +211,35 @@ function send(ctx) {
   return r.status;
 }
 
+/** A437 (issue 449): the usage of `friction`, with the command that records a note beside it. */
+const USAGE = 'usage: agent.sh friction <report ID|show [ID]|issue-cmd|send> | friction-note <ID> proofline_bug (records a note)\n';
+
+/**
+ * A437 (issue 449): the text on stdin of `friction report`, which takes none: the text a caller hands over in process, else descriptor 0 of the CLI when it is a regular file or a
+ * pipe (a here-document, `echo ... |`); a terminal, /dev/null, a socket or anything else is not read. A pipe is read until its writer closes it (docs/limits.md A437.3). @param {Context} ctx
+ */
+function reportStdin(ctx) {
+  if (ctx.io.stdinText !== undefined) return ctx.io.stdinText;
+  if (ctx.io.isProcess !== true || isatty(0)) return '';
+  let st;
+  try { st = fstatSync(0); } catch { return ''; }
+  return st.isFile() || st.isFIFO() ? readStdin(ctx) : '';
+}
+
 /** `friction <report ID|show [ID]|issue-cmd|send>`. @param {Context} ctx @param {string[]} args */
 export function frictionCommand(ctx, args) {
   const op = args[0] ?? '';
   switch (op) {
-    case 'report': requireLead(ctx); return frictionReport(ctx, args[1] ?? '');
+    case 'report': {
+      requireLead(ctx);
+      const id = args[1] ?? '';
+      // A437 (issue 449): a note on stdin was dropped while the report was regenerated; a note is recorded by friction-note
+      if (reportStdin(ctx).trim() !== '') {
+        ctx.err(`friction report takes no text: a note is recorded with agent.sh friction-note ${/^[A-Za-z0-9_-]+$/.test(id) ? id : '<ID>'} proofline_bug (nothing was recorded or regenerated)\n`);
+        return 2;
+      }
+      return frictionReport(ctx, id);
+    }
     case 'show': {
       const id = args[1] ?? '';
       if (/[^A-Za-z0-9_-]/.test(id)) { ctx.err('usage: agent.sh friction show [ID]\n'); return 2; }
@@ -228,7 +254,7 @@ export function frictionCommand(ctx, args) {
       return 0;
     case 'send': requireLead(ctx); return send(ctx);
     default:
-      ctx.err('usage: agent.sh friction <report ID|show [ID]|issue-cmd|send>\n');
+      ctx.err(USAGE);
       return 2;
   }
 }

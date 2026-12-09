@@ -59,6 +59,19 @@ test('B9: a plan-listed command that fails (a listed test fails) refuses IMPLEME
   assert.equal(greens(d).length, 1, 'the control plane recorded no GREEN for a failing run');
 });
 
+test('A437: the refusal of a failing plan-listed command names the log of the run and the first failing test names', () => {
+  const d = ready('fail');
+  const r = A(d, ['handoff', 'LC', 'IMPLEMENTED']);
+  refused(r, 'a failing listed command', 'a listed test fails');
+  const m = /output: (\.agents\/runs\/LC\/logs\/plan-command-1\.log); failing: "slow one"/.exec(r.text);
+  assert.ok(m, r.text);
+  assert.match(readFileSync(path.join(d, m[1]), 'utf8'), /^not ok 1 - slow one$/m, 'the log does not hold the output of the run');
+  // the log is the control plane's own file: once the test passes, the retry records IMPLEMENTED (no stray-artifact refusal)
+  setMode(d, 'ok');
+  accepted(A(d, ['handoff', 'LC', 'IMPLEMENTED']), 'IMPLEMENTED after the refused run');
+  accepted(A(d, ['verify-scope', 'LC']), 'verify-scope with the log in the run');
+});
+
 test('B9: a plan test whose duration the output never shows is not GREEN: it is not recorded and the old refusal stands', () => {
   const d = ready('nodur');
   refused(A(d, ['handoff', 'LC', 'IMPLEMENTED']), 'no duration for a plan test', 'no recorded GREEN duration');

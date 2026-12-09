@@ -4,10 +4,10 @@
 // minutes per batch). Now `handoff IMPLEMENTED` runs the plan-listed Verification commands ONCE itself, reads the per-test durations from their output, and records them as GREEN evidence keyed
 // by the plan's quoted test names. The control plane's own run is the evidence (Core invariant 4); an agent's claim is not. The only refusals here are a plan-listed command that FAILS or times
 // out (a listed test fails). A command that exits 0 but ran no test (its output has no per-test line) is not GREEN: nothing is recorded for it and the older checks apply unchanged.
-import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fail, ProoflineError } from './errors.mjs';
-import { approvedMeasureTargets, matchPlanDurations, runnerEntries, runnerEntriesAll, runPlanCommand } from './evidencerepair.mjs';
+import { approvedMeasureTargets, matchPlanDurations, parseRunnerFailures, runnerEntries, runnerEntriesAll, runPlanCommand } from './evidencerepair.mjs';
 import { recordControlGreen } from './gatecmd.mjs';
 import { taskPatchFingerprint } from './gates.mjs';
 import { ledgerIf } from './lifecycle.mjs';
@@ -254,10 +254,18 @@ export function controlPlaneGreen(ctx, id, patch) {
   if (target === '') return false;
   const limit = verifyCommandTimeout(ctx.config());
   /** @type {Array<{ command: string, entries: Array<{ name: string, ms: number }> }>} */ const outputs = [];
-  for (const command of commands) {
+  for (const [k, command] of commands.entries()) {
     const r = runPlanCommand(ctx, command, limit);
-    if (r.timedOut) fail(`IMPLEMENTED blocked: the control plane ran the plan-listed command \`${command}\` itself and it hit the time limit (${limit} s); nothing was recorded`);
-    if (r.status !== 0) fail(`IMPLEMENTED blocked: the control plane ran the plan-listed command \`${command}\` itself and it exited ${r.status}: a listed test fails. Fix it (a failing test is a normal fix), then record IMPLEMENTED again`);
+    if (r.timedOut || r.status !== 0) {
+      // A437 (issue 449): the output of a refused run is kept in the run's logs/ and the first failing test names are said, so a failure that does not repeat is not lost
+      const log = `.agents/runs/${id}/logs/plan-command-${k + 1}.log`;
+      let kept = `; output: ${log}`;
+      try { mkdirSync(`${dir}/logs`, { recursive: true }); writeFileSync(`${dir}/logs/plan-command-${k + 1}.log`, r.text); } catch { kept = ''; }
+      if (r.timedOut) fail(`IMPLEMENTED blocked: the control plane ran the plan-listed command \`${command}\` itself and it hit the time limit (${limit} s); nothing was recorded${kept}`);
+      const names = parseRunnerFailures(r.text);
+      const failing = names.length > 0 ? `; failing: ${names.map((n) => `"${n}"`).join(', ')}` : '; no failing test name found in the output';
+      fail(`IMPLEMENTED blocked: the control plane ran the plan-listed command \`${command}\` itself and it exited ${r.status}: a listed test fails${kept}${failing}. Fix it (a failing test is a normal fix), then record IMPLEMENTED again`);
+    }
     // a name that shows on two result lines is ambiguous (an echoed line next to the real one): it is left out
     const all = runnerEntriesAll(r.text);
     outputs.push({ command, entries: runnerEntries(r.text).filter((e) => all.filter((a) => a.name === e.name).length === 1) });
