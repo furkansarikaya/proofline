@@ -24,6 +24,7 @@ import { carriedFindings, fixRoundsLedger, fixRoundsSegments, fixRoundsUsed, gat
 import { sha256, sha256File } from './hash.mjs';
 import { humanChecks, records, sectionLines } from './taskfile.mjs';
 import { freshness } from './commands/verify.mjs';
+import { runSourceAdapter } from './statusblock.mjs';
 import { unrecordedIssue } from './trackersync.mjs';
 import { listNames } from './ledger.mjs';
 import { latin1Buf } from './wirebytes.mjs';
@@ -519,7 +520,7 @@ export function publishCompletionReport(ctx, id, given) {
   requireRun(ctx, id);
   const dir = runDir(ctx, id);
   // A437 (issue 449): a run that recorded markdown as its task source (a local task started from free text under a tracker) publishes to its task file
-  const adapter = given !== '' ? given : sectionValue(ctx, dir, 'completion_report', 'adapter') === 'markdown' ? 'markdown' : ctx.config().get('tasks.adapter', 'markdown');
+  const adapter = given !== '' ? given : runSourceAdapter(ctx, dir);
   requireLead(ctx);
   if (sectionValue(ctx, dir, 'execution', 'state') !== 'CODE_DONE') fail('completion report may only be published after CODE_DONE');
   verifySeal(ctx, id, dir);

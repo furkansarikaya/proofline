@@ -4,10 +4,12 @@
 // never started without it), and the read-only calibration suggestions.
 import { tempDir } from '../lib/tempdir.mjs';
 import assert from 'node:assert/strict';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { cleanEnv } from '../lib/harness.mjs';
 import { git, newProject } from './helper-lib.mjs';
 import { A, accepted, refused, say } from './legacy-lib.mjs';
 import { repo } from './helpers.mjs';
@@ -225,7 +227,15 @@ test('an unknown operation prints the usage and exits 2', () => {
 
 test('A437: report with text on stdin refuses, keeps the report as it was and names friction-note, the command that records a note', () => {
   const d = withRun();
-  const r = A(d, ['friction', 'report', 'RUN-001'], { input: 'the hook refused a legitimate cat of the run log\n' });
+  // the note as a here-document gives it: a regular file on descriptor 0 (a Node pipe is a socket, which the command never reads: it may be a caller's stdin that never closes)
+  const note = path.join(mkdtempSync(path.join(tmpdir(), 'proofline-note-')), 'note');
+  writeFileSync(note, 'the hook refused a legitimate cat of the run log\n');
+  const fd = openSync(note, 'r');
+  let r;
+  try {
+    const c = spawnSync('sh', ['.agents/scripts/agent.sh', 'friction', 'report', 'RUN-001'], { cwd: d, env: cleanEnv(), stdio: [fd, 'pipe', 'pipe'], encoding: 'utf8' });
+    r = { status: c.status, err: c.stderr, text: `${c.stdout}${c.stderr}` };
+  } finally { closeSync(fd); rmSync(path.dirname(note), { recursive: true, force: true }); }
   assert.equal(r.status, 2, r.text);
   assert.match(r.err, /^friction report takes no text: a note is recorded with agent\.sh friction-note RUN-001 proofline_bug \(nothing was recorded or regenerated\)$/m, r.text);
   assert.ok(!existsSync(`${d}/.agents/local/friction/RUN-001.md`), 'the report was regenerated');

@@ -41,7 +41,7 @@ import { cleanupRun, sbBlockOnly } from './runend.mjs';
 import { recordHandoff } from './handoff.mjs';
 import { taskOwnedPaths, taskPatchFingerprint } from './gates.mjs';
 import { ciChainOk, ciFixRecs, commitMessageIsApproved, lifecycleFolderStatus, requireRun, runDir } from './runs.mjs';
-import { statusBlockBody, statusBlockUpdate } from './statusblock.mjs';
+import { runSourceAdapter, statusBlockBody, statusBlockUpdate } from './statusblock.mjs';
 import { trackerSync } from './trackersync.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 
@@ -344,7 +344,7 @@ function consumed(ctx, id, kind, hash) {
 /** `task_done_plan ID`: "OLD NEW" when the commit step will move the task file to done/. @param {Context} ctx @param {string} id */
 function taskDonePlan(ctx, id) {
   const d = runDir(ctx, id);
-  if (ctx.config().get('tasks.adapter', 'markdown') !== 'markdown' || !localTaskSourceRun(ctx, id)) return '';
+  if (runSourceAdapter(ctx, d) !== 'markdown' || !localTaskSourceRun(ctx, id)) return ''; // A437: the run's recorded task source
   const old = sectionValue(ctx, d, 'task_source', 'path');
   const root = ctx.config().get('tasks.dir', '.agents/tasks');
   if (!old.startsWith(`${root}/`)) return '';
@@ -357,7 +357,7 @@ export function taskSourceDone(ctx, id) {
   requireRun(ctx, id);
   requireLead(ctx);
   const dir = runDir(ctx, id);
-  if (ctx.config().get('tasks.adapter', 'markdown') !== 'markdown' || !localTaskSourceRun(ctx, id)) return 0;
+  if (runSourceAdapter(ctx, dir) !== 'markdown' || !localTaskSourceRun(ctx, id)) return 0; // A437: the run's recorded task source
   const old = sectionValue(ctx, dir, 'task_source', 'path');
   const root = ctx.config().get('tasks.dir', '.agents/tasks');
   if (!old.startsWith(`${root}/`)) return 0;
@@ -549,7 +549,7 @@ function sbMainPut(ctx, adapter, id, body) {
 /** `sb_final_prepare ID [PR]` @param {Context} ctx @param {string} id @param {string} [pr] @returns {{ path: string, adapter: string, body: string } | null} */
 function sbFinalPrepare(ctx, id, pr = '') {
   const p = sectionValue(ctx, runDir(ctx, id), 'task_source', 'path');
-  const adapter = ctx.config().get('tasks.adapter', 'markdown');
+  const adapter = runSourceAdapter(ctx, runDir(ctx, id)); // A437: the run's recorded task source
   if (ctx.config().get('tasks.status_block', 'on') === 'off') return null;
   try { return { path: p, adapter, body: statusBlockBody(ctx, id, 'merged', pr) }; } catch { return null; }
 }
@@ -726,7 +726,7 @@ export function deliverMerged(ctx, id, flag) {
   trackerSync(ctx, id, 'done'); // A390: the delivered issue is closed (completed) with one state label; a failure is a warning
   const fin = sbFinalPrepare(ctx, id);
   const main = ctx.sharedMain();
-  const adapter = ctx.config().get('tasks.adapter', 'markdown');
+  const adapter = runSourceAdapter(ctx, runDir(ctx, id)); // A437: the parked block of the run's own task file is put back when its source is a task file
   // `found` (discoverBlank, at the start of this command): when a driver or an include exists the user's checkout is not switched or fast-forwarded and no status block is parked (A238)
   // a checked out submodule has a configuration of its own that git reads when it runs status or switches in the checkout (A248)
   const subm = populatedGitlinks(ctx, main);
@@ -857,7 +857,7 @@ function cleanupAfterPlatformMerge(ctx, id, base, br) {
   const found = discoverBlank(ctx, gitBin);
   const subm = populatedGitlinks(ctx, main);
   const filters = found.names.length > 0 || found.includes || subm.length > 0;
-  const adapter = ctx.config().get('tasks.adapter', 'markdown');
+  const adapter = runSourceAdapter(ctx, runDir(ctx, id)); // A437: the run's recorded task source
   const parked = filters ? [] : sbMainPark(ctx, main);
   const hookless = ['-c', `core.hooksPath=${hooksOff()}`];
   const ffNow = () => g([...hookless, 'merge', '--ff-only', '-q', '--no-overwrite-ignore', `refs/remotes/origin/${base}`], main).status === 0;

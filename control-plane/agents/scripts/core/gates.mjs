@@ -724,10 +724,17 @@ function focusUntouched(ctx, dir, rec, focus, mode, now) {
 function perfTestsOnly(ctx, dir, rec, mode, now) {
   if (gateField(ctx, rec, 'result') !== 'pass') return null;
   const cfg = ctx.config();
-  for (const n of riskNames(ctx)) if (cfg.get(`risk.${n}.check`, '') === 'performance' && cfg.get(`risk.${n}.content`, '') !== '') return null;
+  let pats = '';
+  for (const n of riskNames(ctx)) {
+    if (cfg.get(`risk.${n}.check`, '') !== 'performance') continue;
+    if (cfg.get(`risk.${n}.content`, '') !== '') return null;
+    pats += ` ${riskPaths(ctx, dir, n)}`;
+  }
   const delta = manifestDelta(ctx, dir, rec);
   if (delta === null || delta.length === 0) return null;
   if (!delta.every((p) => p.startsWith('.agents/') || strictTestPath(ctx, p))) return null;
+  // a changed path the project names as a performance path (a benchmark or load test under tests/) is measured again, whatever its kind
+  if (pats.trim() !== '' && delta.some((p) => pathMatches(p, pats))) return null;
   if (probePerformance(ctx) !== '') return null;
   if (mode === 'reuse') {
     const tree = treeDiff(ctx, gateField(ctx, rec, 'fingerprint'), now);
@@ -738,15 +745,16 @@ function perfTestsOnly(ctx, dir, rec, mode, now) {
 
 /**
  * A437 (issue 449): one line per required gate whose performance focus stands on an earlier measurement over a tests-only change (perfTestsOnly): the record, its fingerprint and the
- * changed test paths. @param {Context} ctx @param {string} dir @param {string} mode @param {string} now @returns {string[]}
+ * changed test paths. @param {Context} ctx @param {string} dir @param {string} id @param {string} mode @param {string} now @returns {string[]}
  */
-export function perfMeasurementCarried(ctx, dir, mode, now) {
+export function perfMeasurementCarried(ctx, dir, id, mode, now) {
   /** @type {string[]} */ const out = [];
   const key = mode === 'patch' ? 'patch_sha256' : 'fingerprint';
   for (const g of requiredGates(ctx, dir)) {
     if (!riskGateFocuses(ctx, dir, g).includes('performance')) continue;
     const rec = gateLatestFile(ctx, dir, g, 'performance');
-    if (rec === '' || gateField(ctx, rec, key) === now) continue;
+    // the same record gateFocusStatus judges: a record that is no valid gate file is stale there, so it never "stands" here
+    if (rec === '' || !validGateFile(ctx, dir, id, rec) || gateField(ctx, rec, key) === now) continue;
     const tests = perfTestsOnly(ctx, dir, rec, mode, now);
     if (tests === null) continue;
     out.push(`${g}:performance: the earlier measurement ${rec.slice(rec.lastIndexOf('/') + 1)} (fingerprint ${gateField(ctx, rec, 'fingerprint').slice(0, 12)}) stands: only tests changed since (${tests.join(' ')}); not measured again`);

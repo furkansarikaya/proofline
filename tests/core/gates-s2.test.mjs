@@ -144,6 +144,14 @@ test('A437: a plan change limited to ## Sibling tests lines keeps the split answ
   assert.equal(hookAnswer(e, ['answer', 'LC', '1', '--captured'], { text: 'Proceed without splitting', time: askedAt(e, '1') + 1 }).status, 0);
   wf(e, 'PLAN.md', rf(e, 'PLAN.md').replace('  - path: third.txt\n', '  - path: fourth.txt\n'));
   refused(a(e, ['freeze', 'LC']), 'a changed scope froze on the old split answer', 'pipeline allows at most 3');
+  // a product file with a test-like name moved under ## Sibling tests is no in-class sibling (A403): it is part of the plan the answer was for, so the question is asked again
+  const p = unfrozen('STANDARD', { scopeExtra: 'AC-1', scopeOther: 'AC-1', scopeNamed: 'third.txt' });
+  narrow(p, 3);
+  refused(a(p, ['freeze', 'LC']), 'a plan over max_scope_paths froze', 'at least 2 tasks');
+  assert.equal(hookAnswer(p, ['answer', 'LC', '1', '--captured'], { text: 'Proceed without splitting', time: askedAt(p, '1') + 1 }).status, 0);
+  mkdirSync(path.join(p, 'src/components'), { recursive: true }); writeFileSync(path.join(p, 'src/components/SpeedTest.tsx'), 'export const SpeedTest = 1;\n');
+  wf(p, 'PLAN.md', `${rf(p, 'PLAN.md')}\n## Sibling tests\n\n- \`src/components/SpeedTest.tsx\`: pins the old output\n`);
+  refused(a(p, ['freeze', 'LC']), 'a product file under ## Sibling tests kept the old split answer', 'Question recorded');
 });
 
 test('sc_scope_content: a content or document path is not counted against max_scope_paths, a file that holds code always is', () => {

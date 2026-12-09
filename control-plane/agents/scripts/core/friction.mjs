@@ -9,7 +9,7 @@
 //   calibrate              print config suggestions from metrics and plans. Read-only: it never edits a file.
 // The report holds counts and controlled identifiers only (roles, gates, runtimes, models). It never holds the run id, a path, a name or free text, and a scrub
 // check refuses to write it if a line has a character outside a small set or mentions the project directory, the git user, the git email or $USER.
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, fstatSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { isatty } from 'node:tty';
 import { approvalConsume, planTestAcs, requireLead } from './approve.mjs';
@@ -215,11 +215,15 @@ function send(ctx) {
 const USAGE = 'usage: agent.sh friction <report ID|show [ID]|issue-cmd|send> | friction-note <ID> proofline_bug (records a note)\n';
 
 /**
- * A437 (issue 449): the text on stdin of `friction report`, which takes none: the text a caller hands over in process, else descriptor 0 of a CLI that is not a terminal. @param {Context} ctx
+ * A437 (issue 449): the text on stdin of `friction report`, which takes none: the text a caller hands over in process, else descriptor 0 of the CLI when it is a regular file or a
+ * pipe (a here-document, `echo ... |`); a terminal, /dev/null, a socket or anything else is not read. A pipe is read until its writer closes it (docs/limits.md A437.3). @param {Context} ctx
  */
 function reportStdin(ctx) {
   if (ctx.io.stdinText !== undefined) return ctx.io.stdinText;
-  return ctx.io.isProcess === true && !isatty(0) ? readStdin(ctx) : '';
+  if (ctx.io.isProcess !== true || isatty(0)) return '';
+  let st;
+  try { st = fstatSync(0); } catch { return ''; }
+  return st.isFile() || st.isFIFO() ? readStdin(ctx) : '';
 }
 
 /** `friction <report ID|show [ID]|issue-cmd|send>`. @param {Context} ctx @param {string[]} args */

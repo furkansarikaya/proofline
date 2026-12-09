@@ -66,6 +66,10 @@ test('A437: the refusal of a failing plan-listed command names the log of the ru
   const m = /output: (\.agents\/runs\/LC\/logs\/plan-command-1\.log); failing: "slow one"/.exec(r.text);
   assert.ok(m, r.text);
   assert.match(readFileSync(path.join(d, m[1]), 'utf8'), /^not ok 1 - slow one$/m, 'the log does not hold the output of the run');
+  // the log is the control plane's own file: once the test passes, the retry records IMPLEMENTED (no stray-artifact refusal)
+  setMode(d, 'ok');
+  accepted(A(d, ['handoff', 'LC', 'IMPLEMENTED']), 'IMPLEMENTED after the refused run');
+  accepted(A(d, ['verify-scope', 'LC']), 'verify-scope with the log in the run');
 });
 
 test('B9: a plan test whose duration the output never shows is not GREEN: it is not recorded and the old refusal stands', () => {

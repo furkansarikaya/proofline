@@ -70,11 +70,17 @@ export function parseRunnerDurations(text, keepDuplicates = false) {
  */
 export function parseRunnerFailures(text, max = 5) {
   /** @type {string[]} */ const out = [];
+  /** the indent of the last failed line: a failed line less indented than it closes a suite (node's spec and TAP print the parent after its children) */
+  let last = -1;
   // eslint-disable-next-line no-control-regex
   for (const line of text.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').split('\n')) {
-    const m = /^\s*(?:[✖✕×]|--- FAIL:)\s*(.+?)\s*(?:\((\d+(?:\.\d+)?)\s*(?:ms|s)\))?\s*$/.exec(line) ?? /^\s*not ok \d+ - (.+?)(?: # .*)?\s*$/.exec(line) ?? /^FAILED (\S+)/.exec(line);
-    const name = m ? m[1].trim() : '';
-    if (name === '' || /^failing tests:?$/i.test(name) || out.includes(name)) continue;
+    const m = /^(\s*)(?:[✖✕×]|--- FAIL:)\s*(.+?)\s*(?:\((\d+(?:\.\d+)?)\s*(?:ms|s)\))?\s*$/.exec(line) ?? /^(\s*)not ok \d+ - (.+?)(?: # .*)?\s*$/.exec(line) ?? /^()FAILED (\S+)/.exec(line);
+    if (!m) { if (/^\S/.test(line) && !/^test at /.test(line)) last = -1; continue; }
+    const indent = m[1].length; const name = m[2].trim();
+    const parent = indent < last;
+    last = indent;
+    // a suite that closes, the file line of node's runner, the summary heading, a name already listed
+    if (parent || name === '' || /^failing tests:?$/i.test(name) || /^\S+\.(?:[cm]?[jt]sx?)$/.test(name) || out.includes(name)) continue;
     out.push(name);
     if (out.length >= max) break;
   }

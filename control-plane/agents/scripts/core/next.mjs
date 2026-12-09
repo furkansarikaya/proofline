@@ -485,7 +485,7 @@ function implementing(ctx, id, d, o, r, emit) {
 /** @param {Context} ctx @param {string} id @param {string} d @param {(t: string) => void} emit @param {(m: string) => void} o @param {(m: string) => void} r */
 function implemented(ctx, id, d, emit, o, r) {
   const fp = gateFingerprint(ctx);
-  for (const l of perfMeasurementCarried(ctx, d, 'reuse', fp)) emit(`note=${l}\n`); // A437 (issue 449)
+  for (const l of perfMeasurementCarried(ctx, d, id, 'reuse', fp)) emit(`note=${l}\n`); // A437 (issue 449)
   let fail = ''; let todo = '';
   const again = reReviewedGates(ctx, d);
   for (const g of requiredGates(ctx, d)) {

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { appendFileSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { before, test } from 'node:test';
-import { matchPlanDurations, parseRunnerDurations, runnerEntries } from '../../control-plane/agents/scripts/core/evidencerepair.mjs';
+import { matchPlanDurations, parseRunnerDurations, parseRunnerFailures, runnerEntries } from '../../control-plane/agents/scripts/core/evidencerepair.mjs';
 import { A, gateStatus, refused } from '../lib/harness.mjs';
 import { accepted, count, gpass, ledger, must, passAllButTests, rec, reopened, rerun, runnerStarts, setMode, stripDuration, warm, writeFindings } from './evidence-repair-lib.mjs';
 
@@ -26,6 +26,13 @@ test('runnerEntries gives names as byte strings, so a plan test name with Turkis
   assert.deepEqual(entries[0], { name: b('Bölüm çalışır'), ms: 4 });
   const plan = b('bölüm çalışır');   // the plan's names are lower-cased ASCII-wise, as bytes
   assert.deepEqual([...matchPlanDurations([plan], entries).found.keys()], [plan]);
+});
+
+test('A437: parseRunnerFailures names failed tests, not the suite or the file that holds them, each once', () => {
+  const spec = '▶ lookup\n  ✔ fine (1ms)\n  ✖ empty key (2.5ms)\n    AssertionError\n✖ lookup (4ms)\n✖ tests/lookup.test.mjs (90ms)\n\n✖ failing tests:\n\ntest at tests/lookup.test.mjs:3:3\n✖ empty key (2.5ms)\n';
+  assert.deepEqual(parseRunnerFailures(spec), ['empty key']);
+  const tap = '# Subtest: lookup\n    not ok 1 - empty key\n    ok 2 - fine\nnot ok 1 - lookup\n--- FAIL: TestX (0.01s)\nFAILED tests/test_a.py::test_b\n';
+  assert.deepEqual(parseRunnerFailures(tap), ['empty key', 'TestX', 'tests/test_a.py::test_b']);
 });
 
 test('parseRunnerDurations reads the line shapes of runners, leaves out what cannot be recorded, and matchPlanDurations prefers the exact name', () => {
