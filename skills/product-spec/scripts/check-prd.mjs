@@ -10,7 +10,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validateClaims } from "./validate-product-claims.mjs";
-import { checkReview, COMPLETENESS } from "./check-review.mjs";
+import { checkReview, COMPLETENESS, topicKey } from "./check-review.mjs";
 
 // A172: ids (FR-n, NFR-n, US-n, AC-n) compare by key: case-insensitive, leading zeros ignored; a document keeps the spelling its author wrote.
 export const idKey = (s) => String(s).toUpperCase().replace(/-0+(?=\d)/g, "-");
@@ -121,7 +121,8 @@ export function parsePrd(text) {
   const qs = (n) => items(oq?.subs.get(n)?.lines || []).filter((it) => !NONE.test(it.text));
   const deferred = items(secs.get("Deferred")?.lines || []).filter((it) => !NONE.test(it.text)).map((it) => {
     const m = /^(N?FR-\d+):\s*(.*)$/.exec(it.text);
-    return { line: it.n, id: m?.[1] || null, reason: (m?.[2] || "").trim() };
+    const g = m ? null : /^(G-\d+):\s*(.*)$/i.exec(it.text);   // A444: a goal deferred on its own line (id stays null: no FR checks)
+    return { line: it.n, id: m?.[1] || null, goal: g?.[1] || null, reason: (m?.[2] ?? g?.[2] ?? "").trim() };
   });
   const title = /^# PRD: (.+?)\s*$/m.exec(text)?.[1] || null;
   return { title, secs, items, reqs, stories, blocking: qs("Blocking"), nonBlocking: qs("Non-blocking"), deferred };
@@ -171,8 +172,15 @@ export function checkPrd(text, opts = {}) {
   }
   const oq = p.secs.get("Open questions");
   if (oq) for (const n of ["Blocking", "Non-blocking"]) if (!oq.subs.has(n)) add("open-questions", oq.line, `## Open questions has no "### ${n}" list (write \`- none\` when empty)`);
+  const goalIds = new Set();
+  for (const it of p.items(p.secs.get("Goals")?.lines || [])) { const g = /^(G-\d+):/i.exec(it.text)?.[1]; if (g) goalIds.add(idKey(g)); }
   for (const d of p.deferred) {
-    if (!d.id) add("deferred", d.line, "deferred item must start with a requirement id: `- FR-<n>: <reason>`");
+    if (d.goal) {
+      if (!d.reason) add("deferred", d.line, `${d.goal} is deferred without a reason`);
+      else if (!goalIds.has(idKey(d.goal))) add("deferred", d.line, `${d.goal} is deferred but is no goal of this PRD`);
+      continue;
+    }
+    if (!d.id) add("deferred", d.line, "deferred item must start with a requirement or goal id: `- FR-<n>: <reason>` or `- G-<n>: <reason>`");
     else if (!d.reason) add("deferred", d.line, `${d.id} is deferred without a reason`);
     else if (!seen.has(d.id)) add("deferred", d.line, `${d.id} is deferred but is no requirement of this PRD`);
   }
@@ -187,7 +195,7 @@ export function checkPrd(text, opts = {}) {
     const lines = new Map();
     for (const it of p.items(comp.lines)) {
       const m = /^([^:]+):\s*(.*)$/.exec(it.text);
-      if (m) lines.set(m[1].trim().toLowerCase(), { n: it.n, value: m[2].trim() });
+      if (m) lines.set(topicKey(m[1]), { n: it.n, value: m[2].trim() });
     }
     const missing = COMPLETENESS.filter((t) => !lines.has(t));
     if (missing.length) add("completeness", comp.line, `## Completeness lacks: ${missing.join(", ")} (one line each: \`- <topic>: <FR-n, NFR-n, US-n, AC-n, Q-n or A-n that covers it>\` or \`- <topic>: not applicable to this project\`)`);
@@ -199,6 +207,23 @@ export function checkPrd(text, opts = {}) {
       if (!ids.length) add("completeness", l.n, `${t}: name the requirement, story or question that covers it, or write "not applicable to this project"`);
       else for (const id of ids) if (!defined.has(idKey(id))) add("completeness", l.n, `${t}: ${id} is not defined in this PRD`);
     }
+  }
+  // A444: each `G-<n>` goal is named as an id token in a list item or table row of ## Functional requirements,
+  // ## Non-functional requirements, ## User stories (criteria) or ## Success metrics, or in an item of ## Non-goals or
+  // ## Deferred. Prose, headings and URLs do not count; the words of a goal are never matched. A warning for now (the check stays clean).
+  const named = new Set();
+  const GTOKEN = /(?<![\p{L}\p{N}-])G-\d+(?![\p{L}\p{N}]|[.-]\p{N})/giu;
+  for (const name of ["Functional requirements", "Non-functional requirements", "User stories", "Success metrics", "Non-goals", "Deferred"]) {
+    for (const r of p.secs.get(name)?.lines || []) {
+      if (!/^\s*([-*]\s+\S|\|)/.test(r.text)) continue;
+      for (const m of r.text.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, "").matchAll(GTOKEN)) named.add(idKey(m[0]));
+    }
+  }
+  for (const it of p.items(p.secs.get("Goals")?.lines || [])) {
+    if (NONE.test(it.text)) continue;
+    const g = /^(G-\d+):/i.exec(it.text)?.[1];
+    if (!g) warnings.push({ rule: "goal-format", line: it.n, message: `goal not written as \`- G-<n>: <outcome>\`, so its coverage is not checked: ${it.text.slice(0, 80)}` });
+    else if (!named.has(idKey(g))) warnings.push({ rule: "goal-coverage", line: it.n, message: `${g} is named in no requirement, story or metric item and is not under ## Non-goals or ## Deferred: name it on the FR, NFR, AC or M item that delivers it, list it under ## Non-goals, defer it (\`- G-<n>: <reason>\` under ## Deferred), or cut it` });
   }
   const ph = placeholders(text);
   if (ph.length) add("placeholder", 1, `unfilled template placeholder remains: ${ph.slice(0, 3).join(", ")}`);

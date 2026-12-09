@@ -10,7 +10,7 @@ Location: `<product.dir>/<slug>/PRD.md` (config `product.dir`, default `docs/pro
 |---|---|---|
 | `# PRD: <title>` | title | present |
 | `## Problem` | the problem as claims with markers, and one `Who: <whose problem it is>` line | `Who:` line, markers |
-| `## Goals` | `- G-<n>: <outcome>` | present |
+| `## Goals` | `- G-<n>: <outcome>` | present; each `G-<n>` named in a list item or table row of the requirement, story or metric sections, or in an item of `## Non-goals` or `## Deferred` (warning) |
 | `## Non-goals` | what a reader might assume is included and is not | at least one item that is not `none` |
 | `## User stories` | one `### US-<n>: As a <role>, I want <x>, so that <y>` per story, each followed by `- AC-<n>: <criterion>` items | every story has criteria; no unmeasurable word |
 | `## Functional requirements` | `- FR-<n>: <requirement>` | every item has an id, ids unique |
@@ -20,7 +20,7 @@ Location: `<product.dir>/<slug>/PRD.md` (config `product.dir`, default `docs/pro
 | `## Assumptions` | `- A-<n>: <assumption> [assumption: <risk>]`; one the agent proposed and the user accepted ends `[assumption: <risk> source agent accepted by user]`; a number is `estimate "<basis>"` | the marker on every item |
 | `## Open questions` | `### Blocking` and `### Non-blocking`, each a list of `- Q-<n>: <question>` or `- none` | both lists present |
 | `## Rejected proposals` | optional: `- RP-<n> <proposal> rejected by user: <reason>` | the line shape ([EVIDENCE.md](EVIDENCE.md#1a-proposals)) |
-| `## Deferred` | optional: `- FR-<n>: <reason>` for a requirement no task covers on purpose | id of this PRD, a reason |
+| `## Deferred` | optional: `- FR-<n>: <reason>` for a requirement no task covers on purpose; `- G-<n>: <reason>` for a goal this PRD does not deliver | id of this PRD, a reason |
 
 ## 1a. Completeness list
 
@@ -37,11 +37,11 @@ A plain PRD stays short, and still answers ten questions in one line each. The t
 - accessibility: not applicable to this project
 - multilingual: not applicable to this project
 - analytics events: M-1
-- rollout and migration: FR-4
+- rollout, migration and initial data: FR-4
 - dependencies: A-1
 ```
 
-Topics: `error and empty states`, `permissions and roles`, `personal data and retention`, `security`, `performance`, `accessibility`, `multilingual`, `analytics events`, `rollout and migration`, `dependencies`. The spec reviewer checks its "never mentioned" topics against this list.
+Topics: `error and empty states`, `permissions and roles`, `personal data and retention`, `security`, `performance`, `accessibility`, `multilingual`, `analytics events`, `rollout, migration and initial data` (seed data, reference data, the first records a user sees), `dependencies`. The former label `rollout and migration` is still accepted. The spec reviewer checks its "never mentioned" topics against this list.
 
 ## 2. Rules the check applies
 
@@ -58,11 +58,11 @@ Topics: `error and empty states`, `permissions and roles`, `personal data and re
 | `completeness` | `## Completeness` lacks a topic, a topic names no id and is not "not applicable to this project", or an id is not defined in this PRD |
 | `assumption-marker` | an assumption without `[assumption: <risk>]` |
 | `open-questions` | `### Blocking` or `### Non-blocking` is missing |
-| `deferred` | a deferred item without an id of this PRD, or without a reason |
+| `deferred` | a deferred item without a requirement or goal id of this PRD, or without a reason |
 | `placeholder` | a template `<...>` remains outside code; an HTML tag (`<table>`, `</td>`, `<br/>`) and an autolink are none |
 | `claim` | an invalid marker ([EVIDENCE.md](EVIDENCE.md#2-rules)) |
 
-An unmarked claim is a warning, not a finding.
+Warnings, not findings (the check stays clean): an unmarked claim (`unmarked-claim`), a goal nothing covers (`goal-coverage`: a `G-<n>` whose id appears in no list item or table row of `## Functional requirements`, `## Non-functional requirements`, `## User stories` (the criteria; a story heading does not count) or `## Success metrics`, and in no item of `## Non-goals` or `## Deferred`; prose lines and URLs do not count, `G-20` or `G-2a` is not `G-2`, the words of a goal are never matched; the warning names the goal), and a goal not written as `- G-<n>: <outcome>` (`goal-format`, names the line).
 
 **Unmeasurable words** (built in, matched as whole words, case-insensitive): robust, seamless, seamlessly, etc., etc, and so on, user-friendly, user friendly, fast, faster, quick, quickly, intuitive, easy, easily, simple, simply, scalable, flexible, efficient, efficiently, modern, powerful, smooth, smoothly, properly, appropriate, appropriately, as needed, optimal, reasonable; kullanıcı dostu, hızlı, hızlıca, çabuk, sağlam, kolay, kolayca, sezgisel, basit, esnek, ölçeklenebilir, verimli, sorunsuz, kusursuz, güçlü, uygun, makul, vb., vs., gibi şeyler. Config `product.vague_words` adds words, comma-separated: `vague_words: snappy, anında`.
 

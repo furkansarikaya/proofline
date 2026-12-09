@@ -13,7 +13,7 @@ round: 1
 - accessibility: not applicable
 - multilingual: not applicable
 - analytics events: covered (M-1)
-- rollout and migration: not applicable
+- rollout, migration and initial data: not applicable
 - dependencies: covered (FR-1)
 
 ## Never mentioned

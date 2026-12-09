@@ -11,7 +11,10 @@ import { fileURLToPath } from "node:url";
 
 export const MIN_NEVER_MENTIONED = 3;
 // The PRD completeness list (check-prd.mjs checks the PRD against it, the reviewer checks the review against it).
-export const COMPLETENESS = ["error and empty states", "permissions and roles", "personal data and retention", "security", "performance", "accessibility", "multilingual", "analytics events", "rollout and migration", "dependencies"];
+export const COMPLETENESS = ["error and empty states", "permissions and roles", "personal data and retention", "security", "performance", "accessibility", "multilingual", "analytics events", "rollout, migration and initial data", "dependencies"];
+// A444: a topic's former label, still accepted so a PRD or review written before the rename stays clean.
+export const TOPIC_ALIASES = new Map([["rollout and migration", "rollout, migration and initial data"]]);
+export const topicKey = (s) => { const k = s.trim().toLowerCase(); return TOPIC_ALIASES.get(k) || k; };
 const VERDICTS = ["ship", "ship-with-conditions", "do-not-ship"];
 const STATUS = /^(covered|missing|not applicable)\b/i;
 
@@ -41,7 +44,7 @@ export function checkReview(text) {
   const seen = new Map();
   for (const it of itemsOf(comp)) {
     const m = /^([^:]+):\s*(.*)$/.exec(it.text);
-    if (m) seen.set(m[1].trim().toLowerCase(), { n: it.n, status: m[2].trim() });
+    if (m) seen.set(topicKey(m[1]), { n: it.n, status: m[2].trim() });
   }
   const missing = COMPLETENESS.filter((t) => !seen.has(t));
   if (missing.length) add("completeness-review", comp?.[0]?.n ?? 1, `\`## Completeness\` answers every topic of the PRD completeness list; lacks: ${missing.join(", ")} (\`- <topic>: covered | missing -- <what> | not applicable\`)`);
