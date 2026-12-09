@@ -748,17 +748,17 @@ export function applyOverrides(inputs, ids, overrides, library = loadLibrary()) 
       if (kind === "type") {
         const verdict = (id) => (Object.hasOwn(library.fonts.systems, id) ? library.fonts.systems[id].verdict : null);
         if (!["directory-verified", "needs-package-licence"].includes(verdict(v))) return bad("value", `${v} has no verifiable licence`);
-        // as the deal: a system that needs a package licence only when no directory-verified system of that voice (class) exists
-        const verified = library.type.find((t) => t.class === item.class && verdict(t.id) === "directory-verified");
+        // A446: as the deal: with scripts, coverage is judged first (a system that lacks a brief script never, one of unknown coverage only when
+        // no covering system of that voice exists), and the licence rule then compares only with systems whose coverage is at least as good
+        const scripted = Array.isArray(inputs?.scripts) && !inputs?.brand?.font && library.scripts;
+        const cov = (t) => (scripted ? coverageOf(systemFaces(t), inputs.scripts, library.scripts) : { coverage: "covered", missing: [] });
+        const c = cov(item);
+        if (c.coverage === "missing") return bad("value", `${v} does not cover ${c.missing.join(", ")} (the brief's scripts): the deal never takes it, an override does not either`);
+        const covering = c.coverage === "unknown" && library.type.find((t) => t.class === item.class && ["directory-verified", "needs-package-licence"].includes(verdict(t.id)) && cov(t).coverage === "covered");
+        if (covering) return bad("value", `${v}: the library does not know whether it covers ${inputs.scripts.join(", ")} (scripts coverage unknown) while ${covering.id} of the same voice (${item.class}) covers them: the deal never takes it, an override does not either`);
+        // as the deal: a system that needs a package licence only when no directory-verified system of that voice (class) with coverage as good exists
+        const verified = library.type.find((t) => t.class === item.class && verdict(t.id) === "directory-verified" && COVER_RANK[cov(t).coverage] <= COVER_RANK[c.coverage]);
         if (verdict(v) === "needs-package-licence" && verified) return bad("value", `${v} needs a package licence while ${verified.id} of the same voice (${item.class}) is directory-verified: the deal never takes it, an override does not either`);
-        // A446: as the deal: a system that lacks a brief script never, one of unknown coverage only when no covering system of that voice exists
-        if (Array.isArray(inputs?.scripts) && !inputs?.brand?.font && library.scripts) {
-          const cov = (t) => coverageOf(systemFaces(t), inputs.scripts, library.scripts);
-          const c = cov(item);
-          if (c.coverage === "missing") return bad("value", `${v} does not cover ${c.missing.join(", ")} (the brief's scripts): the deal never takes it, an override does not either`);
-          const covering = c.coverage === "unknown" && library.type.find((t) => t.class === item.class && ["directory-verified", "needs-package-licence"].includes(verdict(t.id)) && cov(t).coverage === "covered");
-          if (covering) return bad("value", `${v} has unknown coverage of ${inputs.scripts.join(", ")} while ${covering.id} of the same voice (${item.class}) covers them: the deal never takes it, an override does not either`);
-        }
       }
     } else if (++userParts > USER_PART_CAP) return bad("value", `at most ${USER_PART_CAP} parts of one deal are the user's own ("${OVERRIDE_USER}"); more is a different surface: change the brief honestly and deal again, or ask for a redesign`);
     if (kind === "section") out.sections[key] = v;

@@ -199,13 +199,18 @@ export function designThresholdError(check, mode, viewport, threshold, budget) {
 
 // --- byte budget (A446) --------------------------------------------------------------------------------------
 // Expression for p.ev on a page opened at `wide` without cache and without scrolling: what the browser's Resource Timing reports.
-export const BUDGET_PROBE = `(() => ({ protocol: location.protocol, entries: performance.getEntriesByType("resource").map((e) => ({ name: e.name, initiatorType: e.initiatorType, encodedBodySize: e.encodedBodySize, decodedBodySize: e.decodedBodySize })) }))()`;
+// BUDGET_BUFFER is set before the navigation (BUDGET_BUFFER_SCRIPT, evaluated on the new document): the default buffer holds 250 entries and drops the rest.
+export const BUDGET_BUFFER = 100000;
+export const BUDGET_BUFFER_SCRIPT = `try { performance.setResourceTimingBufferSize(${BUDGET_BUFFER}); performance.addEventListener("resourcetimingbufferfull", () => { window.__vpRtFull = true; }); } catch (e) {}`;
+export const BUDGET_PROBE = `(() => { const entries = performance.getEntriesByType("resource").map((e) => ({ name: e.name, initiatorType: e.initiatorType, encodedBodySize: e.encodedBodySize, decodedBodySize: e.decodedBodySize })); return { protocol: location.protocol, entries, buffer_full: window.__vpRtFull === true || entries.length >= ${BUDGET_BUFFER} }; })()`;
 const FONT_FILE = /\.(woff2?|ttf|otf|eot)$/i;
 const IMAGE_FILE = /\.(png|jpe?g|gif|webp|avif|svg|bmp|ico|jxl)$/i;
 const pathOf = (u) => { try { return new URL(u).pathname; } catch { return String(u); } };
 // Classification by the file extension of the URL path; an <img> or SVG <image> request counts as an image whatever its path. A font served
 // without a font extension is not seen (a documented gap); an inline data: font is not a resource and makes the font count not_measured.
 export const budgetKind = (e) => (FONT_FILE.test(pathOf(e.name)) ? "font" : e.initiatorType === "img" || e.initiatorType === "image" || IMAGE_FILE.test(pathOf(e.name)) ? "image" : null);
+// A request the network guard blocked (outside base_url) leaves no size: by its resource type (Font, Image) or its file extension.
+const blockedKind = (b) => (b.type === "Font" ? "font" : b.type === "Image" ? "image" : budgetKind({ name: b.url, initiatorType: "" }));
 // facts = { protocol, entries: [{ name, initiatorType, encodedBodySize, decodedBodySize }], inline_fonts } | null; budget = design.budget.
 // One item per budget that is set: the encoded bytes against "<= budget", or not_measured with the reason the browser could not report them.
 export function budgetItems(facts, budget) {
@@ -217,9 +222,13 @@ export function budgetItems(facts, budget) {
     const nm = (reason) => out.push({ ...base, status: "not_measured", reason });
     if (!facts || !Array.isArray(facts.entries)) { nm("the tool supplied no Resource Timing facts"); continue; }
     if (facts.protocol === "file:") { nm("a file: page: the browser reports no sizes for file: resources; serve the local build over http on localhost"); continue; }
+    if (facts.protocol !== "http:" && facts.protocol !== "https:") { nm(`a ${facts.protocol || "unknown"} page (not the served build): Resource Timing is read only on an http or https page`); continue; }
+    if (facts.buffer_full) { nm("the Resource Timing buffer filled up: later resources were not recorded, the total would undercount"); continue; }
+    const blocked = (facts.blocked || []).filter((b) => blockedKind(b) === kind);
+    if (blocked.length) { nm(`the network guard blocked ${blocked.length} ${kind} request(s) outside base_url (${blocked[0].url}): their bytes cannot be counted; self-host them`); continue; }
     if (kind === "font" && facts.inline_fonts > 0) { nm(`${facts.inline_fonts} inline data: font(s) are not resources the browser times; self-host them as files`); continue; }
     const list = facts.entries.filter((e) => budgetKind(e) === kind);
-    const blind = list.filter((e) => !(e.encodedBodySize > 0) && !(e.decodedBodySize > 0));
+    const blind = list.filter((e) => !(e.encodedBodySize > 0));
     if (blind.length) { nm(`the browser reported no size for ${blind.length} resource(s) (a cross-origin or blocked request without Timing-Allow-Origin, or an empty file): ${blind[0].name}`); continue; }
     const value = list.reduce((a, e) => a + e.encodedBodySize, 0);
     const resources = [...list].sort((a, b) => b.encodedBodySize - a.encodedBodySize).slice(0, 10).map((e) => ({ url: e.name, bytes: e.encodedBodySize }));

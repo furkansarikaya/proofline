@@ -26,7 +26,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { REVISION_CHECKED, CORE, CLASSES, MIN_VIEWPORTS, INTERACTION_CHECKS, SCHEMA, SEO_NOT_APPLICABLE_NOTE, SEO_SITE, requiredCells, validateReport } from "./validate-visual.mjs";
-import { BUDGET_KEY, BUDGET_PROBE, DESIGN_MODES, DESIGN_PROBE, DESIGN_VIEWPORTS, assembleDesign, checkPageKinds, designPages, lowerKindErrors, reusableJudgments } from "./design-audit.mjs";
+import { BUDGET_BUFFER_SCRIPT, BUDGET_KEY, BUDGET_PROBE, DESIGN_MODES, DESIGN_PROBE, DESIGN_VIEWPORTS, assembleDesign, checkPageKinds, designPages, lowerKindErrors, reusableJudgments } from "./design-audit.mjs";
 // A172: the project's visual.ascii_turkish_words / visual.ascii_turkish_allow (.agents/config.yaml, the keys `cfg` reads), else the
 // defaults of design-audit.mjs. The file is looked for from the working directory and from the report folder upwards.
 export function asciiConfig(dirs) {
@@ -699,6 +699,7 @@ async function page(b, timeoutMs, base, net, log) {
   const { targetId } = await b.send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await b.send("Target.attachToTarget", { targetId, flatten: true });
   const s = (m, p) => b.send(m, p, sessionId);
+  const blockedLog = [];
   const inits = new Map(); // request URL -> the URL of the script or page that started it (Network.requestWillBeSent)
   const record = (list, item) => { if (!list.some((x) => x.url === item.url && x.type === item.type && x.method === item.method)) list.push(item); };
   const guard = async (sid, type = "page") => {
@@ -709,6 +710,7 @@ async function page(b, timeoutMs, base, net, log) {
         return b.send("Fetch.continueRequest", { requestId: q.requestId }, sid).catch(() => {});
       }
       record(net.blocked, { url: q.request.url, type: q.resourceType || "Other" });
+      blockedLog.push({ url: q.request.url, type: q.resourceType || "Other" }); // every block, in order (the budget counts those of its own load, A446)
       return b.send("Fetch.failRequest", { requestId: q.requestId, errorReason: "BlockedByClient" }, sid).catch(() => {});
     });
     b.on("Network.requestWillBeSent", sid, (q) => { const i = q.initiator?.url || q.initiator?.stack?.callFrames?.[0]?.url; if (i && (q.initiator?.type === "script" || i !== q.documentURL)) inits.set(q.request.url, i); });
@@ -736,7 +738,7 @@ async function page(b, timeoutMs, base, net, log) {
     return r.result.value;
   };
   return {
-    s, ev, inits,
+    s, ev, inits, blockedLog,
     async open(url, vp, ready, setup) {
       await s("Emulation.setDeviceMetricsOverride", { width: vp.width, height: vp.height, deviceScaleFactor: 1, mobile: vp.width <= 480 });
       const loaded = b.once("Page.loadEventFired", sessionId);
@@ -1060,13 +1062,19 @@ async function measureDesign(p, config, url, outDir, repo, shotName) {
       rp.viewports.push(rv);
       // A446: the first screen of a cold visit (no cache, no scroll) at wide; the sizes are what the browser's Resource Timing reports
       if (d.budget && pg.static && vp.name === "wide") {
+        let buf;
         try {
           await p.s("Network.setCacheDisabled", { cacheDisabled: true });
+          buf = (await p.s("Page.addScriptToEvaluateOnNewDocument", { source: BUDGET_BUFFER_SCRIPT })).identifier;   // before the navigation: the default buffer drops entries after 250
+          const b0 = p.blockedLog.length;
           await p.open(url(pg.path), vp, null, undefined);
           await p.ev(`document.fonts.ready.then(() => new Promise((r) => setTimeout(r, ${Math.round(250 * TIME_SCALE)}))).then(() => 1)`, true);
-          rp.budget = { ...(await p.ev(BUDGET_PROBE)), inline_fonts: (await p.ev(FONTS_PROBE, true)).filter((f) => f.file === "data:(inline)").length };
+          rp.budget = { ...(await p.ev(BUDGET_PROBE)), inline_fonts: (await p.ev(FONTS_PROBE, true)).filter((f) => f.file === "data:(inline)").length, blocked: p.blockedLog.slice(b0) };
         } catch (e) { rp.budget_error = `budget not measured: ${e.message}`; }
-        finally { await p.s("Network.setCacheDisabled", { cacheDisabled: false }).catch(() => {}); }
+        finally {
+          await p.s("Network.setCacheDisabled", { cacheDisabled: false }).catch(() => {});
+          if (buf !== undefined) await p.s("Page.removeScriptToEvaluateOnNewDocument", { identifier: buf }).catch(() => {});
+        }
       }
       try {
         await p.open(url(pg.path), vp, null, undefined);

@@ -536,7 +536,7 @@ export function validateReport(report, opt = {}) {
           if (own && m.screenshot === undefined) err(`${w}: a measured ${m.check} item needs the page screenshot`);
         } else if (m.status === "not_measured") {
           if (!str(m.reason ?? m.note)) err(`${w}: not_measured needs a reason`);
-          else if (!NOTHING_TO_MEASURE.includes(m.reason ?? m.note)) designNm.push(`${m.id} ${m.check} at ${m.screen}/${m.viewport}`);
+          else if (BUDGET_KEY[m.check] || !NOTHING_TO_MEASURE.includes(m.reason ?? m.note)) designNm.push(`${m.id} ${m.check} at ${m.screen}/${m.viewport}`);   // A446: an unmeasured budget is never "nothing to measure"
         }
         else {
           const byMode = !designApplies(m.check, mmode) && DESIGN_NA_NOTES[m.check] !== undefined && m.note === DESIGN_NA_NOTES[m.check];

@@ -52,6 +52,14 @@ test("AC-3: a value the browser cannot report is not_measured, never 0", () => {
     assert.equal(f.value, undefined);
   }
   assert.equal(by(budgetItems(HTTP([font("a", 100)], { inline_fonts: 2 }), b), "design_image_bytes_first_screen").status, "pass", "inline fonts leave the image count measurable");
+  // review: a resource whose encoded size is 0 is unmeasurable even with a decoded size; a full buffer, a page that is not http(s) and a blocked request too
+  for (const [facts, re] of [
+    [HTTP([font("a", 0)].map((e) => ({ ...e, decodedBodySize: 80000 }))), /no size for 1 resource/],
+    [HTTP([font("a", 100)], { buffer_full: true }), /buffer filled up/],
+    [{ ...HTTP([font("a", 100)]), protocol: "about:" }, /about: page/],
+    [HTTP([font("a", 100)], { blocked: [{ url: "http://cdn.example/x.woff2", type: "Font" }] }), /blocked 1 font request/],
+  ]) assert.match(by(budgetItems(facts, b), "design_font_bytes").reason ?? "measured", re);
+  assert.equal(by(budgetItems(HTTP([img("h.png", 10)], { blocked: [{ url: "http://cdn.example/x.woff2", type: "Font" }] }), b), "design_image_bytes_first_screen").status, "pass", "a blocked font leaves the image count measurable");
 });
 
 test("AC-3: config design.budget is optional and checked", () => {
@@ -115,6 +123,11 @@ test("AC-3: a measured budget passes or fails the report; an unmeasured one is I
   const forged = structuredClone(within.report);
   Object.assign(forged.design.items.find((i) => i.check === "design_font_bytes"), { value: 90000 });
   assert.match(within.check(forged).errors.join("\n"), /contradicts value 90000/);
+  const nothing = structuredClone(within.report);
+  Object.assign(nothing.design.items.find((i) => i.check === "design_font_bytes"), { status: "not_measured", reason: "no visible text", value: undefined });
+  nothing.result = "INCONCLUSIVE";
+  v = within.check(nothing);
+  assert.deepEqual([v.valid, v.computed], [true, "INCONCLUSIVE"], "an unmeasured budget item never takes a nothing-to-measure reason");
   const dropped = structuredClone(within.report);
   dropped.design.items = dropped.design.items.filter((i) => i.check !== "design_image_bytes_first_screen");
   assert.match(within.check(dropped).errors.join("\n"), /design_image_bytes_first_screen is neither measured nor listed as not_measured/);
@@ -138,34 +151,44 @@ test("AC-3: a budget the UI spec sets (--ui craft.budget) that the report does n
 const MEASURE = fileURLToPath(new URL("../../skills/visual-proof/scripts/measure.mjs", import.meta.url));
 const BROWSER = detect({ repo: tmpdir() }).kind === "headless-browser";
 const skip = !BROWSER && "no browser installed (measure.mjs --detect)";
+const TINY = 300; // more than the 250 entries of the default Resource Timing buffer
 const FONT = Buffer.alloc(3000, 7), HERO = Buffer.alloc(5000, 9), BELOW = Buffer.alloc(7000, 3);
 const PNG1 = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082", "hex");
 const PAGE = `<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width"><title>b</title>
 <style>@font-face{font-family:F;src:url(/f.woff2) format("woff2")}body{font-family:F,serif;margin:0}main{padding:24px}.below{margin-top:3000px}</style></head>
-<body><main id=m><h1>Budget</h1><p>first screen</p><img src="/hero.png" width=10 height=10 alt="hero"><img class=below loading=lazy src="/below.png" width=10 height=10 alt="below"></main></body></html>`;
-let server, BASE;
+<body><main id=m><h1>Budget</h1><p>first screen</p><img src="/hero.png" width=10 height=10 alt="hero"><img class=below loading=lazy src="/below.png" width=10 height=10 alt="below">
+${Array.from({ length: TINY }, (_, i) => `<img src="/t/${i}.png" width=1 height=1 alt="">`).join("")}</main></body></html>`;
+// a font from another origin: the network guard blocks it, so its bytes cannot be counted
+const BLOCKED = () => `<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width"><title>b</title>
+<style>@font-face{font-family:G;src:url(${OTHER}f.woff2) format("woff2")}body{font-family:G,serif}</style></head><body><main id=m><h1>Blocked</h1><p>text</p></main></body></html>`;
+let server, BASE, OTHER;
 before(async () => {
   server = http.createServer((q, r) => {
     const p = new URL(q.url, "http://x").pathname;
-    const body = { "/index.html": [PAGE, "text/html"], "/f.woff2": [FONT, "font/woff2"], "/hero.png": [Buffer.concat([PNG1, HERO]), "image/png"], "/below.png": [Buffer.concat([PNG1, BELOW]), "image/png"] }[p];
+    const body = /^\/t\/\d+\.png$/.test(p) ? [PNG1, "image/png"] : { "/index.html": [PAGE, "text/html"], "/blocked.html": [BLOCKED(), "text/html"], "/f.woff2": [FONT, "font/woff2"], "/hero.png": [Buffer.concat([PNG1, HERO]), "image/png"], "/below.png": [Buffer.concat([PNG1, BELOW]), "image/png"] }[p];
     if (!body) { r.writeHead(404).end(); return; }
     r.writeHead(200, { "content-type": body[1] }).end(body[0]);
   });
   await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
-  BASE = `http://127.0.0.1:${server.address().port}/`;
+  BASE = `http://127.0.0.1:${server.address().port}/`; OTHER = `http://localhost:${server.address().port}/`;
 });
 after(() => server?.close());
 
 test("browser: the local build's font and first-screen image bytes are measured; a lazy image below the fold is not counted", { skip, timeout: 120000 }, async () => {
   const out = mktmp();
-  const cfg = { class: "STANDARD", base_url: BASE, viewports: VPS, screens: [{ id: "home", path: "index.html", states: [{ name: "default", ready: "#m" }] }],
-    design: { visitor_mode: "operate", screens: ["index.html"], budget: { font_bytes: FONT.length, image_bytes_first_screen: PNG1.length + HERO.length + 10 } } };
+  const IMG = PNG1.length * (TINY + 1) + HERO.length;
+  const cfg = { class: "STANDARD", base_url: BASE, viewports: VPS, screens: [{ id: "home", path: "index.html", states: [{ name: "default", ready: "#m" }] }, { id: "blocked", path: "blocked.html", states: [{ name: "default", ready: "#m" }] }],
+    design: { visitor_mode: "operate", screens: ["index.html", "blocked.html"], budget: { font_bytes: FONT.length, image_bytes_first_screen: IMG + 10 } } };
   writeFileSync(join(out, "visual.json"), JSON.stringify(cfg));
   const args = [MEASURE, "--config", join(out, "visual.json"), "--out", out, "--repo", out, ...(process.env.CI ? ["--no-sandbox"] : []), "--accept-time-scale"];
   const r = await new Promise((ok) => { const c = spawn(process.execPath, args, { env: { ...process.env, PROOFLINE_MOTION_TIME_SCALE: "0.25" } }); let se = ""; c.stderr.on("data", (d) => { se += d; }); c.on("close", (code) => ok({ code, se })); });
   assert.equal(r.code, 0, r.se);
   const report = JSON.parse(readFileSync(join(out, "report.json"), "utf8"));
-  const f = report.design.items.find((i) => i.check === "design_font_bytes"), im = report.design.items.find((i) => i.check === "design_image_bytes_first_screen");
+  const at = (check, screen) => report.design.items.find((i) => i.check === check && i.screen === screen);
+  const f = at("design_font_bytes", "home"), im = at("design_image_bytes_first_screen", "home");
   assert.deepEqual([f.status, f.value], ["pass", FONT.length], JSON.stringify(f));
-  assert.deepEqual([im.status, im.value], ["pass", PNG1.length + HERO.length], JSON.stringify(im));
+  assert.deepEqual([im.status, im.value], ["pass", IMG], `${TINY} tiny images past the default buffer are all counted: ${JSON.stringify({ ...im, resources: undefined })}`);
+  const bf = at("design_font_bytes", "blocked");
+  assert.deepEqual([bf.status, /network guard blocked 1 font request/.test(bf.reason)], ["not_measured", true], JSON.stringify(bf));
+  assert.ok(!report.design.items.some((i) => i.check in { design_font_bytes: 1, design_image_bytes_first_screen: 1 } && i.status === "fail"), "no budget item fails"); // other design checks of this bare page may fail
 });

@@ -148,6 +148,19 @@ test("AC-1: an override of the type to a system that lacks a brief script is ref
   assert.ok(!fine.errors.some((e) => /cover/.test(e.message)), "without scripts the override is checked as before");
 });
 
+test("AC-1 review: an override to a system of unknown coverage names the scripts reason; the licence rule compares only systems that cover as well", () => {
+  const over = (inputs, value) => { const ids = dealIds(deal(inputs, 5, [], lib)).dealt[0]; return applyOverrides(inputs, ids, [{ part: "type", value, reason: "the user wants this face", user_approval: "questions/001.answer.md" }], lib).errors.map((e) => e.message).join(";"); };
+  const unknownSys = (wanted, coveringExists) => lib.type.find((t) => coverage(t.id, wanted) === "unknown" && lib.fonts.systems[t.id].verdict === "needs-package-licence"
+    && lib.type.some((x) => x.class === t.class && lib.fonts.systems[x.id].verdict === "directory-verified") && coveringExists === lib.type.some((x) => x.class === t.class && coverage(x.id, wanted) === "covered"));
+  const a = unknownSys(["cyrillic"], true);
+  assert.ok(a, "fixture: an unknown-coverage system whose voice has a covering one");
+  assert.match(over({ ...BRIEF, scripts: ["cyrillic"] }, a.id), /scripts coverage unknown/);
+  const b = unknownSys(["arabic"], false);
+  assert.ok(b, "fixture: an unknown-coverage system whose voice has only directory-verified systems lacking the script");
+  assert.equal(over({ ...BRIEF, scripts: ["arabic"], rtl: RTL }, b.id), "", "the deal would take it, so the override may: no licence-tier refusal");
+  assert.match(over(BRIEF, b.id), /needs a package licence/, "without scripts the licence rule is as before");
+});
+
 test("AC-3: craft.budget is optional; when present it is {font_bytes?, image_bytes_first_screen?} of positive whole bytes", () => {
   const base = spec(BRIEF);
   const withB = (b) => { const d = structuredClone(base); d.craft.budget = b; return validate(d).join("\n"); };
