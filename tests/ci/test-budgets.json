@@ -1400,6 +1400,10 @@
       "test_ms": 2000,
       "suite_ms": 10000
     },
+    "tests/skills/visual-proof-pagemode.test.mjs": {
+      "test_ms": 2000,
+      "suite_ms": 10000
+    },
     "tests/skills/visual-proof-seo-browser.test.mjs": {
       "test_ms": 25000,
       "suite_ms": 45000

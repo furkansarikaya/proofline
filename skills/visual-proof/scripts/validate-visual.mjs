@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 import { dirname, join, resolve, isAbsolute, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DESIGN_CHECKS, DESIGN_STATIC_CHECKS, DESIGN_MODES, DESIGN_VIEWPORTS, DESIGN_STATUSES, DESIGN_NOT_APPLICABLE_NOTE, DESIGN_NA_NOTES, ENGLISH_PAGE_NOTE,
-  CRITIQUE_IDS, CRITIQUE_STATUSES, LIVE_THING_MODES, UX_REVIEW_STATUSES, CHART_TYPE_ID, NOTHING_TO_MEASURE, TEXT_ONLY_CHECKS, TEXT_ONLY_NOTE, designApplies, designHolds, designThresholdError, checkPageKinds, expectedChecks, pageKindOf } from "./design-audit.mjs";
+  CRITIQUE_IDS, CRITIQUE_STATUSES, LIVE_THING_MODES, UX_REVIEW_STATUSES, CHART_TYPE_ID, NOTHING_TO_MEASURE, TEXT_ONLY_CHECKS, TEXT_ONLY_NOTE, designApplies, designHolds, designThresholdError, checkPageKinds, expectedChecks, lowerKindErrors, pageKindOf, pageModeOf } from "./design-audit.mjs";
 import { validateLint } from "./lint-source.mjs";
 
 export const SCHEMA = "visual-proof/1";
@@ -166,6 +166,7 @@ export function validateReport(report, opt = {}) {
   const err = (m) => errors.push(m);
   if (!isObj(report)) return { valid: false, errors: ["report must be a JSON object"] };
   if (report.page_kinds !== undefined) for (const e of checkPageKinds(report.page_kinds)) err(e);
+  if (isObj(report.design)) for (const e of lowerKindErrors(report.page_kinds, report.design.mode)) err(e); // A440 review
   const root = opt.root ?? ".";
   const hashes = new Map();
   const checkFile = (where, ev) => {
@@ -453,9 +454,13 @@ export function validateReport(report, opt = {}) {
         else if (p.status === "not_measured" && !/^not an HTML response/.test(p.reason)) designNm.push(`page ${p.screen}`);
         if (p.language !== undefined && !str(p.language)) err(`${w}: language must be a non-empty string`);
         if (!p.static && p.language === undefined) err(`${w}: a page that is neither static nor a language entry measures nothing`);
+        // A440: a page is judged in its page kind's own visitor_mode (the report's page_kinds), else the design group's
+        const want = pageModeOf(report.page_kinds, p.path, design.mode);
+        if ((p.mode ?? design.mode) !== want) err(`${w}: mode ${p.mode ?? design.mode} is not the mode ${want} of its page kind (page_kinds visitor_mode) or of the design group`);
         pg.set(p.screen, p);
       }
       const pageOf = (name) => pg.get(name) || [...pg.values()].find((p) => p.path === name);
+      const modeAt = (name) => { const p = pageOf(name); return p ? pageModeOf(report.page_kinds, p.path, design.mode) : design.mode; };
       for (const [i, s] of shots.entries()) {
         const w = `design.screenshots[${i}]`;
         if (!isObj(s) || !str(s.screen) || !dvp.has(s.viewport) || !pageOf(s.screen)) { err(`${w}: needs a listed page and a design viewport`); continue; }
@@ -475,7 +480,8 @@ export function validateReport(report, opt = {}) {
         if (!str(m.selector)) err(`${w}: selector is required`);
         if (!str(m.threshold)) err(`${w}: threshold is required`);
         if (!DESIGN_STATUSES.includes(m.status)) { err(`${w}: status must be ${DESIGN_STATUSES.join("|")}`); continue; }
-        if (str(m.threshold)) { const te = designThresholdError(m.check, design.mode, m.viewport, m.threshold); if (te) err(`${w}: ${te}`); }
+        const mmode = modeAt(m.screen);
+        if (str(m.threshold)) { const te = designThresholdError(m.check, mmode, m.viewport, m.threshold); if (te) err(`${w}: ${te}`); }
         if (m.status === "pass" || m.status === "fail") {
           if (typeof m.value !== "number" || !Number.isFinite(m.value)) err(`${w}: a ${m.status} item needs a numeric value (got ${JSON.stringify(m.value)})`);
           const holds = designHolds(m.value, m.threshold);
@@ -503,7 +509,7 @@ export function validateReport(report, opt = {}) {
           else if (!NOTHING_TO_MEASURE.includes(m.reason ?? m.note)) designNm.push(`${m.id} ${m.check} at ${m.screen}/${m.viewport}`);
         }
         else {
-          const byMode = !designApplies(m.check, design.mode) && DESIGN_NA_NOTES[m.check] !== undefined && m.note === DESIGN_NA_NOTES[m.check];
+          const byMode = !designApplies(m.check, mmode) && DESIGN_NA_NOTES[m.check] !== undefined && m.note === DESIGN_NA_NOTES[m.check];
           const english = m.check === "design_untranslated" && m.note === ENGLISH_PAGE_NOTE;
           // U7 (A380): the text-only note only on a page whose kind is declared text_only and whose recorded facts show no visual, image or motion
           const textOnly = m.note === TEXT_ONLY_NOTE;
@@ -512,7 +518,7 @@ export function validateReport(report, opt = {}) {
           else if (!str(m.note)) err(`${w}: not_applicable needs a note`);
         }
         if (m.screenshot !== undefined) checkFile(`${w}.screenshot`, m.screenshot);
-        if (!designApplies(m.check, design.mode) && m.status !== "not_applicable") err(`${w}: ${m.check} does not apply in ${design.mode} mode; the item must be not_applicable`);
+        if (!designApplies(m.check, mmode) && m.status !== "not_applicable") err(`${w}: ${m.check} does not apply in ${mmode} mode; the item must be not_applicable`);
         designItems.push(m);
       }
       const accounted = (check, page, viewport) => designItems.some((m) => m.check === check && (m.screen === page.screen || m.screen === page.path) && (!viewport || m.viewport === viewport))
@@ -520,7 +526,7 @@ export function validateReport(report, opt = {}) {
       for (const p of pg.values()) {
         if (p.status !== "measured") { if (designItems.some((m) => m.screen === p.screen)) err(`design page ${p.screen}: a page that is not measured has no items`); continue; }
         for (const v of dvp) {
-          const want = expectedChecks(p, design.mode, v);
+          const want = expectedChecks(p, modeAt(p.screen), v);
           for (const check of want) if (!accounted(check, p, v)) err(`design page ${p.screen} at ${v}: ${check} is neither measured nor listed as not_measured`);
           const shotted = shots.some((s) => s.screen === p.screen && s.viewport === v);
           const allNm = designItems.filter((m) => m.screen === p.screen && m.viewport === v).every((m) => m.status === "not_measured");

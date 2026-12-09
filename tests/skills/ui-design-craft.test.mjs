@@ -146,3 +146,103 @@ test("scope-check: an edit inside the target is ok; a change outside, an untrack
   writeFileSync(join(r, "src/extra.css"), "x{}\n");
   c = check(); assert.equal(c.status, 1); assert.deepEqual(c.out.outside, ["src/extra.css"]);
 });
+
+// A440 (issue 458): a menu, catalogue, ordering or reservation surface is not a sector; a read page without an intro has no hero.
+test("A440: a brief that names a menu, catalogue, ordering or reservation purpose as its sector is asked for the surface purpose, not dealt", () => {
+  for (const sector of ["qr-menu", "menu", "catalogue", "catalog", "ordering", "reservation", "QR-Menu"]) {
+    const r = deal({ ...BRIEF, sector }, 7, [], lib);
+    assert.equal(r.status, "needs-input", sector);
+    assert.equal(r.dealt, undefined, `${sector}: nothing is dealt`);
+    assert.match(r.question, /sector/);
+    assert.match(r.question, /persuade/, "a persuade brief is asked whether its mode fits");
+  }
+  // the brief's mode is kept: an operate or read brief is asked only the sector
+  for (const mode of ["operate", "read"]) {
+    const q = deal({ ...BRIEF, mode, sector: "menu" }, 7, [], lib).question;
+    assert.match(q, /sector/); assert.match(q, new RegExp(`mode ${mode} stays`)); assert.doesNotMatch(q, /persuade/);
+  }
+  assert.equal(deal(BRIEF, 7, [], lib).status, "ok", "a business sector is still dealt");
+  const brief = join(repo, "menu-brief.json");
+  writeFileSync(brief, JSON.stringify({ ...BRIEF, sector: "qr-menu" }));
+  const out = run(["--brief", brief, "--seed", "7"]);
+  assert.equal(out.status, 3, out.stderr);
+  assert.equal(JSON.parse(out.stdout).status, "needs-input");
+  // a recorded deal of such a brief is not replayable
+  const d = persuade(); d.creative_direction.deal.inputs = { ...BRIEF, sector: "menu" }; has(errs(d), "surface purpose");
+});
+
+const READ = { mode: "read", sector: "restaurant", imagery: ["none"], sections: ["list", "faq"] };
+const heroes = (r) => [...r.dealt, r.standard].map((x) => x.ids.hero);
+const readSpec = (dealRec) => {
+  const a = persuade();
+  a.visitor_mode = { mode: "read", reason: "the menu a guest scans at the table to choose" };
+  delete a.argument; delete a.craft; delete a.screens[0].first_screen;
+  const names = dealRec.dealt.map((x) => x.direction);
+  Object.assign(a.creative_direction, { deal: dealRec, alternatives: names.map((n) => ({ name: n, summary: `direction ${n}`, trade_off: "plain" })), chosen: names[0] });
+  return a;
+};
+
+test("A440: a read deal whose sections do not start with intro deals no hero; persuade, experience and a read intro keep it", () => {
+  for (let seed = 0; seed < 10; seed++) {
+    const r = deal(READ, seed, [], lib);
+    assert.equal(r.status, "ok");
+    assert.deepEqual(heroes(r), heroes(r).map(() => null), `seed ${seed}`);
+    for (const x of [...r.dealt, r.standard]) assert.equal(x.hero, null);
+    assert.equal(r.hero_rule, "read-intro");
+  }
+  assert.deepEqual(heroes(deal({ ...READ, sections: [] }, 7, [], lib)).filter(Boolean), [], "no sections: no intro");
+  for (const b of [{ ...READ, sections: ["intro", "list"] }, { ...READ, mode: "persuade" }, { ...READ, mode: "experience" }]) {
+    assert.ok(heroes(deal(b, 7, [], lib)).every((h) => typeof h === "string"), JSON.stringify(b));
+  }
+  assert.throws(() => deal(READ, 7, [{ slot: "1.hero", reason: "content-misfit: the menu has no opening screen" }], lib), /no hero is dealt/);
+});
+
+test("A440: the validator replays a hero-less read deal; a recorded deal without hero_rule keeps the hero it was dealt", () => {
+  const r = deal(READ, 7, [], lib);
+  const rec = { inputs: READ, seed: 7, hero_rule: r.hero_rule, ...dealIds(r) };
+  assert.deepEqual(errs(readSpec(rec)), []);
+  const forged = structuredClone(rec); forged.dealt[0].hero = "stacked-name-two-inks"; has(errs(readSpec(forged)), "does not match the deal");
+  // a spec recorded before A440: the read deal had a hero, and the record has no hero_rule
+  const old = deal(READ, 7, [], lib, { legacy: true });
+  assert.ok(heroes(old).every((h) => typeof h === "string"), "the pre-A440 rule dealt a hero");
+  const legacy = { inputs: READ, seed: 7, ...dealIds(old) };
+  assert.deepEqual(errs(readSpec(legacy)), []);
+  has(errs(readSpec({ ...legacy, hero_rule: "read-intro" })), "does not match the deal");
+  has(errs(readSpec({ ...rec, hero_rule: "always" })), "hero_rule");
+});
+
+test("A440: a page_kinds entry may carry its own visitor_mode", () => {
+  const a = persuade(); a.screens.push({ ...structuredClone(a.screens[0]), id: "S2", name: "Menu", route: "/menu", visitor_mode: { mode: "operate", reason: "the guest scans the menu to choose" } }); delete a.screens[1].first_screen;
+  a.page_kinds = [{ kind: "menu", paths: ["menu/**"], visitor_mode: "operate", reason: "the menu a guest scans to choose and order" }];
+  assert.deepEqual(errs(a), []);
+  const b = structuredClone(a); b.page_kinds = [{ ...a.page_kinds[0], visitor_mode: "landing" }]; has(errs(b), "$.page_kinds[0].visitor_mode");
+});
+
+test("A440 review: a pre-A440 record without hero_rule replays by the rules it was dealt by (a hero redraw, the qr-menu alias)", () => {
+  // the Mantia history: a read deal whose hero was redrawn
+  const red = [{ slot: "3.hero", reason: "content-misfit: the menu has no opening screen" }], seed = 0; // direction 3 of seed 0 has a second read hero
+  const old = deal(READ, seed, red, lib, { legacy: true });
+  assert.equal(old.redraws.length, 1);
+  const legacy = { inputs: READ, seed, ...dealIds(old), redraws: red };
+  assert.deepEqual(errs(readSpec(legacy)), []);
+  has(errs(readSpec({ ...legacy, hero_rule: "read-intro" })), "no hero is dealt");
+  // a persuade record of the qr-menu alias, made before A440
+  const QR = { ...BRIEF, sector: "qr-menu" };
+  const qr = deal(QR, 7, [], lib, { legacy: true });
+  assert.equal(qr.status, "ok");
+  assert.deepEqual(dealIds(qr), dealIds(deal(BRIEF, 7, [], lib, { legacy: true })), "the alias dealt the restaurant sector");
+  const a = persuade(); a.creative_direction.deal = { inputs: QR, seed: 7, ...dealIds(qr) };
+  assert.deepEqual(errs(a), []);
+  const b = persuade(); b.creative_direction.deal = { inputs: QR, seed: 7, hero_rule: "read-intro", ...dealIds(qr) }; has(errs(b), "surface purpose");
+  assert.equal(deal(QR, 7, [], lib).status, "needs-input", "a new brief is still asked");
+});
+
+test("A440 review: a kind's visitor_mode is one of the spec's own modes, and a kind that lowers a persuade spec cannot cover every page", () => {
+  const kind = (paths, visitor_mode) => [{ kind: "site", paths, visitor_mode, reason: "the pages of this kind" }];
+  const a = persuade(); a.page_kinds = kind(["**"], "operate"); has(errs(a), "$.page_kinds[0].visitor_mode");
+  // with an operate screen in the spec: the mode is declared, but a catch-all glob is refused
+  const withMenu = () => { const x = persuade(); x.screens.push({ ...structuredClone(x.screens[0]), id: "S2", name: "Menu", route: "/menu", visitor_mode: { mode: "operate", reason: "the guest scans the menu to choose" } }); delete x.screens[1].first_screen; return x; };
+  for (const g of ["**", "*", "**/*", "**/*.html", "*.html"]) { const x = withMenu(); x.page_kinds = kind([g], "operate"); has(errs(x), "$.page_kinds[0].paths"); }
+  const ok = withMenu(); ok.page_kinds = kind(["menu/**"], "operate"); assert.deepEqual(errs(ok), []);
+  const up = withMenu(); up.page_kinds = kind(["**"], "persuade"); assert.deepEqual(errs(up), [], "a kind that keeps the persuade mode may cover every page");
+});

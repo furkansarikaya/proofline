@@ -111,7 +111,7 @@
       }
     },
     "page_kinds": {
-      "$comment": "A380 (issue 338 U7, C3). Optional. The pages of one kind by relative path glob (* inside a segment, ** across, ? one character); visual-proof copies the list into its config. text_only: no visual or motion is expected (QA still measures it); a standing approval of a measured item for a kind covers only pages that match the glob the user approved.",
+      "$comment": "A380 (issue 338 U7, C3). Optional. The pages of one kind by relative path glob (* inside a segment, ** across, ? one character); visual-proof copies the list into its config. text_only: no visual or motion is expected (QA still measures it); visitor_mode (A440): the pages of this kind have their own visitor mode and QA judges them in it; a standing approval of a measured item for a kind covers only pages that match the glob the user approved.",
       "type": "array", "minItems": 1,
       "items": {
         "type": "object", "additionalProperties": false, "required": ["kind", "paths", "reason"],
@@ -119,6 +119,7 @@
           "kind": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$" },
           "paths": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^[A-Za-z0-9_.*?-][A-Za-z0-9_.*?/-]*$", "maxLength": 200 } },
           "text_only": { "type": "boolean" },
+          "visitor_mode": { "enum": ["persuade", "operate", "read", "experience"] },
           "reason": { "type": "string", "minLength": 1 }
         }
       }
@@ -160,7 +161,7 @@
           "properties": { "sentence": { "type": "string", "minLength": 1 }, "rival": { "type": "string", "minLength": 1 }, "rival_swap": { "const": "no_longer_true" }, "note": { "type": "string", "minLength": 1 } }
         },
         "deal": {
-          "$comment": "Record of scripts/deal.mjs: the brief it was given, the seed, the ids it dealt (three directions, fewer only when the library has fewer that satisfy the brief) plus the calm standard option, and every redraw with its reason. The validator replays deal(inputs, seed, redraws) and rejects any mismatch; nothing is chosen by hand.",
+          "$comment": "Record of scripts/deal.mjs: the brief it was given, the seed, the ids it dealt (three directions, fewer only when the library has fewer that satisfy the brief) plus the calm standard option, and every redraw with its reason. The validator replays deal(inputs, seed, redraws) and rejects any mismatch; nothing is chosen by hand. hero_rule (A440): read-intro as deal.mjs prints it, a read deal whose sections do not start with intro has hero null; a record without it (made before A440) also replays the rule it was dealt by.",
           "type": "object", "additionalProperties": false, "required": ["inputs", "seed", "dealt", "standard"],
           "properties": {
             "inputs": {
@@ -175,6 +176,7 @@
               }
             },
             "seed": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+            "hero_rule": { "const": "read-intro" },
             "dealt": { "type": "array", "minItems": 1, "maxItems": 3, "items": { "type": "object", "minProperties": 2 } },
             "standard": { "type": "object", "minProperties": 2 },
             "redraws": {

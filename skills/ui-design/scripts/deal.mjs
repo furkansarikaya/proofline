@@ -9,7 +9,10 @@
 //          brand-constraint: | missing-imagery: | content-misfit: followed by the specifics. Reasons about comfort or
 //          taste are rejected. Redraws are recorded in the output.
 // Same brief + seed + redraws => same output. No model, no network, no dependencies. Without --seed one is generated.
-// Exit: 0 ok, 2 usage/read/brief error, 3 no direction can satisfy the brief (the JSON says why; nothing is relaxed).
+// A440: a sector that names the surface's purpose (a menu, a catalogue, ordering, a reservation) is not dealt: the output asks for the
+// surface's visitor mode and the business's sector (status needs-input). In read mode a brief whose sections do not start with `intro`
+// gets no hero (`hero: null`, `hero_rule: "read-intro"` in the output); persuade, experience and a read intro keep it.
+// Exit: 0 ok, 2 usage/read/brief error, 3 no direction can satisfy the brief or the surface purpose is asked (the JSON says why; nothing is relaxed).
 import { readFileSync } from "node:fs";
 import { randomInt } from "node:crypto";
 import { resolve, dirname, join } from "node:path";
@@ -40,7 +43,12 @@ const CALM_ARCHETYPES = new Set(["quiet-column", "split", "type-poster", "bottom
 const CALM_CLASSES = new Set(["grotesk-light", "geometric", "serif-text", "grotesk-tight"]);
 const CALM_SHAPES = new Set(["stack", "list", "split", "grid", "table", "statement"]);
 const READ_TONES = new Set(["quiet", "editorial", "technical"]);
-const SECTOR_ALIASES = { "dev-tools": "dev-tool", developer: "dev-tool", devtool: "dev-tool", "qr-menu": "restaurant", cafe: "restaurant", food: "restaurant", hotel: "hospitality", travel: "hospitality", tourism: "culture", museum: "culture", shop: "ecommerce", store: "ecommerce", fintech: "finance", bank: "finance", software: "saas", ai: "ai-product", app: "consumer-app", realestate: "real-estate", charity: "nonprofit", school: "education", medical: "health", portfolio: "personal-portfolio" };
+const SECTOR_ALIASES = { "dev-tools": "dev-tool", developer: "dev-tool", devtool: "dev-tool", cafe: "restaurant", food: "restaurant", hotel: "hospitality", travel: "hospitality", tourism: "culture", museum: "culture", shop: "ecommerce", store: "ecommerce", fintech: "finance", bank: "finance", software: "saas", ai: "ai-product", app: "consumer-app", realestate: "real-estate", charity: "nonprofit", school: "education", medical: "health", portfolio: "personal-portfolio" };
+// A440: words that name what a surface is for, not whose it is: the visitor scans it to choose and act (operate) or to read, never a sector.
+const SURFACE_PURPOSES = new Set(["menu", "qr-menu", "digital-menu", "catalogue", "catalog", "ordering", "order", "orders", "reservation", "reservations"]);
+export const HERO_RULE = "read-intro";
+// The pre-A440 rules, for replaying a record made before it (no hero_rule): the qr-menu alias, no purpose question, a hero in every read deal.
+const LEGACY_ALIASES = { "qr-menu": "restaurant" };
 // Operate surfaces: which app kinds a sector's back office or tool usually is (first = closest).
 const SECTOR_KINDS = { restaurant: ["commerce", "smb-admin"], hospitality: ["smb-admin", "commerce"], ecommerce: ["commerce"], saas: ["analytics", "smb-admin", "devtools"], "dev-tool": ["devtools"], "ai-product": ["devtools", "analytics"], finance: ["finance", "analytics"], health: ["smb-admin", "workspace"], education: ["workspace", "community"], nonprofit: ["community", "smb-admin"], culture: ["community", "workspace"], event: ["community"], music: ["creator", "community"], "consumer-app": ["wallet", "workspace"], "physical-product": ["commerce"], agency: ["workspace", "builder"], "real-estate": ["smb-admin", "commerce"], fashion: ["commerce"], architecture: ["workspace"], "studio-portfolio": ["creator"], "personal-portfolio": ["creator"], other: ["smb-admin", "workspace"] };
 
@@ -141,15 +149,19 @@ function parseSlot(slot) {
 }
 
 // ---------- context ----------
-function context(brief, seed, lib) {
+function context(brief, seed, lib, opt = {}) {
   const notes = [];
   let sector = brief.sector.trim().toLowerCase();
+  if (opt.legacy) sector = LEGACY_ALIASES[sector] || sector;
+  const purpose = !opt.legacy && SURFACE_PURPOSES.has(sector) ? sector : null;
   sector = SECTOR_ALIASES[sector] || sector;
   const known = new Set(lib.directions.flatMap((d) => d.sectors));
-  if (!known.has(sector)) { notes.push(`sector "${brief.sector}" is not in the library's vocabulary; dealt as "other"`); sector = "other"; }
+  if (!purpose && !known.has(sector)) { notes.push(`sector "${brief.sector}" is not in the library's vocabulary; dealt as "other"`); sector = "other"; }
   const im = new Set(brief.imagery);
   return {
-    brief, seed, lib, notes, sector, mode: brief.mode,
+    brief, seed, lib, notes, sector, purpose, mode: brief.mode,
+    // A440: a read page that does not open with an intro has no hero (pre-A440 records replay with opt.legacy)
+    heroLess: brief.mode === "read" && !opt.legacy && brief.sections[0] !== "intro",
     ownPhotos: im.has("project-photos") || im.has("product-photo") || im.has("video"),
     provided: new Set([...(im.has("product-photo") ? ["product-photo"] : []), ...(im.has("real-ui") ? ["product-ui"] : [])]),
     realUi: im.has("real-ui"),
@@ -167,7 +179,7 @@ function eligibleDirections(ctx) {
   const { lib } = ctx;
   const withSector = lib.directions.filter((d) => d.sectors.includes(ctx.sector));
   const withNeeds = withSector.filter((d) => needsOk(ctx, d.needs));
-  const withHero = withNeeds.filter((d) => heroPool(d, ctx, {}).length > 0);
+  const withHero = ctx.heroLess ? withNeeds : withNeeds.filter((d) => heroPool(d, ctx, {}).length > 0);
   return { withSector, withNeeds, withHero };
 }
 function directionTier(d, ctx) {
@@ -309,8 +321,7 @@ function roleKeys(roles) { // role, role#2, ... so repeated roles are addressabl
 // Builds every part of one direction baseline. `rk` namespaces the streams (the slot key stays stable under redraws).
 function buildDirection(d, ctx, opt = {}) {
   const tag = opt.calm ? "standard" : d.id;
-  const hp = heroPool(d, ctx, opt);
-  const hero = pick(hp, stream(ctx.seed, "hero", tag));
+  const hero = ctx.heroLess ? null : pick(heroPool(d, ctx, opt), stream(ctx.seed, "hero", tag));
   const t = tierPick(typePool(d, ctx, opt), stream(ctx.seed, "type", tag), ctx);
   const pp = palettePool(d, ctx, opt);
   const pal = pick(pp, stream(ctx.seed, "palette", tag));
@@ -335,14 +346,14 @@ function directionView(b, ctx) {
   const hero = b.hero;
   const entry = {
     direction: { id: d.id, name: d.name, idea: d.idea, composition: d.composition, imagery: d.imagery, richness: d.richness, pitfalls: d.pitfalls, tones: d.tones },
-    hero: { id: hero.id, name: hero.name, archetype: hero.archetype, blueprint: hero.blueprint, mobile: hero.mobile, headline: hero.headline, ...(b.heroNote ? { note: b.heroNote } : {}) },
+    hero: hero ? { id: hero.id, name: hero.name, archetype: hero.archetype, blueprint: hero.blueprint, mobile: hero.mobile, headline: hero.headline, ...(b.heroNote ? { note: b.heroNote } : {}) } : null,
     sections: b.sections,
     type: b.typeSys ? typeOut(b.typeSys, ctx) : { unavailable: "no type system with a verifiable licence fits this direction's voice" },
     palette: paletteOut(b.pal, ctx),
     motion: motionOut(b.mot, ctx),
   };
   if (!ctx.ownPhotos && !ctx.realUi && photoLed(d)) entry.direction.photo_dependent = "this direction stands on photographs the brief does not provide: dealt only because nothing else satisfies the brief; fill its photo slots from library_photos (credit, self-host) or change the brief";
-  const photoNeeded = !ctx.ownPhotos && (photoLed(d) || deps(hero).photo || b.sections.some((x) => x.photo_dependent));
+  const photoNeeded = !ctx.ownPhotos && (photoLed(d) || (hero && deps(hero).photo) || b.sections.some((x) => x.photo_dependent));
   if (photoNeeded) {
     const sets = Object.entries(ctx.lib.photos.sets).filter(([id, x]) => x.sectors.includes(ctx.sector) && ctx.lib.photoMap.sets[id]?.usable).sort((x, y) => (y[1].primary?.includes(ctx.sector) ? 1 : 0) - (x[1].primary?.includes(ctx.sector) ? 1 : 0)).slice(0, 4).map(([id, x]) => ({ set: id, title: x.title, note: x.note }));
     const rule = "source library: self-host the files, verify each address, credit on the page and in the ledger; never counted as the project's own imagery; pick the set whose subject matches the product";
@@ -354,7 +365,7 @@ function directionView(b, ctx) {
 }
 const idsOf = (e) => {
   if (e.style) return { style: e.style.id, shell: e.shell.id, patterns: Object.fromEntries(e.patterns.map((p) => [p.key, p.id || null])) };
-  return { direction: e.direction.id, hero: e.hero.id, type: e.type.id || null, palette: e.palette.id, motion: e.motion.id, sections: Object.fromEntries(e.sections.map((s, i) => [s.key || `${s.role}@${i}`, s.id || null])) };
+  return { direction: e.direction.id, hero: e.hero ? e.hero.id : null, type: e.type.id || null, palette: e.palette.id, motion: e.motion.id, sections: Object.fromEntries(e.sections.map((s, i) => [s.key || `${s.role}@${i}`, s.id || null])) };
 };
 
 function dealCreative(ctx, redraws) {
@@ -405,6 +416,7 @@ function dealCreative(ctx, redraws) {
     }
     const d = cur.d;
     if (sp.part === "hero") {
+      if (!cur.hero) throw new Error(`redraw ${r.slot}: no hero is dealt on a read page whose sections do not start with intro`);
       const alt = heroPool(d, ctx, { ignorePhoto: missingImg }).filter((h) => h.id !== cur.hero.id);
       if (!alt.length) throw new Error(`redraw ${r.slot}: no other hero fits this direction and the imagery`);
       const nh = pick(alt, rr), from = cur.hero.id; cur.hero = nh;
@@ -442,7 +454,7 @@ function dealCreative(ctx, redraws) {
     } else throw new Error(`redraw ${r.slot}: "${sp.part}" is not a part of a creative direction`);
   });
   const stdB = buildDirection(std, ctx, { calm: true });
-  return { status: "ok", dealt: slots.map((b) => directionView(b, ctx)), standard: directionView(stdB, ctx), redraws: log };
+  return { status: "ok", hero_rule: HERO_RULE, dealt: slots.map((b) => directionView(b, ctx)), standard: directionView(stdB, ctx), redraws: log };
 }
 
 // ---------- operate ----------
@@ -586,13 +598,23 @@ function buildOperateView(x, shellId, ctx, kinds, calm) {
 }
 
 // ---------- entry ----------
-export function deal(brief, seed, redraws = [], library = loadLibrary()) {
+// opt.legacy: the pre-A440 rules (the qr-menu alias, no purpose question, a read deal always has a hero), for replaying a record without hero_rule.
+export function deal(brief, seed, redraws = [], library = loadLibrary(), opt = {}) {
   const bad = checkBrief(brief);
   if (bad.length) throw new Error(`brief: ${bad.join("; ")}`);
   if (!Number.isInteger(seed) || seed < 0 || seed > 4294967295) throw new Error("seed must be an integer from 0 to 4294967295");
-  const ctx = context(brief, seed, library);
-  const body = brief.mode === "operate" ? dealOperate(ctx, redraws) : dealCreative(ctx, redraws);
+  const ctx = context(brief, seed, library, opt);
+  const body = ctx.purpose ? purposeQuestion(ctx) : brief.mode === "operate" ? dealOperate(ctx, redraws) : dealCreative(ctx, redraws);
   return { schema: "ui-design.deal/1", seed, inputs: brief, ...body, ...(ctx.notes.length ? { notes: ctx.notes } : {}) };
+}
+// A440: a menu, catalogue, ordering or reservation surface is dealt as what it is, never as a landing page of a sector.
+function purposeQuestion(ctx) {
+  const reason = `sector "${ctx.brief.sector}" names the surface purpose, not a sector: a menu, catalogue, ordering or reservation surface is not dealt as a landing page`;
+  // the brief's mode is kept; a persuade or experience brief is also asked whether that mode fits (operate or read is what a visitor who has come needs)
+  const fits = ctx.mode === "persuade" || ctx.mode === "experience"
+    ? ` The brief's mode is ${ctx.mode}: that fits only where the visitor has not yet decided to come; a ${ctx.purpose} the visitor has come to scan, choose from and act on is operate, one read through is read.`
+    : ` The brief's mode ${ctx.mode} stays.`;
+  return { status: "needs-input", reason, question: `Which business is this ${ctx.purpose} surface for? Give its sector (restaurant, hospitality, ecommerce, ...) and deal again.${fits}` };
 }
 // What ui.json records and the validator compares: ids only.
 export function dealIds(result) {

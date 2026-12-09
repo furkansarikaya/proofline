@@ -6,7 +6,8 @@
 //
 //   p        the page object of measure.mjs (open, ev, s, shot)
 //   url      (path) => absolute URL, as in measure.mjs; a string is taken as a base for relative paths
-//   config   the visual.json config; config.design holds visitor_mode, screens, scenes, motion_min; config.screens gives ready/setup
+//   config   the visual.json config; config.design holds visitor_mode, screens, scenes, motion_min; config.screens gives ready/setup;
+//            a page of a page_kinds entry with its own visitor_mode is counted in that mode (A440)
 //   outDir   report folder; every screenshot is written here and returned as a relative path STRING (the caller hashes them)
 //   shotName optional (...parts) => "screenshots/<name>.png"
 // Items carry no id (the caller numbers them D-n). Measured at the viewports `wide` (1440x900) and `phone390` (390x844); motion count at
@@ -16,6 +17,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
+import { designPageMode } from "./design-audit.mjs";
 
 export const DESIGN_VIEWPORTS = {
   wide: { name: "wide", width: 1440, height: 900 },
@@ -226,7 +228,6 @@ export async function motionAudit({ p, url, config, outDir, shotName, timeScale 
   const sleep = (ms) => new Promise((r) => setTimeout(r, Math.round(ms * scale)));
   const items = [], scenes = [], not_measured = [];
   const design = config?.design || {};
-  const mode = design.visitor_mode;
   const min = { ...MOTION_MIN_DEFAULT, ...(design.motion_min || {}) };
   const toUrl = typeof url === "function" ? url : (path) => new URL(path, url).href;
   const name = typeof shotName === "function" ? shotName : defaultShotName;
@@ -263,6 +264,7 @@ export async function motionAudit({ p, url, config, outDir, shotName, timeScale 
     for (const { screen, path } of designScreens(config)) {
       const matched = (config.screens || []).find((s) => s.path === path);
       const st = matched?.states?.[0];
+      const mode = designPageMode(config, path); // A440: the page kind's own visitor mode, else the design group's
       for (const vpName of AUDIT_VIEWPORTS) {
         const vp = DESIGN_VIEWPORTS[vpName];
         const base = { screen, viewport: vp.name };
