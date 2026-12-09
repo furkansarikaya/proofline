@@ -12,7 +12,7 @@ import { delimiter } from 'node:path';
 import { canon, cmdSubst, isWin, safe, winSpell } from '../lib/text.mjs';
 import { isFile, mkdirp, put } from '../lib/fsx.mjs';
 import { Deny, deny, foldCommands, foldCtx, foldWorld, grepq, scanFor, SP } from './kit.mjs';
-import { alwaysProtected, erasable, nrPathOk, relpath, roOperand, roTail, targetOk } from './paths.mjs';
+import { alwaysProtected, controlRecord, erasable, nrPathOk, relpath, roOperand, roTail, targetOk } from './paths.mjs';
 import { dbGuardCmd } from './db.mjs';
 import { killGuard } from './kill.mjs';
 import { gitConfigGuard } from './gitconfig.mjs';
@@ -707,7 +707,12 @@ async function checkOne(ctx, cmd, folded = false) {
         }
         break;
       }
-      case 'W': if (alwaysProtected(await relpath(ctx, v))) deny(`the command writes '${v}', which wires the git hooks; it is never changed by an agent (git hook bypass)`); break;
+      case 'W': {
+        const rel = await relpath(ctx, v);
+        if (alwaysProtected(rel)) deny(`the command writes '${v}', which wires the git hooks; it is never changed by an agent (git hook bypass)`);
+        if (controlRecord(rel)) deny(`the command writes '${v}': the record of the tracker issues proofline created is written only by agent.sh (A442)`);
+        break;
+      }
       default: break;
     }
   }

@@ -31,12 +31,12 @@ Bundled mappings:
 | Target | Shape |
 |---|---|
 | markdown | the canonical sections as `##` headings |
-| github | markdown body with the canonical sections, plus `## Labels` (the adapter turns them into issue labels) |
-| gitlab | the same as github (markdown description plus `## Labels`) |
+| github | markdown body with the canonical sections, plus `## Labels` (the issue's labels on import; `task-op create` and `issue-create` with no label argument send its `-` list items of one or two words as labels, other text is left out with a warning; a label the repository does not have is left out with a warning, A442) |
+| gitlab | the same as github (markdown description plus `## Labels`; GitLab creates a label it does not have) |
 | jira | Summary (title), Description (goal), canonical sections, Labels, Components |
 | linear | canonical sections plus Labels |
 
-Planning fields (`size`, `sprint`, `assignee`, `depends_on`): `markdown` carries them as a YAML block (`---` ... `---`) right after the `# Task:` line of `TASK.md` (after a `**Status:**` line when present), so line 1 stays the H1; leave a blank line before the closing `---` so the last key does not render as a heading. For `github`, `jira` and `linear` they are not template sections: `sprint` goes to the milestone and `assignee` to the assignee where the tracker has them, anything else is one `Planning: size M, sprint 2, depends on TASK-001` line at the end of the description.
+Planning fields (`size`, `sprint`, `assignee`, `depends_on`): `markdown` carries them as a YAML block (`---` ... `---`) right after the `# Task:` line of `TASK.md` (after a `**Status:**` line when present), so line 1 stays the H1; leave a blank line before the closing `---` so the last key does not render as a heading. For `github`, `gitlab`, `jira` and `linear` they are not template sections: they are one `Planning: size M, sprint 2, assignee backend, depends on TASK-001` line at the end of the description. No adapter sets a milestone, sprint or assignee field of the tracker (A442); set those in the tracker by hand when you need them.
 
 Optional fields (A202, all absent in older tasks): `## Allowed scope`, `## Forbidden scope` and `## Existing pattern references` take one bullet per file, folder (`src/x/`) or glob (`src/**/*.sql`), the path in backticks; `## Completion response` is free text describing the final summary the user wants; front matter `priority: high|medium|low` orders a night batch among tasks without dependencies (ties keep the listed order); front matter `origin: <TASK-ID>` or `origin: prd:<slug>` is written by `scripts/link-origin.mjs` (and by the markdown adapter's follow-up), which also appends `source<TAB>task<TAB>kind` to `links.tsv` in the tasks folder, the way back from the source. In `github`, `jira` and `linear` an imported heading with these names lands in `### <heading>` under Context, where the freeze reads it as well. The validator rejects a scope section with no path, an empty `Completion response`, an unknown priority and an `origin` that names no task.
 

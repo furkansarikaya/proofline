@@ -9,8 +9,9 @@
 // A393 (issue #378): `cli task-op` (taskOpCommand) sends the other operations a tracker task needs (create, edit, comments, cancel, reopen) through the same guarded door.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { runTaskAdapter, userScript } from './adapters/index.mjs';
-import { STATUS_STATES, adapterArgs, recordedKey, recordedSource, statusMapOf } from './adapters/lib.mjs';
+import { STATUS_STATES, adapterArgs, bodyLabels, editByRecord, recordCreated, recordedKey, recordedSource, statusMapOf } from './adapters/lib.mjs';
 import { ledgerAppend } from './lock.mjs';
 import { isMcp, mcpSync, mcpTaskOp } from './mcpsource.mjs';
 import { runDir } from './runs.mjs';
@@ -151,6 +152,8 @@ const TASK_OP_USAGE = 'usage: proofline-core cli task-op create <title> <body-fi
  * linear. `create` makes a new issue from the task author's text and prints `created <ID>` (no run exists yet: a failure exits 1 and names the cause); `edit`, `comments`,
  * `cancel` and `reopen` act on the issue of a run, ID only from that run's recorded source (recordedRef), and a refusal or a failure is one warning naming the issue and
  * a ledger row, exit 0 (the run goes on). `comments` prints the issue's comments as external data. Usage errors exit 2.
+ * A442 (issue 460, amends A393 SEC-1 for `edit`): `create` with no label argument sends the body's `## Labels`, and records the ID it made (adapters/lib.mjs
+ * recordCreated); `edit` of an ID with no run is sent when that record names it; every other ID with no run is refused as before.
  * @param {Context} ctx @param {string[]} args @param {{ run?: typeof runTaskAdapter }} [opt]
  */
 export function taskOpCommand(ctx, args, opt = {}) {
@@ -158,6 +161,14 @@ export function taskOpCommand(ctx, args, opt = {}) {
   const usageFail = () => { ctx.err(`${TASK_OP_USAGE}\n`); return 2; };
   if (!TASK_OPS.includes(op)) return usageFail();
   if (ctx.role !== 'lead' && !(op === 'create' && ctx.role === 'task_author')) { ctx.err(`task-op ${op} is denied for ${ctx.role} (the lead${op === 'create' ? ' or the task author' : ''} only)\n`); return 1; }
+  if (op === 'create' && args.length === 3) {
+    // A442 (issue 460 P9): no label argument: the labels of the body's `## Labels` section (an unreadable body is the adapter's refusal)
+    let body = '';
+    try { body = readFileSync(path.resolve(ctx.cwd, args[2]), 'utf8'); } catch { body = ''; }
+    const { labels, ignored } = bodyLabels(body);
+    for (const x of ignored) ctx.err(`warning: task-op create: "${Buffer.from(x, 'utf8').toString('latin1')}" under ## Labels is not a label (a list item of one or two words); it was left out\n`);
+    if (labels !== '') args = [...args, labels];
+  }
   if (isMcp(ctx)) {
     // A394: the same operations as request lines of the mcp source (arguments as below)
     const n = { create: [3, 4], edit: [4, 4], comments: [2, 2], cancel: [2, 2], reopen: [2, 3] }[op] ?? [0, 0];
@@ -177,6 +188,9 @@ export function taskOpCommand(ctx, args, opt = {}) {
       return 1;
     }
     for (const e of err.slice(0, 3)) ctx.err(`warning: ${ref}: ${e}\n`);
+    // A442: the issue proofline made here may be edited with no run (requireRunOrCreated); a record that cannot be written only costs that
+    const local = ctx.config().get('local_state', 'on') !== 'off';
+    if (!recordCreated(ctx.root, ctx.env, adapter, ref, local)) ctx.err(`warning: ${ref}: the record of the issues created here (.agents/local/tracker/created.tsv) was not written${local ? '' : ' (local_state is off)'}; an edit of ${ref} needs its run\n`);
     ctx.out(`created ${ref}\n`);
     return 0;
   }
@@ -189,6 +203,16 @@ export function taskOpCommand(ctx, args, opt = {}) {
   const dir = runDir(ctx, id);
   let task = '';
   try { task = readFileSync(`${dir}/TASK.md`, 'latin1'); } catch { task = ''; }
+  if (task === '' && op === 'edit' && editByRecord(ctx.root, ctx.env, adapter, id)) {
+    // A442 (amends A393 SEC-1 for edit): an issue task-op create made here, with no run: sent on the user's request like a run's edit; a failure is one warning, exit 0
+    const r = (opt.run ?? runTaskAdapter)(ctx, adapter, adapterArgs([op, id, ...rest]), { timeoutMs: callSeconds(ctx) * 1000 });
+    const out = r === null ? [] : r.stdout.toString('latin1').split('\n').map(line).filter((l) => l !== '');
+    const err = r === null ? [] : r.stderr.toString('latin1').split('\n').map(line).filter((l) => l !== '');
+    if (r === null || r.status !== 0) { ctx.err(`warning: ${id}: ${err.length > 0 ? err[err.length - 1] : `the ${adapter} adapter failed (edit)`}; nothing was changed\n`); return 0; }
+    for (const e of err.slice(0, 3)) ctx.err(`warning: ${id}: ${e}\n`);
+    ctx.out(out.map((l) => `${l}\n`).join(''));
+    return 0;
+  }
   if (task === '') { ctx.err(`warning: ${id}: task-op ${op} needs the run of ${id} (its recorded source names the issue); nothing was sent; the run goes on\n`); return 0; }
   try { /** @type {{ acquire?: (p: string) => void } | null} */ (ctx.locks)?.acquire?.(`${dir}/.lock`); } catch (e) { ctx.err(`warning: ${id}: task-op ${op}: ${e instanceof Error ? line(e.message) : 'the run lock was not taken'}; nothing was sent; the run goes on\n`); return 0; }
   const sent = op === 'reopen' ? ['reopen', id, state] : adapterArgs([op, id, ...rest]);

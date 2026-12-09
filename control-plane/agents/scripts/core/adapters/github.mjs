@@ -9,7 +9,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { STATUS_STATES, commentsText, die, importEngine, isFile, labelList, printSteps, readText, recordedIssue, requireRun, sha, statusCheck, statusComment, taskText, typedText, usage } from './lib.mjs';
+import { STATUS_STATES, commentsText, die, importEngine, isFile, labelList, printSteps, readText, recordedIssue, requireRun, requireRunOrCreated, sha, statusCheck, statusComment, taskText, typedText, usage } from './lib.mjs';
 import { latin1Buf } from '../wirebytes.mjs';
 import { asciiLower } from '../shellglob.mjs';
 import { commentMarkerStart, reportComment, safeLines } from './comment.mjs';
@@ -398,7 +398,7 @@ export function runGithub(a, argv) {
       if (argv[2] !== '-') { if (argv[2].trim() === '' || /[\x00-\x1f\x7f]/.test(argv[2])) die(a, 'the title is empty or holds a control character'); typedText(a, [argv[2]]); what.title = argv[2]; }
       if (argv[3] !== '-') { taskText(a, argv[3]); what.bodyFile = argv[3]; }
       if (what.title === undefined && what.bodyFile === undefined) usage(a, 'github.sh edit <GH-N> <title|-> <body-file|->  (at least one of the two)');
-      requireRun(a, 'github', id);
+      requireRunOrCreated(a, 'github', id); // A442: or an issue task-op create made here
       ready();
       sourceRepoCheck(id);
       const ok = ops.edit(num, what);

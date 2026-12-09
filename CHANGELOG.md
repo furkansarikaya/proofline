@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.263 — 2026-12-09
+
+- Fix (A442, issue 460): an issue proofline created can be maintained without a run. `cli task-op create` and `issue-create` record the ID they made in `.agents/local/tracker/created.tsv` (written by the control plane only; the runtime hook refuses every agent's write there), and `task-op edit` (and each adapter's own `edit`) also reaches an ID found in that record with no run; comments, cancel and reopen still need the run, and an ID found nowhere is refused as before. With no label argument `create` sends the `-`/`*` list items of the body's `## Labels` section that are one or two words (a checkbox, backticks and `**` dropped; `None`, prose, numbered items, quotes and HTML comments are not labels, and an item that is not a label is named in a warning); a label the tracker lacks is left out with a warning on GitHub and Linear and created on GitLab and Jira, and the issue is created either way, as LIFECYCLE.md now says. The hook also refuses moving, copying, linking, unpacking or removing `.agents`, `.agents/local` or the record's folder; a run folder of the ID anywhere (here, the main tree, its run worktree) keeps the old refusal; `local_state: off` records nothing. TEMPLATES.md and PLANNING.md no longer promise a milestone: the planning fields are a `Planning:` line (limits A442.1).
+
 ## 0.0.262 — 2026-12-09
 
 - Fix (A441, issue 459): the calm (still) motion a deal offers can pass. When the replayed chosen motion is `stillness`, `validate-ui.mjs` takes `craft.motion` with `moving_visual: "none: stillness"` and no stagger (a half form refused; a stillness the deal did not give refused; a full motion layer recorded before A441 stays valid), and `validate-visual.mjs --ui` validates the whole UI spec, replays its deal and requires `design.motion_min` `{load: 0, scroll: 0}` for the stillness form of a persuade or experience deal; every other motion keeps 3/3, a minimum below 3/3 without that replay is refused, and an unmeasured count stays INCONCLUSIVE. SKILL rule 11 and `MOTION.md` name the three kinds of motion: functional, deliberate stillness, decorative.
