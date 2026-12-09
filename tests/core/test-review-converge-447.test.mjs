@@ -220,8 +220,8 @@ test('AC-2: the implementer reads the reviewer\'s mutants as one table and gets 
   const list = BR(d, ['mutant-list'], 'implementer');
   accepted(list, 'the implementer reads the list');
   assert.match(list.out, /^MUTANTS: 2 recorded by the tests reviewer/m);
-  assert.match(list.out, /^impl\.txt impl\.txt:fitSize L1\.cmp-down survived base current$/m, list.out);
-  assert.match(list.out, /^impl\.txt impl\.txt:fitSize L1\.cmp-up killed base current$/m, list.out);
+  assert.match(list.out, /^impl\.txt impl\.txt:fitSize L1\.cmp-down survived base current diff missing$/m, list.out);
+  assert.match(list.out, /^impl\.txt impl\.txt:fitSize L1\.cmp-up killed base current diff missing$/m, list.out);
   const copy = BR(d, ['mutant-copy'], 'implementer');
   accepted(copy, 'the mutation copy');
   assert.match(copy.out, /^mutation copy: \.agents\/runs\/LC\/scratch\/mutant-copy\//m);
@@ -232,5 +232,5 @@ test('AC-2: the implementer reads the reviewer\'s mutants as one table and gets 
   writeFileSync(path.join(c, 'impl.txt'), 'mutated\n');
   assert.equal(A(d, ['fingerprint', 'LC']).out, fp, 'a mutant in the copy does not change the content under review');
   worker(d, 'FIX', 'pass', 'impl_test.txt', 'test: the lower limit');
-  assert.match(BR(d, ['mutant-list'], 'implementer').out, /^impl\.txt impl\.txt:fitSize L1\.cmp-down survived base changed$/m, 'a changed test makes the recorded result stale');
+  assert.match(BR(d, ['mutant-list'], 'implementer').out, /^impl\.txt impl\.txt:fitSize L1\.cmp-down survived base changed diff missing$/m, 'a changed test makes the recorded result stale');
 });

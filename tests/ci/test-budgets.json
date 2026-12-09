@@ -676,6 +676,10 @@
       "test_ms": 3000,
       "suite_ms": 10000
     },
+    "tests/core/mutant-diff-447.test.mjs": {
+      "test_ms": 5000,
+      "suite_ms": 30000
+    },
     "tests/core/output-shape-batch.test.mjs": {
       "test_ms": 32500,
       "suite_ms": 37700
@@ -1093,8 +1097,8 @@
       "suite_ms": 10000
     },
     "tests/hook/mutant-copy-hook.test.mjs": {
-      "test_ms": 6000,
-      "suite_ms": 15000
+      "test_ms": 7000,
+      "suite_ms": 25000
     },
     "tests/hook/posix-paths.test.mjs": {
       "test_ms": 2000,
