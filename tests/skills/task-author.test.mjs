@@ -433,6 +433,35 @@ test("--check-deps: every depends_on id exists and there is no cycle; the words 
   assert.equal(good.status, 0, good.stderr); assert.match(good.stdout, /^T-2 -> T-1$/m);
 });
 
+test("A443 (#461 AC-1, AC-4): --check-deps checks the ids an Out of scope `Deferred to:` line names, as it does depends_on; no marker line, no check", () => {
+  const d = tempDir("oos-");
+  const mk = (id, oos) => writeFileSync(join(d, `${id}.md`), `# Task: ${id} — title\n\n## Goal\nx\n\n## Out of scope\n${oos}\n\n## Constraints\nNone stated.\n`);
+  mk("T-1", "- Other components.");
+  // no id: an Out of scope line that promises nothing in the documented form is not read (no word matching)
+  mk("T-2", "- Dark mode comes later in another task.\n- A sentence naming the marker Deferred to: inside prose is not the form.");
+  // existing id (task of the batch) and a PRD requirement id (tracked by the PRD's ## Deferred and check-coverage)
+  mk("T-3", "- Dark mode.\n  Deferred to: T-1\n- Export.\n  Deferred to: FR-4");
+  const ok = checkDeps(d);
+  assert.deepEqual(ok.errors, []); assert.equal(ok.ok, true);
+  // missing id
+  mk("T-4", "- Search.\n  Deferred to: T-1, T-9");
+  const bad = checkDeps(d);
+  assert.equal(bad.ok, false);
+  assert.deepEqual(bad.errors, ['T-4: Out of scope "Deferred to:" id "T-9" matches no task in ' + d]);
+  // the marker with no id is malformed, never a silent pass
+  mk("T-4", "- Search.\n  Deferred to:");
+  assert.match(checkDeps(d).errors.join("\n"), /T-4: Out of scope "Deferred to:" line names no id/);
+  mk("T-4", "- Search.\n  Deferred to: T-1 (after the menu)");
+  assert.match(checkDeps(d).errors.join("\n"), /T-4: Out of scope "Deferred to:" line is not a list of ids/);
+  // a deferral is no edge: the order stays derived from depends_on
+  mk("T-4", "- Search.\n  - Deferred to: T-1");
+  const r = checkDeps(d);
+  assert.deepEqual(r.errors, []); assert.deepEqual(r.edges, []);
+  mk("T-4", "- Search.\n  Deferred to: T-9");
+  const run = spawnSync("node", [SCRIPT, "--check-deps", d], { encoding: "utf8" });
+  assert.equal(run.status, 1); assert.match(run.stderr, /error: T-4: Out of scope "Deferred to:" id "T-9" matches no task/);
+});
+
 test("A427 (#427 AC-6): requirement ids come only from a criterion's own marker line; a sentence that mentions the marker is prose, a malformed own marker line is still refused", () => {
   const prd = (t) => t.replace("# Task: T-1 — Rate limit login\n", "# Task: T-1 — Rate limit login\n\n---\nprd: login-guard\n---\n");
   const t = prd(withAcs([

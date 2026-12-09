@@ -203,6 +203,21 @@ export function depIds(value) {
   const v = String(value ?? "").replace(/#.*$/, "").replace(/\([^)]*\)/g, " ").replace(/\bn\/a\b/gi, " ");
   return [...new Set((v.match(/[A-Za-z0-9][A-Za-z0-9_-]*/g) || []).filter((w) => !/^(none|null|na)$/i.test(w)))];
 }
+// A443 (issue 461 AC-1): an Out of scope item that promises later work names where it went on its own line, `Deferred to: <id>[, <id>]` (optionally a list item): a task id
+// of the batch, or an `FR-<n>`/`NFR-<n>` the PRD lists under `## Deferred` (product-spec's check-coverage tracks those). Only that line form is read, as `Covers:` (A427);
+// the marker inside a sentence is prose, and no wording of the item is judged. A deferral is no edge: the order still comes from depends_on.
+export function deferredTo(lines) {
+  const out = [];
+  for (const l of lines) {
+    const m = /^\s*(?:[-*]\s+)?Deferred to:(.*)$/.exec(l);
+    if (!m) continue;
+    const rest = m[1].trim();
+    if (!rest) { out.push({ error: "names no id" }); continue; }
+    if (!/^[A-Za-z0-9][\w-]*(?:\s*,\s*[A-Za-z0-9][\w-]*)*$/.test(rest)) { out.push({ error: `is not a list of ids: "${rest}"` }); continue; }
+    for (const id of rest.split(/\s*,\s*/)) out.push({ id });
+  }
+  return out;
+}
 export function checkDeps(dir) {
   const files = [];
   const add = (d) => { try { for (const n of readdirSync(d)) { const f = join(d, n); if (n.endsWith(".md")) files.push(f); } } catch {} };
@@ -220,6 +235,10 @@ export function checkDeps(dir) {
       edges.push([id, d]);
       if (d === id) errors.push(`${id} depends on itself`);
       else if (!known.has2(d)) errors.push(`${id}: depends_on id "${d}" matches no task in ${dir}`);
+    }
+    for (const p of deferredTo(sections(text).get("Out of scope") || [])) {
+      if (p.error) { errors.push(`${id}: Out of scope "Deferred to:" line ${p.error}`); continue; }
+      if (!REQ_ID.test(p.id) && !known.has2(p.id)) errors.push(`${id}: Out of scope "Deferred to:" id "${p.id}" matches no task in ${dir}`);
     }
   }
   const state = new Map();
