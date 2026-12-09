@@ -33,7 +33,7 @@ On a persuade surface every claim must be linkable. A claim you cannot link does
 
 ## 4. Idea sentence and rival test
 
-Write one sentence: "On this page, [inventory item] becomes [tool the direction wants]." Example: "On this page, the tide table becomes the navigation." Then put the nearest rival's name where the inventory item stands and read it again. If the sentence is still true, the idea is generic: reject it and write another. "Clean and modern" is not an idea. Record `idea: {sentence, rival, rival_swap: "no_longer_true", note}`; the recorded `sentence` contains the rival's name (validated, case-insensitive), for example "On this page, the tide table becomes the navigation, which Rivalname's page cannot say"; the note says in one line why the rival cannot say it.
+Write one sentence: "On this page, [inventory item] becomes [tool the direction wants]." Example: "On this page, the tide table becomes the navigation." Then put the nearest rival's name where the inventory item stands and read it again. If the sentence is still true, the idea is generic: reject it and write another. "Clean and modern" is not an idea. Record `idea: {sentence, rival, rival_swap: "no_longer_true", note}`; the recorded `sentence` contains the rival's name (validated, case-insensitive), for example "On this page, the tide table becomes the navigation, which Rivalname's page cannot say"; the note says in one line why the rival cannot say it. The tool is a visible design device (navigation, layout, type, imagery, motion); a business rule (a 05:00 reset, a price, an opening hour) is content for an `argument` row, not an idea (A447). With no rival whose page you can verify, name the category standard as the rival (the typical page of the sector) and say so in `note`.
 
 ## 5. Brief, deal, standard option
 
@@ -72,7 +72,7 @@ One interaction the visitor can do with real content (type a value and see the r
 
 ## 7. Draft visual before coding (persuade)
 
-When the runtime has an image-generation tool, a persuade surface gets a draft visual (a comp) of the chosen direction before any code: the first screen and one key section, rendered from the dealt hero, palette and type. The user sees it; the approved comp is the implementer's target and QA's reference. With no such tool the step is skipped and the skip is written in the spec ("comp: skipped, no image tool"). Every generated image enters the ledger as source `generated` with the tool and the prompt (`{file, source: "generated", tool, prompt}`).
+When the runtime has an image-generation tool, a persuade surface gets a draft visual (a comp) of the chosen direction before any code: the first screen and one key section, rendered from the dealt hero, palette and type. The user sees it; the approved comp is the implementer's target and QA's reference. Record the user's approval as `craft.comp: {file, sha256, user_approval}` (A447): `file` the approved image, `sha256` its hash (checked when the file is in the project), `user_approval` the user's answer to the comp question (`questions/<NNN>.answer.md` or `Q<n>` of the NEEDS_INPUT round, never the designer's words). With no such tool the step is skipped and the skip is written as `craft.comp: "skipped: no image tool"`. `craft.comp` is optional: a spec without it validates as before. Every generated image enters the ledger as source `generated` with the tool and the prompt (`{file, source: "generated", tool, prompt}`).
 
 ## 8. DESIGN.md first, final form after the build
 

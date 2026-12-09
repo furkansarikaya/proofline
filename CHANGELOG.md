@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.268 — 2026-12-09
+
+- Fix (A447, issue 465): ui-design closes three small gaps. `DIRECTION.md` step 4 says the idea's tool is a visible design device (navigation, layout, type, imagery, motion) and a business rule is argument content, not an idea, and that with no verifiable rival the category standard is named as the rival and the `note` says so; the user's comp approval is recorded as optional `craft.comp: {file, sha256, user_approval}` or `"skipped: no image tool"` (approval a question answer as for an override; the hash is checked when the file is in the project); a spec without it validates as before.
+
 ## 0.0.267 — 2026-12-09
 
 - Fix (A446, issue 464): script coverage and a byte budget are inputs. The deal brief takes `scripts` (font subsets such as `latin-ext`, `cyrillic`, `arabic`) and filters the type systems by `library/adapt/scripts.json`, derived offline from a new byte-identical copy of source 2 (`google-fonts.csv`); unknown coverage is dealt last and flagged `scripts-unknown`; a right-to-left script asks the RTL, licence, fallback and loading questions (`rtl`) first. The UI spec may set `craft.budget {font_bytes, image_bytes_first_screen}`, which visual-proof measures through Resource Timing on the local build (`design.budget`); an unmeasured budget is INCONCLUSIVE, never PASS. Briefs and specs without them behave as before.
