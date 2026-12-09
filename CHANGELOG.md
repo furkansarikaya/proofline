@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix (A437, issue 449): five frictions. A local task started from free text while `tasks.adapter` is a tracker records markdown as its task source, so its status blocks and completion report go to its task file instead of failing; a plan-listed command the control plane runs that fails names its log (`.agents/runs/<ID>/logs/plan-command-<n>.log`) and the first failing tests; an amendment that only adds `## Sibling tests` lines keeps the split answer; a performance focus that measured stands over a round that changed only tests (product paths byte-identical, no benchmark command), and `next` names the earlier measurement and its fingerprint; `friction report <ID>` with text on stdin refuses and names `friction-note <ID> proofline_bug`, and the usage lists `friction-note` next to `friction`.
+
 ## 0.0.258 — 2026-12-09
 
 - Fix (A436, issue 455): the push run of main failed on a test budget row 1 ms short. The 312 numbers of `tests/ci/test-budgets.json` that were below what the rule gives from four nights of CI samples are raised to it (numbers only, nothing lowered). Test budgets only.

@@ -18,11 +18,11 @@ import { ecoPin } from './testreview.mjs';
 import { led, readStdin } from './lifeutil.mjs';
 import { isFile } from './paths.mjs';
 import { byCodePoint, notRunRelative } from './pathin.mjs';
-import { runTaskAdapter } from './adapters/index.mjs';
+import { runTaskAdapter, userScript } from './adapters/index.mjs';
 import { sectionValue, textLines, validTaskId } from './records.mjs';
 import { activeRun, openRuns, runDir } from './runs.mjs';
 import { statusBlockUpdate } from './statusblock.mjs';
-import { trackerSync } from './trackersync.mjs';
+import { TRACKERS, trackerSync } from './trackersync.mjs';
 import { MCP_WAIT } from './adapters/mcp.mjs';
 import { keptSource } from './adapters/lib.mjs';
 import { isMcp } from './mcpsource.mjs';
@@ -132,6 +132,8 @@ export function startRun(ctx, argv) {
     let copied = null;
     /** @type {string | null} A426: the text start read on stdin, to find the import folder it came from */
     let stdinBody = null;
+    /** A437 (issue 449): the task source the run records (RUN.yaml completion_report.adapter): the configured adapter, or markdown for a local task from free text */
+    let source = adapter;
     if (!copy) {
       // a task of the approved batch that was pulled from a tracker starts from its approved copy only: other text (stdin, a task file) is text the user never approved
       const bd = sharedDirOf(ctx, 'batch');
@@ -193,6 +195,9 @@ export function startRun(ctx, argv) {
       // A395: an issue key of the tracker started from text that lost the import's Source line (a hand-written or rewritten body) is a run the tracker never hears of
       // (no state, no report comment, no close): said once, the run still starts (a local task may use the same key form)
       if (keep === '' && copied === null && Object.hasOwn(TRACKER_KEY, adapter) && TRACKER_KEY[adapter].test(id)) ctx.err(`note: ${id} was started without the recorded ${adapter} source (the first line under ## Context of the text on stdin is not the import's "Source: ${adapter} <url>" line), so the issue state is never changed for this run (no in-progress, done, close or reopen); to link it, clean the run up and start it again from the text of: node .agents/scripts/proofline-core.mjs cli task-adapter ${adapter} import ${id} <file>\n`);
+      // A437 (issue 449): a local task (not the key form of the tracker) started from free text while tasks.adapter is a built-in tracker has no issue behind it: the run
+      // records markdown as its task source, so its status blocks and its completion report go to its task file instead of being refused for an issue it never had
+      if (keep === '' && copied === null && TRACKERS.includes(adapter) && userScript(ctx.root, adapter) === '' && !TRACKER_KEY[adapter].test(id)) source = 'markdown';
       const cr = adapterRun(ctx, ['create', id, toArg(title), tmp], true, keep);
       if (cr.status !== 0) { ctx.out(`${cr.out}\n`); return cr.status; }
       taskPath = cr.out;
@@ -202,7 +207,7 @@ export function startRun(ctx, argv) {
     plainValue(taskPath); plainValue(adapter);
     // A389 (issue #376): the task file of a tracker-sourced run (the approved batch copy, or a tracker task imported on stdin) is a local copy of the issue, not
     // project content: it stays on disk, untracked and ignored, so the delivery commit (git add -A) never takes it. A markdown-source task stays tracked.
-    if (file === '' && (copied !== null || adapter !== 'markdown')) {
+    if (file === '' && (copied !== null || source !== 'markdown')) {
       const why = excludeLocalFile(ctx, taskPath);
       if (why !== '') ctx.err(`note: ${taskPath} could not be kept out of commits (${why}); leave it out of the delivery commit by hand: git restore --staged -- ${taskPath}\n`);
       else recordCopy(ctx, id, taskPath); // A395: its bytes, so a later retire removes only an unchanged copy (an edited one is moved)
@@ -218,7 +223,7 @@ export function startRun(ctx, argv) {
       if (section === 'task' && l.startsWith('  id:')) { out.push(`  id: ${id}`); continue; }
       if (section === 'task_source' && l.startsWith('  type:')) { out.push('  type: local_markdown'); continue; }
       if (section === 'task_source' && l.startsWith('  path:')) { out.push(`  path: ${taskPath}`); continue; }
-      if (section === 'completion_report' && l.startsWith('  adapter:')) { out.push(`  adapter: ${adapter}`); continue; }
+      if (section === 'completion_report' && l.startsWith('  adapter:')) { out.push(`  adapter: ${source}`); continue; }
       out.push(l);
     }
     const marker = `${ctx.root}/${ctx.config().get('active_run_file', '.agents/local/ACTIVE_RUN')}`;

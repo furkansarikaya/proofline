@@ -516,9 +516,10 @@ export function restoreSibling(file, before, dirExisted) {
 
 /** `publish_completion_report ID [ADAPTER]` @param {Context} ctx @param {string} id @param {string} given */
 export function publishCompletionReport(ctx, id, given) {
-  const adapter = given !== '' ? given : ctx.config().get('tasks.adapter', 'markdown');
   requireRun(ctx, id);
   const dir = runDir(ctx, id);
+  // A437 (issue 449): a run that recorded markdown as its task source (a local task started from free text under a tracker) publishes to its task file
+  const adapter = given !== '' ? given : sectionValue(ctx, dir, 'completion_report', 'adapter') === 'markdown' ? 'markdown' : ctx.config().get('tasks.adapter', 'markdown');
   requireLead(ctx);
   if (sectionValue(ctx, dir, 'execution', 'state') !== 'CODE_DONE') fail('completion report may only be published after CODE_DONE');
   verifySeal(ctx, id, dir);

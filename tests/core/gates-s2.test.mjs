@@ -126,6 +126,26 @@ test("sc_split_override: freeze over max_scope_paths stops with a split proposal
   assert.match(rf(d, 'LEDGER.log'), /event=split_override .*scope_paths=4 max=3 class=STANDARD answer=questions\//, 'the override is not in the ledger');
 });
 
+test('A437: a plan change limited to ## Sibling tests lines keeps the split answer the user gave for that plan: no second split question', () => {
+  const d = unfrozen('STANDARD', { scopeExtra: 'AC-1', scopeOther: 'AC-1', scopeNamed: 'third.txt' });
+  narrow(d, 3);
+  refused(a(d, ['freeze', 'LC']), 'a plan over max_scope_paths froze', 'at least 2 tasks of at most 3 paths each');
+  const ok = hookAnswer(d, ['answer', 'LC', '1', '--captured'], { text: 'Proceed without splitting', time: askedAt(d, '1') + 1 });
+  assert.equal(ok.status, 0, ok.text);
+  mkdirSync(path.join(d, 'tests'), { recursive: true }); writeFileSync(path.join(d, 'tests/menu.test.mjs'), '// pins the old output\n');
+  wf(d, 'PLAN.md', `${rf(d, 'PLAN.md')}\n## Sibling tests\n\n- \`tests/menu.test.mjs\`: pins the old output\n`);
+  const fr = a(d, ['freeze', 'LC']);
+  assert.equal(fr.status, 0, `the split question was asked again for a sibling-tests-only change: ${fr.text}`);
+  assert.equal(ls(d, 'questions').filter((n) => /^\d{3}\.md$/.test(n)).length, 1, 'a second split question was recorded');
+  // a change of the counted scope is a new plan: the question is asked again
+  const e = unfrozen('STANDARD', { scopeExtra: 'AC-1', scopeOther: 'AC-1', scopeNamed: 'third.txt' });
+  narrow(e, 3);
+  refused(a(e, ['freeze', 'LC']), 'a plan over max_scope_paths froze', 'at least 2 tasks');
+  assert.equal(hookAnswer(e, ['answer', 'LC', '1', '--captured'], { text: 'Proceed without splitting', time: askedAt(e, '1') + 1 }).status, 0);
+  wf(e, 'PLAN.md', rf(e, 'PLAN.md').replace('  - path: third.txt\n', '  - path: fourth.txt\n'));
+  refused(a(e, ['freeze', 'LC']), 'a changed scope froze on the old split answer', 'pipeline allows at most 3');
+});
+
 test('sc_scope_content: a content or document path is not counted against max_scope_paths, a file that holds code always is', () => {
   const d = unfrozen('STANDARD', { scopeNamed: 'notes.md', scopeExtra: 'AC-1' });
   narrow(d, 2);

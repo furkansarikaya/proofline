@@ -139,6 +139,11 @@ review; the implementer is told to use the project's own logger and standard and
   file gets a breaking/non-breaking rule, in-repo consumers come from the impact report, and a breaking
   change that PLAN.md `## Contracts` does not cover with versioning, migration or deprecation fails; it is
   UNSUPPORTED only for a contract file it cannot parse and no compatibility tool already present covers.
+- A performance focus that measured (a pass) in a project with no benchmark command stands over a later round that
+  changed only test code (A437): every product path is byte-identical to the measured one, so `next` prints
+  `note=<GATE>:performance: the earlier measurement <record> (fingerprint <12 hex>) stands: only tests changed since (<paths>)`
+  and does not dispatch the focus again. Any changed product path, a benchmark command, a `content` pattern of the focus
+  or a record without a manifest runs it again.
 - An UNSUPPORTED record of the visual or performance focus (a missing browser or benchmark setup; an INCONCLUSIVE
   measurement is a FAIL record and is never carried) is carried over a later round like a pass, so `next` does not
   dispatch the focus again only to learn the tool is still missing (A419). It stays reported. It runs again when the

@@ -697,6 +697,7 @@ function focusUntouched(ctx, dir, rec, focus, mode, now) {
   if (focus === '-' || focus === '') return false;
   if (gateField(ctx, rec, 'gate') === 'SECRETS') return false;
   if (focus === 'visual') return visualUntouched(ctx, dir, rec, mode, now);
+  if (focus === 'performance' && perfTestsOnly(ctx, dir, rec, mode, now) !== null) return true;
   let pats = '';
   for (const n of riskNames(ctx)) {
     if (ctx.config().get(`risk.${n}.check`, '') !== focus) continue;
@@ -711,6 +712,46 @@ function focusUntouched(ctx, dir, rec, focus, mode, now) {
   const tree = treeDiff(ctx, gateField(ctx, rec, 'fingerprint'), now);
   if (tree === null || tree.length === 0) return false;
   return tree.every((p) => delta.includes(p));
+}
+
+/**
+ * A437 (issue 449): the paths a measured performance record (a pass) stands over, or null. With no benchmark command in the project (probePerformance finds none) a re-dispatch can only
+ * measure what the record measured or end UNSUPPORTED, so the record stands when every path that changed since it (the manifest delta: another content hash, added or removed) is test
+ * code (`strictTestPath`) or a run file: every product path is byte-identical to the one measured. Any other changed path, a benchmark command, a content pattern of the focus, a record
+ * without a manifest or (reuse mode) a tree change the manifest does not explain runs it again (Core invariant 6). @param {Context} ctx @param {string} dir @param {string} rec
+ * @param {string} mode @param {string} now @returns {string[] | null}
+ */
+function perfTestsOnly(ctx, dir, rec, mode, now) {
+  if (gateField(ctx, rec, 'result') !== 'pass') return null;
+  const cfg = ctx.config();
+  for (const n of riskNames(ctx)) if (cfg.get(`risk.${n}.check`, '') === 'performance' && cfg.get(`risk.${n}.content`, '') !== '') return null;
+  const delta = manifestDelta(ctx, dir, rec);
+  if (delta === null || delta.length === 0) return null;
+  if (!delta.every((p) => p.startsWith('.agents/') || strictTestPath(ctx, p))) return null;
+  if (probePerformance(ctx) !== '') return null;
+  if (mode === 'reuse') {
+    const tree = treeDiff(ctx, gateField(ctx, rec, 'fingerprint'), now);
+    if (tree === null || tree.length === 0 || !tree.every((p) => delta.includes(p))) return null;
+  }
+  return delta.filter((p) => !p.startsWith('.agents/'));
+}
+
+/**
+ * A437 (issue 449): one line per required gate whose performance focus stands on an earlier measurement over a tests-only change (perfTestsOnly): the record, its fingerprint and the
+ * changed test paths. @param {Context} ctx @param {string} dir @param {string} mode @param {string} now @returns {string[]}
+ */
+export function perfMeasurementCarried(ctx, dir, mode, now) {
+  /** @type {string[]} */ const out = [];
+  const key = mode === 'patch' ? 'patch_sha256' : 'fingerprint';
+  for (const g of requiredGates(ctx, dir)) {
+    if (!riskGateFocuses(ctx, dir, g).includes('performance')) continue;
+    const rec = gateLatestFile(ctx, dir, g, 'performance');
+    if (rec === '' || gateField(ctx, rec, key) === now) continue;
+    const tests = perfTestsOnly(ctx, dir, rec, mode, now);
+    if (tests === null) continue;
+    out.push(`${g}:performance: the earlier measurement ${rec.slice(rec.lastIndexOf('/') + 1)} (fingerprint ${gateField(ctx, rec, 'fingerprint').slice(0, 12)}) stands: only tests changed since (${tests.join(' ')}); not measured again`);
+  }
+  return out;
 }
 
 /**

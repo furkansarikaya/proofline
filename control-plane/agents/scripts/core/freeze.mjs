@@ -174,9 +174,12 @@ function planRollbackPresent(text) {
   return false;
 }
 
-/** `split_token ID COUNT` @param {Context} ctx @param {string} dir @param {number} n */
+/**
+ * `split_token ID COUNT`. A437 (issue 449): the paths of `## Sibling tests` (rows SIBLING, never counted against the limit) are left out, so an amendment that only adds sibling tests keeps
+ * the split answer the user gave for the plan; a change of any other scope path is a new token and asks again. @param {Context} ctx @param {string} dir @param {number} n
+ */
 function splitToken(ctx, dir, n) {
-  const paths = sorted(scopePaths(planScope(ctx, dir).rows));
+  const paths = sorted(scopePaths(planScope(ctx, dir).rows.filter(([, c]) => c !== 'SIBLING')));
   return `${n}@${sha256(paths.length === 0 ? '' : `${paths.join('\n')}\n`).slice(0, 12)}`;
 }
 

@@ -662,6 +662,23 @@ test('an issue started from a rewritten text without the import\'s Source line i
   assert.deepEqual(writes(f.st.calls), [], 'the markdown publish reached the issue');
 });
 
+test('A437: a local task started from free text while tasks.adapter is a tracker records markdown as its task source: every status block and the report go to the task file', () => {
+  const dir = project('github', 'https://github.com/o/r.git');
+  const f = gh42();
+  const tools = { gh: f.gh };
+  const s = C(dir, ['start', 'T-1', '--title', 'Lookup default'], { tools, input: BODY });
+  assert.equal(s.status, 0, s.text);
+  assert.doesNotMatch(s.err, /status block of T-1 was not updated/, s.text);
+  assert.match(readFileSync(path.join(dir, '.agents/runs/T-1/RUN.yaml'), 'utf8'), /^completion_report:\n(?: {2}.*\n)*? {2}adapter: markdown$/m);
+  const pub = toDone(dir, 'T-1', tools); // publish-completion-report T-1 without an adapter argument
+  assert.doesNotMatch(pub.text, /not the recorded source/, pub.text);
+  assert.deepEqual(writes(f.st.calls), [], 'a run with no issue wrote to the tracker');
+  const task = readdirSync(path.join(dir, '.agents/tasks'), { recursive: true }).map(String).find((p) => /T-1-[^/]*\.md$/.test(p));
+  assert.ok(task, 'no task file of T-1');
+  assert.match(readFileSync(path.join(dir, '.agents/tasks', task), 'utf8'), /^<!-- PROOFLINE-STATUS:BEGIN:T-1 -->$/m, 'the task file got no status block');
+  assert.equal(existsSync(path.join(dir, '.agents/local/status-block.log')) ? readFileSync(path.join(dir, '.agents/local/status-block.log'), 'utf8') : '', '', 'a status block update failed');
+});
+
 // ---- A396: the defects a real GitHub trial found (fresh repository labels, leftovers of a worktree run, a never-frozen reopen) ---------------------------------------
 
 test('A396: a fresh GitHub repository without the proofline labels: the first label write creates them (once) and the edit goes through; a refused create is one warning, the run goes on', () => {

@@ -14,7 +14,7 @@ import { approvalWaitO } from './approve.mjs';
 import { gateFingerprint, hashFile } from './fingerprint.mjs';
 import {
   findingWaived, fixRoundsSpent, fixRoundsUsed, gateBlockingRows, gateDeps, gateFocus, gateFocusStatus, gateLatestFile, gateNames, gateOwner, gateSatisfied, gateStatus, gatesDirOf, maxSecretsFixRounds, reReviewRows, reopenedFindings, secretsFixRoundsUsed,
-  requiredGates, reviewBudgetAboveDefaults, riskNotRerun, riskUnsupported, taskPatchFingerprint, unsupportedLabel, gateBoundToContract, validGateFile,
+  perfMeasurementCarried, requiredGates, reviewBudgetAboveDefaults, riskNotRerun, riskUnsupported, taskPatchFingerprint, unsupportedLabel, gateBoundToContract, validGateFile,
 } from './gates.mjs';
 import { inRanges, readSetDelta, recordCellLines, visualRerunScope } from './rerunscope.mjs';
 import { followupNext, survivorsNext } from './edgecases.mjs';
@@ -485,6 +485,7 @@ function implementing(ctx, id, d, o, r, emit) {
 /** @param {Context} ctx @param {string} id @param {string} d @param {(t: string) => void} emit @param {(m: string) => void} o @param {(m: string) => void} r */
 function implemented(ctx, id, d, emit, o, r) {
   const fp = gateFingerprint(ctx);
+  for (const l of perfMeasurementCarried(ctx, d, 'reuse', fp)) emit(`note=${l}\n`); // A437 (issue 449)
   let fail = ''; let todo = '';
   const again = reReviewedGates(ctx, d);
   for (const g of requiredGates(ctx, d)) {

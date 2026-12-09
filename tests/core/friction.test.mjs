@@ -220,7 +220,16 @@ test('an unknown operation prints the usage and exits 2', () => {
   const d = withRun();
   const r = A(d, ['friction', 'bogus']);
   assert.equal(r.status, 2);
-  assert.equal(r.err, 'usage: agent.sh friction <report ID|show [ID]|issue-cmd|send>\n');
+  assert.equal(r.err, 'usage: agent.sh friction <report ID|show [ID]|issue-cmd|send> | friction-note <ID> proofline_bug (records a note)\n');
+});
+
+test('A437: report with text on stdin refuses, keeps the report as it was and names friction-note, the command that records a note', () => {
+  const d = withRun();
+  const r = A(d, ['friction', 'report', 'RUN-001'], { input: 'the hook refused a legitimate cat of the run log\n' });
+  assert.equal(r.status, 2, r.text);
+  assert.match(r.err, /^friction report takes no text: a note is recorded with agent\.sh friction-note RUN-001 proofline_bug \(nothing was recorded or regenerated\)$/m, r.text);
+  assert.ok(!existsSync(`${d}/.agents/local/friction/RUN-001.md`), 'the report was regenerated');
+  accepted(A(d, ['friction', 'report', 'RUN-001']), 'report without stdin');
 });
 
 // ---- calibrate ----------------------------------------------------------------------------------------------------------------------

@@ -214,7 +214,8 @@ function readJsonl(f) { try { return readFileSync(f, 'latin1'); } catch { return
  */
 function run(ctx, id, event, pr, seconds) {
   if (!validTaskId(id)) return 'invalid task id';
-  const adapter = ctx.config().get('tasks.adapter', 'markdown');
+  // A437 (issue 449): a run that recorded markdown as its task source (a local task started from free text under a tracker) keeps its blocks in its task file
+  const adapter = sectionValue(ctx, runDir(ctx, id), 'completion_report', 'adapter') === 'markdown' ? 'markdown' : ctx.config().get('tasks.adapter', 'markdown');
   if (!adapterExists(ctx.root, adapter)) return `unknown task-integration adapter: ${adapter}`;
   // A396: a tracker's issue gets the block only when the run records it as its source (the same check as every tracker sync)
   const unrecorded = unrecordedIssue(ctx, adapter, id, fileText(ctx, `${runDir(ctx, id)}/TASK.md`) ?? '');
