@@ -1384,6 +1384,10 @@
       "test_ms": 2000,
       "suite_ms": 10000
     },
+    "tests/skills/ui-design-scripts.test.mjs": {
+      "test_ms": 2000,
+      "suite_ms": 10000
+    },
     "tests/skills/ui-design-stillness.test.mjs": {
       "test_ms": 2000,
       "suite_ms": 10000
@@ -1399,6 +1403,10 @@
     "tests/skills/visual-proof-markup.test.mjs": {
       "test_ms": 2000,
       "suite_ms": 10000
+    },
+    "tests/skills/visual-proof-budget.test.mjs": {
+      "test_ms": 25000,
+      "suite_ms": 45000
     },
     "tests/skills/visual-proof-design.test.mjs": {
       "test_ms": 160000,

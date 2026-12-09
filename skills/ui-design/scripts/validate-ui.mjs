@@ -358,6 +358,7 @@ function dealRecord(d, p, err, modes) {
   if (!("hero_rule" in d)) { try { const old = replay({ legacy: true }); if (old.status === "ok" && same(dealIds(old))) return dealIds(old); } catch { /* the current rule is reported below */ } }
   let again;
   try { again = replay({}); } catch (e) { err(p, `deal replay failed: ${e.message}`); return null; }
+  if (again.status === "needs-input" && Array.isArray(again.questions)) { err(p, `${again.reason}; ${again.question} (deal.mjs prints the questions)`); return null; } // A446: right-to-left scripts
   if (again.status === "needs-input") { err(p, `${again.reason}; ask the surface purpose (deal.mjs prints the question), then deal for that mode and the business's sector`); return null; }
   if (again.status !== "ok") { err(p, `no direction can satisfy this brief (${again.reason}); change the brief honestly, do not relax the deal`); return null; }
   const exp = dealIds(again);
@@ -558,7 +559,8 @@ function craft(c, required, root, err, motion = () => ({ motion: null })) {
   const p = "$.craft";
   if (c === undefined) { if (required) err(p, "a persuade spec needs craft: live_thing, visual_plan, motion and fonts"); return; }
   if (!isObj(c)) return err(p, "expected object");
-  onlyKeys(c, ["live_thing", "visual_plan", "motion", "fonts"], p, err);
+  onlyKeys(c, ["live_thing", "visual_plan", "motion", "fonts", "budget"], p, err);
+  if ("budget" in c) budget(c.budget, `${p}.budget`, err);
   const need = (k) => { if (!(k in c)) { if (required) err(`${p}.${k}`, "required for a persuade surface"); return false; } return true; };
   if (need("live_thing")) {
     const l = c.live_thing, q = `${p}.live_thing`;
@@ -618,6 +620,15 @@ function craft(c, required, root, err, motion = () => ({ motion: null })) {
       fontLicence(x, r, root, err);
     });
   }
+}
+
+// A446 (issue 464): an optional byte budget the user sets; visual-proof measures it on the local build (Resource Timing) and an unmeasured
+// value is never a pass. A measured byte count against a user-set budget is not a score (no rating is derived from it).
+export const BUDGET_KEYS = ["font_bytes", "image_bytes_first_screen"];
+function budget(b, p, err) {
+  if (!isObj(b) || !Object.keys(b).length) return err(p, `expected {${BUDGET_KEYS.join(", ")}} with at least one (bytes, a positive whole number)`);
+  onlyKeys(b, BUDGET_KEYS, p, err);
+  for (const k of BUDGET_KEYS) if (k in b && !(Number.isInteger(b[k]) && b[k] > 0)) err(`${p}.${k}`, "a positive whole number of bytes (the encoded size the browser transfers)");
 }
 
 // A font in craft.fonts needs a verifiable licence reference: an open family of the bundled licence directory

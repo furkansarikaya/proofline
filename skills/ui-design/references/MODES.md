@@ -28,6 +28,6 @@ Load when the assignment says `fix_mode: <mode>, target: <target>` (command `/pr
 
 **delight** touches one small moment of the target (a micro-interaction, a considered empty state, a well-timed transition) made from existing tokens and assets. Must not add more than that moment, anything that blocks the task, or a decoration that the surface's mode (operate, read) would not carry.
 
-**harden** touches the target's failure and stress cases: every error, empty, loading and partial state, long and short content, very long words, localisation growth, right-to-left text where the product supports it, missing images. Must not change the happy path look; new copy is written in the product's own UI language(s).
+**harden** touches the target's failure and stress cases: every error, empty, loading and partial state, long and short content, very long words, localisation growth, right-to-left text where the product supports it (a new right-to-left language goes through the deal brief's `scripts` and `rtl` questions first, A446), missing images. Must not change the happy path look; new copy is written in the product's own UI language(s).
 
 **adapt** touches the target's behaviour across screen sizes: breakpoints, touch targets, reflow, readable measure, images and tables on a narrow screen. Must not change the desktop design except where it breaks, and not add a separate mobile-only copy of the content.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix (A446, issue 464): script coverage and a byte budget are inputs. The deal brief takes `scripts` (font subsets such as `latin-ext`, `cyrillic`, `arabic`) and filters the type systems by `library/adapt/scripts.json`, derived offline from a new byte-identical copy of source 2 (`google-fonts.csv`); unknown coverage is dealt last and flagged `scripts-unknown`; a right-to-left script asks the RTL, licence, fallback and loading questions (`rtl`) first. The UI spec may set `craft.budget {font_bytes, image_bytes_first_screen}`, which visual-proof measures through Resource Timing on the local build (`design.budget`); an unmeasured budget is INCONCLUSIVE, never PASS. Briefs and specs without them behave as before.
+
 ## 0.0.266 — 2026-12-09
 
 - Fix (A445, issue 463): the user can direct one part of the chosen dealt direction. `creative_direction.deal.overrides [{part, value, reason, user_approval}]` set a hero, type, palette, motion or section (operate: shell, pattern) to a library id of that part or to `"user"`; the validator replays the deal unchanged, then applies them, and refuses an approval that is not the user's answer to the override question (or is the redesign's question), an unknown or inherited part name, an id of another part or one the brief cannot carry, an empty reason, `stillness` and more than 2 `"user"` parts; every other check still runs. The answer's existence is not checked (docs/limits.md A445.1). `DIRECTION.md` documents keep-identity-change-layout and merge-with-rationale; the ledger records overrides next to redraws.

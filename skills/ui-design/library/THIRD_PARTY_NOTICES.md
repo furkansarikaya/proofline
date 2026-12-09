@@ -66,6 +66,7 @@ SOFTWARE.
   - `charts.csv` sha256 4115cf1120680f2cedef0676cb648f30c7ef4699e2a947535d4113e71ed3b12a
   - `app-interface.csv` sha256 331e7cf2c0b222d80c566c5f255c63cb339f65bfd02e471a720f28e4864a9f08
   - `google-font-licenses.json` sha256 35688523f2955795caa1a47c53b83099e60c1708461476f9cc3a050cf3b0148a
+  - `google-fonts.csv` sha256 1c8c3b2ea1faf6a1012da463756def8b3889db33f2226f0343bb4daa80307d03
 
 ### Licence text
 

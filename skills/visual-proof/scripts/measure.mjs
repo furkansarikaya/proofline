@@ -26,7 +26,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { REVISION_CHECKED, CORE, CLASSES, MIN_VIEWPORTS, INTERACTION_CHECKS, SCHEMA, SEO_NOT_APPLICABLE_NOTE, SEO_SITE, requiredCells, validateReport } from "./validate-visual.mjs";
-import { DESIGN_MODES, DESIGN_PROBE, DESIGN_VIEWPORTS, assembleDesign, checkPageKinds, designPages, lowerKindErrors, reusableJudgments } from "./design-audit.mjs";
+import { BUDGET_KEY, BUDGET_PROBE, DESIGN_MODES, DESIGN_PROBE, DESIGN_VIEWPORTS, assembleDesign, checkPageKinds, designPages, lowerKindErrors, reusableJudgments } from "./design-audit.mjs";
 // A172: the project's visual.ascii_turkish_words / visual.ascii_turkish_allow (.agents/config.yaml, the keys `cfg` reads), else the
 // defaults of design-audit.mjs. The file is looked for from the working directory and from the report folder upwards.
 export function asciiConfig(dirs) {
@@ -927,6 +927,8 @@ export function checkDesignConfig(c, u) {
       }
     }
   }
+  // A446: the byte budget of the UI spec (craft.budget), measured per static page at wide through Resource Timing
+  if (d.budget !== undefined && !(d.budget && typeof d.budget === "object" && !Array.isArray(d.budget) && Object.keys(d.budget).length && Object.entries(d.budget).every(([k, v]) => Object.values(BUDGET_KEY).includes(k) && Number.isInteger(v) && v > 0))) e.push(`design.budget must be {${Object.values(BUDGET_KEY).join(", ")}} with positive whole numbers of bytes (the UI spec's craft.budget)`);
   if (d.motion_min !== undefined) {
     const m = d.motion_min;
     if (!m || typeof m !== "object" || Array.isArray(m) || !["load", "scroll"].every((k) => m[k] === undefined || (Number.isInteger(m[k]) && m[k] >= 0)) || Object.keys(m).some((k) => !["load", "scroll"].includes(k))) e.push("design.motion_min must be { load, scroll } with non-negative integers");
@@ -1056,6 +1058,16 @@ async function measureDesign(p, config, url, outDir, repo, shotName) {
     for (const vp of pg.static ? DESIGN_VIEWPORTS : DESIGN_VIEWPORTS.slice(0, 1)) {
       const rv = { viewport: vp.name };
       rp.viewports.push(rv);
+      // A446: the first screen of a cold visit (no cache, no scroll) at wide; the sizes are what the browser's Resource Timing reports
+      if (d.budget && pg.static && vp.name === "wide") {
+        try {
+          await p.s("Network.setCacheDisabled", { cacheDisabled: true });
+          await p.open(url(pg.path), vp, null, undefined);
+          await p.ev(`document.fonts.ready.then(() => new Promise((r) => setTimeout(r, ${Math.round(250 * TIME_SCALE)}))).then(() => 1)`, true);
+          rp.budget = { ...(await p.ev(BUDGET_PROBE)), inline_fonts: (await p.ev(FONTS_PROBE, true)).filter((f) => f.file === "data:(inline)").length };
+        } catch (e) { rp.budget_error = `budget not measured: ${e.message}`; }
+        finally { await p.s("Network.setCacheDisabled", { cacheDisabled: false }).catch(() => {}); }
+      }
       try {
         await p.open(url(pg.path), vp, null, undefined);
         const type = await p.ev("document.contentType");

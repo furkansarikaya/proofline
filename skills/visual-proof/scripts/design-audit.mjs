@@ -19,7 +19,10 @@ export const DESIGN_STATIC_CHECKS = ["design_heading_lines", "design_type_scale"
   "design_edge_text", "design_vacuum", "design_untitled_section", "design_empty_hero", "design_surfaces", "design_untranslated", "design_raw_markup",
   "design_ux_alt_text", "design_ux_form_labels", "design_ux_control_names", "design_ux_viewport_meta", "design_ux_body_font_size"];
 export const DESIGN_MOTION_CHECKS = ["design_motion_count", "design_reduced_motion", "design_no_script_visible", "design_scene"];
-export const DESIGN_CHECKS = [...DESIGN_STATIC_CHECKS, ...DESIGN_MOTION_CHECKS, "design_image_ledger"];
+// A446 (issue 464): the optional byte budget of the UI spec (craft.budget, copied into the config's design.budget), measured once per static page.
+export const DESIGN_BUDGET_CHECKS = ["design_font_bytes", "design_image_bytes_first_screen"];
+export const BUDGET_KEY = { design_font_bytes: "font_bytes", design_image_bytes_first_screen: "image_bytes_first_screen" };
+export const DESIGN_CHECKS = [...DESIGN_STATIC_CHECKS, ...DESIGN_MOTION_CHECKS, "design_image_ledger", ...DESIGN_BUDGET_CHECKS];
 export const DESIGN_STATUSES = ["pass", "fail", "not_applicable", "not_measured"];
 export const DESIGN_NOT_APPLICABLE_NOTE = "design not applicable: no HTML pages";
 export const CRITIQUE_IDS = ["glance_1s_5s", "squint", "logo_off", "edge_alignment", "space_and_frames", "type_jumps", "color_ratios",
@@ -148,7 +151,8 @@ export function expectedChecks(page, mode, viewport) {
 
 // --- thresholds ----------------------------------------------------------------------------------------------
 // The documented threshold of a check (MEASURE.md): a report may be stricter, never weaker.
-export function designThreshold(check, mode, viewport) {
+export function designThreshold(check, mode, viewport, budget) {
+  if (BUDGET_KEY[check]) return `<= ${budget?.[BUDGET_KEY[check]]}`; // the user's own budget (A446)
   switch (check) {
     case "design_heading_lines": return "<= 2";
     case "design_type_scale": return mode === "persuade" || mode === "experience" ? ">= 3" : ">= 2";
@@ -175,13 +179,14 @@ export function designHolds(value, threshold) {
   return t.range ? value >= t.range[0] && value <= t.range[1] : OPS[t.op](value, t.v);
 }
 // null when `threshold` is the documented one or stricter, else the reason it is not (only the checks this module owns).
-export function designThresholdError(check, mode, viewport, threshold) {
+export function designThresholdError(check, mode, viewport, threshold, budget) {
+  if (BUDGET_KEY[check] && !Number.isInteger(budget?.[BUDGET_KEY[check]])) return `${check} needs design.budget.${BUDGET_KEY[check]} (the UI spec's craft.budget)`;
   if (check === "design_motion_count") return null; // compared with motion_min by the validator
   if (check === "design_scene") { // a normal-motion scene must have started (>= 1), a reduced-motion scene hides nothing (== 0)
     const g = parseThreshold(threshold);
     return g && ((g.op === ">=" && g.v >= 1) || (g.op === "==" && g.v === 0)) ? null : `threshold ${JSON.stringify(threshold)} is not the documented ">= 1" (started) or "== 0" (hidden) for design_scene`;
   }
-  const want = parseThreshold(designThreshold(check, mode, viewport)), got = parseThreshold(threshold);
+  const want = parseThreshold(designThreshold(check, mode, viewport, budget)), got = parseThreshold(threshold);
   if (!got) return `threshold ${JSON.stringify(threshold)} is not numeric`;
   let ok;
   if (want.range) ok = !!got.range && got.range[0] >= want.range[0] && got.range[1] <= want.range[1];
@@ -189,7 +194,39 @@ export function designThresholdError(check, mode, viewport, threshold) {
   else if (want.op === "<=") ok = (got.op === "<=" || got.op === "<" || got.op === "==") && got.v <= want.v;
   else if (want.op === ">=") ok = (got.op === ">=" || got.op === ">" || got.op === "==") && got.v >= want.v;
   else ok = got.op === "==" && got.v === want.v;
-  return ok ? null : `threshold ${threshold} is weaker than or unlike the documented ${designThreshold(check, mode, viewport)} for ${check} (references/MEASURE.md)`;
+  return ok ? null : `threshold ${threshold} is weaker than or unlike the documented ${designThreshold(check, mode, viewport, budget)} for ${check} (references/MEASURE.md)`;
+}
+
+// --- byte budget (A446) --------------------------------------------------------------------------------------
+// Expression for p.ev on a page opened at `wide` without cache and without scrolling: what the browser's Resource Timing reports.
+export const BUDGET_PROBE = `(() => ({ protocol: location.protocol, entries: performance.getEntriesByType("resource").map((e) => ({ name: e.name, initiatorType: e.initiatorType, encodedBodySize: e.encodedBodySize, decodedBodySize: e.decodedBodySize })) }))()`;
+const FONT_FILE = /\.(woff2?|ttf|otf|eot)$/i;
+const IMAGE_FILE = /\.(png|jpe?g|gif|webp|avif|svg|bmp|ico|jxl)$/i;
+const pathOf = (u) => { try { return new URL(u).pathname; } catch { return String(u); } };
+// Classification by the file extension of the URL path; an <img> or SVG <image> request counts as an image whatever its path. A font served
+// without a font extension is not seen (a documented gap); an inline data: font is not a resource and makes the font count not_measured.
+export const budgetKind = (e) => (FONT_FILE.test(pathOf(e.name)) ? "font" : e.initiatorType === "img" || e.initiatorType === "image" || IMAGE_FILE.test(pathOf(e.name)) ? "image" : null);
+// facts = { protocol, entries: [{ name, initiatorType, encodedBodySize, decodedBodySize }], inline_fonts } | null; budget = design.budget.
+// One item per budget that is set: the encoded bytes against "<= budget", or not_measured with the reason the browser could not report them.
+export function budgetItems(facts, budget) {
+  const out = [];
+  for (const [check, key] of Object.entries(BUDGET_KEY)) {
+    if (!Number.isInteger(budget?.[key])) continue;
+    const kind = key === "font_bytes" ? "font" : "image";
+    const base = { check, viewport: "wide", selector: "document", threshold: `<= ${budget[key]}` };
+    const nm = (reason) => out.push({ ...base, status: "not_measured", reason });
+    if (!facts || !Array.isArray(facts.entries)) { nm("the tool supplied no Resource Timing facts"); continue; }
+    if (facts.protocol === "file:") { nm("a file: page: the browser reports no sizes for file: resources; serve the local build over http on localhost"); continue; }
+    if (kind === "font" && facts.inline_fonts > 0) { nm(`${facts.inline_fonts} inline data: font(s) are not resources the browser times; self-host them as files`); continue; }
+    const list = facts.entries.filter((e) => budgetKind(e) === kind);
+    const blind = list.filter((e) => !(e.encodedBodySize > 0) && !(e.decodedBodySize > 0));
+    if (blind.length) { nm(`the browser reported no size for ${blind.length} resource(s) (a cross-origin or blocked request without Timing-Allow-Origin, or an empty file): ${blind[0].name}`); continue; }
+    const value = list.reduce((a, e) => a + e.encodedBodySize, 0);
+    const resources = [...list].sort((a, b) => b.encodedBodySize - a.encodedBodySize).slice(0, 10).map((e) => ({ url: e.name, bytes: e.encodedBodySize }));
+    const pass = value <= budget[key];
+    out.push({ ...base, value, status: pass ? "pass" : "fail", resources, ...(pass ? {} : { note: `${value - budget[key]} bytes over the budget of ${budget[key]} (${list.length} ${kind} file(s); largest ${resources[0].url} ${resources[0].bytes} bytes)` }) });
+  }
+  return out;
 }
 
 // Reasons of a `not_measured` item that only say the page has nothing of that kind to measure; they never lower the verdict.
@@ -465,7 +502,7 @@ export function assembleDesign(raw, c, sha, opts = {}) {
   const pages = designPages(c);
   const out = { status: "run", mode, viewports: DESIGN_VIEWPORTS.map((v) => ({ ...v })), pages: [], items: [], screenshots: [], scenes: [], images: [], not_measured: [],
     time_scale: [rd.time_scale, rd.motion?.time_scale].filter((x) => x !== undefined).find((x) => x !== 1) ?? 1, // 1 = the product's own waits (test-only knob otherwise)
-    image_ledger: d.image_ledger || null, scene_ids: (d.scenes || []).map((s) => s.id), motion_min: designMotionMin(d) };
+    image_ledger: d.image_ledger || null, scene_ids: (d.scenes || []).map((s) => s.id), motion_min: designMotionMin(d), ...(d.budget ? { budget: { ...d.budget } } : {}) };
   const shot = (p) => { if (!p) return undefined; if (typeof p === "object") return p.path && p.sha256 ? p : undefined; try { return { path: p, sha256: sha(p) }; } catch { return undefined; } };
   const push = (it) => out.items.push({ id: `D-${out.items.length + 1}`, ...it });
   const measured = [];
@@ -501,6 +538,7 @@ export function assembleDesign(raw, c, sha, opts = {}) {
         if (hits.length) (out.language_notes ||= []).push({ screen: pg.screen, path: pg.path, lang: String(pg.language.lang), kind: "ascii_turkish", words: hits });
       }
     }
+    if (d.budget && pg.static) for (const it of budgetItems(rp.budget ?? null, d.budget)) push({ ...it, screen: pg.screen, ...(rp.budget_error && it.status === "not_measured" ? { reason: rp.budget_error } : {}) });   // A446
     for (const it of rp.ledger?.items || []) push(normExternal(it, pg, shot));
     for (const im of rp.ledger?.images || []) if (!out.images.some((x) => x.src === im.src && x.file === im.file)) out.images.push(im);
   }
