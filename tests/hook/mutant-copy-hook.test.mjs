@@ -34,6 +34,8 @@ test('the implementer asks for the copy and the list, writes a mutant in the cop
   assert.equal(await pre(d, 'Edit', { file_path: `${d}/${COPY}/src/limits.mjs`, old_string: '4', new_string: '3' }), null, 'a mutant edited in the copy');
   assert.equal(await pre(d, 'Bash', { command: `cd ${COPY} && node --test tests/limits.test.mjs` }), null, 'the tests run in the copy');
   assert.equal(await pre(d, 'Bash', { command: `sed -i.bak 's/>= 3/> 3/' ${COPY}/src/limits.mjs` }), null, 'a shell mutant in the copy');
+  // A438: the reviewer's recorded diff (mutant-list prints its path) is applied with plain git apply in the copy, in the git -C form mutant-list prints
+  assert.equal(await pre(d, 'Bash', { command: `git -C ${COPY} apply ../../reviews/test-trust/tests/mutants/impl.txt_fitSize-L1.lit-0123456789ab.diff` }), null, 'a recorded diff applied in the copy');
 });
 
 test('the rules around it are unchanged: node on the control plane and a write outside the copy stay refused', async () => {

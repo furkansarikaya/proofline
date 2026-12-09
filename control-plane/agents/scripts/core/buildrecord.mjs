@@ -347,7 +347,7 @@ function mutantCopy(ctx, id) {
   ctx.chunks.length = mark;
   const rel = path.relative(ctx.root, dest).split(path.sep).join('/');
   ctx.out(`mutation copy: ${rel}/ (content ${k.tree.slice(0, 12)}, dependency folders copied${rc === 0 ? '' : ' with errors: a test that needs them may fail in the copy'})\n`);
-  ctx.out(`replay: agent.sh build-record ${id} mutant-list (the reviewer's mutants: file unit mutant-id result); apply one mutant at a time in the copy, run the covering tests there, restore the line\n`);
+  ctx.out(`replay: agent.sh build-record ${id} mutant-list (the reviewer's mutants: file unit mutant-id result, and the recorded diff of each, A438); apply one mutant at a time in the copy (a listed diff with git -C ${rel} apply ../../<its path inside the run>), run the covering tests there, restore the file\n`);
   return rc === 0 ? 0 : 1;
 }
 
