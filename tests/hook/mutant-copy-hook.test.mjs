@@ -7,9 +7,13 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { tempDir } from '../lib/tempdir.mjs';
+import path from 'node:path';
+import { folderKey, liveFolder, replayOk } from '../../adapters/claude/hooks/guards/stash.mjs';
 import { buildTemplate, copyProject, runHook, rmSync, mkdirSync } from './harness.mjs';
 
 const COPY = '.agents/runs/LC/scratch/mutant-copy';
+/** A path as a command text spells it: forward slashes (in a shell a backslash is an escape, so a Windows temp path is written C:/Users/...). @param {string} p */
+const S = (p) => p.replace(/\\/g, '/');
 const WHO = { agent_type: 'proofline-implementer', agent_id: 'a1' };
 let withRun = ''; let base = '';
 before(() => { withRun = buildTemplate(); base = tempDir('hook-mutant-copy-'); });
@@ -54,16 +58,16 @@ test('A439: git -C into the live tree is refused for a specialist; only the exac
   const d = copyProject(withRun, base);
   mkdirSync(`${d}/${COPY}`, { recursive: true });
   for (const c of [
-    'git -C . reset --hard', 'git -C . clean -fdx', 'git -C . checkout -- .', 'git -C . apply x.diff', `git -C ${d} apply x.diff`, 'git -C .agents reset --hard',
+    'git -C . reset --hard', 'git -C . clean -fdx', 'git -C . checkout -- .', 'git -C . apply x.diff', `git -C ${S(d)} apply x.diff`, 'git -C .agents reset --hard',
     'git -C .agents/runs/LC apply x.diff', `git -C ${COPY}/../../../.. apply x.diff`, `git -C ${COPY} apply --directory=../../../../.. ${DIFF}`,
     `git -C ${COPY} apply --index ${DIFF}`, `git -C ${COPY} apply ../../scratch/mine.diff`, `git -C ${COPY} apply ${DIFF} ${DIFF}`, `git -C ${COPY} reset --hard`,
-    `git -C ${COPY} apply ../../reviews/test-trust/tests/mutants/../../../../scratch/mine.diff`, `git -C ${d}/.. apply x.diff`,
+    `git -C ${COPY} apply ../../reviews/test-trust/tests/mutants/../../../../scratch/mine.diff`, `git -C ${S(d)}/.. apply x.diff`,
   ]) assert.match(await pre(d, 'Bash', { command: c }) ?? '(allowed)', /must not change the live working tree/, c);
-  for (const c of [`git -C ${COPY} apply ${DIFF}`, `git -C ${COPY} apply -R ${DIFF}`, `git -C ${d}/${COPY} apply ${d}/.agents/runs/LC/reviews/test-trust/tests/mutants/x.diff`]) {
+  for (const c of [`git -C ${COPY} apply ${DIFF}`, `git -C ${COPY} apply -R ${DIFF}`, `git -C ${S(d)}/${COPY} apply ${S(d)}/.agents/runs/LC/reviews/test-trust/tests/mutants/x.diff`]) {
     assert.equal(await pre(d, 'Bash', { command: c }), null, c);
   }
   // an evidence worktree or a clone outside the project stays free
-  for (const c of [`git -C ${base}/elsewhere-wt reset --hard`, 'git -C "$TMPDIR/wt" checkout -- src/service.js', 'git -C $W apply x.diff']) assert.equal(await pre(d, 'Bash', { command: c }), null, c);
+  for (const c of [`git -C ${S(base)}/elsewhere-wt reset --hard`, 'git -C "$TMPDIR/wt" checkout -- src/service.js', 'git -C $W apply x.diff']) assert.equal(await pre(d, 'Bash', { command: c }), null, c);
 });
 
 test('A439: the recorded diff copies are written by the control plane alone: every role is refused a write, a removal or a FIFO there', async () => {
@@ -87,7 +91,7 @@ test('A439: a git writer named as data stays allowed; the documented worktree fl
   for (const c of [
     'rg -n "git apply -R" skills', "grep -rn 'git -C . reset --hard' tests", 'node --test --test-name-pattern="git reset --hard" x', 'git -C "$TMPDIR/wt" log --grep="git apply x"',
     'echo git -C . reset --hard', 'git commit -m "fix: git reset --hard was allowed"',
-    'git -C "$TMPDIR/verify-LC" checkout -- src/a.js', 'git -C $W apply x.diff', 'git diff --binary HEAD | git -C "$wt/change" apply', `git -C ${base}/outside-wt2 apply --index --binary -`,
+    'git -C "$TMPDIR/verify-LC" checkout -- src/a.js', 'git -C $W apply x.diff', 'git diff --binary HEAD | git -C "$wt/change" apply', `git -C ${S(base)}/outside-wt2 apply --index --binary -`,
     'git worktree add "$TMPDIR/wt" HEAD', 'git worktree remove --force "$TMPDIR/wt"', 'git -C . log', 'git -C . status', 'git -C . diff', 'git -C . show HEAD',
   ]) assert.equal(await pre(d, 'Bash', { command: c }), null, c);
 });
@@ -95,11 +99,31 @@ test('A439: a git writer named as data stays allowed; the documented worktree fl
 test('A439: a substitution as the folder, a GIT_WORK_TREE or GIT_DIR assignment, and git apply --directory or --unsafe-paths are refused', async () => {
   const d = copyProject(withRun, base);
   mkdirSync(`${base}/outside-wt3`, { recursive: true });
-  const W = `${base}/outside-wt3`;
+  const W = `${S(base)}/outside-wt3`;
   for (const c of [
     'git -C $(git rev-parse --show-toplevel) reset --hard', 'git -C "$(cd . && pwd)" reset --hard', 'git -C `pwd` checkout -- .', 'cd $(git rev-parse --show-toplevel) && git reset --hard',
     `GIT_WORK_TREE=$PWD git -C ${W} checkout -- .`, `export GIT_WORK_TREE=$PWD; git -C ${W} reset --hard`, `GIT_DIR=.git git -C ${W} reset --hard`,
-    `git -C ${W} apply --unsafe-paths --directory=${d}/src x.diff`, `git -C ${W} apply --directory=sub x.diff`, `git -C ${W} apply --unsafe-paths x.diff`,
+    `git -C ${W} apply --unsafe-paths --directory=${S(d)}/src x.diff`, `git -C ${W} apply --directory=sub x.diff`, `git -C ${W} apply --unsafe-paths x.diff`,
     'sh -c "git -C . reset --hard"', 'bash -c \'git reset --hard\'', 'eval "git reset --hard"',
   ]) assert.match(await pre(d, 'Bash', { command: c }) ?? '(allowed)', /must not change the live working tree/, c);
+});
+
+// A439 (Windows CI): the folder comparison is pure and its Windows semantics (a drive letter, backslashes, a volume that folds case, a \\?\ prefix) are tested on every host;
+// the 8.3 short name (C:/Users/RUNNER~1) is expanded by physDir (realpath native) before the key is made, as ctx.root is
+test('A439: the folder keys under win32 semantics: the live tree, a folder outside it, and the replay path resolved with path.win32', () => {
+  const root = folderKey('C:\\Users\\runneradmin\\AppData\\Local\\Temp\\proofline-t-x\\p3', true);
+  assert.equal(root, 'c:/users/runneradmin/appdata/local/temp/proofline-t-x/p3');
+  const roots = [root];
+  for (const d of ['C:/Users/RunnerAdmin/AppData/Local/Temp/proofline-t-x/p3', 'c:\\users\\runneradmin\\appdata\\local\\temp\\proofline-t-x\\p3\\src', 'C:/Users', '\\\\?\\C:\\Users\\runneradmin\\AppData\\Local\\Temp\\proofline-t-x\\p3']) {
+    assert.ok(liveFolder(folderKey(d, true), roots), d);
+  }
+  for (const d of ['C:/Users/runneradmin/AppData/Local/Temp/proofline-t-x/p30', 'C:/Users/runneradmin/AppData/Local/Temp/proofline-t-x/elsewhere', 'D:/a/proofline/p3']) assert.ok(!liveFolder(folderKey(d, true), roots), d);
+  const copy = folderKey('C:\\Users\\runneradmin\\AppData\\Local\\Temp\\proofline-t-x\\p3\\.agents\\runs\\LC\\scratch\\mutant-copy', true);
+  assert.ok(replayOk(copy, [DIFF], roots, true, path.win32), 'the replay from the copy, resolved with win32');
+  assert.ok(replayOk(copy, ['-R', DIFF.replaceAll('/', '\\')], roots, true, path.win32), 'the same with backslashes, undone');
+  assert.ok(!replayOk(copy, ['../../scratch/mine.diff'], roots, true, path.win32), 'a diff outside the mutants folder');
+  assert.ok(!replayOk(copy, ['D:/x/a.diff'], roots, true, path.win32), 'another drive');
+  assert.ok(!replayOk(folderKey('C:/Users/runneradmin/AppData/Local/Temp/proofline-t-x/p3', true), [DIFF], roots, true, path.win32), 'not from the copy');
+  // a volume that keeps case (Linux): another case is another folder
+  assert.ok(!liveFolder(folderKey('/home/u/P3', false), [folderKey('/home/u/p3', false)]));
 });

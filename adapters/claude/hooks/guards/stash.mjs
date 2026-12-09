@@ -8,7 +8,7 @@
 //                                 explores every path of the same expression and takes the longest (tests/hook/stash-net.test.mjs runs both)
 import path from 'node:path';
 import { cParts, deny, envChdirOpt, grepq, isAbsolute, physDir, stashPath, worktrees } from './kit.mjs';
-import { fold } from '../lib/fscase.mjs';
+import { fold, insensitiveAt } from '../lib/fscase.mjs';
 import { roTail } from './paths.mjs';
 import { withoutDataBodies } from './readonly-git.mjs';
 
@@ -156,14 +156,16 @@ const LIVE_NET = new RegExp(`(^|[^A-Za-z0-9_.-])git([${S}]+(-C|-c|--git-dir|--wo
  * @param {import('../lib/context.mjs').HookContext} ctx @param {string} cmd @param {import('../command-scan.mjs').ScanResult} scan
  */
 export function liveGitGuard(ctx, cmd, scan) {
-  const f = (/** @type {string} */ x) => (ctx.lower ? fold(x) : x).replace(/^\/private/, '').replace(/\/+$/, '');
-  const roots = [...new Set([ctx.root, ctx.mainRoot, ctx.sroot].filter((r) => r !== '').map((r) => f(physDir(r) || r)))];
-  const live = (/** @type {string} */ d) => roots.some((r) => `${d}/`.startsWith(`${r}/`) || `${r}/`.startsWith(`${d}/`));
+  // the comparison key of a folder: physical (a Windows 8.3 short name expanded, as ctx.root is), forward slashes, case folded unless the volume is proven to keep case
+  // (a refusal folds in doubt, fscase.mjs) or on Windows; the working directory the runtime hands over is not physical, so it is keyed the same way
+  const ci = insensitiveAt(ctx.root);
+  const key = (/** @type {string} */ x) => folderKey(physDir(x) || x, ci);
+  const roots = [...new Set([ctx.root, ctx.mainRoot, ctx.sroot].filter((r) => r !== '').map(key))];
   const text = withoutDataBodies(cmd);
   const nl = text.split('\n').map((l) => l.replace(/&&/g, '').replace(/[0-9]*>&[0-9-]*/g, '').replace(/&>/g, '')).join('\n');
   const nonlin = /[(|&{`]/.test(nl);
   // a GIT_WORK_TREE or GIT_DIR assignment or export anywhere in the text moves every git command of it to a folder this hook does not read: the project
-  let cd = ctx.cwd; let cdseen = false; let force = /(^|[^A-Za-z0-9_])GIT_(WORK_TREE|DIR)=|(^|[^A-Za-z0-9_])export[ \t]+[^;&|\n]*\bGIT_(WORK_TREE|DIR)\b/.test(cmd); let ok = 0;
+  let cd = physDir(ctx.cwd) || ctx.cwd; let cdseen = false; let force = /(^|[^A-Za-z0-9_])GIT_(WORK_TREE|DIR)=|(^|[^A-Za-z0-9_])export[ \t]+[^;&|\n]*\bGIT_(WORK_TREE|DIR)\b/.test(cmd); let ok = 0;
   if (cmd.split('\n').some((l) => envChdirOpt(l, true))) cd = '';
   for (const rec of scan.records) {
     if (rec.kind !== 'C') continue;
@@ -208,8 +210,18 @@ export function liveGitGuard(ctx, cmd, scan) {
     if (!LIVE_GIT.includes(sub) || (sub === 'checkout' && !args.includes('--'))) continue;
     // `git apply --directory` / `--unsafe-paths` writes where the patch says, not in the folder git runs in: refused wherever it runs (the replay takes neither)
     if (sub === 'apply' && args.some((x) => /^--(directory|unsafe-paths)(=|$)/.test(x))) deny(LIVE_GIT_MSG);
-    if (dir === 'free' || (dir !== 'unknown' && !live(f(dir)))) { ok++; continue; }
-    if (dir !== 'unknown' && sub === 'apply' && replayOk(f(dir), args, roots)) { ok++; continue; }
+    if (dir === 'free' || (dir !== 'unknown' && !liveFolder(key(dir), roots))) { ok++; continue; }
+    if (dir !== 'unknown' && sub === 'apply') {
+      // the diff's folder made physical too (an absolute path the runtime spells /var/... or with an 8.3 name), resolved from the physical folder git runs in
+      const d0 = dir;
+      const phys = (/** @type {string} */ x) => {
+        if (x.startsWith('-') || /[$`~*?[]/.test(x)) return x;
+        let cur = path.dirname(path.resolve(d0, x)); const tail = [path.basename(path.resolve(d0, x))];
+        while (physDir(cur) === '' && path.dirname(cur) !== cur) { tail.unshift(path.basename(cur)); cur = path.dirname(cur); }   // the deepest folder that exists
+        const pd = physDir(cur); return pd ? [pd, ...tail].join('/') : path.resolve(d0, x);
+      };
+      if (replayOk(key(dir), args.map(phys), roots, ci)) { ok++; continue; }
+    }
     deny(LIVE_GIT_MSG);
   }
   if (liveNetCount(text) > ok) deny(LIVE_GIT_MSG);
@@ -250,17 +262,32 @@ export function liveNetCount(text) {
   return n;
 }
 
-/** A439: is `git -C DIR apply ARGS` the replay of a recorded mutation diff in a run's mutation copy (see liveGitGuard)? @param {string} dir @param {string[]} args @param {string[]} roots */
-function replayOk(dir, args, roots) {
+/**
+ * A439: the comparison key of a folder path P: forward slashes, no `\\?\` prefix or trailing separator, folded when CI. Pure: the caller makes P physical (physDir).
+ * @param {string} p @param {boolean} ci
+ */
+export function folderKey(p, ci) { return fold(p.replace(/\\/g, '/').replace(/^\/\/\?\//, '').replace(/\/+$/, ''), ci); }
+
+/** A439: is the folder D (a key) the live tree: a root R (a key), a folder inside it or an ancestor of it? Pure. @param {string} d @param {string[]} roots */
+export function liveFolder(d, roots) { return roots.some((r) => d === r || d.startsWith(`${r}/`) || r.startsWith(`${d}/`)); }
+
+/**
+ * A439: is `git -C DIR apply ARGS` the replay of a recorded mutation diff in a run's mutation copy (see liveGitGuard)? DIR and ROOTS are keys (folderKey); the one diff is
+ * resolved from DIR with the path module PM (win32 on Windows: a drive letter, backslashes) and keyed the same way. Pure, so the Windows semantics are tested on every host.
+ * @param {string} dir @param {string[]} args @param {string[]} roots @param {boolean} ci @param {typeof path} [pm]
+ */
+export function replayOk(dir, args, roots, ci, pm = path) {
   const rest = args[0] === '-R' ? args.slice(1) : args;
   if (rest.length !== 1) return false;
   const p = /** @type {string} */ (rest[0]);
   if (p.startsWith('-') || /[$`~*?[]/.test(p)) return false;
   for (const r of roots) {
-    const m = new RegExp(`^${r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/\\.agents/runs/([A-Za-z0-9._-]+)/scratch/mutant-copy$`).exec(dir);
+    const pre = `${r}/.agents/runs/`;
+    if (!dir.startsWith(pre)) continue;
+    const m = /^([A-Za-z0-9._-]+)\/scratch\/mutant-copy$/.exec(dir.slice(pre.length));
     if (!m) continue;
-    const want = `${r}/.agents/runs/${m[1]}/reviews/test-trust/tests/mutants/`;
-    const got = path.posix.resolve(dir, p.replace(/\\/g, '/')).replace(/^\/private/, '');
+    const want = `${pre}${m[1]}/reviews/test-trust/tests/mutants/`;
+    const got = folderKey(pm.resolve(dir, p), ci);
     if (got.startsWith(want) && !got.slice(want.length).includes('/') && got.endsWith('.diff')) return true;
   }
   return false;
