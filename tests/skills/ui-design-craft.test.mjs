@@ -2,7 +2,7 @@
 import { tempDir } from '../lib/tempdir.mjs';
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -289,4 +289,31 @@ test("A447: DIRECTION.md states the rival test's device and the thin-evidence ri
   assert.match(s7, /craft\.comp/);
   const schema = JSON.parse(readFileSync(join(skill, "schema/ui.schema.json"), "utf8"));
   assert.ok(schema.properties.craft.properties.comp, "craft.comp in the schema");
+});
+
+test("A447 review: a comp file whose real path leaves the project is never read; the digest is never printed", () => {
+  const outside = tempDir("ui-comp-out-");
+  writeFileSync(join(outside, "secret.png"), "outside secret bytes");
+  const secretSha = createHash("sha256").update("outside secret bytes").digest("hex");
+  symlinkSync(join(outside, "secret.png"), join(repo, "docs/design/link.png"));
+  symlinkSync(outside, join(repo, "docs/linked"));
+  for (const file of ["docs/design/link.png", "docs/linked/secret.png"]) {
+    assert.deepEqual(errs(withComp({ ...COMP, file, sha256: "0".repeat(64) })), [], `${file}: shape-only, as a missing file`);
+  }
+  const e = errs(withComp({ ...COMP, sha256: "1".repeat(64) }));
+  has(e, "does not match");
+  assert.ok(!e.join("\n").includes(COMP_SHA), "the computed digest is not echoed");
+  assert.ok(!e.join("\n").includes(secretSha));
+});
+
+test("A447 review: a drive path is refused; the comp approval may not name an override's question", () => {
+  for (const file of ["C:comp.png", "c:\\design\\comp.png"]) has(errs(withComp({ ...COMP, file })), "$.craft.comp.file");
+  const withOverride = (compApproval) => {
+    const d = withComp({ ...COMP, user_approval: compApproval });
+    d.creative_direction.deal.overrides = [{ part: "hero", value: "user", reason: "the user's own hero", user_approval: "questions/006.answer.md" }];
+    return errs(d).filter((x) => x.startsWith("$.craft.comp"));
+  };
+  has(withOverride("Q6 of the NEEDS_INPUT round, answered by the user"), "$.craft.comp.user_approval");
+  has(withOverride("questions/006.answer.md"), "$.craft.comp.user_approval");
+  assert.deepEqual(withOverride("questions/007.answer.md"), []);
 });

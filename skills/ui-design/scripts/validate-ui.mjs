@@ -7,9 +7,9 @@
 // creative_direction, ux_patterns, self_critique and criteria mandatory (A81).
 // --list-visual-proof: after a valid ui.json, prints {"schema":"ui-design.visual-proof/1","required":[AC ids]}.
 // Exit: 0 valid, 1 invalid, 2 usage/read error. No dependencies.
-import { readFileSync, existsSync, statSync } from "node:fs";
+import { readFileSync, existsSync, statSync, realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { resolve, isAbsolute } from "node:path";
+import { resolve, isAbsolute, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deal, dealIds, loadLibrary, checkRedrawReason, HERO_RULE, applyOverrides, OVERRIDE_USER, roleKeys } from "./deal.mjs";
 
@@ -493,7 +493,7 @@ function craftChecks(doc, screens, modes, root, err) {
     if ("first_screen" in s || lead) firstScreen(s.first_screen, `${p}.first_screen`, lead, err);
   });
   // V4: persuade needs the craft block.
-  if ("craft" in doc || modes.has("persuade")) craft(doc.craft, modes.has("persuade"), root, err, () => replayedMotion(doc));
+  if ("craft" in doc || modes.has("persuade")) craft(doc.craft, modes.has("persuade"), root, err, () => replayedMotion(doc), compOverrideApprovals(doc));
   // Library images never stand in for the project's own: a brief that claims project photos needs project images listed.
   const claimed = doc.creative_direction?.deal?.inputs?.imagery;
   const listed = doc.craft?.visual_plan?.images;
@@ -556,13 +556,13 @@ function firstScreen(f, p, required, err) {
 
 // V4: live thing, visual plan, motion thesis, self-hosted font with a licence.
 // A441: motion() is the replayed chosen motion; a deliberate stillness has no stagger and no moving visual.
-function craft(c, required, root, err, motion = () => ({ motion: null })) {
+function craft(c, required, root, err, motion = () => ({ motion: null }), overrideApprovals = []) {
   const p = "$.craft";
   if (c === undefined) { if (required) err(p, "a persuade spec needs craft: live_thing, visual_plan, motion and fonts"); return; }
   if (!isObj(c)) return err(p, "expected object");
   onlyKeys(c, ["live_thing", "visual_plan", "motion", "fonts", "budget", "comp"], p, err);
   if ("budget" in c) budget(c.budget, `${p}.budget`, err);
-  if ("comp" in c) comp(c.comp, `${p}.comp`, root, err);
+  if ("comp" in c) comp(c.comp, `${p}.comp`, root, err, overrideApprovals);
   const need = (k) => { if (!(k in c)) { if (required) err(`${p}.${k}`, "required for a persuade surface"); return false; } return true; };
   if (need("live_thing")) {
     const l = c.live_thing, q = `${p}.live_thing`;
@@ -636,22 +636,38 @@ function budget(b, p, err) {
 // A447 (issue 465): the user's approval of the draft visual (DIRECTION.md step 7), optional. The comp is shown after the deal, so the
 // approval references the user's answer as an override does (QUESTION_REF; an INTENT.md decision predates it). The hash is checked only
 // when the file resolves in the project (a comp may stay in the run folder). Nothing here judges the comp or the idea (A82).
+// Review: the file is read only when its real path (links resolved) is inside the project's real path and it is at most COMP_HASH_MAX
+// bytes; otherwise, as for a missing file, only the shape is checked. The computed digest is never printed. The approval may not name a
+// question an override's approval names (the same rule and normaliser as A445 for the redesign approval).
 export const COMP_SKIPPED = "skipped: no image tool";
-function comp(x, p, root, err) {
+export const COMP_HASH_MAX = 50 * 1024 * 1024;
+const compOverrideApprovals = (doc) => {
+  const o = doc?.creative_direction?.deal?.overrides;
+  return Array.isArray(o) ? o.filter((x) => isObj(x) && isStr(x.user_approval)).map((x) => x.user_approval) : [];
+};
+function insideReal(root, f) {
+  try {
+    const r = realpathSync(root), t = realpathSync(f);
+    return t.startsWith(r.endsWith(sep) ? r : r + sep) ? t : null;
+  } catch { return null; }
+}
+function comp(x, p, root, err, overrideApprovals = []) {
   if (x === COMP_SKIPPED) return;
   if (!isObj(x)) return err(p, `expected {file, sha256, user_approval} or "${COMP_SKIPPED}"`);
   onlyKeys(x, ["file", "sha256", "user_approval"], p, err);
   if (!isStr(x.user_approval)) err(`${p}.user_approval`, "the comp needs the user's approval (the answered question); ask with NEEDS_INPUT");
   else if (NOT_USER.test(x.user_approval)) err(`${p}.user_approval`, "the approval must come from the user, not from the designer or an assumption");
   else if (!QUESTION_REF.test(x.user_approval)) err(`${p}.user_approval`, "reference the user's answer to the comp question: questions/<NNN>.answer.md or Q<n> of the NEEDS_INPUT round (not a meeting or review; an INTENT.md decision predates the comp)");
+  else if (overrideApprovals.some((a) => [...questionRefs(x.user_approval)].some((n) => questionRefs(a).has(n)))) err(`${p}.user_approval`, "an override's approval answers another question: the comp needs the user's answer to its own question");
   const hashOk = typeof x.sha256 === "string" && /^[0-9a-f]{64}$/.test(x.sha256);
   if (!hashOk) err(`${p}.sha256`, "the sha256 of the comp file: 64 lowercase hex characters");
-  if (!safeRel(x.file)) return err(`${p}.file`, "the comp image's path in the project or the run folder (relative, no ..)");
+  if (!safeRel(x.file) || win32.isAbsolute(x.file) || /^[A-Za-z]:/.test(x.file)) return err(`${p}.file`, "the comp image's path in the project or the run folder (relative, no .., no drive)");
   if (!root || !hashOk) return;
-  const f = resolve(root, x.file);
-  if (!existsSync(f) || !statSync(f).isFile()) return;
-  const got = createHash("sha256").update(readFileSync(f)).digest("hex");
-  if (got !== x.sha256) err(`${p}.sha256`, `does not match ${x.file} (sha256 ${got}): the approved comp was changed or another file is named`);
+  const f = insideReal(root, resolve(root, x.file));
+  if (!f) return;
+  const st = statSync(f);
+  if (!st.isFile() || st.size > COMP_HASH_MAX) return;
+  if (createHash("sha256").update(readFileSync(f)).digest("hex") !== x.sha256) err(`${p}.sha256`, `does not match ${x.file}: the approved comp was changed or another file is named`);
 }
 
 // A font in craft.fonts needs a verifiable licence reference: an open family of the bundled licence directory
