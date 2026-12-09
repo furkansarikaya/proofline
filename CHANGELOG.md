@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix (A448, issue 475): on Windows `mutant-record --diff` no longer refuses every diff as changed while it was read (the identity check of the opened file compares size and mtime there; inode and device on POSIX as before), and the busy-lock tests of #448 hold the lock with a Node-visible pid instead of an MSYS `$!`.
+
 ## 0.0.268 — 2026-12-09
 
 - Fix (A447, issue 465): ui-design closes three small gaps. `DIRECTION.md` step 4 says the idea's tool is a visible design device (navigation, layout, type, imagery, motion) and a business rule is argument content, not an idea, and that with no verifiable rival the category standard is named as the rival and the `note` says so; the user's comp approval is recorded as optional `craft.comp: {file, sha256, user_approval}` or `"skipped: no image tool"` (approval a question answer as for an override; the hash is checked when the file is in the project); a spec without it validates as before.

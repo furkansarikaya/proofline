@@ -110,6 +110,18 @@ export function mutantDiffProblem(text, file) {
 }
 
 /**
+ * A448 (issue 475): is the path's stat A the same file as the open descriptor's stat B? On POSIX the inode and device must agree, exactly (A439: a file swapped in between the
+ * check and the open is refused). On Windows an lstat and an fstat of one file do not report the same ino/dev (libuv's 64-bit file id loses precision as a number, the device can
+ * be 0), so there the size and the mtime must agree; the caller has compared the real paths already, and the bytes read through the descriptor are what is judged.
+ * @param {{ ino: number, dev: number, size: number, mtimeMs: number } | null} a @param {{ ino: number, dev: number, size: number, mtimeMs: number }} b @param {string} platform
+ */
+export function sameOpenedFile(a, b, platform) {
+  if (a === null) return false;
+  if (platform === 'win32') return a.size === b.size && a.mtimeMs === b.mtimeMs;
+  return a.ino === b.ino && a.dev === b.dev;
+}
+
+/**
  * A438: validate the reviewer's mutation diff P (repository-relative or absolute) and copy it into MUTANT_DIFFS. P must be a regular file (not a link) whose real path is inside the
  * run folder and outside MUTANT_DIFFS, at most MUTANT_DIFF_MAX bytes, UTF-8 text without a NUL byte, and a diff of FILE only (`mutantDiffProblem`). The copy's name carries the
  * content's sha (`<unit>-<mutant-id>-<sha12>.diff`), so a re-record with other content is a NEW file and a written copy is never rewritten (a hashed artifact stays immutable);
@@ -136,7 +148,7 @@ function recordDiff(ctx, id, p, file, unit, mid) {
     if (!fst.isFile()) fail(`mutant-record: --diff ${p} is not a regular file (a link or a folder is refused)`);
     let again = ''; try { again = realpathSync(full); } catch { again = ''; }
     let ast = null; try { ast = lstatSync(again); } catch { ast = null; }
-    if (again !== real || ast === null || ast.ino !== fst.ino || ast.dev !== fst.dev) fail(`mutant-record: --diff ${p} changed while it was read; nothing is recorded`);
+    if (again !== real || !sameOpenedFile(ast, fst, process.platform)) fail(`mutant-record: --diff ${p} changed while it was read; nothing is recorded`);
     buf = Buffer.alloc(MUTANT_DIFF_MAX + 1);
     let n = 0; let r;
     while (n < buf.length && (r = readSync(fd, buf, n, buf.length - n, null)) > 0) n += r;
