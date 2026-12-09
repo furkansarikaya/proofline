@@ -320,22 +320,45 @@ test("A444 goal coverage: an uncovered goal is a warning naming it; covered or d
   const r = checkPrd(two);
   assert.equal(r.clean, true, "a warning, not a finding: existing PRDs stay green");
   assert.deepEqual(r.findings, []);
-  // covered on each kind of line: FR, NFR, a story heading, an acceptance criterion, a metric (id key: case and leading zeros)
+  // covered on each kind of item: FR, NFR, an acceptance criterion, a metric, a table row, Non-goals, Deferred (id key: case and leading zeros)
   for (const covered of [
     two.replace("- FR-2: The file has", "- FR-2: (G-2) The file has"),
     two.replace("- NFR-1: An export", "- NFR-1: [g-02] An export"),
-    two.replace("### US-1: As a finance clerk", "### US-1: G-2 As a finance clerk"),
+    two.replace("## Non-functional requirements", "| FR | goal |\n|---|---|\n| FR-2 | G-2 |\n\n## Non-functional requirements"),
     two.replace("- AC-2: A month", "- AC-2: G-2: A month"),
     two.replace("- M-1: Exports per month", "- M-1: Exports per month for G-2"),
     two.replace("- File formats other than CSV.", "- File formats other than CSV.\n- G-2 waits for the archive."),
     `${two}\n## Deferred\n\n- FR-2: the history page of G-2 waits for Q-1\n`,
   ]) assert.deepEqual(goalWarnings(covered), [], JSON.stringify(goalWarnings(covered)));
-  // a word of the goal elsewhere, a longer id (G-20), or the id in another section does not cover it
+  // a word of the goal, a longer id (G-20, G-2a), a URL, a story heading, prose, or another section does not cover it
   for (const uncovered of [
     two.replace("- FR-2: The file has", "- FR-2: The export history of the last year; the file has"),
     two.replace("- FR-2: The file has", "- FR-2: G-20 The file has"),
+    two.replace("- FR-2: The file has", "- FR-2: G-2a The file has"),
+    two.replace("- FR-2: The file has", "- FR-2: see https://example.org/G-2 The file has"),
+    two.replace("### US-1: As a finance clerk", "### US-1: G-2 As a finance clerk"),
+    two.replace("## Non-functional requirements", "This section serves G-2.\n\n## Non-functional requirements"),
     two.replace("- A-1: Finance accepts", "- A-1: G-2 Finance accepts"),
   ]) assert.equal(goalWarnings(uncovered).length, 1);
+  // a goal deferred on its own line passes the deferred rule and covers the goal; the check stays clean
+  const deferredGoal = checkPrd(`${two}\n## Deferred\n\n- G-2: waits for the archive\n`);
+  assert.deepEqual(deferredGoal.findings, []);
+  assert.equal(deferredGoal.clean, true);
+  assert.deepEqual(deferredGoal.warnings.filter((x) => x.rule === "goal-coverage"), []);
+  assert.deepEqual(deferredGoal.prd.deferred, []);
+  // an unknown goal, or a goal without a reason, under ## Deferred is a finding naming it
+  const unknown = checkPrd(`${two}\n## Deferred\n\n- G-9: waits for the archive\n`).findings.filter((f) => f.rule === "deferred");
+  assert.equal(unknown.length, 1);
+  assert.match(unknown[0].message, /G-9 .*no goal of this PRD/);
+  assert.match(checkPrd(`${two}\n## Deferred\n\n- G-2:\n`).findings.map((f) => f.message).join("\n"), /G-2 is deferred without a reason/);
+  // a goal not written as `- G-<n>: <outcome>` is one goal-format warning naming its line, never a finding
+  for (const odd of ["- **G-3**: Finance sees totals.", "- G-3 — Finance sees totals."]) {
+    const t = two.replace(/^(- G-2: .*)$/m, `$1\n${odd}`);
+    const fw = checkPrd(t).warnings.filter((x) => x.rule === "goal-format");
+    assert.equal(fw.length, 1, odd);
+    assert.equal(fw[0].line, t.split("\n").indexOf(odd) + 1);
+    assert.equal(checkPrd(t).clean, true);
+  }
   const { root } = project({ prd: two });
   const cli = spawnSync("node", [join(SKILL, "scripts/check-prd.mjs"), "orders-export", "--root", root], { encoding: "utf8" });
   assert.equal(cli.status, 0, cli.stderr);
