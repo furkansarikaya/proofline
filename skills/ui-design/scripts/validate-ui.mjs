@@ -10,7 +10,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { resolve, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
-import { deal, dealIds, loadLibrary, checkRedrawReason, HERO_RULE } from "./deal.mjs";
+import { deal, dealIds, loadLibrary, checkRedrawReason, HERO_RULE, applyOverrides, OVERRIDE_USER, roleKeys } from "./deal.mjs";
 
 // 0.0.27 (A170): the pattern registry. visual-proof carries the detectors; a test checks both id sets agree.
 export const REGISTRY_DATE = "2026-10-23";
@@ -175,7 +175,7 @@ export function validate(doc, { root = null, cls = null, task = null } = {}) {
   const modes = visitorModes(doc, screens, err);
   const dealMode = modes.has("persuade") || modes.has("experience");
   if ("creative_direction" in doc) {
-    creativeDirection(doc.creative_direction, designExists, task, err, { dealMode, modes });
+    creativeDirection(doc.creative_direction, designExists, task, err, { dealMode, modes, doc });
     visitorModeRequired(doc, err);
   }
   craftChecks(doc, screens, modes, root, err);
@@ -217,7 +217,7 @@ function pageKinds(k, err, modes = new Set()) {
 const onlyKeys = (o, keys, p, err) => { for (const k of Object.keys(o)) if (!keys.includes(k)) err(p, `unexpected "${k}"`); };
 
 const CD_KEYS = ["basis", "visual_character", "typography", "layout", "hierarchy", "rationale", "avoided", "alternatives", "chosen", "redesign", "topic_inventory", "idea", "deal", "patterns_used"];
-function creativeDirection(cd, designExists, task, err, { dealMode = false, modes = null } = {}) {
+function creativeDirection(cd, designExists, task, err, { dealMode = false, modes = null, doc = {} } = {}) {
   const p = "$.creative_direction";
   if (!isObj(cd)) return err(p, "expected object");
   onlyKeys(cd, CD_KEYS, p, err);
@@ -228,8 +228,8 @@ function creativeDirection(cd, designExists, task, err, { dealMode = false, mode
   if (cd.basis === "new" && designExists) err(`${p}.basis`, "DESIGN.md exists: conform to it, or redesign only when the task asks for it and the user approved");
   if (cd.basis === "new" && !(Array.isArray(cd.avoided) && cd.avoided.length > 0)) err(`${p}.avoided`, "a new direction lists the generic defaults it rejected and why");
   if (cd.basis === "conform") { if ("alternatives" in cd || "chosen" in cd) err(`${p}.alternatives`, "conform applies the existing system: no direction alternatives"); }
-  else if (dealMode) dealtDirection(cd, p, err, modes);
-  else { directionAlternatives(cd, p, err); if ("deal" in cd) dealRecord(cd.deal, `${p}.deal`, err, modes); }
+  else if (dealMode) { const ids = dealtDirection(cd, p, err, modes); if (ids) dealOverrides(cd, ids, `${p}.deal`, err, doc); }
+  else { directionAlternatives(cd, p, err); if ("deal" in cd) { const ids = dealRecord(cd.deal, `${p}.deal`, err, modes); if (ids) dealOverrides(cd, ids, `${p}.deal`, err, doc); } }
   if (cd.basis !== "redesign") { if ("redesign" in cd) err(`${p}.redesign`, "only with basis redesign"); return; }
   const r = cd.redesign, q = `${p}.redesign`;
   if (!isObj(r)) return err(q, "a redesign needs {task_quote} (the task's request), plus user_approval (the user's approval) when DESIGN.md exists or inventory when it does not");
@@ -303,7 +303,7 @@ function dealtDirection(cd, p, err, modes) {
   const replayed = dealRecord(cd.deal, `${p}.deal`, err, modes);
   const a = cd.alternatives;
   const want = replayed ? replayed.dealt.length + 1 : null;
-  if (!Array.isArray(a) || (want !== null && a.length !== want) || a.length < 2 || a.length > 4) return err(`${p}.alternatives`, want ? `the ${want - 1} dealt directions plus the standard option (${want} entries)` : "the dealt directions plus the standard option");
+  if (!Array.isArray(a) || (want !== null && a.length !== want) || a.length < 2 || a.length > 4) { err(`${p}.alternatives`, want ? `the ${want - 1} dealt directions plus the standard option (${want} entries)` : "the dealt directions plus the standard option"); return replayed; }
   a.forEach((x, i) => {
     const q = `${p}.alternatives[${i}]`;
     if (!isObj(x)) return err(q, "expected object");
@@ -324,12 +324,13 @@ function dealtDirection(cd, p, err, modes) {
     for (const x of a) if (isObj(x) && x.standard !== true && !dealtNames.includes(x.name)) err(`${p}.alternatives`, `"${x.name}" was not dealt`);
   }
   if (!isStr(cd.chosen) || !aNames.includes(cd.chosen)) err(`${p}.chosen`, "must be the name of one alternative (the user's choice)");
+  return replayed;
 }
 
 // Replays deal(inputs, seed, redraws) and compares the recorded ids; returns the ids when they match.
 function dealRecord(d, p, err, modes) {
   if (!isObj(d)) { err(p, "expected {inputs, seed, dealt, standard, redraws?}: run scripts/deal.mjs --brief <brief.json> and record its inputs, seed, ids and redraws"); return null; }
-  onlyKeys(d, ["inputs", "seed", "dealt", "standard", "redraws", "hero_rule"], p, err);
+  onlyKeys(d, ["inputs", "seed", "dealt", "standard", "redraws", "hero_rule", "overrides"], p, err);
   if ("hero_rule" in d && d.hero_rule !== HERO_RULE) { err(`${p}.hero_rule`, `"${HERO_RULE}" as printed by deal.mjs (a read page without an intro has no hero), or absent in a record made before it`); return null; }
   if (!isObj(d.inputs)) { err(`${p}.inputs`, "the brief deal.mjs was given (mode, sector, imagery, sections, ...)"); return null; }
   if (!Number.isInteger(d.seed) || d.seed < 0 || d.seed > 4294967295) { err(`${p}.seed`, "integer 0..4294967295 as printed by deal.mjs"); return null; }
@@ -358,6 +359,53 @@ function dealRecord(d, p, err, modes) {
   return exp;
 }
 
+// A445 (issue 463): user-directed overrides of the chosen alternative, applied after the replay. Each needs the user's recorded answer
+// (ANSWER_REF, never the designer's words), a part the deal has, a library id of that part the brief can carry or "user", and a reason.
+// A part set to "user" is declared in the spec's existing fields, which keep their own checks. Returns the effective ids of the chosen
+// alternative, null when there are no overrides, false when they are refused.
+const USER_PART = {
+  hero: [(doc) => Array.isArray(doc.screens) && doc.screens.some((s) => isObj(s) && isObj(s.first_screen)), "a hero the user directs is declared in a screen's first_screen {headline, subline, primary_actions}"],
+  type: [(doc) => Array.isArray(doc.craft?.fonts) && doc.craft.fonts.length > 0, "a type system the user directs is declared in craft.fonts (self-hosted, with license_ref)"],
+  palette: [(doc) => isStr(doc.creative_direction?.visual_character), "a palette the user directs is declared in creative_direction.visual_character"],
+  motion: [(doc) => isObj(doc.craft?.motion), "a motion the user directs is declared in craft.motion"],
+  shell: [(doc) => isStr(doc.creative_direction?.layout), "a shell the user directs is declared in creative_direction.layout"],
+  pattern: [(doc) => isStr(doc.creative_direction?.layout), "a screen pattern the user directs is declared in creative_direction.layout"],
+};
+function chosenIds(cd, ids) {
+  const idOf = (x) => (isObj(x) ? x.direction || x.style : undefined);
+  if (!isStr(cd.chosen)) return null;
+  return ids.dealt.find((x) => idOf(x) === cd.chosen) || (ids.standard && cd.chosen === `standard-${idOf(ids.standard)}` ? ids.standard : null);
+}
+function dealOverrides(cd, ids, p, err, doc = {}) {
+  const list = cd.deal.overrides;
+  if (list === undefined) return null;
+  const q = `${p}.overrides`;
+  if (!Array.isArray(list) || list.length === 0) { err(q, "expected a non-empty array of {part, value, reason, user_approval}"); return false; }
+  let ok = true;
+  const bad = (path, m) => { ok = false; err(path, m); };
+  list.forEach((o, i) => {
+    const r = `${q}[${i}]`;
+    if (!isObj(o)) return;
+    for (const k of Object.keys(o)) if (!["part", "value", "reason", "user_approval"].includes(k)) bad(r, `unexpected "${k}"`);
+    if (!isStr(o.user_approval)) bad(`${r}.user_approval`, "an override needs the user's approval (the answered question); ask with NEEDS_INPUT, the designer never directs it");
+    else if (NOT_USER.test(o.user_approval)) bad(`${r}.user_approval`, "the approval must come from the user, not from the designer or an assumption");
+    else if (!ANSWER_REF.test(o.user_approval)) bad(`${r}.user_approval`, "reference the recorded answer: questions/<NNN>.answer.md, Q<n> of the NEEDS_INPUT round (not a meeting or review), or INTENT.md#<decision>");
+  });
+  const base = chosenIds(cd, ids);
+  if (!base) { bad(q, `an override changes a part of the chosen dealt alternative: chosen "${cd.chosen}" is not one`); return false; }
+  const a = applyOverrides(cd.deal.inputs, base, list, library());
+  for (const e of a.errors) bad(e.field ? `${q}[${e.index}].${e.field}` : `${q}[${e.index}]`, e.message);
+  list.forEach((o, i) => {
+    if (!isObj(o) || o.value !== OVERRIDE_USER || !isStr(o.part)) return;
+    const kind = o.part.split(":")[0];
+    if (kind === "section") {
+      const key = o.part.slice(8), roles = cd.deal.inputs.sections || [], role = roles[roleKeys(roles).indexOf(key)];
+      if (role && !(Array.isArray(doc.argument) && doc.argument.some((x) => isObj(x) && (x.section === role || x.section === key)))) bad(`${q}[${i}].value`, `a section the user directs is declared in an argument row {screen, section: "${role}", claim, proof}`);
+    } else if (USER_PART[kind] && !USER_PART[kind][0](doc)) bad(`${q}[${i}].value`, USER_PART[kind][1]);
+  });
+  return ok ? a.ids : false;
+}
+
 // A441 (issue 459): the motion of the alternative the user chose, read from the replayed deal (never from the spec's own words).
 // { motion } when the deal replays and `chosen` names a dealt direction or the standard option; else { motion: null, reason }.
 export const STILLNESS = "stillness";
@@ -368,9 +416,12 @@ export function replayedMotion(doc) {
   const errs = [];
   const ids = dealRecord(cd.deal, "$.creative_direction.deal", (p, m) => errs.push(`${p}: ${m}`), null);
   if (!ids) return { motion: null, reason: errs[0] || "the deal does not replay" };
-  const idOf = (x) => (isObj(x) ? x.direction || x.style : undefined);
-  const pick = ids.dealt.find((x) => idOf(x) === cd.chosen) || (ids.standard && cd.chosen === `standard-${idOf(ids.standard)}` ? ids.standard : null);
+  let pick = chosenIds(cd, ids);
   if (!pick) return { motion: null, reason: `the chosen "${cd.chosen}" is not a dealt alternative` };
+  // A445: the effective motion after the user's overrides (an override never sets stillness, so 0/0 still comes from the deal alone)
+  const over = dealOverrides(cd, ids, "$.creative_direction.deal", (p, m) => errs.push(`${p}: ${m}`), doc);
+  if (over === false) return { motion: null, reason: errs[0] || "the deal overrides are refused" };
+  if (over) pick = over;
   return isStr(pick.motion) ? { motion: pick.motion } : { motion: null, reason: `the chosen "${cd.chosen}" carries no motion` };
 }
 

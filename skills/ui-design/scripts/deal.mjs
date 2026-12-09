@@ -12,6 +12,8 @@
 // A440: a sector that names the surface's purpose (a menu, a catalogue, ordering, a reservation) is not dealt: the output asks for the
 // surface's visitor mode and the business's sector (status needs-input). In read mode a brief whose sections do not start with `intro`
 // gets no hero (`hero: null`, `hero_rule: "read-intro"` in the output); persuade, experience and a read intro keep it.
+// A445: a user-directed override of one part of the chosen alternative is recorded in the spec (deal.overrides) and applied by
+// applyOverrides after the replay; the deal output itself never changes.
 // Exit: 0 ok, 2 usage/read/brief error, 3 no direction can satisfy the brief or the surface purpose is asked (the JSON says why; nothing is relaxed).
 import { readFileSync } from "node:fs";
 import { randomInt } from "node:crypto";
@@ -313,7 +315,7 @@ function sectionPool(role, d, ctx, opt) {
 function sectionOut(role, s, adapted, changed) {
   return { role, id: s.id, name: s.name, shape: s.shape, tags: s.tags, blueprint: s.blueprint, mobile: s.mobile, ...(adapted ? { adapted: "no template of this role is written for the direction; chosen by matching tags" } : {}), ...(changed ? { template_changed: changed } : {}) };
 }
-function roleKeys(roles) { // role, role#2, ... so repeated roles are addressable
+export function roleKeys(roles) { // role, role#2, ... so repeated roles are addressable
   const n = {};
   return roles.map((r) => { n[r] = (n[r] || 0) + 1; return n[r] === 1 ? r : `${r}#${n[r]}`; });
 }
@@ -616,6 +618,60 @@ function purposeQuestion(ctx) {
     : ` The brief's mode ${ctx.mode} stays.`;
   return { status: "needs-input", reason, question: `Which business is this ${ctx.purpose} surface for? Give its sector (restaurant, hospitality, ecommerce, ...) and deal again.${fits}` };
 }
+// A445 (issue 463): user-directed overrides. After the replay, one part of the chosen alternative (its `ids`) is set to a library id of
+// that part or to "user" (the user's own content, declared in the spec's existing fields). The deal itself is never rewritten. Only the
+// structure is checked here (the part exists, the id is of that part and the brief can carry it, a reason is written); the user's approval
+// is checked by validate-ui.mjs. Returns { ids, log, errors: [{ index, field, message }] }; pure and deterministic.
+export const OVERRIDE_USER = "user";
+const OVERRIDE_PART = /^(hero|type|palette|motion|shell|section:[\w-]+(?:#\d+)?|pattern:[\w-]+(?:#\d+)?)$/;
+export function applyOverrides(inputs, ids, overrides, library = loadLibrary()) {
+  const out = structuredClone(ids);
+  const log = [], errors = [];
+  const operate = isObj(ids) && "style" in ids;
+  const im = new Set(Array.isArray(inputs?.imagery) ? inputs.imagery : []);
+  const ctx = { ownPhotos: im.has("project-photos") || im.has("product-photo") || im.has("video"), realUi: im.has("real-ui"), provided: new Set([...(im.has("product-photo") ? ["product-photo"] : []), ...(im.has("real-ui") ? ["product-ui"] : [])]) };
+  const roles = Array.isArray(inputs?.sections) ? inputs.sections : [];
+  const keys = roleKeys(roles);
+  const seen = new Set();
+  (Array.isArray(overrides) ? overrides : []).forEach((o, index) => {
+    const bad = (field, message) => errors.push({ index, field, message });
+    if (!isObj(o)) return bad(null, "expected {part, value, reason, user_approval}");
+    if (!isStr(o.reason)) bad("reason", "say why the user directs this part (keep the identity and change the layout, or merge with a rationale)");
+    const part = String(o.part ?? "");
+    if (!OVERRIDE_PART.test(part)) return bad("part", `"${part}" is not a part (hero, type, palette, motion, section:<role>; operate: shell, pattern:<screen>)`);
+    const [kind, key] = part.includes(":") ? [part.slice(0, part.indexOf(":")), part.slice(part.indexOf(":") + 1)] : [part, null];
+    const creativePart = ["hero", "type", "palette", "motion", "section"].includes(kind);
+    if (operate === creativePart) return bad("part", `"${part}" is not a part of ${operate ? "an operate direction (shell, pattern:<screen>)" : "a creative direction"}`);
+    if (seen.has(part)) return bad("part", `${part} is overridden twice`);
+    seen.add(part);
+    const role = key === null ? null : roles[keys.indexOf(key)];
+    let cur;
+    if (kind === "hero") { if (out.hero === null) return bad("part", "the deal has no hero (a read page whose sections do not start with intro)"); cur = out.hero; }
+    else if (kind === "section") { if (!isObj(out.sections) || !(key in out.sections)) return bad("part", `the deal has no section "${key}" (roles: ${Object.keys(out.sections || {}).join(", ")})`); cur = out.sections[key]; }
+    else if (kind === "pattern") { if (!isObj(out.patterns) || !(key in out.patterns)) return bad("part", `the deal has no screen "${key}" (screens: ${Object.keys(out.patterns || {}).join(", ")})`); cur = out.patterns[key]; }
+    else cur = out[kind];
+    if (!isStr(o.value)) return bad("value", `a library ${kind} id or "${OVERRIDE_USER}"`);
+    const v = o.value;
+    if (v === cur) return bad("value", `the deal already gives ${v} for ${part}`);
+    if (v !== OVERRIDE_USER) {
+      if (kind === "motion" && v === "stillness") return bad("value", "stillness is dealt, never overridden to: choose the alternative that carries it (A441)");
+      const pool = { hero: library.heroes, type: library.type, palette: library.palettes, motion: library.motions, section: library.sections.filter((s) => s.role === role), shell: library.app.shells, pattern: library.app.patterns.filter((p) => p.screen === role) }[kind];
+      const item = pool.find((x) => x.id === v);
+      if (!item) return bad("value", `"${v}" is not a library ${kind} id${role ? ` of role "${role}"` : ""} (or "${OVERRIDE_USER}")`);
+      const unmet = (item.needs || []).filter((n) => !ctx.provided.has(n));
+      if (unmet.length) return bad("value", `${v} needs ${unmet.join(", ")}, which the brief's imagery does not provide`);
+      if ((kind === "hero" || kind === "section") && !ctx.realUi && deps(item).ui) return bad("value", `${v} stands on the product's real UI, which the brief's imagery does not provide`);
+      if (kind === "hero" && !ctx.ownPhotos && deps(item).photo) return bad("value", `${v} stands on photographs the brief's imagery does not provide`);
+      if (kind === "type" && !["directory-verified", "needs-package-licence"].includes(library.fonts.systems[v]?.verdict)) return bad("value", `${v} has no verifiable licence`);
+    }
+    if (kind === "section") out.sections[key] = v;
+    else if (kind === "pattern") out.patterns[key] = v;
+    else out[kind] = v;
+    log.push({ part, from: cur ?? null, to: v, reason: o.reason, user_approval: o.user_approval });
+  });
+  return { ids: out, log, errors };
+}
+
 // What ui.json records and the validator compares: ids only.
 export function dealIds(result) {
   return { dealt: (result.dealt || []).map((e) => e.ids), standard: result.standard ? result.standard.ids : null };

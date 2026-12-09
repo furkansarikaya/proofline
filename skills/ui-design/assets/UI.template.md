@@ -13,7 +13,7 @@ Mode: <persuade|operate|read|experience> (per screen override: <screen: mode>) |
 Topic inventory (new/redesign, persuade/experience, 8-12): <concrete things of this product, not its rival's>
 Idea: On this page, <inventory item> becomes <tool>. | Rival: <name> | Rival swap: no_longer_true, <why the rival cannot say it>
 Brief: <mode, sector, tone, imagery that really exists, section roles, brand constants, subject colours>
-Deal: seed <N>, dealt <3 direction ids>, standard option <id> (never recommended), redraws <slot: reason>
+Deal: seed <N>, dealt <3 direction ids>, standard option <id> (never recommended), redraws <slot: reason>, overrides <part: value, reason, the user's answer (A445)>
 Comp: <approved draft visual | skipped, no image tool>
 Patterns used (id, reason): <registry ids with reasons, or none>
 Basis: <conform|redesign (task quote; user approval: question id, or inventory when no DESIGN.md)|new>
