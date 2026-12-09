@@ -302,7 +302,7 @@ writes the approved file and prints them; no role builds it by hand); the contro
 the task did not change is the base's, not this change's.
 
 **Measured items and page kinds (A380).** A third thing can stand: the waiver of a failed MEASURED item of the QA visual report (`touch_target`, `design_empty_hero` and the
-like; never `design_raw_markup`, `raw-markup-in-text` or `design_image_ledger`). The UI spec and the visual config may name page kinds (`page_kinds: [{ kind, paths: [glob], text_only?, reason }]`).
+like; never `design_raw_markup`, `raw-markup-in-text` or `design_image_ledger`). The UI spec and the visual config may name page kinds (`page_kinds: [{ kind, paths: [glob], text_only?, visitor_mode?, reason }]`; a kind's `visitor_mode` judges its pages in that mode, A440).
 A standing waiver of a measured item writes one row per check, threshold and page kind (or per page, for a page with no kind) with the worst value of the waived group, and the request
 shows what it would keep ("touch_target >= 44 on pages of kind legal (paths legal/*.html) at a value no worse than 19"). A later page is not asked again only when the check and the
 threshold are the same, its value is no worse, and the report declares it of that kind AND its path matches the glob you were shown (a page that only claims the kind, a worse value,

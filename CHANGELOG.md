@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix (A440, issue 458): a menu, catalogue, ordering or reservation surface is dealt as what it is. `DIRECTION.md` gives such a surface `operate` or `read` (persuade only where the visitor has not yet decided to come); `deal.mjs` drops the `qr-menu` alias and answers a surface purpose named as the sector with the surface-purpose question (`status: "needs-input"`, exit 3); a read deal whose sections do not start with `intro` has `hero: null` (`hero_rule: "read-intro"`, replayed by the validator; a record without it still replays as dealt); a `page_kinds` entry may carry `visitor_mode`, copied into `visual.json`, and the design audit, motion audit and validator judge those pages in that mode.
+
 ## 0.0.260 — 2026-12-09
 
 - Fix (A439, review of A438): `git -C <dir>` is no longer a blanket exemption from a specialist's live-tree rule: the folder git acts on (cd, -C, --work-tree) is resolved, the project root, a folder inside it or an ancestor is refused, and inside the project only `git -C .agents/runs/<ID>/scratch/mutant-copy apply [-R] ../../reviews/test-trust/tests/mutants/<name>.diff` passes. The recorded diff copies are written by the control plane alone (the hook refuses Write, rm, redirections and mkfifo there for every role); `mutant-list` lstat-s a copy before hashing it (a FIFO no longer hangs it); `mutant-record --diff` refuses creation and empty hunks, a stray `\` line and CRLF, and opens its input non-blocking without following links. A git writer named in a quoted or printed argument (`rg "git apply -R"`, a test name, `--grep=`) is not counted; a `$(...)` folder, a `GIT_WORK_TREE`/`GIT_DIR` assignment and `git apply --directory|--unsafe-paths` are refused.

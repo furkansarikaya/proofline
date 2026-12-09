@@ -10,7 +10,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { resolve, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
-import { deal, dealIds, loadLibrary, checkRedrawReason } from "./deal.mjs";
+import { deal, dealIds, loadLibrary, checkRedrawReason, HERO_RULE } from "./deal.mjs";
 
 // 0.0.27 (A170): the pattern registry. visual-proof carries the detectors; a test checks both id sets agree.
 export const REGISTRY_DATE = "2026-10-23";
@@ -31,6 +31,7 @@ const OPTIONAL_KEYS = ["creative_direction", "ux_patterns", "self_critique", "cr
 const CRAFT_KEYS = ["visitor_mode", "argument", "craft"];
 // A380 (issue 338 U7, C3): optional `page_kinds` [{ kind, paths: [glob], text_only?, reason }]: the pages of one kind (a legal page, an article) by path
 // glob; visual-proof copies it into its config. `text_only: true` says no visual or motion is expected there; QA still measures that it has none.
+// A440 (issue 458): `visitor_mode` gives the pages of a kind their own mode (a menu of a persuade site is operate); QA judges them in it.
 const PAGE_KIND_ID = /^[a-z][a-z0-9-]{0,39}$/;
 const PAGE_GLOB = /^[A-Za-z0-9_.*?-][A-Za-z0-9_.*?/-]*$/;
 // Optional `target` (default web): native mobile targets make keyboard optional per screen (hover/focus are web rules).
@@ -189,18 +190,19 @@ export function validate(doc, { root = null, cls = null, task = null } = {}) {
 const reqStr = (o, keys, p, err) => { for (const k of keys) if (!isStr(o[k])) err(`${p}.${k}`, "expected non-empty string"); };
 // A380: page kinds, the shape visual-proof's measure.mjs accepts (a kind id once, relative globs without a .. segment, a reason).
 function pageKinds(k, err) {
-  if (!Array.isArray(k) || !k.length) return err("$.page_kinds", "expected a non-empty array of {kind, paths, text_only?, reason}");
+  if (!Array.isArray(k) || !k.length) return err("$.page_kinds", "expected a non-empty array of {kind, paths, text_only?, visitor_mode?, reason}");
   const seen = new Set();
   k.forEach((x, i) => {
     const p = `$.page_kinds[${i}]`;
     if (!isObj(x)) return err(p, "expected object");
-    onlyKeys(x, ["kind", "paths", "text_only", "reason"], p, err);
+    onlyKeys(x, ["kind", "paths", "text_only", "visitor_mode", "reason"], p, err);
     if (!PAGE_KIND_ID.test(x.kind ?? "")) err(`${p}.kind`, "a lower-case id (letters, digits, -; at most 40)");
     else if (seen.has(x.kind)) err(`${p}.kind`, `${x.kind} is listed twice`);
     else seen.add(x.kind);
     const ok = (g) => typeof g === "string" && g.length <= 200 && PAGE_GLOB.test(g) && !g.split("/").some((s) => s === "" || s === "." || s === "..") && (g.match(/\*+|\?/g) ?? []).length <= 16;
     if (!Array.isArray(x.paths) || !x.paths.length || !x.paths.every(ok)) err(`${p}.paths`, "a non-empty list of relative path globs (letters, digits, _ . - / * ?; no .. segment, no leading /; at most 16 wildcards)");
     if (x.text_only !== undefined && typeof x.text_only !== "boolean") err(`${p}.text_only`, "true or false");
+    if (x.visitor_mode !== undefined && !VISITOR_MODES.includes(x.visitor_mode)) err(`${p}.visitor_mode`, `one of ${VISITOR_MODES.join("|")}: the mode of the pages of this kind`);
     if (!isStr(x.reason)) err(`${p}.reason`, "say what the pages of this kind are");
   });
 }
@@ -320,7 +322,8 @@ function dealtDirection(cd, p, err, modes) {
 // Replays deal(inputs, seed, redraws) and compares the recorded ids; returns the ids when they match.
 function dealRecord(d, p, err, modes) {
   if (!isObj(d)) { err(p, "expected {inputs, seed, dealt, standard, redraws?}: run scripts/deal.mjs --brief <brief.json> and record its inputs, seed, ids and redraws"); return null; }
-  onlyKeys(d, ["inputs", "seed", "dealt", "standard", "redraws"], p, err);
+  onlyKeys(d, ["inputs", "seed", "dealt", "standard", "redraws", "hero_rule"], p, err);
+  if ("hero_rule" in d && d.hero_rule !== HERO_RULE) { err(`${p}.hero_rule`, `"${HERO_RULE}" as printed by deal.mjs (a read page without an intro has no hero), or absent in a record made before it`); return null; }
   if (!isObj(d.inputs)) { err(`${p}.inputs`, "the brief deal.mjs was given (mode, sector, imagery, sections, ...)"); return null; }
   if (!Number.isInteger(d.seed) || d.seed < 0 || d.seed > 4294967295) { err(`${p}.seed`, "integer 0..4294967295 as printed by deal.mjs"); return null; }
   if (!Array.isArray(d.dealt) || d.dealt.length < 1 || d.dealt.length > 3 || !d.dealt.every(isObj)) { err(`${p}.dealt`, "the dealt ids (up to three objects, the `ids` field of each deal.mjs entry)"); return null; }
@@ -333,11 +336,17 @@ function dealRecord(d, p, err, modes) {
   if (modes && isStr(d.inputs.mode) && !modes.has(d.inputs.mode)) err(`${p}.inputs.mode`, `the deal was run for mode ${d.inputs.mode}, which is not a visitor mode of this spec`);
   let lib;
   try { lib = library(); } catch (e) { err(p, `cannot replay the deal: bundled library not readable (${e.message})`); return null; }
+  // A440: a record with hero_rule replays the current rule; one without it (made before A440) replays the rule it was dealt by, where a read
+  // deal always had a hero, and the current rule as well. Both are the script's own deal: nothing is chosen by hand.
+  const replay = (opt) => deal(d.inputs, d.seed, redraws.map((r) => ({ slot: r.slot, reason: r.reason })), lib, opt);
   let again;
-  try { again = deal(d.inputs, d.seed, redraws.map((r) => ({ slot: r.slot, reason: r.reason })), lib); } catch (e) { err(p, `deal replay failed: ${e.message}`); return null; }
+  try { again = replay({}); } catch (e) { err(p, `deal replay failed: ${e.message}`); return null; }
+  if (again.status === "needs-input") { err(p, `${again.reason}; ask the surface purpose (deal.mjs prints the question), then deal for that mode and the business's sector`); return null; }
   if (again.status !== "ok") { err(p, `no direction can satisfy this brief (${again.reason}); change the brief honestly, do not relax the deal`); return null; }
-  const exp = dealIds(again);
-  if (JSON.stringify(exp) !== JSON.stringify({ dealt: d.dealt, standard: d.standard })) { err(p, `does not match the deal of seed ${d.seed} for these inputs and redraws (expected dealt ${exp.dealt.map((x) => x.direction || x.style).join(", ")}): run scripts/deal.mjs, never choose by hand`); return null; }
+  let exp = dealIds(again);
+  const same = (x) => JSON.stringify(x) === JSON.stringify({ dealt: d.dealt, standard: d.standard });
+  if (!("hero_rule" in d) && !same(exp)) { try { const old = replay({ readHero: "always" }); if (old.status === "ok" && same(dealIds(old))) exp = dealIds(old); } catch { /* the current rule's mismatch is reported */ } }
+  if (!same(exp)) { err(p, `does not match the deal of seed ${d.seed} for these inputs and redraws (expected dealt ${exp.dealt.map((x) => x.direction || x.style).join(", ")}): run scripts/deal.mjs, never choose by hand`); return null; }
   return exp;
 }
 
