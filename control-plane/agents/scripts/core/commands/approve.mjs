@@ -5,7 +5,7 @@
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
 import { now } from '../clock.mjs';
 import { approvalConsume, approvalPart, approvalScanLatest, closeInapplicable, closeRejectedBatch, approvalScanReport, approveInChild, approveKinds, approveReasonedWaive, forgetFiles, inChild, requestApproval, requestApprovals, requireLead, splitWaiveMessage, waiveCanon } from '../approve.mjs';
-import { approvalFiles, approvalNorm, approvalWords, kindWords, latestCapture, projectRuns } from '../approvals.mjs';
+import { approvalFiles, approvalWords, latestCapture, namesRequest, projectRuns } from '../approvals.mjs';
 import { gateField, sectionValue } from '../records.mjs';
 import { sha256 } from '../hash.mjs';
 import { captureField } from '../capture.mjs';
@@ -50,14 +50,13 @@ const MAX_TRIES = 3;
 
 /**
  * Issue 448 (AC-1): a step that met a busy lock did nothing, so it is tried again while the prompt hook's time budget (`io.budgetMs`, set by the hook) leaves room for one more
- * attempt as long as the last one. Under a budget each attempt waits half the lock wait per lock (the old `.lock` and the shared lock are waited for one after the other, so one attempt
- * lasts about one lock wait), at most MAX_TRIES times; without a budget (a command line) it is tried once, with the lock wait as given. @param {Ctx} ctx @param {number} t0 when the approval step started
+ * attempt as long as the last one. Under a budget each attempt waits half the lock wait for each lock it takes, one after the other (two in the main tree, up to five in a worktree, so
+ * one attempt can last longer than one lock wait); the first attempt always runs, at most MAX_TRIES in all; without a budget (a command line) it is tried once, with the lock wait as given. @param {Ctx} ctx @param {number} t0 when the approval step started
  * @param {(env: NodeJS.ProcessEnv) => { rc: number, output: string, busy: boolean }} step @returns {{ rc: number, output: string, busy: boolean, tries: number }}
  */
 function withLockRetry(ctx, t0, step) {
   const budget = /** @type {{ budgetMs?: unknown }} */ (ctx.io).budgetMs;
-  const given = ctx.env.PROOFLINE_LOCK_TIMEOUT ?? '';
-  const env = typeof budget === 'number' && /^[0-9]+$/.test(given) ? { ...ctx.env, PROOFLINE_LOCK_TIMEOUT: String(Math.max(1, Math.floor(Number(given) / 2))) } : ctx.env;
+  const env = lockEnv(ctx);
   let tries = 0;
   for (;;) {
     const t1 = Date.now();
@@ -68,10 +67,30 @@ function withLockRetry(ctx, t0, step) {
   }
 }
 
-/** Does the message name a word of one of these kinds (an approval of it was meant)? @param {Ctx} ctx @param {string} text @param {string} target @param {string[]} kinds */
+/** The environment of one locked step: under the hook's budget the lock wait is halved for each lock (see withLockRetry), else as given. @param {Ctx} ctx @returns {NodeJS.ProcessEnv} */
+function lockEnv(ctx) {
+  const given = ctx.env.PROOFLINE_LOCK_TIMEOUT ?? '';
+  return typeof (/** @type {{ budgetMs?: unknown }} */ (ctx.io).budgetMs) === 'number' && /^[0-9]+$/.test(given) ? { ...ctx.env, PROOFLINE_LOCK_TIMEOUT: String(Math.max(1, Math.floor(Number(given) / 2))) } : ctx.env;
+}
+
+/** Did the message mean one of these requests (a kind word, or a full approval sentence of the kind: `namesRequest`)? @param {Ctx} ctx @param {string} text @param {string} target @param {string[]} kinds */
 function namesKind(ctx, text, target, kinds) {
-  const said = ` ${approvalNorm(`${text}\n`)} `;
-  return kinds.some((k) => approvalNorm(`${kindWords(approvalWords(ctx, target, k))}\n`).split(' ').some((w) => w !== '' && said.includes(` ${w} `)));
+  return kinds.some((k) => namesRequest(text, approvalWords(ctx, target, k), target));
+}
+
+/**
+ * Issue 448 (AC-2, review): the closings of this step (a request a record made unanswerable, closeInapplicable; the user's "reject batch", closeRejectedBatch) write into approvals/,
+ * so they run under the locks `approve` takes for the run (the shared lock and the run's), in their own context, re-reading every record there: a request the lead's locked
+ * request-approval wrote a moment ago is seen and kept. The unlocked reads only decide whether the lock is worth taking (nothing to close: no lock wait). A busy lock closes nothing
+ * now (the next message or request-approval does it), without a line. Returns { gone, rej } (the lines).
+ * @param {Ctx} ctx @param {string} run @param {NodeJS.ProcessEnv} env
+ */
+function closeUnderLock(ctx, run, env) {
+  if (closeInapplicable(ctx, run, true) === '' && closeRejectedBatch(ctx, run, true) === '') return { gone: '', rej: '' };
+  let gone = ''; let rej = '';
+  inChild(ctx, 'approve', [run !== '' ? run : '-'], (child) => { gone = closeInapplicable(child, run); rej = closeRejectedBatch(child, run); return 0; }, env);
+  forgetFiles(ctx);
+  return { gone, rej };
 }
 
 /** `approve_pending [ID]` @param {Ctx} ctx @param {string[]} args */
@@ -84,8 +103,9 @@ function approvePendingCommand(ctx, args) {
   try { mkdirSync(`${main}/.agents/local`, { recursive: true }); } catch { /* the log is best effort */ }
   /** @param {string} l */
   const logLines = (l) => { try { if (l !== '') appendFileSync(log, l.split('\n').filter((x) => x !== '').map((x) => `${now().iso} ${x}\n`).join('')); } catch { /* best effort */ } };
-  // issue 448 (AC-2): a request a record made unanswerable (the run is terminal, the finding was waived or a newer record of its gate no longer holds it) is closed once, with one line
-  const gone = closeInapplicable(ctx, run);
+  // issue 448 (AC-2): a request a record made unanswerable (the run is terminal, the finding was waived or a newer record of its gate no longer holds it) is closed once, with one
+  // line; issue 420 (AC-5): the user's "reject" closes the open batch request. Both under the lock (closeUnderLock), before the message is tried as an approval
+  const { gone, rej } = closeUnderLock(ctx, run, lockEnv(ctx));
   if (gone !== '') { ctx.out(gone); logLines(gone); }
   const cap = latestCapture(ctx, true);
   const said = cap === null ? '' : (captureField(readBytes(cap) ?? '', 'text') ?? '');
@@ -93,8 +113,6 @@ function approvePendingCommand(ctx, args) {
   const capId = cap === null ? '' : `${captureField(readBytes(cap) ?? '', 'session') ?? 'unknown'}:${captureField(readBytes(cap) ?? '', 'time') ?? ''}:${sha256(said)}`;
   const part = run !== '' && run !== '-' && isDir(runDir(ctx, run)) ? approvalPart(ctx, said, run, capId) : { text: said, waivesOk: false, mixed: false };
   const scan = approvalScanLatest(ctx, run);
-  // issue 420 (AC-5): the user's "reject" closes the open batch request first, so it is not tried as an approval of this message or listed in a later question
-  const rej = closeRejectedBatch(ctx, run);
   if (rej !== '') {
     ctx.out(`${rej}\n`);
     try { appendFileSync(log, `${now().iso} target=- kinds=batch rc=0 output: ${rej}\n`); } catch { /* best effort */ }

@@ -781,8 +781,9 @@ function closeRequest(ctx, id, kind, req, fields) {
  * Issue 420 (AC-5): the user's reply "reject" to the open batch request closes it, with a record that names the reply; it approves nothing and only the user's captured message can do it (the
  * capture the approvals read, newer than the request, its hash intact). The reply is exactly "reject batch" (alone, or as one segment of a reply split on commas, semicolons and lines), or
  * exactly "reject" while the batch request is the only open request. Returns the line for the lead and approve.log, or ''. @param {Context} ctx @param {string} run the run approve-pending checks
+ * @param {boolean} [dry] decide only, write nothing (a non-empty return: it would close; approve-pending then takes the lock and decides again there, issue 448)
  */
-export function closeRejectedBatch(ctx, run) {
+export function closeRejectedBatch(ctx, run, dry = false) {
   const req = pendingRequest(ctx, '-', 'batch');
   if (req === null) return '';
   const cap = latestCapture(ctx, true);
@@ -798,6 +799,7 @@ export function closeRejectedBatch(ctx, run) {
   // a bare "reject" is read as the batch's only while nothing else waits: no other request here and no open request of any run of the project (a reply meant for another run's request)
   const only = approvalPendingPairs(ctx, run).every(([t, k]) => t === '-' && k === 'batch') && !anyRunWaiting(ctx);
   if (!(segs.includes('reject batch') || (segs.length === 1 && segs[0] === 'reject' && only))) return '';
+  if (dry) return 'would close';
   const session = captureField(buf, 'session') ?? 'unknown';
   const name = closeRequest(ctx, '-', 'batch', req, { closed: 'rejected', closed_by: 'user', source: 'prompt_capture', capture_id: `${session}:${time}:${sha256(text)}`, capture_time: time, reply: text });
   return `closed: ${req.slice(req.lastIndexOf('/') + 1)} (batch ${gateField(ctx, req, 'bound').slice(0, 12)}) rejected by the user's reply (${name}); nothing is approved and no later question asks for it; a new batch is planned with agent.sh batch-plan`;
@@ -841,9 +843,10 @@ export function requestClosedBy(ctx, runId, kind, req) {
 
 /**
  * Issue 448 (AC-2): close every open request of the run that a record made unanswerable (`requestClosedBy`), with a closing record that names that record; it is then neither tried
- * with the user's later messages nor listed by request-approval. Returns one line per closed request. @param {Context} ctx @param {string} runId
+ * with the user's later messages nor listed by request-approval. Returns one line per closed request. Writes into approvals/: the caller holds the run's locks (request-approval;
+ * approve-pending through inChild); `dry` decides only and writes nothing. @param {Context} ctx @param {string} runId @param {boolean} [dry]
  */
-export function closeInapplicable(ctx, runId) {
+export function closeInapplicable(ctx, runId, dry = false) {
   if (runId === '' || runId === '-' || !validTaskId(runId) || !isDir(runDir(ctx, runId))) return '';
   let out = '';
   for (const [t, k] of approvalPendingPairs(ctx, runId)) {
@@ -852,6 +855,7 @@ export function closeInapplicable(ctx, runId) {
     if (req === null) continue;
     const by = requestClosedBy(ctx, t, k, req);
     if (by === null) continue;
+    if (dry) return 'would close';
     const name = closeRequest(ctx, t, k, req, { closed: 'inapplicable', closed_by: 'control-plane', because: by.record, why: by.why });
     out += `closed: ${req.slice(req.lastIndexOf('/') + 1)} (${t} ${k}) no longer applies: ${by.why} (${by.record}); ${name} records it, it is not tried or asked again\n`;
   }
@@ -1240,8 +1244,7 @@ function approvableBy(ctx, runId, captureId) {
 /**
  * Issue 448 (AC-4): the part of the user's message that the approval grammar judges. A message without a waive line at column 0 is judged whole, as before. A message with one is
  * judged WITHOUT its waive lines (a reason is never read as an approval), and only when it is "approval lines plus reason lines": every other line is plain text (no quote, fence or
- * indent) and each of its segments (split on `,` `;`) is exactly one approval of a request this message may approve (`approvableBy`), and no reason names the kind word of another
- * of those requests. Any other text makes the whole message ambiguous: `text` is then '' (no approval) and `waivesOk` false (no reasoned waiver). `waivesOk` is also true for a
+ * indent) and each of its segments (split on `,` `;`) is exactly one approval of a request this message may approve (`approvableBy`). Any other text makes the whole message ambiguous: `text` is then '' (no approval) and `waivesOk` false (no reasoned waiver). `waivesOk` is also true for a
  * message of waive lines only (A424). Several waiting runs (A410) keep the combined form out: each run's reply is sent on its own.
  * @param {Context} ctx @param {string} text the message (a byte string) @param {string} runId @param {string} captureId
  * @returns {{ text: string, waivesOk: boolean, mixed: boolean }}
@@ -1262,14 +1265,7 @@ export function approvalPart(ctx, text, runId, captureId) {
       if (!cand.some(([t, w]) => textHasApproval(ctx, `${seg}\n`, w, t, named))) return none;
     }
   }
-  for (const w of sp.waives) {
-    const said = ` ${approvalNorm(`${w.reason}\n`)} `;
-    const own = idKey(w.fid);
-    for (const [, words, k] of cand) {
-      if (k.startsWith('waive:') && idKey(k.slice(6)) === own) continue;
-      if (approvalNorm(`${kindWords(words)}\n`).split(' ').some((x) => x !== '' && said.includes(` ${x} `))) return none;
-    }
-  }
+  // (a reason line is not judged here: it is removed from the judged text, so whatever words it holds it approves nothing; its own finding is checked by approveReasonedWaive)
   return { text: `${sp.rest.join('\n')}\n`, waivesOk: true, mixed: true };
 }
 

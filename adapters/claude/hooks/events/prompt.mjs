@@ -196,7 +196,9 @@ export async function handle(ctx) {
   }
   rmf(marker);
   let hint = '';
-  if (ctx.act !== '' && ctx.act !== 'INVALID') hint = await recordAcceptances(ctx, promptCapture, ctx.sroot, ctx.act, {});
+  // issue 448 (review): one busy lock ends the answer attempts of this message (every tree), so a held lock costs one lock wait in total, not one per question
+  const answerState = { busy: false };
+  if (ctx.act !== '' && ctx.act !== 'INVALID') hint = await recordAcceptances(ctx, promptCapture, ctx.sroot, ctx.act, {}, answerState);
   // A410 (issue 402): the open questions of a run in a worktree (night mode) are answered from the user's message too, by THAT worktree's agent.sh after
   // agent.sh worktree-root confirmed the folder (as for its approvals); the core refuses an answer that does not name its run while another run asks too
   if (ctx.act !== 'INVALID') {
@@ -204,10 +206,11 @@ export async function handle(ctx) {
       const wlD = `${ctx.sharedLocal}/worktrees/${d}`;
       if (wlD === ctx.sroot) continue;
       for (const run of names(`${wlD}/.agents/runs`)) {
+        if (answerState.busy) break;
         if (run === '' || /[^A-Za-z0-9_-]/.test(run) || !openQuestionFiles(`${wlD}/.agents/runs/${run}/questions`).length) continue;
         const w = await ctx.agent(['worktree-root', wlD], { keepRole: true });
         if (w.status !== 0 || w.stdout.replace(/\n+$/, '') !== wlD || !isFile(`${wlD}/.agents/scripts/agent.sh`)) continue;
-        const h2 = await recordAcceptances(ctx, promptCapture, wlD, run, { agentPath: `${wlD}/.agents/scripts/agent.sh` });
+        const h2 = await recordAcceptances(ctx, promptCapture, wlD, run, { agentPath: `${wlD}/.agents/scripts/agent.sh` }, answerState);
         if (hint === '') hint = h2;
       }
     }
@@ -246,13 +249,14 @@ function trimSpool(file) {
  * Returns that line, or ''. A410: also the closed questions of the lead and the control plane (asked in a session, with listed options; no line on a miss: the lead
  * can still type the answer), for the run of this tree and for each run of a worktree (TREE and RUN; OPTS carries that worktree's agent.sh).
  * @param {import('../lib/context.mjs').HookContext} ctx @param {{ session: string, time: number, sha256: string, text: string }} promptCapture @param {string} tree @param {string} run
- * @param {{ agentPath?: string }} opts
+ * @param {{ agentPath?: string }} opts @param {{ busy: boolean }} st set when an answer met a busy lock: no further question is tried for this message (issue 448)
  */
-async function recordAcceptances(ctx, promptCapture, tree, run, opts) {
+async function recordAcceptances(ctx, promptCapture, tree, run, opts, st) {
   const dir = `${tree}/.agents/runs/${run}/questions`;
   let hint = '';
   const short = promptCapture.text.trim().length <= 80 && !promptCapture.text.trim().includes('\n');
   for (const n of openQuestionFiles(dir)) {
+    if (st.busy) break;
     const qt = readText(`${dir}/${n}`);
     const userOnly = /^[ \t]*(ASSUMPTION: [^ \t]+|SPLIT: .*|USER_ONLY: .*)[ \t]*$/m.test(qt);
     // A410: a question with listed options is tried too (the core records only one of its answers). Issue 448 (AC-3): also one without an asking session (a specialist's
@@ -260,6 +264,13 @@ async function recordAcceptances(ctx, promptCapture, tree, run, opts) {
     if (!userOnly && !/^[ \t]*(options|seçenekler|secenekler):/im.test(qt) && !/^[ \t]+\(?[a-z]\)[ \t]+\S/im.test(qt)) continue;
     const r = await ctx.agent(['answer', run, String(Number(n.slice(0, 3))), '--captured'], { promptCapture, ...opts });
     // issue 448 (AC-3): the message is an option of several open questions: nothing is recorded, and the user is told how to name the one meant
+    // issue 448 (review, AC-1 for answers): the answer step met a busy lock and did nothing: said once (no retry) for a one-line message (an answer is one line; chat gets no line)
+    const busy = /lock timeout after ([0-9]+)s/.exec(r.stderr);
+    if (busy) {
+      st.busy = true;
+      if (hint === '' && !promptCapture.text.trim().includes('\n') && promptCapture.text.trim().length <= 200) hint = `proofline: answer NOT recorded: the project was busy (lock timeout after ${busy[1]}s): if this message answers a question of ${run}, send it again.`;
+      break;
+    }
     const amb = /the answer is ambiguous: ([^\n]*)/.exec(r.stderr);
     if (amb && hint === '') { hint = `proofline: nothing was recorded: ${amb[1].replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 300)}.`; continue; }
     const miss = /not one of the accepted answers of question ([0-9]+) \(accepted: ([^\n]*?); nothing is recorded/.exec(r.stderr);

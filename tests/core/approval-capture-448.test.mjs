@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { A, accepted, buildState, cached, cleanEnv, codeKey, copyOf, gateStatus, must, rec, refused, say, scaffold, useCoreRun, wclose, wev, wopen } from '../lib/harness.mjs';
 import { run as runCore } from '../../control-plane/agents/scripts/proofline-core.mjs';
 import { exactOption, optionTexts } from '../../control-plane/agents/scripts/core/answerforms.mjs';
+import { namesRequest } from '../../control-plane/agents/scripts/core/approvals.mjs';
 
 useCoreRun(runCore);
 const RUN = '.agents/runs/LC';
@@ -78,10 +79,10 @@ function holdLock(d, secs) {
 }
 const stop = (/** @type {number} */ pid) => { try { process.kill(pid); } catch { /* ended */ } };
 
-/** The real prompt hook on a user prompt. @param {string} d @param {string} prompt @param {Record<string, string>} [env] */
-function hook(d, prompt, env = {}) {
+/** The real prompt hook on a user prompt. @param {string} d @param {string} prompt @param {Record<string, string>} [env] @param {number} [timeout] ms before the hook is killed */
+function hook(d, prompt, env = {}, timeout = undefined) {
   const ev = JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's1', cwd: d, prompt });
-  const r = spawnSync('node', [path.join(repo, 'adapters/claude/hooks/proofline-hook.mjs'), 'prompt', 'claude'], { input: ev, encoding: 'utf8',
+  const r = spawnSync('node', [path.join(repo, 'adapters/claude/hooks/proofline-hook.mjs'), 'prompt', 'claude'], { input: ev, encoding: 'utf8', timeout,
     env: { PATH: process.env.PATH, HOME: process.env.HOME, LC_ALL: 'C', CLAUDE_PROJECT_DIR: d, PROOFLINE_NO_TTY: '1', PROOFLINE_HOOK_APPROVE_BUDGET: '120', PROOFLINE_HOOK_LOCK_WAIT: '60', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', ...env } });
   return r.stdout + r.stderr;
 }
@@ -133,6 +134,61 @@ test('448 AC-1 (the real prompt hook): the busy lock ends in one line that says 
   const msg = (/"systemMessage":"([^"]*)"/.exec(out) ?? ['', ''])[1];
   assert.match(msg, /^proofline: approval NOT recorded: LC waive:QA-1: the project was busy \(lock timeout after 1s, tried [23] times\): your approval was not recorded, send it again \(log: \.agents\/local\/approve\.log\)\.$/, out);
   assert.deepEqual(approvals(d), []);
+});
+
+test('448 AC-1 (review): a busy lock is said for every kind the message meant, also by a full approval sentence whose kind word carries a suffix (Turkish)', () => {
+  // the decision itself: a kind word, or one segment that is a full approval sentence of the kind; never a message about something else
+  /** @type {Array<[string, string]>} */ const tr = [
+    ['plan', 'planı onaylıyorum'], ['scope', 'Kapsamı onaylıyorum.'], ['destructive', 'yıkıcı adımı onaylıyorum'], ['single_step', 'tek adımı onaylıyorum'],
+    ['mutation_budget', 'mutasyon bütçesini onaylıyorum'], ['tree', 'ağacı onaylıyorum'], ['tree', 'calisma agacini onayladim'], ['budget', 'bütçeyi onaylıyorum'],
+    ['cleanup', 'temizliği onaylıyorum'], ['commands', 'komutları onaylıyorum'], ['plan', 'LC için planı onaylıyorum'], ['delivery', 'teslimatı onaylıyorum'],
+  ];
+  const b = (/** @type {string} */ s) => Buffer.from(s, 'utf8').toString('latin1');
+  for (const [k, msg] of tr) assert.ok(namesRequest(b(msg), k, 'LC'), `${k}: ${msg}`);
+  for (const [k, msg] of [['plan', 'I approve the plan'], ['scope', 'approve scope'], ['tree', 'thanks, approve the tree']]) assert.ok(namesRequest(b(msg), k, 'LC'), `${k}: ${msg}`);
+  for (const [k, msg] of [['plan', 'please open these issues'], ['plan', 'planı'], ['scope', 'kapsamı onaylıyorum ama sonra'], ['tree', 'onaylıyorum']]) assert.ok(!namesRequest(b(msg), k, 'LC'), `${k}: ${msg}`);
+  // end to end: each kind requested alone, the lock held, the user's Turkish sentence: one resend line, nothing recorded
+  const base = implemented();
+  mkdirSync(`${base}/.agents/local/commands`, { recursive: true });
+  writeFileSync(`${base}/.agents/local/commands/PROPOSAL.tsv`, 'test\tnode --test\n');
+  const kinds = ['plan', 'scope', 'destructive', 'single_step', 'mutation_budget', 'tree', 'budget', 'cleanup', 'commands'];
+  for (const [k, msg] of kinds.map((x) => /** @type {[string, string]} */ (tr.find(([y]) => y === x)))) {
+    const d = copyOf(base);
+    const target = k === 'cleanup' || k === 'commands' ? '-' : 'LC';
+    accepted(A(d, ['request-approval', target, k]), `${k} request`);
+    say(d, msg);
+    const pid = holdLock(d, 30);
+    let out;
+    try { out = hookStep(d, 1500, '2'); } finally { stop(pid); }
+    assert.match(out, new RegExp(`^resend: (LC)? ${k}: the project was busy \\(lock timeout after 1s, tried 1 time\\): your approval was not recorded, send it again$`, 'm'), `${k}: ${out}`);
+  }
+});
+
+test('448 AC-2 (review): a request is closed only under the lock, re-read there; a request the lead wrote in between survives', () => {
+  const base = implemented();
+  rec(base, 'QA', 'FAIL', [qa('QA-1', 2)]);
+  accepted(A(base, ['request-approval', 'LC', 'waive:QA-1']), 'the request');
+  rec(base, 'QA', 'FAIL', [qa('QA-2', 3)]);
+  // another command holds the lock: the hook writes no closing record (it decides nothing on reads the holder may be changing); nothing is said
+  const d = copyOf(base);
+  say(d, 'go on');
+  const pid = holdLock(d, 30);
+  let out;
+  try { out = hookStep(d, 3000, '2'); } finally { stop(pid); }
+  assert.doesNotMatch(out, /^closed: /m, out);
+  assert.deepEqual(names(d, 'approvals', /-closed-/), []);
+  // the lock is free again: the next message closes it, once
+  assert.match(userSays(d, 'go on'), /^closed: 001-request-waive-QA-1\.yaml /m);
+  assert.deepEqual(names(d, 'approvals', /-closed-/), ['002-closed-waive-QA-1.yaml']);
+  // a later round holds the finding again and the lead asks anew (its request-approval writes under its lock): the hook's step, reading after it, closes nothing, and the
+  // fresh request is the one the user's approval answers
+  const e = copyOf(base);
+  rec(e, 'QA', 'FAIL', [qa('QA-1', 2)]);
+  accepted(A(e, ['request-approval', 'LC', 'waive:QA-1']), 'the new request');
+  assert.doesNotMatch(userSays(e, 'go on'), /^closed: /m);
+  assert.deepEqual(names(e, 'approvals', /-closed-/), []);
+  userSays(e, 'approve qa-1');
+  assert.equal(approvals(e).length, 1, 'the fresh request was not open');
 });
 
 test('448 AC-2: a request whose finding a newer record no longer holds is closed once, naming that record; never tried or listed again; a later round that reopens the id is asked anew', () => {
@@ -268,7 +324,7 @@ test('448 AC-4: three approvals on one line and three reason lines: each approva
   assert.match(file(m, `approvals/${approvals(m).find((x) => x.endsWith('QA-4.yaml'))}`), /^request: "none: a reasoned waive message"$/m);
 });
 
-test('448 AC-4 (approval boundary table): any other text, a quote, a hedge, an unknown id or a reason that names another request makes the whole message record nothing', () => {
+test('448 AC-4 (approval boundary table): any other text, a quote, a hedge or an unknown id makes the whole message record nothing; a reason never approves anything', () => {
   const base = threeAsked();
   /** @type {Array<[string, string]>} */ const rows = [
     ['a sentence between the lines', `approve qa-1\nthanks, the reasons are below\nwaive QA-1: ${R1}`],
@@ -280,8 +336,6 @@ test('448 AC-4 (approval boundary table): any other text, a quote, a hedge, an u
     ['a question', `approve qa-1?\nwaive QA-1: ${R1}`],
     ['an approval of an unknown id', `approve qa-9\nwaive QA-1: ${R1}`],
     ['an approval phrase without a kind', `ok\nwaive QA-1: ${R1}`],
-    ['a reason that names another open request', `approve qa-1\nwaive QA-1: same cause as qa-2, ${R1}`],
-    ['a reason that approves another open request', `approve qa-1\nwaive QA-1: ${R1}, approve qa-2`],
     ['a pasted report around the lines', `What does this mean? I copied it:\napprove qa-1\nwaive QA-1: ${R1}`],
   ];
   for (const [what, msg] of rows) {
@@ -295,6 +349,16 @@ test('448 AC-4 (approval boundary table): any other text, a quote, a hedge, an u
   // the ambiguity is said in one line (the user knows nothing was recorded)
   const d = copyOf(base);
   assert.match(userSays(d, `approve qa-1\nthanks\nwaive QA-1: ${R1}`), /^not recorded: LC waive:QA-1: the message holds other text beside the waive lines/m);
+  // a reason that names or approves other open requests (or holds kind words: plan, waive) is that waiver's reason only: the approval line's request and that waiver are
+  // recorded, nothing else (review: the reason is removed from the judged text, so a rule on its words added no safety and refused natural reasons)
+  for (const [what, msg] of [['names another request', `approve qa-1\nwaive QA-1: same cause as qa-2, ${R1}`], ['approves another request', `approve qa-1\nwaive QA-1: ${R1}, approve qa-2, approve qa-3`],
+    ['holds kind words', `approve qa-1\nwaive QA-1: the plan says to waive it, ${R1}`]]) {
+    const r = copyOf(base);
+    const o = userSays(r, msg);
+    assert.match(o, /^approved: LC waive:QA-1: the user's reasoned waiver/m, `${what}: ${o}`);
+    assert.deepEqual(waivers(r), ['001-QA-1.yaml'], what);
+    assert.deepEqual(approvals(r).map((a) => a.replace(/^[0-9]{3}-/, '')), ['waive-QA-1.yaml'], `${what}: a reason approved another request`);
+  }
   // a reason line is never an approval of another kind: approval phrases inside a waive-only message approve nothing (before issue 448 two of them did)
   const e = copyOf(base);
   const o = userSays(e, `waive QA-1: ${R1}, approve qa-2, approve qa-3`);
@@ -392,6 +456,26 @@ test('448 AC-3: the exact text of one option of the open question is the user\'s
   const ko = hook(k, 'continue in risk order');
   assert.ok(existsSync(`${k}/${RUN}/questions/001.answer.md`), ko);
   assert.match(file(k, 'questions/001.answer.md'), /^answered_by: user$/m);
+});
+
+test('448 AC-1 for answers (review): an answer that meets a busy lock is said in one line, and a held lock costs one lock wait for the message, not one per question', () => {
+  const h = implemented();
+  writeFileSync(`${h}/.agents/local/ACTIVE_RUN`, 'LC\n');
+  plantQuestion(h, '001', SIZEQ);
+  plantQuestion(h, '002', '1. Which log format?\n   options: (a) json lines; (b) plain text\n');
+  plantQuestion(h, '003', '1. Which branch?\n   options: (a) main; (b) the release branch\n');
+  const pid = holdLock(h, 60);
+  let out;
+  // a lock wait of 4 s: one wait fits in the 9 s the hook is given here, three (one per question) do not (the hook would be killed and print nothing)
+  try { out = hook(h, 'continue in risk order', { PROOFLINE_HOOK_LOCK_WAIT: '4' }, 9000); } finally { stop(pid); }
+  const msg = (/"systemMessage":"([^"]*)"/.exec(out) ?? ['', ''])[1];
+  assert.match(msg, /proofline: answer NOT recorded: the project was busy \(lock timeout after 4s\): if this message answers a question of LC, send it again\./, out);
+  assert.equal((msg.match(/answer NOT recorded/g) ?? []).length, 1, msg);
+  assert.deepEqual(names(h, 'questions', /\.answer\.md$/), []);
+  // a chat message of several lines gets no line (an answer is one line), and still only one wait
+  const pid2 = holdLock(h, 60);
+  try { out = hook(h, 'thanks\nI will read the report later', { PROOFLINE_HOOK_LOCK_WAIT: '4' }, 9000); } finally { stop(pid2); }
+  assert.doesNotMatch(out, /answer NOT recorded/, out);
 });
 
 test('448 AC-3 (boundary table): anything but the exact option text, an ambiguous match, a replay, the lead\'s own text and a question that needs its session record nothing as the user\'s', () => {
