@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.270 — 2026-12-09
+
+- Fix (A449, issue 475): the 447 replay test reads the mutated line of the copy without its line ending, since `git apply` on Windows writes the patched file with CRLF (core.autocrlf); test only, the product and the A439 CRLF refusal of a diff are unchanged.
+
 ## 0.0.269 — 2026-12-09
 
 - Fix (A448, issue 475): on Windows `mutant-record --diff` no longer refuses every diff as changed while it was read (the identity check of the opened file compares size and mtime there; inode and device on POSIX as before), and the busy-lock tests of #448 hold the lock with a Node-visible pid instead of an MSYS `$!`.

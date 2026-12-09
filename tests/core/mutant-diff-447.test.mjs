@@ -84,8 +84,9 @@ test('AC-2 diff: the implementer replays a listed diff with plain git apply insi
   assert.match(BR(d, ['mutant-list'], 'implementer').out, /`git -C \.agents\/runs\/LC\/scratch\/mutant-copy apply \.\.\/\.\.\/<PATH without \.agents\/runs\/LC\/>`/);
   const r = spawnSync('git', ['-C', copy, 'apply', `../../${p.slice(`${RUN}/`.length)}`], { cwd: d, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(readFileSync(path.join(copy, 'impl.txt'), 'utf8').split('\n')[1], 'MUTATED', 'the mutant is applied in the copy');
-  assert.equal(readFileSync(path.join(d, 'impl.txt'), 'utf8'), before0, 'the project file is unchanged');
+  // A449: on Windows git apply writes the patched file with CRLF (core.autocrlf), so the line is compared without its line ending; the project file is not written by git
+  assert.equal(readFileSync(path.join(copy, 'impl.txt'), 'utf8').split(/\r?\n/)[1], 'MUTATED', 'the mutant is applied in the copy');
+  assert.equal(readFileSync(path.join(d, 'impl.txt'), 'utf8'), before0, 'the project file is unchanged (byte for byte: git apply ran in the copy only)');
 });
 
 test('AC-2 diff: a second record of the same mutant writes a new copy and keeps the first diff file intact', () => {
