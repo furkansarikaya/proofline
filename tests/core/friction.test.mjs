@@ -4,8 +4,7 @@
 // never started without it), and the read-only calibration suggestions.
 import { tempDir } from '../lib/tempdir.mjs';
 import assert from 'node:assert/strict';
-import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
@@ -228,7 +227,7 @@ test('an unknown operation prints the usage and exits 2', () => {
 test('A437: report with text on stdin refuses, keeps the report as it was and names friction-note, the command that records a note', () => {
   const d = withRun();
   // the note as a here-document gives it: a regular file on descriptor 0 (a Node pipe is a socket, which the command never reads: it may be a caller's stdin that never closes)
-  const note = path.join(mkdtempSync(path.join(tmpdir(), 'proofline-note-')), 'note');
+  const note = path.join(tempDir('fr-note-'), 'note');
   writeFileSync(note, 'the hook refused a legitimate cat of the run log\n');
   const fd = openSync(note, 'r');
   let r;
