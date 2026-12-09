@@ -54,6 +54,12 @@ const MEETING = /\b(meetings?|reviews?|planning|sync|stand-?up|workshop|retro\w*
 // NEEDS_INPUT question number ("Q2 of the NEEDS_INPUT round", "Q-2 answered by the user").
 const ROUND_WORDING = /\b(needs_input|round|answer(?:s|ed)?)(?![A-Za-z])/i;
 const ANSWER_REF = { test: (t) => STRONG_REF.test(t) || (Q_REF.test(t) && ROUND_WORDING.test(t) && !MEETING.test(t)) };
+// A445 review: an override answers a question asked after the deal: a run answer file or Q<n> of the NEEDS_INPUT round (an INTENT.md
+// decision predates the deal). The question references of an approval, to tell two approvals apart (not proof the answer exists).
+const QUESTION_FILE = /\bquestions\/(\d{3})\.answer\.md\b/g;
+const QUESTION_REF = { test: (t) => /\bquestions\/\d{3}\.answer\.md\b/.test(t) || (Q_REF.test(t) && ROUND_WORDING.test(t) && !MEETING.test(t)) };
+// questions/004.answer.md and Q4 count as the same question (the safe side: a shared number is refused)
+const questionRefs = (t) => new Set([...String(t).matchAll(QUESTION_FILE), ...String(t).matchAll(/\bQ-?(\d+)\b/gi)].map((m) => Number(m[1])));
 // The task's quote must ask for a visual change, not just mention the page. Heuristic.
 const REDESIGN_INTENT = /\b(re-?design\w*|re-?styl\w*|re-?them\w*|new (look|visual\w*|style|theme|design)|visual (overhaul|refresh|redesign)|(rework|refresh|revamp|overhaul|change) (the |its )?(look|visuals?|visual (style|design)|style|theme|design))\b/i;
 const norm = (t) => String(t).replace(/\s+/g, " ").trim().toLowerCase();
@@ -383,13 +389,15 @@ function dealOverrides(cd, ids, p, err, doc = {}) {
   if (!Array.isArray(list) || list.length === 0) { err(q, "expected a non-empty array of {part, value, reason, user_approval}"); return false; }
   let ok = true;
   const bad = (path, m) => { ok = false; err(path, m); };
+  const redesignApproval = isObj(cd.redesign) ? cd.redesign.user_approval : null;
   list.forEach((o, i) => {
     const r = `${q}[${i}]`;
     if (!isObj(o)) return;
     for (const k of Object.keys(o)) if (!["part", "value", "reason", "user_approval"].includes(k)) bad(r, `unexpected "${k}"`);
     if (!isStr(o.user_approval)) bad(`${r}.user_approval`, "an override needs the user's approval (the answered question); ask with NEEDS_INPUT, the designer never directs it");
     else if (NOT_USER.test(o.user_approval)) bad(`${r}.user_approval`, "the approval must come from the user, not from the designer or an assumption");
-    else if (!ANSWER_REF.test(o.user_approval)) bad(`${r}.user_approval`, "reference the recorded answer: questions/<NNN>.answer.md, Q<n> of the NEEDS_INPUT round (not a meeting or review), or INTENT.md#<decision>");
+    else if (!QUESTION_REF.test(o.user_approval)) bad(`${r}.user_approval`, "reference the user's answer to the override question: questions/<NNN>.answer.md or Q<n> of the NEEDS_INPUT round (not a meeting or review; an INTENT.md decision predates the deal)");
+    else if (isStr(redesignApproval) && [...questionRefs(o.user_approval)].some((x) => questionRefs(redesignApproval).has(x))) bad(`${r}.user_approval`, "the redesign approval answers another question: an override needs the user's answer to its own question");
   });
   const base = chosenIds(cd, ids);
   if (!base) { bad(q, `an override changes a part of the chosen dealt alternative: chosen "${cd.chosen}" is not one`); return false; }
@@ -400,8 +408,8 @@ function dealOverrides(cd, ids, p, err, doc = {}) {
     const kind = o.part.split(":")[0];
     if (kind === "section") {
       const key = o.part.slice(8), roles = cd.deal.inputs.sections || [], role = roles[roleKeys(roles).indexOf(key)];
-      if (role && !(Array.isArray(doc.argument) && doc.argument.some((x) => isObj(x) && (x.section === role || x.section === key)))) bad(`${q}[${i}].value`, `a section the user directs is declared in an argument row {screen, section: "${role}", claim, proof}`);
-    } else if (USER_PART[kind] && !USER_PART[kind][0](doc)) bad(`${q}[${i}].value`, USER_PART[kind][1]);
+      if (role !== undefined && !(Array.isArray(doc.argument) && doc.argument.some((x) => isObj(x) && (x.section === role || x.section === key)))) bad(`${q}[${i}].value`, `a section the user directs is declared in an argument row {screen, section: "${role}", claim, proof}`);
+    } else if (Object.hasOwn(USER_PART, kind) && !USER_PART[kind][0](doc)) bad(`${q}[${i}].value`, USER_PART[kind][1]);
   });
   return ok ? a.ids : false;
 }

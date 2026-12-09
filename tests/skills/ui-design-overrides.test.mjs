@@ -10,7 +10,7 @@ import { mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validate, replayedMotion, deliberateStillness } from "../../skills/ui-design/scripts/validate-ui.mjs";
-import { deal, dealIds, loadLibrary, applyOverrides } from "../../skills/ui-design/scripts/deal.mjs";
+import { deal, dealIds, loadLibrary, applyOverrides, USER_PART_CAP } from "../../skills/ui-design/scripts/deal.mjs";
 
 const skill = join(dirname(fileURLToPath(import.meta.url)), "../../skills/ui-design");
 const lib = loadLibrary();
@@ -95,8 +95,8 @@ test("AC-1/AC-2: the approval must reference the user's recorded answer", () => 
     [{ ...MERGE, user_approval: "" }, /user_approval: an override needs the user's approval/],
     [{ ...MERGE, user_approval: "approved by the designer, questions/004.answer.md" }, /must come from the user/],
     [{ ...MERGE, user_approval: "I approve this, Q2 of the round" }, /must come from the user/],
-    [{ ...MERGE, user_approval: "the user liked it" }, /reference the recorded answer/],
-    [{ ...MERGE, user_approval: "agreed in the Q3 planning review" }, /reference the recorded answer/],
+    [{ ...MERGE, user_approval: "the user liked it" }, /answer to the override question/],
+    [{ ...MERGE, user_approval: "agreed in the Q3 planning review" }, /answer to the override question/],
   ];
   for (const [o, re] of cases) {
     if (o.user_approval === undefined) delete o.user_approval;
@@ -157,6 +157,54 @@ test("AC-1: a part overridden to \"user\" is declared in the existing fields, wh
   assert.match(errs(noFirst), /a hero the user directs is declared in a screen's first_screen/);
   const exp = spec([{ ...MERGE, part: "type", value: "user" }]); delete exp.craft.fonts;
   assert.match(errs(exp), /a type system the user directs is declared in craft\.fonts/);
+});
+
+test("review: inherited object names are not parts; a hero:null deal and the operate parts are checked on own keys", () => {
+  const user = (part) => ({ part, value: "user", reason: "the user's own block", user_approval: APPROVAL });
+  for (const part of ["section:constructor", "section:__proto__", "section:toString"]) {
+    assert.match(errs(spec([user(part)])), new RegExp(`overrides\\[0\\]\\.part: the deal has no section "${part.slice(8)}"`), part);
+  }
+  // a read deal without an intro has no hero
+  const READ = { mode: "read", sector: "dev-tool", imagery: ["none"], sections: ["features", "faq"] };
+  const read = dealIds(deal(READ, 3, [], lib));
+  assert.equal(read.dealt[0].hero, null);
+  assert.match(applyOverrides(READ, read.dealt[0], [{ ...MERGE, value: "user" }], lib).errors[0].message, /the deal has no hero/);
+  // operate: shell and pattern:<screen> are parts, an inherited screen name is not, creative parts are not
+  const OP = { mode: "operate", sector: "saas", imagery: ["none"], sections: ["overview", "list"] };
+  const op = dealIds(deal(OP, 5, [], lib)).dealt[0];
+  const shell = lib.app.shells.find((x) => x.id !== op.shell).id;
+  const pattern = lib.app.patterns.find((x) => x.screen === "list" && x.id !== op.patterns.list);
+  const ok = applyOverrides(OP, op, [{ part: "shell", value: shell, reason: "the user wants the lighter frame", user_approval: APPROVAL }, ...(pattern ? [{ part: "pattern:list", value: pattern.id, reason: "the user's list is a table", user_approval: APPROVAL }] : [])], lib);
+  assert.deepEqual(ok.errors, []);
+  assert.equal(ok.ids.shell, shell);
+  const badOp = applyOverrides(OP, op, [user("pattern:toString"), user("pattern:__proto__"), user("hero")], lib);
+  assert.deepEqual(badOp.errors.map((e) => e.message.slice(0, 30)), ['the deal has no screen "toStri', 'the deal has no screen "__prot', '"hero" is not a part of an ope']);
+});
+
+test("review: a type that needs a package licence is refused while a directory-verified system of its voice exists (as the deal)", () => {
+  const verdict = (id) => lib.fonts.systems[id]?.verdict;
+  const pkg = lib.type.find((t) => verdict(t.id) === "needs-package-licence" && lib.type.some((x) => x.class === t.class && verdict(x.id) === "directory-verified"));
+  assert.ok(pkg, "the library holds such a system");
+  assert.match(errs(spec([{ ...MERGE, part: "type", value: pkg.id }])), /needs a package licence while .* is directory-verified/);
+  const verified = lib.type.find((t) => verdict(t.id) === "directory-verified" && t.id !== ONE.type);
+  assert.equal(errs(spec([{ ...MERGE, part: "type", value: verified.id }])), "");
+});
+
+test("review: at most USER_PART_CAP parts of one deal are the user's own", () => {
+  assert.equal(USER_PART_CAP, 2);
+  const u = (part) => ({ part, value: "user", reason: "the user's own content", user_approval: APPROVAL });
+  assert.equal(errs(spec([u("section:proof"), u("palette")])), "");
+  assert.match(errs(spec([u("section:proof"), u("palette"), u("type")])), /overrides\[2\]\.value: at most 2 parts of one deal are the user's own .*change the brief honestly/);
+});
+
+test("review: the approval answers the override's own question, never an intent decision or the redesign's question", () => {
+  assert.match(errs(spec([{ ...MERGE, user_approval: "INTENT.md#hero-direction" }])), /answer to the override question/);
+  const red = spec([{ ...MERGE, user_approval: "Q4 of the NEEDS_INPUT round, answered by the user" }]);
+  red.creative_direction.basis = "redesign";
+  red.creative_direction.redesign = { task_quote: "redesign the landing page", inventory: ["the landing page"], user_approval: "questions/004.answer.md" };
+  assert.match(errs(red), /the redesign approval answers another question/);
+  red.creative_direction.deal.overrides[0].user_approval = "Q5 of the NEEDS_INPUT round, answered by the user";
+  assert.doesNotMatch(errs(red), /user_approval/);
 });
 
 test("AC-3: DIRECTION.md, the ledger and the schema record overrides", () => {

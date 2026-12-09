@@ -623,6 +623,9 @@ function purposeQuestion(ctx) {
 // structure is checked here (the part exists, the id is of that part and the brief can carry it, a reason is written); the user's approval
 // is checked by validate-ui.mjs. Returns { ids, log, errors: [{ index, field, message }] }; pure and deterministic.
 export const OVERRIDE_USER = "user";
+// A445 review: a deliberate bound. "user" parts are declared in free-text fields the validator cannot compare with the dealt template, so at
+// most this many parts of one deal are the user's own; more is a different brief or a redesign, not an override.
+export const USER_PART_CAP = 2;
 const OVERRIDE_PART = /^(hero|type|palette|motion|shell|section:[\w-]+(?:#\d+)?|pattern:[\w-]+(?:#\d+)?)$/;
 export function applyOverrides(inputs, ids, overrides, library = loadLibrary()) {
   const out = structuredClone(ids);
@@ -633,6 +636,7 @@ export function applyOverrides(inputs, ids, overrides, library = loadLibrary()) 
   const roles = Array.isArray(inputs?.sections) ? inputs.sections : [];
   const keys = roleKeys(roles);
   const seen = new Set();
+  let userParts = 0;
   (Array.isArray(overrides) ? overrides : []).forEach((o, index) => {
     const bad = (field, message) => errors.push({ index, field, message });
     if (!isObj(o)) return bad(null, "expected {part, value, reason, user_approval}");
@@ -647,8 +651,8 @@ export function applyOverrides(inputs, ids, overrides, library = loadLibrary()) 
     const role = key === null ? null : roles[keys.indexOf(key)];
     let cur;
     if (kind === "hero") { if (out.hero === null) return bad("part", "the deal has no hero (a read page whose sections do not start with intro)"); cur = out.hero; }
-    else if (kind === "section") { if (!isObj(out.sections) || !(key in out.sections)) return bad("part", `the deal has no section "${key}" (roles: ${Object.keys(out.sections || {}).join(", ")})`); cur = out.sections[key]; }
-    else if (kind === "pattern") { if (!isObj(out.patterns) || !(key in out.patterns)) return bad("part", `the deal has no screen "${key}" (screens: ${Object.keys(out.patterns || {}).join(", ")})`); cur = out.patterns[key]; }
+    else if (kind === "section") { if (!isObj(out.sections) || !Object.hasOwn(out.sections, key)) return bad("part", `the deal has no section "${key}" (roles: ${Object.keys(out.sections || {}).join(", ")})`); cur = out.sections[key]; }
+    else if (kind === "pattern") { if (!isObj(out.patterns) || !Object.hasOwn(out.patterns, key)) return bad("part", `the deal has no screen "${key}" (screens: ${Object.keys(out.patterns || {}).join(", ")})`); cur = out.patterns[key]; }
     else cur = out[kind];
     if (!isStr(o.value)) return bad("value", `a library ${kind} id or "${OVERRIDE_USER}"`);
     const v = o.value;
@@ -662,8 +666,14 @@ export function applyOverrides(inputs, ids, overrides, library = loadLibrary()) 
       if (unmet.length) return bad("value", `${v} needs ${unmet.join(", ")}, which the brief's imagery does not provide`);
       if ((kind === "hero" || kind === "section") && !ctx.realUi && deps(item).ui) return bad("value", `${v} stands on the product's real UI, which the brief's imagery does not provide`);
       if (kind === "hero" && !ctx.ownPhotos && deps(item).photo) return bad("value", `${v} stands on photographs the brief's imagery does not provide`);
-      if (kind === "type" && !["directory-verified", "needs-package-licence"].includes(library.fonts.systems[v]?.verdict)) return bad("value", `${v} has no verifiable licence`);
-    }
+      if (kind === "type") {
+        const verdict = (id) => (Object.hasOwn(library.fonts.systems, id) ? library.fonts.systems[id].verdict : null);
+        if (!["directory-verified", "needs-package-licence"].includes(verdict(v))) return bad("value", `${v} has no verifiable licence`);
+        // as the deal: a system that needs a package licence only when no directory-verified system of that voice (class) exists
+        const verified = library.type.find((t) => t.class === item.class && verdict(t.id) === "directory-verified");
+        if (verdict(v) === "needs-package-licence" && verified) return bad("value", `${v} needs a package licence while ${verified.id} of the same voice (${item.class}) is directory-verified: the deal never takes it, an override does not either`);
+      }
+    } else if (++userParts > USER_PART_CAP) return bad("value", `at most ${USER_PART_CAP} parts of one deal are the user's own ("${OVERRIDE_USER}"); more is a different surface: change the brief honestly and deal again, or ask for a redesign`);
     if (kind === "section") out.sections[key] = v;
     else if (kind === "pattern") out.patterns[key] = v;
     else out[kind] = v;
