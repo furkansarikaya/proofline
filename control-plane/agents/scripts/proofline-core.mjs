@@ -20,6 +20,7 @@ import { ProoflineError } from './core/errors.mjs';
 import { startDispatch } from './core/dispatcher.mjs';
 import { LockSet, takeCommandLocks, takesLocks } from './core/lock.mjs';
 import { isDir, isFile } from './core/paths.mjs';
+import { realpathPosix, runWorktreeOf } from './core/pathin.mjs';
 import * as proc from './core/proc.mjs';
 
 /** @typedef {import('./core/context.mjs').Io} Io */
@@ -82,7 +83,7 @@ export function run(argv, io) {
   try {
     return dispatch(ctx, locks, argv);
   } catch (e) {
-    if (e instanceof ProoflineError) { ctx.printError(e); ctx.flush(); return e.exitCode; }
+    if (e instanceof ProoflineError) { const st = stopOf(ctx, e); ctx.printError(st); ctx.flush(); return st.exitCode; }
     // An unexpected exception is a bug of the core: it fails closed (message and stack on stderr, a non-zero status), it is never answered by
     // the shell code (there is none).
     ctx.discard();
@@ -93,6 +94,19 @@ export function run(argv, io) {
     locks.releaseAll();
   }
 }
+
+/**
+ * A454: a command that failed in a run worktree whose main tree cannot be confirmed reports THAT stop (the reason nothing there can work, and the way out), not the error it
+ * met first. The main tree is asked only after a failure and only for a root in a run worktree folder, so a command that succeeds starts no extra process.
+ * @param {Context} ctx @param {ProoflineError} e @returns {ProoflineError}
+ */
+function stopOf(ctx, e) {
+  if (e.code === 'UNCONFIRMED_MAIN' || (runWorktreeOf(realpathOr(ctx.root)) === null && runWorktreeOf(ctx.root) === null)) return e;
+  try { ctx.sharedMain(); } catch (s) { if (s instanceof ProoflineError && s.code === 'UNCONFIRMED_MAIN') return s; }
+  return e;
+}
+/** @param {string} p */
+function realpathOr(p) { try { return realpathPosix(p); } catch { return p; } }
 
 /** @param {Context} ctx @param {LockSet} locks @param {string[]} argv */
 function dispatch(ctx, locks, argv) {

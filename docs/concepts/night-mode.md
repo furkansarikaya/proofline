@@ -149,7 +149,9 @@ belongs to from the path the tool touches (when it is inside the project) or els
 the same run folder. The state that belongs to no single run (`batch`, `approvals`, `metrics`, `friction`, `prompts`) lives
 only in the main working tree, and every reader reaches it by path (`sharedDir` in `core/paths.mjs`; the hook uses the main tree
 too), never through a link, so a reply you give in the main session reaches the prompt hook and the session finds the
-batch approval and the merge record. Untracked runtime settings (`.claude/settings.json`, `.codex/hooks.json`) are copied in.
+batch approval and the merge record. A worktree finds its main tree from its own path, confirmed by git in the main tree
+(A454); a worktree whose main tree cannot be confirmed stops every command instead of using its own folder (see
+[enforcement-layers.md](enforcement-layers.md#paths-inside-a-run-worktree-a184-a185) for the message and the way out). Untracked runtime settings (`.claude/settings.json`, `.codex/hooks.json`) are copied in.
 **Dependencies.** A worktree never shares a dependency folder with the main tree: `worktree-add` gives it its own copy (a
 copy-on-write clone where the file system has one) of every git-ignored folder that `worktree_deps.folders` names in
 `ecosystems.json` (for example `node_modules`; `proofline` knows no ecosystem itself, it reads that data), so a task that

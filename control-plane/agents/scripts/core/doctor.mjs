@@ -955,38 +955,19 @@ class Doctor {
     this.initRuntimes();
     this.pass(`installed: proofline ${this.val('proofline_version', '?')} in ${this.root} (runtimes: ${this.runtimes}, profile ${this.val('profile', 'balanced')})`);
     this.code = codeAudit(this.root, this.plHome, this.ctx.env);
-    this.doctorNode();
-    this.doctorEngine();
-    this.doctorManifest();
-    this.doctorGitHooks();
-    this.doctorCode();
-    this.doctorConfigAndApproval();
-    this.doctorTimeouts();
-    this.doctorEcosystems();
-    this.doctorCommandEnv();
-    this.doctorLeadModel();
-    this.doctorRuntimes();
-    this.doctorHooks();
-    this.doctorCommands();
-    this.doctorPlatform();
-    this.doctorNetenv();
-    this.doctorCi();
-    this.doctorLabels();
-    this.doctorWorktrees();
-    this.doctorStrayRuns();
-    this.doctorContext();
-    this.doctorRules();
-    this.doctorVersion();
-    this.doctorLoad();
-    this.doctorTools();
-    this.doctorToolchain();
-    this.doctorForeign();
-    this.doctorIdentity();
-    this.doctorProbes();
+    // A454: a run worktree whose main tree cannot be confirmed is ONE FAIL line that names the stop and the way out; the checks that need the shared root are skipped, the others run
+    let stopped = false;
+    try { this.ctx.sharedMain(); } catch (e) { if (!unconfirmed(e)) throw e; stopped = true; this.fail(`shared root: ${e.message.replace(/^proofline: /, '')}`); }
+    for (const check of [this.doctorNode, this.doctorEngine, this.doctorManifest, this.doctorGitHooks, this.doctorCode, this.doctorConfigAndApproval, this.doctorTimeouts, this.doctorEcosystems, this.doctorCommandEnv, this.doctorLeadModel, this.doctorRuntimes, this.doctorHooks, this.doctorCommands, this.doctorPlatform, this.doctorNetenv, this.doctorCi, this.doctorLabels, this.doctorWorktrees, this.doctorStrayRuns, this.doctorContext, this.doctorRules, this.doctorVersion, this.doctorLoad, this.doctorTools, this.doctorToolchain, this.doctorForeign, this.doctorIdentity, this.doctorProbes]) {
+      try { check.call(this); } catch (e) { if (!(stopped && unconfirmed(e))) throw e; }
+    }
     this.write(`doctor: ${this.fails} FAIL, ${this.warns} WARN`);
     return this.fails === 0 ? 0 : 1;
   }
 }
+
+/** Is E the stop of a run worktree whose main tree could not be confirmed (A454, paths.sharedRoot)? @param {unknown} e @returns {e is ProoflineError} */
+const unconfirmed = (e) => e instanceof ProoflineError && e.code === 'UNCONFIRMED_MAIN';
 
 /** The cheap self-check after an upgrade (A371). @param {Context} ctx */
 export function quickCheck(ctx) { return new Doctor(ctx).quick(); }

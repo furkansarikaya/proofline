@@ -1,8 +1,10 @@
 // @ts-check
 // Root and worktree resolution (agent.sh lines 13-27), POSIX form for stored paths, Windows input paths.
-import { realpathSync, statSync } from 'node:fs';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { inRunWorktrees, posixForm } from './pathin.mjs';
+import { ProoflineError } from './errors.mjs';
+import { posixForm, realpathPosix, runWorktreeOf, samePath } from './pathin.mjs';
+import { asciiUpper } from './shellglob.mjs';
 import * as proc from './proc.mjs';
 
 /** @param {string} p */
@@ -32,14 +34,49 @@ export function projectRoot(scriptPath, env, cwd) {
 /**
  * The main working tree whose .agents/local holds the state that belongs to no single run (A185). In the main tree it is the root; in a
  * linked worktree that proofline made under <main>/.agents/local/worktrees/ it is the main tree.
+ *
+ * A454 (issue 492): a root whose path (as given or real) lies in `<main>/.agents/local/worktrees/<name>` takes its main tree from the PATH (the outermost such
+ * main, `pathin.runWorktreeOf`), never from the worktree's `.git` file, which a role can rewrite. The main tree is then checked: it holds the control-plane core in a real
+ * `.agents/scripts` folder, and git run IN THAT MAIN TREE (without GIT_DIR, GIT_COMMON_DIR and GIT_WORK_TREE of the environment) names it as the main working tree and lists the
+ * worktree folder. Anything else stops the command (a ProoflineError that names the worktree and what was found): there is no fallback to the worktree's own folder. Any
+ * other root is its own shared root, and no git process is started for it.
  * @param {string} root @param {NodeJS.ProcessEnv} env
  */
 export function sharedRoot(root, env) {
-  if (!isFile(path.join(root, '.git'))) return root;
-  const r = proc.run('git', ['-C', root, 'worktree', 'list', '--porcelain'], { env, stdio: ['ignore', 'pipe', 'ignore'] });
-  const first = r.stdout.toString('latin1').split('\n')[0] ?? '';
-  const main = first.startsWith('worktree ') ? first.slice('worktree '.length) : '';
-  return inRunWorktrees(main, root) ? posixForm(main) : root;
+  const given = posixForm(path.resolve(root));
+  const real = realOr(root);
+  const byReal = runWorktreeOf(real);
+  const byGiven = runWorktreeOf(given);
+  if (byReal === null && byGiven === null) return root;
+  /** @param {string} found @returns {never} */
+  const stop = (found) => {
+    throw new ProoflineError(`proofline: ${root} lies in a run worktree folder (<main>/.agents/local/worktrees/<name>), but its main tree could not be confirmed: ${found}. ${UNCONFIRMED_WAY_OUT}`, 1, 'UNCONFIRMED_MAIN');
+  };
+  if (byReal === null) stop(`its real path ${real} is not inside a run worktree folder`);
+  // a root deeper than the worktree folder (an independent project inside a run worktree) is no run worktree of that main tree; the launcher refuses it too
+  if (!samePath(real, byReal.dir)) stop(`the root is not the worktree folder ${byReal.dir} itself but a folder inside it`);
+  if (byGiven !== null && !samePath(realOr(byGiven.main), byReal.main)) stop(`the path names the main tree ${byGiven.main}, its real path ${byReal.main}`);
+  const main = byReal.main;
+  const scripts = `${main}/.agents/scripts`;
+  if (!isRealDir(scripts) || !isFile(`${scripts}/proofline-core.mjs`) || !isDir(`${scripts}/core`)) stop(`${main} holds no control-plane core (.agents/scripts/proofline-core.mjs and core/ in a folder that is not a link)`);
+  const r = proc.run('git', ['-C', main, 'worktree', 'list', '--porcelain'], { env: withoutGitDirs(env), stdio: ['ignore', 'pipe', 'ignore'] });
+  const listed = r.status === 0 ? r.stdout.toString('utf8').split(/\r?\n/).filter((l) => l.startsWith('worktree ')).map((l) => l.slice('worktree '.length)) : [];
+  if (listed.length === 0) stop(`git worktree list failed in ${main}`);
+  if (!samePath(realOr(listed[0]), main)) stop(`git names ${listed[0]} as the main working tree, not ${main}`);
+  if (!listed.some((w) => samePath(realOr(w), byReal.dir))) stop(`git in ${main} does not list ${byReal.dir} as one of its worktrees`);
+  return main;
+}
+
+/** The way out the stop of an unconfirmed run worktree names (docs/concepts/enforcement-layers.md, "Paths inside a run worktree"). */
+export const UNCONFIRMED_WAY_OUT = 'Nothing of the worktree is used in its place: repair the worktree (git -C <main> worktree repair <worktree>), remove it from the main tree (sh .agents/scripts/agent.sh worktree-remove <ID>), or run the command from the main tree';
+
+/** The real path in the form the core compares, or P in that form when it cannot be resolved. @param {string} p */
+function realOr(p) { try { return realpathPosix(p); } catch { return posixForm(p); } }
+/** A folder that is not a link. @param {string} p */
+function isRealDir(p) { try { return lstatSync(p).isDirectory(); } catch { return false; } }
+/** ENV without the variables that point git at another repository or work tree (names compared with the ASCII case folded: Windows). @param {NodeJS.ProcessEnv} env */
+function withoutGitDirs(env) {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE'].includes(asciiUpper(k))));
 }
 
 /** The shell's `shared_dir NAME`. @param {string} sr_main @param {string} name */

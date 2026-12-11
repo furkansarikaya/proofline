@@ -34,6 +34,8 @@ export class Agents {
     /** @type {Promise<any> | null} */ this._proc = null;
     /** @type {Promise<any> | null} */ this._core = null;
     this.abandoned = false;
+    /** A454: the reason of the core's stop of a run worktree whose main tree it could not confirm, from the first command that reported it ('' = none) */
+    this.stop = '';
   }
 
   /** The scripts folder of the MAIN tree: the code the hook runs, also for a session rooted in a run worktree (a worktree's copy is tracked content a task could rewrite). */
@@ -65,6 +67,16 @@ export class Agents {
    * script tree is byte-identical to the project's own. @param {string[]} argv @param {AgentOptions} [opt] @returns {Promise<AgentResult>}
    */
   async run(argv, opt = {}) {
+    const r = await this.runOnce(argv, opt);
+    if (this.stop === '' && r.status !== 0) {
+      const m = /but its main tree could not be confirmed: (.*?)\. Nothing of the worktree/.exec(r.stderr);
+      if (m) this.stop = m[1];
+    }
+    return r;
+  }
+
+  /** One command, as run() describes. @param {string[]} argv @param {AgentOptions} [opt] @returns {Promise<AgentResult>} */
+  async runOnce(argv, opt = {}) {
     /** @type {NodeJS.ProcessEnv} */
     const env = { ...this.s.env, PROOFLINE_LOCK_TIMEOUT: String(opt.lockWait ?? this.s.lockWait) };
     if (!opt.keepRole) delete env.AGENT_ROLE;

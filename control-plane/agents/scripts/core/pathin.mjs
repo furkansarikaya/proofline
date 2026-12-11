@@ -116,6 +116,23 @@ export function inRunWorktrees(main, dir, platform = process.platform, real = pl
   return inside(`${posixForm(main, platform)}/.agents/local/worktrees`, posixForm(d, platform), platform) !== null;
 }
 
+const RUN_WORKTREES = '/.agents/local/worktrees/';
+
+/**
+ * A454 (issue 492): does the path P lie in a run worktree by its SHAPE, `<main>/.agents/local/worktrees/<name>[/...]`? Then `{ main, dir }`: the OUTERMOST such main (a folder of that shape
+ * a role made inside its own run worktree names the project's main tree, never the worktree) and the worktree folder `<main>/.agents/local/worktrees/<name>`; else null. P is taken in the
+ * form `posixForm` gives (on win32 forward slashes, upper-case drive); the folder names match with the ASCII case folded on every platform (a folding volume, or NTFS, reaches the same folder
+ * by another spelling: the safe side treats it as a run worktree). Pure: no file is read. @param {string} p @param {string} [platform] @returns {{ main: string, dir: string } | null}
+ */
+export function runWorktreeOf(p, platform = process.platform) {
+  const q = posixForm(p, platform);
+  const i = asciiLower(q).indexOf(RUN_WORKTREES);
+  if (i < 0) return null;
+  const name = q.slice(i + RUN_WORKTREES.length).split('/')[0];
+  if (name === '') return null;
+  return { main: q.slice(0, i), dir: q.slice(0, i + RUN_WORKTREES.length + name.length) };
+}
+
 /**
  * The text a program printed, with the line ends of the host turned into `\n`: a Windows program ends its lines with CRLF, and a version line read from it kept the CR (it showed as `?`,
  * A261). Off Windows the text is returned as it is. @param {string} text @param {string} [platform]

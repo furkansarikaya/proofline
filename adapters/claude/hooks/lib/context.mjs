@@ -41,6 +41,8 @@ export class HookContext {
     this.cwd = '';
     this.root = '';
     this.mainRoot = '';
+    /** A454: why the main tree of this run worktree cannot be confirmed, as far as the hook sees it without a process ('' = nothing seen) */
+    this.unconfirmed = '';
     this.sharedLocal = '';
     this.sroot = '';
     this.localDir = '';
@@ -72,6 +74,15 @@ export class HookContext {
   capture() {
     const f = `${this.mainRoot}/.agents/scripts/core/capture.mjs`;
     return isFile(f) ? import(pathToFileURL(f).href).catch(() => null) : Promise.resolve(null);
+  }
+
+  /**
+   * A454: the sentence of a run worktree whose main tree could not be confirmed ('' when it was): what the hook saw itself, else the stop a command of the core
+   * reported. Every guard that fails closed names it in place of its usual reason.
+   */
+  get mainStop() {
+    const why = this.unconfirmed !== '' ? this.unconfirmed : (this.agents?.stop ?? '');
+    return why === '' ? '' : unconfirmedText(why);
   }
 
   /** One agent.sh command. @param {string[]} argv @param {import('./agent.mjs').AgentOptions} [opt] */
@@ -236,12 +247,15 @@ export async function buildContext(ev, rt, raw, env) {
   c.agentPath = `${c.root}/.agents/scripts/agent.sh`;
   c.installed = isFile(`${c.root}/.agents/config.yaml`) && isFile(c.agentPath);
   c.mainRoot = c.root;
-  if (isFile(`${c.root}/.git`)) { // root itself is a linked worktree: its main tree holds the shared state (and the code that runs: see agent.mjs)
-    // read from the .git file (`gitdir: <main>/.git/worktrees/<name>`), without a git process and without starting any code of the worktree
-    const m = /^gitdir:[ \t]*(.+)\/\.git\/worktrees\/[^/]+[ \t]*$/m.exec(readText(`${c.root}/.git`));
-    let main = '';
-    try { main = m ? posix(realpathSync.native(m[1])) : ''; } catch { main = ''; }
-    if (main !== '' && c.root.startsWith(`${main}/.agents/local/worktrees/`)) c.mainRoot = main;
+  // A454 (issue 492): a root in a run worktree (<main>/.agents/local/worktrees/<name>) takes its main tree from the PATH, the outermost such main, never from the worktree's .git
+  // file (a role can rewrite it): the main tree holds the shared state and the code that runs (agent.mjs). No process is started; the core confirms the main tree with git (paths.mjs
+  // sharedRoot) and stops a command it cannot confirm, and a main tree without a core fails closed (agent.mjs). Any other root is its own main tree.
+  const wt = runWorktreeMain(c.root);
+  if (wt !== null) {
+    c.mainRoot = wt.main;
+    // what the hook can see without a process fails closed here with the reason (the core states the rest when a command stops, agent.mjs)
+    if (c.root.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32)) !== wt.dir.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32))) c.unconfirmed = `the project root ${c.root} is not the run worktree folder ${wt.dir} itself but a folder inside it`;
+    else if (!isFile(`${wt.main}/.agents/scripts/proofline-core.mjs`) || !isDir(`${wt.main}/.agents/scripts/core`)) c.unconfirmed = `${wt.main} holds no control-plane core`;
   }
   c.agents = new Agents({ root: c.root, mainRoot: c.mainRoot, agentPath: c.agentPath, env, lockWait: c.lockWait, cwd: process.cwd() });
   c.sharedLocal = `${c.mainRoot}/.agents/local`;
@@ -271,6 +285,27 @@ export async function buildContext(ev, rt, raw, env) {
   c.aidf = safe(c.aid === '' ? 'unknown' : c.aid);
   c.ro = READ_ROLES.includes(c.role);
   return c;
+}
+
+/**
+ * The main tree of a root in a run worktree by its path: P (physical, forward slashes) holds `<main>/.agents/local/worktrees/<name>`; `{ main, dir }` with the OUTERMOST main
+ * and the worktree folder, the folder names matched with the ASCII case folded. null for any other path. A copy of the rule of core/pathin.mjs runWorktreeOf: the hook never imports
+ * the core statically (it loads the PROJECT's core at run time, agent.mjs), so it keeps its own; tests/core/trusted-root-492.test.mjs holds both to one table.
+ * @param {string} p @returns {{ main: string, dir: string } | null}
+ */
+export function runWorktreeMain(p) {
+  const mark = '/.agents/local/worktrees/';
+  const i = p.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32)).indexOf(mark);
+  if (i < 0) return null;
+  const name = p.slice(i + mark.length).split('/')[0];
+  return name === '' ? null : { main: p.slice(0, i), dir: p.slice(0, i + mark.length + name.length) };
+}
+
+/**
+ * The sentence of the stop (A454; the way out of core/paths.mjs UNCONFIRMED_WAY_OUT). @param {string} why
+ */
+export function unconfirmedText(why) {
+  return `the main tree of this run worktree could not be confirmed (${why}), so proofline stops here and fails closed: repair the worktree (git -C <main> worktree repair <worktree>), remove it from the main tree (sh .agents/scripts/agent.sh worktree-remove <ID>), or work from the main tree (tell the user; a model command cannot fix it)`;
 }
 
 /** @param {string} p */

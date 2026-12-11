@@ -425,6 +425,7 @@ export async function pathOk(ctx, po) {
         const ks = await ctx.agent(['in-knowledge-scope', po], { keepRole: true });
         if (ks.status === 0) return null;
       }
+      if (ctx.mainStop) return `no ${role} window is open for this subagent: ${ctx.mainStop}`;
       return `no ${role} window is open for this subagent (SubagentStart window-open failed or was skipped); the change would be unattributed`;
     }
   }

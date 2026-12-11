@@ -60,7 +60,10 @@ export function altHint(m, scratch = '.agents/local/scratch/') {
 export function render(ctx, v, noMc = false) {
   let msg = v.reason;
   const st = stateOf(ctx);
-  if (!noMc && st.mcfail) msg = `${mcText(st.mcfail)} | ${msg}`;
+  if (!noMc && st.mcfail) msg = `${mcText(st.mcfail, ctx.mainStop ?? '')} | ${msg}`;
+  // A454: whatever denied, the stop of an unconfirmed run worktree is said first (it is the reason nothing here can work)
+  const stop = ctx.mainStop ?? '';
+  if (v.decision === 'deny' && stop !== '' && !msg.includes(stop)) msg = `${stop} | ${msg}`;
   const alt = noMc ? '' : altHint(msg, scratchDir(ctx));
   if (alt !== '') msg = `${msg} | ${alt}`;
   return `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"${v.decision}","permissionDecisionReason":"${jesc(`proofline: ${msg}`)}"}}\n`;
@@ -148,6 +151,8 @@ export async function handle(ctx) {
   if (verdict) return render(ctx, verdict);
   // hk_mcexit: a moved command failed under a guard and nothing denied: the failure itself is the answer
   const f = stateOf(ctx).mcfail;
-  if (f) return render(ctx, { decision: 'deny', reason: mcText(f) }, true);
+  if (f) return render(ctx, { decision: 'deny', reason: mcText(f, ctx.mainStop ?? '') }, true);
+  // A454: in a run worktree whose main tree could not be confirmed nothing is allowed that a guard would have had to judge with the control plane
+  if (ctx.installed && ctx.mainStop) return render(ctx, { decision: 'deny', reason: ctx.mainStop }, true);
   return undefined;
 }
