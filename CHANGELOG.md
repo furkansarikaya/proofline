@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.278 — 2026-12-12
+
 - Fix (A456, issue 488): the TDD path of ecosystems other than JavaScript. `classify-red` reads the runner's own failure frame (`test_output.frames` of `ecosystems.json`), so an honest RED of xUnit `Assert.Fail`, Shouldly, FluentAssertions, NUnit, Minitest `assert`/`assert_includes`/`assert_raises`/`refute_nil`, JUnit 4, RSpec and `pytest.raises` is `assertion`, and an asserted value that reads `timed out`, `syntax error` or `error CS0103` is no longer taken for a timeout or a build error; a passing run is the new class `passed` (RED was expected), no longer `no_tests`; the control plane reads per-test result lines of VSTest, Microsoft.Testing.Platform, Minitest and unittest/pytest from `test_output.result_lines` (trusted copy only) for the GREEN rerun and the base measurement, and its refusal names the option that prints them; one test-path rule (`core/testpaths.mjs`, generic globs plus the narrow `test_paths` of the ecosystems the project has) replaces five lists, so `spec/models/menu_spec.rb`, `App.Tests/*.cs`, `app/tests.py` and `src/integrationTest/` are tests and `src/LoadTest.Core/Runner.cs` is product everywhere; every `test_output` pattern is checked against backtracking at load.
 
 ## 0.0.277 — 2026-12-11
