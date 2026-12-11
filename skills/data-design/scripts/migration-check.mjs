@@ -12,7 +12,7 @@
 import { readFileSync, readdirSync, statSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { splitStatements, classifyStatement, learnTypes, isWidening, baseName, scanNonSql, unanalyzedReason, downRanges, inRanges } from "./classify-migration.mjs";
+import { splitStatements, classifyStatement, learnTypes, isWidening, baseName, scanNonSql, unanalyzedReason, downRanges, inRanges, isModelDescription, normalizeEol } from "./classify-migration.mjs";
 
 // ---------- scan: DDL hazards ----------
 
@@ -59,7 +59,8 @@ export function findReaders(name, files, read = (f) => readFileSync(f, "utf8"), 
 }
 
 export function scanMigrations(files, opts = {}) {
-  const { engine = "other", context = [], populated = [], readerFiles = [], read = (f) => readFileSync(f, "utf8") } = opts;
+  const { engine = "other", context = [], populated = [], readerFiles = [], read: readRaw = (f) => readFileSync(f, "utf8") } = opts;
+  const read = (f) => normalizeEol(readRaw(f)); // A452: CRLF read as LF once
   const pop = new Set(populated.map((t) => t.toLowerCase()));
   const types = new Map();
   for (const f of context) if (/\.sql$/i.test(f)) learnTypes(splitStatements(read(f)), types);
@@ -73,8 +74,9 @@ export function scanMigrations(files, opts = {}) {
       // An action that is destructive or unknown is not executable; a file the scan cannot understand is
       // listed under `unanalyzed` and makes the migration check UNSUPPORTED for it.
       const src = read(file);
-      const acts = scanNonSql(src);
-      const why = unanalyzedReason(src, acts);
+      if (isModelDescription(src)) continue; // A452: a model description (designer file, model snapshot) holds no migration operation
+      const acts = scanNonSql(src, file);
+      const why = unanalyzedReason(src, acts, file);
       if (why) unanalyzed.push({ file, reason: why });
       for (const a of acts) {
         const at = { file, line: a.line, statement: a.statement, kind: a.kind, object: a.object };
@@ -89,7 +91,7 @@ export function scanMigrations(files, opts = {}) {
       }
       continue;
     }
-    const sqlSrc = read(file), sqlDown = downRanges(sqlSrc);
+    const sqlSrc = read(file), sqlDown = downRanges(sqlSrc, file, read);
     for (const st of splitStatements(sqlSrc)) {
       const actions = classifyStatement(st.masked, ctx);
       const createdBefore = new Set(ctx.created);
@@ -157,7 +159,7 @@ export function scanMigrations(files, opts = {}) {
     down_destructive: statements.filter((s) => s.path === "down" && s.executable === false).map(({ file, line, statement }) => ({ file, line, statement })),
     not_executable: statements.filter((s) => s.executable === false && s.path !== "down").map(({ file, line, statement }) => ({ file, line, statement, reason: "destructive or unknown statement: never executed in any database (A52)" })),
     limits: ["static text only; row counts, lock durations and real run time are not measured",
-      "non-SQL migrations are token scanned (drop/remove/rename operations and SQL string literals); a file with run-time built SQL or no recognised operation is listed under unanalyzed and is never executed",
+      "non-SQL migrations are token scanned (drop/remove/rename operations, the operations of the migration APIs by name and SQL string literals); a file with run-time built SQL, an operation of the up path that the scan does not know or no recognised operation is listed under unanalyzed and is never executed",
       "reader search is a word-boundary text match in the given paths; dynamic names and other repositories are unknown"],
   };
 }

@@ -45,9 +45,12 @@ is not held unless the project sets `risk.unsupported: block`).
 ## 3. Method (with a throwaway database)
 
 The runtime hook denies, in every environment, any command matching `database.migrate_commands` (migrate,
-seed, schema, rollback, up/down commands of the common tools) and any SQL client or database file access
+seed, schema, rollback, up/down commands of the common tools: every command that connects to a database or
+changes which migrations are applied) and any SQL client or database file access
 that is not the test suite's own. So the agent never issues a migrate, dump, seed or rollback command
-itself. Applying, dumping and rolling back happen **only inside the project's own test command**, which
+itself. A command that only writes migration source files in the working tree (the `add`, `new`, `create`,
+`generate`, `make` and `script` commands of those tools) is not refused: the implementer writes the
+migration with the project's own tool. Applying, dumping and rolling back happen **only inside the project's own test command**, which
 creates the throwaway database, runs the migration code and writes the snapshot and row files. The agent
 runs that test command and reads the files it wrote.
 
@@ -79,9 +82,11 @@ runs that test command and reads the files it wrote.
    `patterns: pass` over a traced blocking hazard, V17 a file the scanner cannot analyze marked applied or a
    cited file that is missing). Non-SQL migrations (python, JavaScript, TypeScript, Ruby, Go, XML) are token
    scanned (heredoc and triple-quoted SQL bodies included); a file with run-time built SQL (a computed or
-   paren-less `execute` argument, an unrecognised string) or no recognised operation is listed under
+   paren-less `execute` argument, an unrecognised string), with an operation of the up path that the scan
+   does not know, or with no recognised operation is listed under
    `unanalyzed` and is never applied. Only the up path (`upgrade`, `up`, `change`, `-- +goose Up`) decides
-   `destructive`; a drop in `downgrade`/`down` is reported as `down_destructive` (V18: Capability must say
+   `destructive`; a drop in the down path (`downgrade`/`down` of every format, a rollback block, a down or
+   undo file; [MIGRATION.md](MIGRATION.md#1-classification) lists them) is reported as `down_destructive` (V18: Capability must say
    `down_destructive: yes`; the agent never runs it, A84). Without `--repo` the validator prints a `WARN` line and
    `CONFIDENCE: medium`: destructive and hazard claims are then self-attested.
 

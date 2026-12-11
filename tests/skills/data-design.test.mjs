@@ -119,6 +119,7 @@ test("non-SQL migrations: token scan, SQL in strings, comments ignored", () => {
     "m1.js:3:drop_column:first_name:destructive",
     "m1.js:5:drop_column:users.last_name:destructive",
     "m1.js:6:delete:?:destructive",
+    "m2.js:1:add_column:users.nickname:safe", // A452: a column type in an alter block is the added column a plan row names
     "m3.py:2:rename_column:user:breaking",
   ]);
 });
@@ -352,7 +353,7 @@ test("skill files: shared rules block present, SKILL.md under 500 lines, frontma
   const shared = readFileSync(new URL("../shared/shared-rules.md", import.meta.url), "utf8").trim();
   assert.ok(skill.includes(shared), "shared rules block drifted");
   assert.ok(skill.split("\n").length < 500);
-  assert.match(skill, /^---\nname: data-design\ndescription: .{1,900}\nlicense: MIT\ndisable-model-invocation: true\nmetadata:\n  version: "0\.0\.272"\n---\n/);
+  assert.match(skill, /^---\nname: data-design\ndescription: .{1,900}\nlicense: MIT\ndisable-model-invocation: true\nmetadata:\n  version: "0\.0\.273"\n---\n/);
   for (const ref of skill.matchAll(/\]\(((?:references|assets|schema|scripts)\/[^)#]+)/g))
     assert.ok(readFileSync(join(SKILL, ref[1])), ref[1]);
 });

@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Config } from '../../control-plane/agents/scripts/core/config.mjs';
 import { agentsSrc } from '../lib/harness.mjs';
+import { DB_DEFAULTS_BEFORE, DB_MIGRATE_DEFAULT } from '../../control-plane/agents/scripts/core/commands/data.mjs';
 
 const sb = sandbox();
 const read = (/** @type {string} */ f) => readFileSync(f, 'utf8');
@@ -270,6 +271,41 @@ test("an upgrade from the 0.0.173 config adds every missing key at any depth, ke
 });
 
 const fixtureCfg = () => read(FIXTURE_CFG);
+
+test('A452 (issue 488): an upgrade moves the two database lists from the default an earlier version shipped to the new default, and leaves a value the project changed alone', () => {
+  const shipped = Config.load(join(agentsSrc, 'config.yaml'));
+  const before = Config.load(FIXTURE_CFG);
+  for (const k of ['database.migrate_commands', 'database.clients']) {
+    assert.deepEqual(DB_DEFAULTS_BEFORE[/** @type {'database.clients'} */ (k)], [before.get(k, '')], `${k}: the value 0.0.173 shipped is the earlier default`);
+    assert.notEqual(shipped.get(k, ''), before.get(k, ''), `${k}: the default changed`);
+  }
+  assert.match(before.get('database.migrate_commands', ''), /\(\^\| \)dotnet ef \(database\|migrations\) /);
+  // (1) the old shipped default, byte for byte: replaced
+  const d = sb.copy('dbdefault');
+  const cf = `${d}/.agents/config.yaml`;
+  writeFileSync(cf, fixtureCfg());
+  const r = sb.pl(d, ['upgrade']);
+  assert.equal(r.status, 0, r.text);
+  for (const k of ['database.migrate_commands', 'database.clients']) assert.equal(cfgv(d, k), shipped.get(k, ''), `${k} is the new default`);
+  assert.equal(cfgv(d, 'database.paths'), before.get('database.paths', ''), 'the list that did not change is untouched');
+  assert.equal(spawnSync('sh', ['.agents/scripts/agent.sh', 'config-check'], { cwd: d, env: sb.env, encoding: 'utf8' }).status, 0, 'config-check passes');
+  const dbc = spawnSync('sh', ['.agents/scripts/agent.sh', 'db-config', 'migrate_commands'], { cwd: d, env: sb.env, encoding: 'utf8' });
+  assert.equal(dbc.stdout.trim(), DB_MIGRATE_DEFAULT, 'the hook reads the new list');
+  const once = read(cf);
+  assert.equal(sb.pl(d, ['upgrade']).status, 0);
+  assert.equal(read(cf), once, 'a second upgrade changes nothing');
+  // (2) a value the project changed (one item added; one character removed): untouched, each key by itself
+  for (const [name, change] of /** @type {Array<[string, (v: string) => string]>} */ ([['added', (v) => `${v}, (^| )ourtool migrate`], ['cut', (v) => v.replace('(^| )alembic ', '(^| )alembic')]])) {
+    const e = sb.copy(`dbown-${name}`);
+    const own = change(before.get('database.migrate_commands', ''));
+    writeFileSync(`${e}/.agents/config.yaml`, fixtureCfg().replace(/^ {2}migrate_commands: ".*"$/m, () => `  migrate_commands: "${own}"`));
+    assert.equal(cfgv(e, 'database.migrate_commands'), own);
+    const r2 = sb.pl(e, ['upgrade']);
+    assert.equal(r2.status, 0, r2.text);
+    assert.equal(cfgv(e, 'database.migrate_commands'), own, `${name}: the project's own list is kept`);
+    assert.equal(cfgv(e, 'database.clients'), shipped.get('database.clients', ''), `${name}: the key it did not change still moves`);
+  }
+});
 /** The fixture config without the children of a top-level block, which becomes a one-line value. @param {string} text @param {string} key @param {string} value */
 function flatten(text, key, value) {
   const out = []; let skip = false;

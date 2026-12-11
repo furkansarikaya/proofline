@@ -26,6 +26,7 @@ before(() => {
   template = buildTemplate(); base = tempDir('hook-case-'); aliasFolded(base);
   dir = copyProject(template, base);
   noRun = copyProject(template, base); rm(join(noRun, '.agents/local/ACTIVE_RUN'), { force: true });
+  for (const d of [dir, noRun]) for (const f of ['data.db', 'x.db', 'data.sqlite']) writeFileSync(join(d, f), 'x'); // A452: `DATA.DB` is the database file `data.db` when that file is there (a directory, or a name nothing exists under, is not)
 });
 after(() => { dropAliases(); rmSync(template, { recursive: true, force: true }); rmSync(base, { recursive: true, force: true }); });
 
