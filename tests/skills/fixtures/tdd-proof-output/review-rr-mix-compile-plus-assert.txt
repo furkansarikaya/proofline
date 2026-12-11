@@ -1,0 +1,26 @@
+tool: .NET SDK 11.0.100, go 1.27.4, Ruby 4.0.10 with minitest 6.0.0 or Python 3.12.3, as the runner says (reviewer capture mix-compile-plus-assert.txt, review round 2 of A456)
+ecosystem: dotnet
+runner: xunit2 VSTest
+command: the reviewer's single-test or whole-project command for mix-compile-plus-assert
+exit_code: 1
+scenario: mix-compile-plus-assert (Crash*: a product exception, never RED; *Fail*, *Equal*, *Fa*, *Shouldly*, *That*: an assertion)
+expected_class: compile
+source: captured
+captured: 2026-12-11 on macOS arm64, real run in a throwaway project by the reviewer
+redaction: the project directory written as /work; CRLF written as LF; nothing else changed
+=== OUTPUT ===
+  Determining projects to restore...
+  Restored /work/dn/Vc/V.csproj (in 166 ms).
+/work/dn/Vc/Tests.cs(2,73): error CS0103: The name 'Menu' does not exist in the current context [/work/dn/Vc/V.csproj]
+Test run for /work/dn/V/bin/Debug/net11.0/V.dll (.NETCoreApp,Version=v11.0)
+A total of 1 test files matched the specified pattern.
+[xUnit.net 00:00:00.10]     V.MenuTests.TrueFails [FAIL]
+  Failed V.MenuTests.TrueFails [2 ms]
+  Error Message:
+   sum must be 5
+  Stack Trace:
+     at V.MenuTests.TrueFails() in /work/dn/V/Tests.cs:line 7
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+
+Failed!  - Failed:     1, Passed:     0, Skipped:     0, Total:     1, Duration: 10 ms - V.dll (net11.0)

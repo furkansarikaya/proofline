@@ -4,7 +4,7 @@ runner: node:test
 command: node --test ok.test.mjs
 exit_code: 0
 scenario: pass (never RED)
-expected_class: unknown
+expected_class: passed
 source: captured
 captured: 2026-10-25 on macOS arm64, real run of the command above in a throwaway project
 redaction: no path or locale change was needed; nothing else changed

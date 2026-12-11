@@ -1,0 +1,20 @@
+ecosystem: ruby
+runner: rspec
+command: bundle exec rspec spec/menu_spec.rb
+exit_code: 1
+scenario: expect { }.to raise_error(ArgumentError) fails
+expected_class: assertion
+source: docs
+evidence: https://github.com/rspec/rspec-expectations/blob/main/features/built_in_matchers/raise_error.feature
+note: documented format, not captured (the tool is not installed where this was written); the text follows the tool's documentation and source
+=== OUTPUT ===
+F
+
+Failures:
+
+  1) Menu rejects a bad source
+     Failure/Error: expect { menu.parse("1 +") }.to raise_error(ArgumentError)
+       expected ArgumentError but nothing was raised
+     # ./spec/menu_spec.rb:9:in `block (2 levels) in <top (required)>'
+
+1 example, 1 failure

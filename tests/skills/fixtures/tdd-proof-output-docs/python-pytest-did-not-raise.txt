@@ -1,0 +1,26 @@
+ecosystem: python
+runner: pytest
+command: pytest test_menu.py
+exit_code: 1
+scenario: with pytest.raises(ValueError): ... raises nothing
+expected_class: assertion
+source: docs
+evidence: https://docs.pytest.org/en/stable/how-to/assert.html#assertions-about-expected-exceptions
+note: documented format, not captured (the tool is not installed where this was written); the text follows the tool's documentation and source
+=== OUTPUT ===
+============================= test session starts ==============================
+collected 1 item
+
+test_menu.py F                                                           [100%]
+
+=================================== FAILURES ===================================
+______________________________ test_rejects_bad ________________________________
+
+    def test_rejects_bad():
+>       with pytest.raises(ValueError):
+E       Failed: DID NOT RAISE <class 'ValueError'>
+
+test_menu.py:5: Failed
+=========================== short test summary info ============================
+FAILED test_menu.py::test_rejects_bad - Failed: DID NOT RAISE <class 'ValueError'>
+============================== 1 failed in 0.01s ===============================

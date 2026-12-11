@@ -1,0 +1,58 @@
+tool: .NET SDK 11.0.100, go 1.27.4, Ruby 4.0.10 with minitest 6.0.0 or Python 3.12.3, as the runner says (reviewer capture rb-all-v.txt, review round 1 of A456)
+ecosystem: ruby
+runner: minitest
+command: the reviewer's single-test or whole-project command for rb-all-v
+exit_code: 1
+scenario: rb-all-v (Crash*: a product exception, never RED; *Fail*, *Equal*, *Fa*, *Shouldly*, *That*: an assertion)
+expected_class: assertion
+source: captured
+captured: 2026-12-11 on macOS arm64, real run in a throwaway project by the reviewer
+redaction: the project directory written as /work; the toolchain prefix written as /toolchain; CRLF written as LF; nothing else changed
+=== OUTPUT ===
+Run options: -v --seed 1
+
+# Running:
+
+MenuTest#test_timeout = 0.06 s = E
+MenuTest#test_missing_method = 0.00 s = E
+MenuTest#test_flunk = 0.00 s = F
+MenuTest#test_equal = 0.00 s = F
+MenuTest#test_nil_crash = 0.00 s = E
+MenuTest#test_nested_pass =   1) Failure:
+MenuTest#test_x [menu_test.rb:3]:
+Expected: 5
+  Actual: 0
+
+1 runs, 1 assertions, 1 failures, 0 errors, 0 skips
+0.00 s = .
+MenuTest#test_pass = 0.00 s = .
+
+Finished in 0.060662s, 115.3935 runs/s, 82.4239 assertions/s.
+
+  1) Error:
+MenuTest#test_timeout:
+Timeout::Error: execution expired
+    /toolchain/lib/ruby/4.0.0/timeout.rb:40:in 'Timeout::Error.handle_timeout'
+    /toolchain/lib/ruby/4.0.0/timeout.rb:306:in 'Timeout.timeout'
+    menu_test.rb:9:in 'MenuTest#test_timeout'
+
+  2) Error:
+MenuTest#test_missing_method:
+NoMethodError: undefined method 'total' for an instance of Menu
+    menu_test.rb:7:in 'MenuTest#test_missing_method'
+
+  3) Failure:
+MenuTest#test_flunk [menu_test.rb:6]:
+price rule not implemented
+
+  4) Failure:
+MenuTest#test_equal [menu_test.rb:5]:
+Expected: 5
+  Actual: 0
+
+  5) Error:
+MenuTest#test_nil_crash:
+NoMethodError: undefined method 'price' for nil
+    menu_test.rb:8:in 'MenuTest#test_nil_crash'
+
+7 runs, 5 assertions, 2 failures, 3 errors, 0 skips

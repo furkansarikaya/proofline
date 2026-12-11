@@ -7,7 +7,7 @@
 import { lstatSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fail, ProoflineError } from './errors.mjs';
-import { approvedMeasureTargets, matchPlanDurations, parseRunnerFailures, runnerEntries, runnerEntriesAll, runPlanCommand } from './evidencerepair.mjs';
+import { approvedMeasureTargets, matchPlanDurations, parseRunnerFailures, runnerEntries, runnerEntriesAll, runnerShapes, runPlanCommand } from './evidencerepair.mjs';
 import { recordControlGreen } from './gatecmd.mjs';
 import { taskPatchFingerprint } from './gates.mjs';
 import { ledgerIf } from './lifecycle.mjs';
@@ -262,13 +262,13 @@ export function controlPlaneGreen(ctx, id, patch) {
       let kept = `; output: ${log}`;
       try { mkdirSync(`${dir}/logs`, { recursive: true }); writeFileSync(`${dir}/logs/plan-command-${k + 1}.log`, r.text); } catch { kept = ''; }
       if (r.timedOut) fail(`IMPLEMENTED blocked: the control plane ran the plan-listed command \`${command}\` itself and it hit the time limit (${limit} s); nothing was recorded${kept}`);
-      const names = parseRunnerFailures(r.text);
+      const names = parseRunnerFailures(r.text, 5, runnerShapes(ctx));
       const failing = names.length > 0 ? `; failing: ${names.map((n) => `"${n}"`).join(', ')}` : '; no failing test name found in the output';
       fail(`IMPLEMENTED blocked: the control plane ran the plan-listed command \`${command}\` itself and it exited ${r.status}: a listed test fails${kept}${failing}. Fix it (a failing test is a normal fix), then record IMPLEMENTED again`);
     }
     // a name that shows on two result lines is ambiguous (an echoed line next to the real one): it is left out
-    const all = runnerEntriesAll(r.text);
-    outputs.push({ command, entries: runnerEntries(r.text).filter((e) => all.filter((a) => a.name === e.name).length === 1) });
+    const all = runnerEntriesAll(r.text, runnerShapes(ctx));
+    outputs.push({ command, entries: runnerEntries(r.text, runnerShapes(ctx)).filter((e) => all.filter((a) => a.name === e.name).length === 1) });
   }
   // the memoised patch, change lists and reads are dropped, so a path a command dirtied or created is seen
   for (const k of ['patch:', 'changed:', 'fp:', 'file:', 'hash:', 'git:']) ctx.forget(k);
@@ -286,7 +286,7 @@ export function controlPlaneGreen(ctx, id, patch) {
   const note = left.length === 0 ? '' : `note: the control plane's own GREEN does not stand for ${left.map((n) => `"${n}" (${why(n)})`).join(', ')}\n`;
   if (records.length === 0) {
     ctx.err(note);
-    ctx.err(`note: the control plane ran the plan-listed command(s) once, but their output shows no per-test duration for a plan-named test (a command that runs no test is not GREEN); the recorded GREEN evidence is checked as before\n`);
+    ctx.err(`note: the control plane ran the plan-listed command(s) once, but their output shows no per-test duration for a plan-named test (a command that runs no test is not GREEN); the recorded GREEN evidence is checked as before${sound ? '' : `; the control plane's own GREEN stands only for tests it can read as declared, node:test files named by the command (A358, A456): for another runner the worker's GREEN record is the evidence, and a missing duration is re-recorded by worker-evidence GREEN rerun (A325)`}\n`);
     return false;
   }
   try {

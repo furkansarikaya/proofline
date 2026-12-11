@@ -12,7 +12,7 @@ const repoRoot = join(here, "../..");
 const skill = join(repoRoot, "skills/proofline-lead");
 const fixture = join(repoRoot, "fixtures/proofline-lead");
 const script = join(skill, "scripts/check-result.mjs");
-const { check, parseFindings, canonRole } = await import(script);
+const { check, parseFindings, canonRole } = await import(pathToFileURL(script).href);
 const SCHEMA = JSON.parse(readFileSync(join(skill, "schema/result-summary.schema.json"), "utf8"));
 const SKILL = readFileSync(join(skill, "SKILL.md"), "utf8");
 
@@ -209,7 +209,7 @@ test("SKILL.md frontmatter and size follow the skill spec", () => {
   assert.match(fm, /^name: proofline-lead$/m);
   assert.match(fm, /^license: MIT$/m);
   assert.match(fm, /^disable-model-invocation: true$/m);
-  assert.match(fm, /^ {2}version: "0\.0\.277"$/m);
+  assert.match(fm, /^ {2}version: "0\.0\.278"$/m);
   const desc = /^description: (.*)$/m.exec(fm)[1];
   assert.ok(desc.length <= 900, `description is ${desc.length} chars`);
   assert.ok(SKILL.split("\n").length < 500);

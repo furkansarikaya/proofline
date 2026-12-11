@@ -5,11 +5,12 @@
 import { unsupported } from './errors.mjs';
 import { ecosystemSets, generatedPath } from './signals.mjs';
 import { asciiLower, caseMatch, expandWords, pathMatches } from './shellglob.mjs';
+import { FIXTURE_GLOBS, testCodePath, testPathGlobs } from './testpaths.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
-export const TEST_PATH_GLOBS = '**/test/** **/tests/** **/__tests__/** *_test.* *.test.* *.spec.* test_*.* *Test.* *Tests.*';
-export const FIXTURE_GLOBS = '**/fixtures/** fixtures/** **/testdata/** testdata/** **/__snapshots__/** **/__fixtures__/**';
+// A456 (issue 488 C-5): the test globs and the test-code rule are testpaths.mjs (one source); re-exported for the readers of this module
+export { FIXTURE_GLOBS, TEST_PATH_GLOBS } from './testpaths.mjs';
 export const EXECUTABLE_CODE_DEFAULT = '*.go *.py *.pyw *.js *.mjs *.cjs *.jsx *.ts *.mts *.cts *.tsx *.java *.kt *.kts *.scala *.groovy *.rs *.c *.cc *.cpp *.cxx *.h *.hh *.hpp *.cs *.fs *.vb *.rb *.php *.swift *.m *.mm *.dart *.lua *.pl *.pm *.r *.jl *.ex *.exs *.erl *.hs *.ml *.clj *.sh *.bash *.zsh *.fish *.ps1 *.bat *.cmd *.sql *.vue *.svelte *.gradle';
 
 /**
@@ -94,21 +95,11 @@ export class PathKinds {
     return this.isDocPath(p) ? 'content' : 'code';
   }
 
-  /** `test_code_path PATH` @param {string} p */
-  testCodePath(p) {
-    const b = p.slice(p.lastIndexOf('/') + 1);
-    if (!pathMatches(p, TEST_PATH_GLOBS)) return false;
-    const eco = this.eco();
-    if (!eco.loaded) return false;
-    if (pathMatches(p, `${eco.risky} ${eco.dependency} ${this.cfg.get('review.risky_paths', '')}`)) return false;
-    const deny = ['*lock*', '.env*', '*.env', 'Dockerfile*', 'docker-compose*', 'compose.*', 'Makefile', '*config*', '*.conf', '*.cfg', '*.ini', '*.toml', '*require*', '*constrain*', '*depend*', 'openapi*', 'swagger*', '*.proto', '*.graphql', '*.gql', '*.sql', '*.json', '*.yaml', '*.yml', '*.xml', '*.properties', '.*rc'];
-    if (deny.some((g) => caseMatch(g, b))) return false;
-    const allow = ['*.js', '*.jsx', '*.mjs', '*.cjs', '*.ts', '*.tsx', '*.py', '*.go', '*.rs', '*.java', '*.kt', '*.rb', '*.php', '*.cs', '*.swift', '*.sh', '*.scala', '*.ex', '*.exs', '*_test.*', '*.test.*', '*.spec.*', 'test_*.*', '*Test.*', '*Tests.*'];
-    return allow.some((g) => caseMatch(g, b));
-  }
+  /** `test_code_path PATH`: the ONE rule of testpaths.mjs (A456). @param {string} p */
+  testCodePath(p) { return testCodePath(this.ctx, p); }
 
   /** A362: a path that may be listed under `## Sibling tests`: a test file or a fixture / test-data file (never product code). @param {string} p */
-  siblingOk(p) { return pathMatches(p, `${TEST_PATH_GLOBS} ${FIXTURE_GLOBS}`); }
+  siblingOk(p) { return pathMatches(p, `${testPathGlobs(this.ctx)} ${FIXTURE_GLOBS}`); }
 
   /**
    * A364 (issue 338 C4): a test file (`test_code_path`) or a fixture / test-data file. Neither counts against `max_scope_paths`: a page task with ten fixtures or twelve tests is not

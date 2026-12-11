@@ -1,0 +1,14 @@
+ecosystem: jvm
+runner: junit 5 (maven surefire)
+command: mvn test
+exit_code: 1
+scenario: assertEquals fails: org.opentest4j.AssertionFailedError
+expected_class: assertion
+source: docs
+evidence: https://github.com/ota4j-team/opentest4j/blob/main/src/main/java/org/opentest4j/AssertionFailedError.java
+note: documented format, not captured (the tool is not installed where this was written); the text follows the tool's documentation and source
+=== OUTPUT ===
+[ERROR] com.example.MenuTest.pricesSoup -- Time elapsed: 0.010 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: expected: <5> but was: <0>
+	at org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+	at com.example.MenuTest.pricesSoup(MenuTest.java:12)

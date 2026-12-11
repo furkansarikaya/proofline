@@ -179,6 +179,15 @@ export function backtracks(src) {
   }
   return false;
 }
+// A456 (issue 488 T3, T6): THE check of a regular expression taken from data before it is applied to text a command or a file printed: it compiles, `backtracks` is false, and under
+// the m flag `^` is not followed by \s* or \s+ (that start can span blank lines from every line start: quadratic). The core holds a byte-identical copy of `REPEAT_LIMIT`, `backtracks`
+// and this function (core/regexsafe.mjs: the core must run without this file), and tests/core/tdd-paths-488.test.mjs keeps the copies equal.
+export function unsafePattern(src, flags = "") {
+  try { new RegExp(src, flags); } catch { return "does not compile"; }
+  if (backtracks(src)) return `can backtrack badly (a repeat or an alternation inside a repeated group, a backreference, an unbounded {n,} or a repeat over ${REPEAT_LIMIT}, or two large repeats in a row)`;
+  if (flags.includes("m") && /\^\\s[*+]/.test(src)) return "starts with ^ and \\s* or \\s+ under the m flag (it spans blank lines from every line start); write [ \\t]* or trim the line";
+  return "";
+}
 export function validate(data = loadEcosystems()) {
   const err = [];
   const need = (cond, msg) => { if (!cond) err.push(msg); };
@@ -291,6 +300,29 @@ export function validate(data = loadEcosystems()) {
     // against max_scope_paths, no test asked, refused to the Edit and Write tools during a run; read from the trusted copy only)
     for (const k of ["migration_paths", "generated_paths"]) if (e[k] !== undefined) need(globs(e[k]), `${w}: ${k} must be a non-empty array of path globs (A455)`);
     if (e.migration_files !== undefined) need(fileShapes(e.migration_files), `${w}: migration_files must be a non-empty array of path globs or /regular expressions/ that cannot backtrack (A455)`);
+    // A456 (optional): test_paths, the test layouts of the ecosystem (a test project or folder by its convention), added to the generic test globs of the core's ONE test-path rule
+    // (read from the trusted copy only: a test path loses its scope count and its TDD demand)
+    if (e.test_paths !== undefined) need(globs(e.test_paths), `${w}: test_paths must be a non-empty array of path globs (A456)`);
+    // A456 (optional): the runner's failure frames (start and end line of one failed test), the pass summaries, the per-test result lines (named groups name and duration, applied by the
+    // control plane to the output of commands it runs: anchored, no backtracking) and the option that makes the runner print them
+    const rx = (v) => { const m = typeof v === "string" ? /^\/(.*)\/([a-z]*)$/s.exec(v) : null; if (!m) return null; try { return new RegExp(m[1], m[2]); } catch { return null; } };
+    // A456 T3, T6: every pattern of test_output is applied to a runner's output: each passes unsafePattern (no backtracking, no ^\s* under m)
+    for (const k of ["no_tests", "compile", "assertion", "passed", "frames", "result_lines"]) for (const x of Array.isArray(e.test_output?.[k]) ? e.test_output[k] : []) for (const f of ["pattern", "unless", "start", "end"]) {
+      if (typeof x?.[f] !== "string") continue;
+      const m = /^\/(.*)\/([a-z]*)$/s.exec(x[f]);
+      const why = m ? unsafePattern(m[1], m[2]) : unsafePattern(x[f]);
+      need(why === "", `${w}: test_output.${k} ${f} ${x[f]} ${why} (A456)`);
+    }
+    const to = e.test_output ?? {};
+    if (to.frames !== undefined) need(Array.isArray(to.frames) && to.frames.every((f) => rx(f?.start) && rx(f?.end) && typeof f.runner === "string" && ["captured", "docs"].includes(f.source) && typeof f.evidence === "string"), `${w}: test_output.frames entries need start and end (/regular expressions/), runner, source (captured or docs) and evidence (A456)`);
+    if (to.passed !== undefined) need(Array.isArray(to.passed) && to.passed.every((x) => rx(x?.pattern) && (x.unless === undefined || rx(x.unless)) && typeof x.runner === "string" && ["captured", "docs"].includes(x.source)), `${w}: test_output.passed entries need pattern (a /regular expression/), runner and source (A456)`);
+    for (const x of Array.isArray(to.result_lines) ? to.result_lines : []) {
+      const m = typeof x?.pattern === "string" ? /^\/(.*)\/([a-z]*)$/s.exec(x.pattern) : null;
+      const ok = m !== null && rx(x.pattern) !== null && ["passed", "failed"].includes(x.status) && (x.unit === undefined || ["ms", "s"].includes(x.unit)) && m[1].startsWith("^") && m[1].endsWith("$") && !backtracks(m[1]) && /\(\?<name>/.test(m[1]) && (x.status !== "passed" || /\(\?<duration>/.test(m[1]));
+      need(ok, `${w}: test_output.result_lines ${String(x?.pattern)} must be a /regular expression/ anchored at both ends that cannot backtrack, with the named groups name (and duration for status passed), status passed or failed, unit ms or s (A456)`);
+    }
+    if (to.result_lines !== undefined) need(Array.isArray(to.result_lines), `${w}: test_output.result_lines must be an array (A456)`);
+    if (to.per_test_hint !== undefined) need(typeof to.per_test_hint === "string" && to.per_test_hint.trim() !== "" && !/[\u0000-\u001f]/.test(to.per_test_hint), `${w}: test_output.per_test_hint must be a one-line string (A456)`);
     for (const x of e.native_ui ?? []) need(typeof x.file === "string" && ["mobile", "shell", "desktop"].includes(x.kind) && typeof x.platform === "string" && typeof x.why === "string", `${w}: native_ui entries need file, platform, kind (mobile, shell or desktop) and why`);
     for (const x of e.benchmark?.dependencies ?? []) need(Array.isArray(x.in) && x.in.length > 0 && typeof x.contains === "string" && typeof x.why === "string", `${w}: benchmark.dependencies entries need in, contains and why`);
     for (const x of e.benchmark?.files ?? []) need(typeof x.glob === "string" && typeof x.contains === "string" && typeof x.why === "string", `${w}: benchmark.files entries need glob, contains and why`);

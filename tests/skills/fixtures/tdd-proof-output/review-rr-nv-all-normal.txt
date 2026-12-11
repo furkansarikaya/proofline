@@ -1,0 +1,146 @@
+tool: .NET SDK 11.0.100, go 1.27.4, Ruby 4.0.10 with minitest 6.0.0 or Python 3.12.3, as the runner says (reviewer capture nv-all-normal.txt, review round 2 of A456)
+ecosystem: dotnet
+runner: nunit VSTest
+command: the reviewer's single-test or whole-project command for nv-all-normal
+exit_code: 1
+scenario: nv-all-normal (Crash*: a product exception, never RED; *Fail*, *Equal*, *Fa*, *Shouldly*, *That*: an assertion)
+expected_class: assertion
+source: captured
+captured: 2026-12-11 on macOS arm64, real run in a throwaway project by the reviewer
+redaction: the project directory written as /work; CRLF written as LF; nothing else changed
+=== OUTPUT ===
+Test run for /work/dn/nv/bin/Debug/net11.0/nv.dll (.NETCoreApp,Version=v11.0)
+A total of 1 test files matched the specified pattern.
+NUnit Adapter 5.2.0.0: Test execution started
+Running all tests in /work/dn/nv/bin/Debug/net11.0/nv.dll
+   NUnit3TestExecutor discovered 16 of 16 NUnit test cases using Current Discovery mode, Non-Explicit run
+  Failed CrashDomain [5 ms]
+  Error Message:
+   N.DomainFault : price rule violated
+  Stack Trace:
+     at N.Calc.Fault() in /work/dn/nv/Tests.cs:line 3
+   at N.A.CrashDomain() in /work/dn/nv/Tests.cs:line 10
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+1)    at N.Calc.Fault() in /work/dn/nv/Tests.cs:line 3
+   at N.A.CrashDomain() in /work/dn/nv/Tests.cs:line 10
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+
+  Failed CrashInvalidOp [< 1 ms]
+  Error Message:
+   System.InvalidOperationException : menu missing
+  Stack Trace:
+     at N.A.CrashInvalidOp() in /work/dn/nv/Tests.cs:line 11
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+1)    at N.A.CrashInvalidOp() in /work/dn/nv/Tests.cs:line 11
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+
+  Passed Desc [< 1 ms]
+  Failed FaEqual [38 ms]
+  Error Message:
+   Expected Calc.Add(2,3) to be 5, but found 0 (difference of -5).
+  Stack Trace:
+     at FluentAssertions.Execution.LateBoundTestFramework.Throw(String message)
+   at FluentAssertions.Execution.TestFrameworkProvider.Throw(String message)
+   at FluentAssertions.Execution.DefaultAssertionStrategy.HandleFailure(String message)
+   at FluentAssertions.Execution.AssertionScope.FailWith(Func`1 failReasonFunc)
+   at FluentAssertions.Execution.AssertionScope.FailWith(Func`1 failReasonFunc)
+   at FluentAssertions.Execution.AssertionScope.FailWith(String message, Object[] args)
+   at FluentAssertions.Numeric.NumericAssertions`2.Be(T expected, String because, Object[] becauseArgs)
+   at N.A.FaEqual() in /work/dn/nv/Tests.cs:line 6
+
+
+  Failed FailCall [3 ms]
+  Error Message:
+   menu price must be 5
+  Stack Trace:
+     at N.A.FailCall() in /work/dn/nv/Tests.cs:line 9
+
+1)    at N.A.FailCall() in /work/dn/nv/Tests.cs:line 9
+
+
+  Passed Gen<Int32>(1) [< 1 ms]
+  Passed Gen<String>("s") [< 1 ms]
+  Passed adds two numbers [< 1 ms]
+  Failed ShouldlyEqual [15 ms]
+  Error Message:
+   Shouldly.ShouldAssertException : [Test] public void ShouldlyEqual() { Calc.Add(2,3)
+    should be
+5
+    but was
+0
+  Stack Trace:
+     at N.A.ShouldlyEqual() in /work/dn/nv/Tests.cs:line 7
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+1)    at N.A.ShouldlyEqual() in /work/dn/nv/Tests.cs:line 7
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+
+NUnit Adapter 5.2.0.0: Test execution complete
+  Failed ThatFails [2 ms]
+  Error Message:
+     Assert.That(Calc.Add(2,3), Is.EqualTo(5))
+  Expected: 5
+  But was:  0
+
+  Stack Trace:
+     at N.A.ThatFails() in /work/dn/nv/Tests.cs:line 8
+
+1)    at N.A.ThatFails() in /work/dn/nv/Tests.cs:line 8
+
+
+  Failed Weird("a b, \"c\" (d)") [1 ms]
+  Error Message:
+     Assert.That(s, Is.EqualTo("x"))
+  Expected string length 1 but was 12. Strings differ at index 0.
+  Expected: "x"
+  But was:  "a b, "c" (d)"
+  -----------^
+
+  Stack Trace:
+     at N.A.Weird(String s) in /work/dn/nv/Tests.cs:line 12
+
+1)    at N.A.Weird(String s) in /work/dn/nv/Tests.cs:line 12
+
+
+  Failed Weird("çğü ünïcode") [< 1 ms]
+  Error Message:
+     Assert.That(s, Is.EqualTo("x"))
+  Expected string length 1 but was 11. Strings differ at index 0.
+  Expected: "x"
+  But was:  "çğü ünïcode"
+  -----------^
+
+  Stack Trace:
+     at N.A.Weird(String s) in /work/dn/nv/Tests.cs:line 12
+   at InvokeStub_A.Weird(Object, Span`1)
+
+1)    at N.A.Weird(String s) in /work/dn/nv/Tests.cs:line 12
+   at InvokeStub_A.Weird(Object, Span`1)
+
+
+  Passed WeirdOk("a b, \"c\" (d)") [< 1 ms]
+  Passed WeirdOk("çğü ünïcode") [< 1 ms]
+  Failed NestedFail [< 1 ms]
+  Error Message:
+     Assert.That(1, Is.EqualTo(2))
+  Expected: 2
+  But was:  1
+
+  Stack Trace:
+     at N.A.Inner.NestedFail() in /work/dn/nv/Tests.cs:line 17
+
+1)    at N.A.Inner.NestedFail() in /work/dn/nv/Tests.cs:line 17
+
+
+  Passed NestedPass [< 1 ms]
+
+Test Run Failed.
+Total tests: 16
+     Passed: 7
+     Failed: 9
+ Total time: 0,4232 Seconds

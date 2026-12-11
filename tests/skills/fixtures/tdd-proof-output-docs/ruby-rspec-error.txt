@@ -1,0 +1,22 @@
+ecosystem: ruby
+runner: rspec
+command: bundle exec rspec spec/menu_spec.rb
+exit_code: 1
+scenario: a NoMethodError in the example (not an expectation)
+expected_class: crash
+source: docs
+evidence: https://github.com/rspec/rspec-core/blob/main/features/formatters/configurable_colors.feature
+note: documented format, not captured (the tool is not installed where this was written); the text follows the tool's documentation and source
+=== OUTPUT ===
+F
+
+Failures:
+
+  1) Menu lists salad
+     Failure/Error: menu.missing_method
+
+     NoMethodError:
+       undefined method `missing_method' for an instance of Menu
+     # ./spec/menu_spec.rb:5:in `block (2 levels) in <top (required)>'
+
+1 example, 1 failure

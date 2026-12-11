@@ -1,0 +1,25 @@
+tool: ruby 4.0.10, minitest 6.0.0
+ecosystem: ruby
+runner: minitest
+command: ruby menu_test.rb --seed 1 -n test_error
+exit_code: 1
+scenario: a NoMethodError inside the test (Minitest prints it under N) Error:)
+expected_class: crash
+source: captured
+captured: 2026-12-11 on macOS arm64, real run of the command above in a throwaway project
+redaction: no path change was needed; nothing else changed
+=== OUTPUT ===
+Run options: --seed 1 -n test_error
+
+# Running:
+
+E
+
+Finished in 0.000318s, 3144.6543 runs/s, 0.0000 assertions/s.
+
+  1) Error:
+MenuTest#test_error:
+NoMethodError: undefined method 'missing_method' for an instance of Menu
+    menu_test.rb:19:in 'MenuTest#test_error'
+
+1 runs, 0 assertions, 0 failures, 1 errors, 0 skips

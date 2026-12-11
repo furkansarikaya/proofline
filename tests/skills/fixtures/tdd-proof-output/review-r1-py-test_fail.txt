@@ -1,0 +1,25 @@
+tool: .NET SDK 11.0.100, go 1.27.4, Ruby 4.0.10 with minitest 6.0.0 or Python 3.12.3, as the runner says (reviewer capture py-test_fail.txt, review round 1 of A456)
+ecosystem: python
+runner: unittest
+command: the reviewer's single-test or whole-project command for py-test_fail
+exit_code: 1
+scenario: py-test_fail (Crash*: a product exception, never RED; *Fail*, *Equal*, *Fa*, *Shouldly*, *That*: an assertion)
+expected_class: assertion
+source: captured
+captured: 2026-12-11 on macOS arm64, real run in a throwaway project by the reviewer
+redaction: the project directory written as /work; CRLF written as LF; nothing else changed
+=== OUTPUT ===
+F
+======================================================================
+FAIL: test_fail (test_menu.MenuTest.test_fail)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/work/py/test_menu.py", line 6, in test_fail
+    def test_fail(self): self.fail("price rule not implemented")
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: price rule not implemented
+
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+FAILED (failures=1)

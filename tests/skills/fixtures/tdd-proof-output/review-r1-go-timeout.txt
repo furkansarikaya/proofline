@@ -1,0 +1,46 @@
+tool: .NET SDK 11.0.100, go 1.27.4, Ruby 4.0.10 with minitest 6.0.0 or Python 3.12.3, as the runner says (reviewer capture go-timeout.txt, review round 1 of A456)
+ecosystem: go
+runner: go test
+command: the reviewer's single-test or whole-project command for go-timeout
+exit_code: 1
+scenario: go-timeout (Crash*: a product exception, never RED; *Fail*, *Equal*, *Fa*, *Shouldly*, *That*: an assertion)
+expected_class: timeout
+source: captured
+captured: 2026-12-11 on macOS arm64, real run in a throwaway project by the reviewer
+redaction: the project directory written as /work; the toolchain prefix written as /toolchain; CRLF written as LF; nothing else changed
+=== OUTPUT ===
+panic: test timed out after 1s
+	running tests:
+		TestSlow (1s)
+
+goroutine 33 [running]:
+testing.(*M).startAlarm.func1()
+	/toolchain/src/testing/testing.go:2961 +0x2c4
+created by time.goFunc
+	/toolchain/src/time/sleep.go:182 +0x38
+
+goroutine 1 [chan receive]:
+testing.(*T).Run(0x5651a1784488, {0x100a6a733?, 0x5651a15b7a88?}, 0x100c9bb40)
+	/toolchain/src/testing/testing.go:2268 +0x3cc
+testing.runTests.func1(0x5651a1784488)
+	/toolchain/src/testing/testing.go:2744 +0x38
+testing.tRunner(0x5651a1784488, 0x5651a15b7bb8)
+	/toolchain/src/testing/testing.go:2195 +0xc4
+testing.runTests({0x100a6d11f, 0x10}, {0x100a6d11f, 0x10}, 0x5651a162c198, {0x100cf1540, 0xb, 0xb}, {0x5651a15b7c58?, 0x5651a16324e0?, ...})
+	/toolchain/src/testing/testing.go:2742 +0x400
+testing.(*M).Run(0x5651a1616960)
+	/toolchain/src/testing/testing.go:2602 +0x578
+main.main()
+	_testmain.go:66 +0x80
+
+goroutine 20 [sleep]:
+time.Sleep(0xb2d05e00)
+	/toolchain/src/runtime/time.go:368 +0x150
+example.com/menu.TestSlow(0x5651a17846c8?)
+	/work/go/menu/menu_test.go:27 +0x24
+testing.tRunner(0x5651a17846c8, 0x100c9bb40)
+	/toolchain/src/testing/testing.go:2195 +0xc4
+created by testing.(*T).Run in goroutine 1
+	/toolchain/src/testing/testing.go:2260 +0x3b8
+FAIL	example.com/menu	1.159s
+FAIL

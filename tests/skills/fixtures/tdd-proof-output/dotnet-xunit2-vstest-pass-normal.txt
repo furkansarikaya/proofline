@@ -1,0 +1,24 @@
+tool: .NET SDK 11.0.100; xunit 2.9.3, xunit.runner.visualstudio 3.1.5, Microsoft.NET.Test.Sdk 17.14.1, Shouldly 4.3.0, FluentAssertions 7.2.0
+ecosystem: dotnet
+runner: xunit2 VSTest
+command: dotnet test --filter FullyQualifiedName~MenuTests.Passes --logger "console;verbosity=normal"
+exit_code: 0
+scenario: pass (normal verbosity: one Passed line with the duration per test)
+expected_class: passed
+source: captured
+captured: 2026-12-11 on macOS arm64, real run of the command above in a throwaway project
+redaction: the project directory written as /work; nothing else changed
+=== OUTPUT ===
+Test run for /work/V/bin/Debug/net11.0/V.dll (.NETCoreApp,Version=v11.0)
+A total of 1 test files matched the specified pattern.
+[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v3.1.5+1b188a7b0a (64-bit .NET 11.0.0)
+[xUnit.net 00:00:00.03]   Discovering: V
+[xUnit.net 00:00:00.05]   Discovered:  V
+[xUnit.net 00:00:00.06]   Starting:    V
+[xUnit.net 00:00:00.09]   Finished:    V
+  Passed V.MenuTests.Passes [3 ms]
+
+Test Run Successful.
+Total tests: 1
+     Passed: 1
+ Total time: 0.3458 Seconds

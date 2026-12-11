@@ -1,0 +1,24 @@
+tool: .NET SDK 11.0.100, go 1.27.4, Ruby 4.0.10 with minitest 6.0.0 or Python 3.12.3, as the runner says (reviewer capture x2-ThrowsFails.txt, review round 1 of A456)
+ecosystem: dotnet
+runner: xunit2 VSTest
+command: the reviewer's single-test or whole-project command for x2-ThrowsFails
+exit_code: 1
+scenario: x2-ThrowsFails (Crash*: a product exception, never RED; *Fail*, *Equal*, *Fa*, *Shouldly*, *That*: an assertion)
+expected_class: assertion
+source: captured
+captured: 2026-12-11 on macOS arm64, real run in a throwaway project by the reviewer
+redaction: the project directory written as /work; CRLF written as LF; nothing else changed
+=== OUTPUT ===
+Test run for /work/dn/V/bin/Debug/net11.0/V.dll (.NETCoreApp,Version=v11.0)
+A total of 1 test files matched the specified pattern.
+[xUnit.net 00:00:00.09]     V.MenuTests.ThrowsFails [FAIL]
+  Failed V.MenuTests.ThrowsFails [3 ms]
+  Error Message:
+   Assert.Throws() Failure: No exception was thrown
+Expected: typeof(System.ArgumentException)
+  Stack Trace:
+     at V.MenuTests.ThrowsFails() in /work/dn/V/Tests.cs:line 8
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+
+Failed!  - Failed:     1, Passed:     0, Skipped:     0, Total:     1, Duration: 10 ms - V.dll (net11.0)

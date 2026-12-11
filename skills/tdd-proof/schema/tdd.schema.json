@@ -5,7 +5,7 @@
   "additionalProperties": false,
   "required": ["schema_version", "mode", "task", "cycles", "exemptions"],
   "$defs": {
-    "failureClass": { "enum": ["assertion", "syntax", "compile", "import", "missing_file", "no_tests", "setup_crash", "timeout", "crash", "unknown"] }
+    "failureClass": { "enum": ["assertion", "syntax", "compile", "import", "missing_file", "no_tests", "setup_crash", "timeout", "crash", "passed", "unknown"] }
   },
   "allOf": [
     {

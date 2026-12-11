@@ -1,0 +1,21 @@
+ecosystem: python
+runner: pytest
+command: pytest test_menu.py
+exit_code: 1
+scenario: an assert whose values hold the text timed out (not a timeout)
+expected_class: assertion
+source: docs
+evidence: https://docs.pytest.org/en/stable/how-to/output.html
+note: documented format, not captured (the tool is not installed where this was written); the text follows the tool's documentation and source
+=== OUTPUT ===
+=================================== FAILURES ===================================
+______________________________ test_wait_cancels _______________________________
+
+    def test_wait_cancels():
+>       assert wait() == "cancelled"
+E       AssertionError: assert 'timed out' == 'cancelled'
+
+test_menu.py:8: AssertionError
+=========================== short test summary info ============================
+FAILED test_menu.py::test_wait_cancels - AssertionError: assert 'timed out' == 'cancelled'
+============================== 1 failed in 0.01s ===============================

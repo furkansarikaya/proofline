@@ -1,0 +1,18 @@
+ecosystem: python
+runner: pytest
+command: pytest -vv --durations=0 test_menu.py
+exit_code: 0
+scenario: pass (-vv --durations=0: one call duration per test)
+expected_class: passed
+source: docs
+evidence: https://docs.pytest.org/en/stable/how-to/usage.html#profiling-test-execution-duration
+note: documented format, not captured (the tool is not installed where this was written); the text follows the tool's documentation and source
+=== OUTPUT ===
+test_menu.py::test_soup PASSED                                           [ 50%]
+test_menu.py::test_salad PASSED                                          [100%]
+
+============================== slowest durations ===============================
+0.10s call     test_menu.py::test_soup
+0.00s call     test_menu.py::test_salad
+0.00s setup    test_menu.py::test_soup
+============================== 2 passed in 0.11s ===============================

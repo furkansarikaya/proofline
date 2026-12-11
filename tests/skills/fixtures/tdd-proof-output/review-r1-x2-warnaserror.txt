@@ -1,0 +1,14 @@
+tool: .NET SDK 11.0.100, go 1.27.4, Ruby 4.0.10 with minitest 6.0.0 or Python 3.12.3, as the runner says (reviewer capture x2-warnaserror.txt, review round 1 of A456)
+ecosystem: dotnet
+runner: xunit2 VSTest
+command: the reviewer's single-test or whole-project command for x2-warnaserror
+exit_code: 1
+scenario: x2-warnaserror (Crash*: a product exception, never RED; *Fail*, *Equal*, *Fa*, *Shouldly*, *That*: an assertion)
+expected_class: compile
+source: captured
+captured: 2026-12-11 on macOS arm64, real run in a throwaway project by the reviewer
+redaction: the project directory written as /work; CRLF written as LF; nothing else changed
+=== OUTPUT ===
+  Determining projects to restore...
+  Restored /work/dn/Vw/V.csproj (in 167 ms).
+/work/dn/Vw/Tests.cs(2,56): error CS0219: The variable 'unused' is assigned but its value is never used [/work/dn/Vw/V.csproj]

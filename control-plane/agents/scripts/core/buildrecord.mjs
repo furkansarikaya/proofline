@@ -28,7 +28,7 @@ import { commandV } from './runtimedetect.mjs';
 import { requireRun, runDir } from './runs.mjs';
 import { builtinScan } from './secretscan.mjs';
 import { KINDS, kindNameKey, measureRun, planKindOf, planKinds } from './testmeasure.mjs';
-import { runnerEntriesAll } from './evidencerepair.mjs';
+import { runnerEntriesAll, runnerShapes } from './evidencerepair.mjs';
 import { requireOpenRun } from './approve.mjs';
 import { ledgerIf } from './lifecycle.mjs';
 import { fileText, sectionValue } from './records.mjs';
@@ -377,7 +377,7 @@ function baseMeasure(ctx, id) {
     const cmd = catSub(`${k.dir}/${sid}.cmd`);
     if (cmd === '' || /[\t\n]/.test(cmd)) continue;
     let text = ''; try { text = readFileSync(`${k.dir}/${sid}.out`, 'utf8'); } catch { continue; }
-    for (const e of runnerEntriesAll(text)) if (!/[\t\n\r]/.test(e.name)) rows.push(`${cmd}\t${e.name}\t${e.ms}\n`);
+    for (const e of runnerEntriesAll(text, runnerShapes(ctx))) if (!/[\t\n\r]/.test(e.name)) rows.push(`${cmd}\t${e.name}\t${e.ms}\n`);
   }
   const body = rows.join('');
   writeFileSync(`${dir}/base-measure.tsv`, latin1Buf(body));

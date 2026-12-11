@@ -1,0 +1,14 @@
+ecosystem: cargo
+runner: cargo test
+command: cargo test
+exit_code: 0
+scenario: pass
+expected_class: passed
+source: docs
+evidence: https://github.com/rust-lang/book/blob/main/listings/ch11-writing-automated-tests/listing-11-01/output.txt
+note: documented format, not captured (the tool is not installed where this was written); the text follows the tool's documentation and source
+=== OUTPUT ===
+running 1 test
+test tests::it_works ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

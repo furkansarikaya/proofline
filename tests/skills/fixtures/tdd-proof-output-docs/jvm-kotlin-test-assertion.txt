@@ -1,0 +1,13 @@
+ecosystem: jvm
+runner: kotlin.test (default asserter)
+command: ./gradlew test
+exit_code: 1
+scenario: assertEquals(5, price) fails with the default asserter
+expected_class: assertion
+source: docs
+evidence: https://github.com/JetBrains/kotlin/blob/master/libraries/kotlin.test/common/src/main/kotlin/kotlin/test/DefaultAsserter.kt
+note: documented format, not captured (the tool is not installed where this was written); the text follows the tool's documentation and source
+=== OUTPUT ===
+MenuTest > pricesSoup FAILED
+    java.lang.AssertionError: Expected <5>, actual <0>.
+        at kotlin.test.DefaultAsserter.fail(DefaultAsserter.kt:16)

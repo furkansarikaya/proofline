@@ -1,0 +1,24 @@
+tool: .NET SDK 11.0.100, go 1.27.4, Ruby 4.0.10 with minitest 6.0.0 or Python 3.12.3, as the runner says (reviewer capture rb-test_flunk.txt, review round 1 of A456)
+ecosystem: ruby
+runner: minitest
+command: the reviewer's single-test or whole-project command for rb-test_flunk
+exit_code: 1
+scenario: rb-test_flunk (Crash*: a product exception, never RED; *Fail*, *Equal*, *Fa*, *Shouldly*, *That*: an assertion)
+expected_class: assertion
+source: captured
+captured: 2026-12-11 on macOS arm64, real run in a throwaway project by the reviewer
+redaction: the project directory written as /work; CRLF written as LF; nothing else changed
+=== OUTPUT ===
+Run options: -n test_flunk --seed 63950
+
+# Running:
+
+F
+
+Finished in 0.000285s, 3508.7724 runs/s, 3508.7724 assertions/s.
+
+  1) Failure:
+MenuTest#test_flunk [menu_test.rb:6]:
+price rule not implemented
+
+1 runs, 1 assertions, 1 failures, 0 errors, 0 skips
