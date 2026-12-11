@@ -4,7 +4,7 @@
 // from a few lines of C# with the compiler every Windows has (`csc.exe` of .NET Framework 4, under %WINDIR%): the program starts `node <script>` with its own arguments and returns the
 // exit status. The product resolver, its refusal list and its spawn are exercised unchanged; nothing is injected or weakened. Off Windows nothing here is used.
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const SOURCE = `using System; using System.Diagnostics; using System.IO; using System.Text;
@@ -32,11 +32,15 @@ class P {
 
 /** @type {string | undefined} */
 let launcher;
-/** The compiled launcher, built once per process inside DIR. @param {string} dir */
-function build(dir) {
+/** The folder of the one launcher: this process's own, inside the checkout (git-ignored `tests/core/.fake-tools`), removed when the process ends. Never a caller's folder: a sandbox removes
+ * its folder when its tests end, and a cached path into it would leave the next sandbox of the same process without a launcher (A457, issue 497). */
+const home = path.join(import.meta.dirname, '..', 'core', '.fake-tools', `launcher-${process.pid}`);
+/** The compiled launcher, built once per process. */
+function build() {
   if (launcher) return launcher;
-  mkdirSync(dir, { recursive: true });
-  const src = path.join(dir, 'launcher.cs'); const exe = path.join(dir, 'launcher.exe');
+  mkdirSync(home, { recursive: true });
+  process.once('exit', () => { rmSync(home, { recursive: true, force: true }); });
+  const src = path.join(home, 'launcher.cs'); const exe = path.join(home, 'launcher.exe');
   writeFileSync(src, SOURCE);
   const csc = path.join(process.env.WINDIR ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
   const r = spawnSync(csc, ['/nologo', '/target:exe', `/out:${exe}`, src], { encoding: 'utf8' });
@@ -47,11 +51,11 @@ function build(dir) {
 
 /**
  * On win32 `BIN/NAME.exe` that runs `node SCRIPT <arguments>`; elsewhere the caller writes its own `#!/bin/sh` file. BIN must be outside every temporary folder (the caller's rule).
- * @param {string} toolRoot a folder for the one compiled launcher @param {string} bin @param {string} name @param {string} script absolute path of the Node script
+ * @param {string} bin @param {string} name @param {string} script absolute path of the Node script
  */
-export function fakeExe(toolRoot, bin, name, script) {
+export function fakeExe(bin, name, script) {
   const exe = path.join(bin, `${name}.exe`);
-  copyFileSync(build(path.join(toolRoot, 'winfake')), exe);
+  copyFileSync(build(), exe);
   writeFileSync(`${exe}.cfg`, `${process.execPath}\n${script}\n`);
   return exe;
 }

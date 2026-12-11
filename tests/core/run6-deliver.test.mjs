@@ -78,7 +78,7 @@ function fakeBinUnderTmp() {
   if (process.platform === 'win32') {   // only a real .exe is found there at all (A252); the folder under the temporary folder is what makes it refused
     const script = path.join(b, 'gh.mjs');
     fsModule.writeFileSync(script, "process.stdout.write('OPEN false x x x x\\n');\n");
-    fakeExe(toolRoot, b, 'gh', script);
+    fakeExe(b, 'gh', script);
     return b;
   }
   fsModule.writeFileSync(path.join(b, 'gh'), '#!/bin/sh\necho "OPEN false x x x x"\n');

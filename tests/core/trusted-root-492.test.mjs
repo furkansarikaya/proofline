@@ -51,6 +51,9 @@ const ctxAt = (root, extra = {}) => { const o = io(root, /** @type {NodeJS.Proce
 /** trustedScripts of ROOT, or the stop message. @param {string} root @param {Record<string, string>} [extra] */
 const trusted = (root, extra) => { try { return ctxAt(root, extra).trustedScripts; } catch (e) { if (e instanceof ProoflineError) return `STOP ${e.message}`; throw e; } };
 const dotgit = () => path.join(wt, '.git');
+/** Rewrite the worktree's .git file with TEXT: remove it, then write a new one. On Windows git makes the file hidden, and Node's default `w` open of an existing hidden file is
+ * refused (EPERM: CreateFile with CREATE_ALWAYS fails on a hidden file); removing it first works on every platform (A457, issue 497). @param {string} text */
+const rewriteDotgit = (text) => { unlinkSync(dotgit()); writeFileSync(dotgit(), text); };
 /** Run FN with the worktree's .git tampered by TAMPER, then put the file back. @param {() => void} tamper @param {() => void} fn */
 function tampered(tamper, fn) {
   const keep = readFileSync(dotgit());
@@ -59,8 +62,8 @@ function tampered(tamper, fn) {
 
 /** The four tamper forms of the issue, plus a nested repository the role made with `git init`. */
 const TAMPERS = /** @type {Array<[string, () => void]>} */ ([
-  ['gitdir: /nonexistent/x', () => writeFileSync(dotgit(), 'gitdir: /nonexistent/x\n')],
-  ['pointed at another repository', () => writeFileSync(dotgit(), `gitdir: ${path.join(other, '.git').split(path.sep).join('/')}\n`)],
+  ['gitdir: /nonexistent/x', () => rewriteDotgit('gitdir: /nonexistent/x\n')],
+  ['pointed at another repository', () => rewriteDotgit(`gitdir: ${path.join(other, '.git').split(path.sep).join('/')}\n`)],
   ['deleted', () => unlinkSync(dotgit())],
   ['an empty folder', () => { unlinkSync(dotgit()); mkdirSync(dotgit()); }],
   ['a nested repository (git init)', () => { unlinkSync(dotgit()); git(wt, ['init', '-q']); }],
@@ -245,7 +248,7 @@ describe('AC-4: through the control plane, a tampered worktree runs none of its 
     const code = `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(m)}, 'x');\nexport function run() { return 0; }\nexport function commandTable() { return []; }\n`;
     for (const f of ['proofline-core.mjs', 'core/proc.mjs', 'core/capture.mjs']) writeFileSync(path.join(scripts, f), code);
     try {
-      tampered(() => writeFileSync(dotgit(), 'gitdir: /nonexistent/x\n'), () => {
+      tampered(() => rewriteDotgit('gitdir: /nonexistent/x\n'), () => {
         const hook = path.join(repo, 'adapters', 'claude', 'hooks', 'proofline-hook.mjs');
         const input = JSON.stringify({ cwd: wt, session_id: 's1', hook_event_name: 'UserPromptSubmit', prompt: 'hello' });
         spawnSync(process.execPath, [hook, 'prompt', 'claude'], { cwd: wt, env: cleanEnv({ CLAUDE_PROJECT_DIR: wt }), input, encoding: 'utf8', timeout: 120000 });
