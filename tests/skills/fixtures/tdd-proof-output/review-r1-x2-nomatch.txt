@@ -1,0 +1,14 @@
+tool: .NET SDK 11.0.100, go 1.27.4, Ruby 4.0.10 with minitest 6.0.0 or Python 3.12.3, as the runner says (reviewer capture x2-nomatch.txt, review round 1 of A456)
+ecosystem: dotnet
+runner: xunit2 VSTest
+command: the reviewer's single-test or whole-project command for x2-nomatch
+exit_code: 0
+scenario: x2-nomatch (Crash*: a product exception, never RED; *Fail*, *Equal*, *Fa*, *Shouldly*, *That*: an assertion)
+expected_class: no_tests
+source: captured
+captured: 2026-12-11 on macOS arm64, real run in a throwaway project by the reviewer
+redaction: the project directory written as /work; CRLF written as LF; nothing else changed
+=== OUTPUT ===
+Test run for /work/dn/V/bin/Debug/net11.0/V.dll (.NETCoreApp,Version=v11.0)
+A total of 1 test files matched the specified pattern.
+No test matches the given testcase filter `FullyQualifiedName~Nope` in /work/dn/V/bin/Debug/net11.0/V.dll

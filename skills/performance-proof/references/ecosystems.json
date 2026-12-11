@@ -107,6 +107,7 @@
         { "kind": "gitlab_image", "image": "node" }
       ],
       "migration_files": ["/(^|\\/)migrations\\/[0-9]{13,14}[-_][^/]+\\.(js|cjs|mjs|ts)$/", "/(^|\\/)migrations\\/Migration[0-9]{14}\\.(js|ts)$/"],
+      "test_paths": ["cypress/support/**", "cypress/**/*.cy.*", "e2e/**/*.page.*", "cypress/**/*.page.*"],
       "risky_paths": ["turbo.json", "nx.json", "lerna.json", "rush.json"],
       "commands": {
         "truth": "scripts",
@@ -150,7 +151,7 @@
           { "pattern": "/No tests found, exiting with code/", "runner": "jest", "source": "captured", "evidence": "npm-jest-no-tests" },
           { "pattern": "/No test files found/", "runner": "vitest", "source": "captured", "evidence": "npm-vitest-no-tests" },
           { "pattern": "/No test files found/", "runner": "mocha", "source": "docs", "evidence": "https://github.com/mochajs/mocha/blob/main/lib/cli/collect-files.cjs" },
-          { "pattern": "/^\\s*(ℹ|#)\\s*tests\\s+0\\b/m", "runner": "node:test", "source": "captured", "evidence": "npm-node-test-no-tests" },
+          { "pattern": "/^[ \\t]*(ℹ|#)[ \\t]*tests[ \\t]+0\\b/m", "runner": "node:test", "source": "captured", "evidence": "npm-node-test-no-tests" },
           { "pattern": "/^Could not find '/m", "runner": "node:test", "source": "captured", "evidence": "npm-node-test-missing-file" },
           { "pattern": "/The following filters did not match any test files/", "runner": "bun test", "source": "captured", "evidence": "npm-bun-test-no-tests" }
         ],
@@ -164,8 +165,12 @@
           { "pattern": "/AssertionError/", "runner": "node:test", "source": "captured", "evidence": "npm-node-test-assertion" },
           { "pattern": "/\\bexpect\\(received\\)\\.(not\\.)?to\\w+/", "runner": "bun test", "source": "captured", "evidence": "npm-bun-test-assertion" },
           { "pattern": "/\\bexpect\\(received\\)\\.(not\\.)?to\\w+/", "runner": "jest", "source": "captured", "evidence": "npm-jest-assertion" },
-          { "pattern": "/Expected:[\\s\\S]{0,400}?(Received|Actual):/", "runner": "bun test", "source": "captured", "evidence": "npm-bun-test-assertion" }
+          { "pattern": "/Expected:[\\s\\S]{0,100}?(Received|Actual):/", "runner": "bun test", "source": "captured", "evidence": "npm-bun-test-assertion" }
         ],
+        "passed": [
+          {"pattern": "/^[ \\t]*(ℹ|#) pass [1-9]/m", "runner": "node:test", "source": "captured", "evidence": "npm-node-test-pass", "unless": "/^[ \\t]*(ℹ|#) fail [1-9]/m"}
+        ],
+        "per_test_hint": "node --test prints \"✔ <test> (0.3ms)\" per test (spec reporter) or a duration_ms line per test (--test-reporter=tap)",
         "exit_codes": {
           "no_tests": [
             { "code": "1", "runner": "vitest", "source": "captured", "evidence": "npm-vitest-no-tests" },
@@ -218,6 +223,7 @@
         { "kind": "gitlab_image", "image": "python" }
       ],
       "migration_files": ["/(^|\\/)migrations\\/[0-9]{4}_[^/]+\\.py$/", "/(^|\\/)(alembic|migrations)\\/versions\\/[^/]+\\.py$/"],
+      "test_paths": ["**/tests.py", "conftest.py"],
       "risky_paths": ["tox.ini", "noxfile.py"],
       "commands": {
         "truth": "tools",
@@ -266,8 +272,23 @@
         ],
         "assertion": [
           { "pattern": "/AssertionError/", "runner": "unittest", "source": "captured", "evidence": "python-unittest-assertion" },
-          { "pattern": "/^E\\s+assert\\b/m", "runner": "pytest", "source": "captured", "evidence": "python-pytest-assertion" }
+          { "pattern": "/^E\\s+assert\\b/m", "runner": "pytest", "source": "captured", "evidence": "python-pytest-assertion" },
+          {"pattern": "/^E\\s+Failed: DID NOT RAISE\\b/m", "runner": "pytest", "source": "docs", "evidence": "https://docs.pytest.org/en/stable/how-to/assert.html#assertions-about-expected-exceptions"}
         ],
+        "frames": [
+          {"start": "/^FAIL: \\S+ \\(/", "end": "/^={10}|^Ran [0-9]{1,9} tests? in /", "runner": "unittest", "source": "captured", "evidence": "python-unittest-asserted-timed-out"},
+          {"start": "/^_{3,100} [^ _].* _{3}/", "end": "/^_{3,100} [^ _].* _{3}|^={3,100} .* ={3}/", "runner": "pytest", "source": "docs", "evidence": "https://docs.pytest.org/en/stable/how-to/output.html"},
+          {"start": "/^FAILED \\S+ - /", "end": "/^/", "runner": "pytest", "source": "docs", "evidence": "https://docs.pytest.org/en/stable/how-to/output.html"}
+        ],
+        "passed": [
+          {"pattern": "/^Ran [1-9][0-9]* tests? in [0-9.]+s\\s*\\n\\s*\\nOK\\b/m", "runner": "unittest", "source": "captured", "evidence": "python-unittest-pass"},
+          {"pattern": "/^=+ [1-9][0-9]* passed\\b/m", "runner": "pytest", "source": "docs", "evidence": "https://docs.pytest.org/en/stable/how-to/output.html"}
+        ],
+        "result_lines": [
+          {"pattern": "/^(?<duration>[0-9]{1,9}\\.[0-9]{1,9})s {2,12}(?<name>[A-Za-z_][A-Za-z0-9_]* \\([A-Za-z0-9_.]+\\))\\s*$/", "unit": "s", "status": "passed", "runner": "unittest", "source": "captured", "evidence": "python-unittest-pass-durations"},
+          {"pattern": "/^(?<duration>[0-9]{1,9}\\.[0-9]{1,9})s call {2,12}(?<name>\\S+)\\s*$/", "unit": "s", "status": "passed", "runner": "pytest", "source": "docs", "evidence": "https://docs.pytest.org/en/stable/how-to/usage.html#profiling-test-execution-duration"}
+        ],
+        "per_test_hint": "unittest: python -m unittest -v --durations 0 (Python 3.12 and later) prints \"0.001s  test_x (module.Class.test_x)\" per test; pytest: add -vv --durations=0 for \"0.00s call  path::test_x\" per test",
         "exit_codes": {
           "no_tests": [
             { "code": "5", "runner": "unittest", "source": "captured", "evidence": "python-unittest-no-tests" },
@@ -311,6 +332,7 @@
         { "kind": "gitlab_image", "image": "golang" }
       ],
       "migration_files": ["/(^|\\/)migrations\\/[0-9]+_[^/]+\\.go$/"],
+      "test_paths": ["**/testdata/**"],
       "risky_paths": [],
       "commands": {
         "truth": "tools",
@@ -344,9 +366,9 @@
         "status": "verified",
         "runners": ["go test"],
         "no_tests": [
-          { "pattern": "/\\[no test files\\]/", "runner": "go test", "source": "captured", "evidence": "go-test-no-test-files", "unless": "/^(--- FAIL|FAIL\\s)|^ok\\s+\\S+\\s+(\\(cached\\)|[0-9.]+s)\\s*$/m" },
-          { "pattern": "/\\[no tests to run\\]/", "runner": "go test", "source": "captured", "evidence": "go-test-no-tests-to-run", "unless": "/^(--- FAIL|FAIL\\s)|^ok\\s+\\S+\\s+(\\(cached\\)|[0-9.]+s)\\s*$/m" },
-          { "pattern": "/testing: warning: no tests to run/", "runner": "go test", "source": "captured", "evidence": "go-test-no-tests-to-run-v", "unless": "/^(--- FAIL|FAIL\\s)|^ok\\s+\\S+\\s+(\\(cached\\)|[0-9.]+s)\\s*$/m" }
+          { "pattern": "/\\[no test files\\]/", "runner": "go test", "source": "captured", "evidence": "go-test-no-test-files", "unless": "/^(--- FAIL|FAIL\\s)|^ok  \\t[^\\t\\n]+\\t(\\(cached\\)|[0-9.]+s)$/m" },
+          { "pattern": "/\\[no tests to run\\]/", "runner": "go test", "source": "captured", "evidence": "go-test-no-tests-to-run", "unless": "/^(--- FAIL|FAIL\\s)|^ok  \\t[^\\t\\n]+\\t(\\(cached\\)|[0-9.]+s)$/m" },
+          { "pattern": "/testing: warning: no tests to run/", "runner": "go test", "source": "captured", "evidence": "go-test-no-tests-to-run-v", "unless": "/^(--- FAIL|FAIL\\s)|^ok  \\t[^\\t\\n]+\\t(\\(cached\\)|[0-9.]+s)$/m" }
         ],
         "compile": [
           { "pattern": "/\\[build failed\\]/", "runner": "go test", "source": "captured", "evidence": "go-test-build-failed" },
@@ -355,8 +377,15 @@
           { "pattern": "/cannot use .+ as .+ value/", "runner": "go test", "source": "captured", "evidence": "go-test-type-error" }
         ],
         "assertion": [
-          { "pattern": "/^\\s*--- FAIL: [\\s\\S]*?_test\\.go:\\d+:/m", "runner": "go test", "source": "captured", "evidence": "go-test-assertion" }
+          { "pattern": "/^[ \\t]*--- FAIL: [\\s\\S]*?_test\\.go:\\d+:/m", "runner": "go test", "source": "captured", "evidence": "go-test-assertion" }
         ],
+        "frames": [
+          {"start": "/^\\s*--- FAIL: /", "end": "/^(\\S|\\s*--- (FAIL|PASS|SKIP): |\\s*=== )/", "runner": "go test", "source": "captured", "evidence": "go-test-asserted-syntax"}
+        ],
+        "passed": [
+          {"pattern": "/^ok  \\t[^\\t\\n]+\\t(\\(cached\\)|[0-9.]+s)$/m", "runner": "go test", "source": "captured", "evidence": "go-test-pass", "unless": "/^(--- FAIL|FAIL\\s)/m"}
+        ],
+        "per_test_hint": "go test -v prints \"--- PASS: TestX (0.00s)\" per test",
         "exit_codes": {
           "no_tests": [
             { "code": "0", "runner": "go test", "source": "captured", "evidence": "go-test-no-test-files" }
@@ -404,6 +433,7 @@
         { "kind": "match", "file": "build.gradle", "flatten": "true", "pattern": "JavaLanguageVersion\\.of\\(([0-9]+)\\)", "group": "1" }
       ],
       "migration_files": ["/(^|\\/)db\\/migration\\/(V[0-9][0-9._]*__|U[0-9][0-9._]*__|R__)[^/]+\\.sql$/", "/(^|\\/)db\\/changelog\\/[^\\n]*\\.(xml|yaml|yml|json|sql)$/"],
+      "test_paths": ["**/src/integrationTest/**", "**/src/testFixtures/**"],
       "risky_paths": ["gradlew", "gradlew.bat", "mvnw", "mvnw.cmd", "**/buildSrc/**", "**/build-logic/**", "**/.mvn/**"],
       "migration_paths": ["**/db/changelog/**"],
       "commands": {
@@ -453,8 +483,10 @@
         ],
         "assertion": [
           { "pattern": "/AssertionFailedError/", "runner": "junit 5", "source": "docs", "evidence": "https://github.com/ota4j-team/opentest4j/blob/main/src/main/java/org/opentest4j/AssertionFailedError.java" },
-          { "pattern": "/ComparisonFailure/", "runner": "junit 4", "source": "docs", "evidence": "https://github.com/junit-team/junit4/blob/main/src/main/java/org/junit/ComparisonFailure.java" }
+          { "pattern": "/ComparisonFailure/", "runner": "junit 4", "source": "docs", "evidence": "https://github.com/junit-team/junit4/blob/main/src/main/java/org/junit/ComparisonFailure.java" },
+          {"pattern": "/\\bjava\\.lang\\.AssertionError\\b/", "runner": "junit 4", "source": "docs", "evidence": "https://github.com/junit-team/junit4/blob/main/src/main/java/org/junit/Assert.java"}
         ],
+        "per_test_hint": "Maven Surefire and Gradle print no per-test duration on the console by default (their XML reports hold it, and the control plane does not read them): record the duration from a single-test command's wall time",
         "exit_codes": {
           "no_tests": [],
           "compile": [],
@@ -533,6 +565,10 @@
           { "pattern": "/assertion `left (==|!=) right` failed/", "runner": "cargo test", "source": "docs", "evidence": "https://github.com/rust-lang/book/blob/main/listings/ch11-writing-automated-tests/no-listing-04-bug-in-add-two/output.txt" },
           { "pattern": "/assertion failed: /", "runner": "cargo test", "source": "docs", "evidence": "https://github.com/rust-lang/book/blob/main/listings/ch11-writing-automated-tests/no-listing-03-introducing-a-bug/output.txt" }
         ],
+        "passed": [
+          {"pattern": "/^test result: ok\\. [1-9][0-9]* passed; 0 failed/m", "runner": "cargo test", "source": "docs", "evidence": "https://github.com/rust-lang/book/blob/main/listings/ch11-writing-automated-tests/listing-11-01/output.txt"}
+        ],
+        "per_test_hint": "cargo test prints no per-test duration on stable Rust (--report-time is unstable): record the duration from a single-test command's wall time",
         "exit_codes": {
           "no_tests": [
             { "code": "0", "runner": "cargo test", "source": "docs", "evidence": "https://github.com/rust-lang/cargo/blob/master/doc/man/includes/section-exit-status.md" }
@@ -581,6 +617,7 @@
         { "kind": "tool_versions", "names": ["dotnet", "dotnet-core"] }
       ],
       "migration_files": ["/(^|\\/)Migrations\\/[0-9]{14}_[^/]+\\.cs$/"],
+      "test_paths": ["**/*.Tests/**", "**/*.Tests.*/**", "**/*.UnitTests/**", "**/*.UnitTests.*/**", "**/*.IntegrationTests/**", "**/*.IntegrationTests.*/**", "**/*.FunctionalTests/**", "**/*.FunctionalTests.*/**"],
       "risky_paths": ["Directory.Build.rsp", "*.sln", "*.slnx"],
       "generated_paths": ["**/Migrations/*.Designer.cs", "**/Migrations/*ModelSnapshot.cs"],
       "commands": {
@@ -623,8 +660,8 @@
         "status": "verified",
         "runners": ["vstest","microsoft.testing.platform","xunit","nunit","mstest"],
         "no_tests": [
-          { "pattern": "/No test is available in/", "runner": "vstest", "source": "captured", "evidence": "dotnet-xunit3-vstest-no-tests", "unless": "/^\\s*(Passed|Failed)!\\s+- /m" },
-          { "pattern": "/No test matches the given testcase filter/", "runner": "vstest", "source": "captured", "evidence": "dotnet-xunit3-vstest-no-tests-filter", "unless": "/^\\s*(Passed|Failed)!\\s+- /m" },
+          { "pattern": "/No test is available in/", "runner": "vstest", "source": "captured", "evidence": "dotnet-xunit3-vstest-no-tests", "unless": "/^[ \\t]*(Passed|Failed)! +- /m" },
+          { "pattern": "/No test matches the given testcase filter/", "runner": "vstest", "source": "captured", "evidence": "dotnet-xunit3-vstest-no-tests-filter", "unless": "/^[ \\t]*(Passed|Failed)! +- /m" },
           { "pattern": "/Zero tests ran/", "runner": "microsoft.testing.platform", "source": "captured", "evidence": "dotnet-xunit3-mtp-no-tests", "unless": "/\\([^()|]+\\|[^()|]+\\) (passed|failed) |^Exit code: (?!8\\b)\\d+/m" }
         ],
         "compile": [
@@ -640,10 +677,30 @@
         ],
         "assertion": [
           { "pattern": "/Assert\\.\\w+\\(\\) Failure/", "runner": "xunit", "source": "captured", "evidence": "dotnet-xunit3-vstest-assertion" },
-          { "pattern": "/^\\s*Expected: .+\\n\\s*But was:\\s/m", "runner": "nunit", "source": "captured", "evidence": "dotnet-nunit-vstest-assertion" },
+          { "pattern": "/^[ \\t]*Expected: .+\\n[ \\t]*But was:\\s/m", "runner": "nunit", "source": "captured", "evidence": "dotnet-nunit-vstest-assertion" },
           { "pattern": "/\\bAssertion failed\\. Expected/", "runner": "mstest 4", "source": "captured", "evidence": "dotnet-mstest-vstest-assertion" },
-          { "pattern": "/\\bAssert\\.\\w+ failed\\./", "runner": "mstest 3", "source": "captured", "evidence": "dotnet-mstest3-vstest-assertion" }
+          { "pattern": "/\\bAssert\\.\\w+ failed\\./", "runner": "mstest 3", "source": "captured", "evidence": "dotnet-mstest3-vstest-assertion" },
+          {"pattern": "/^ {0,8}Error Message:\\n +(?![A-Za-z_][\\w`+\\[\\]<>,]*\\.[\\w.`+\\[\\]<>,]* ?: |[A-Z]\\w* : |Test method \\S+ threw exception|Test execution timed out|Test exceeded Timeout|Test '[^'\\n]*' exceeded)\\S/m", "runner": "vstest (xunit, nunit: an assertion's message is printed without its type, any other exception as Namespace.Type : message, or Type : message for a type of the global namespace)", "source": "captured", "evidence": "dotnet-xunit2-vstest-fail-call"},
+          {"pattern": "/^failed .*\\)\\n +(?![A-Za-z_][\\w`+\\[\\]<>,]*\\.[\\w.`+\\[\\]<>,]* ?: |[A-Z]\\w* : |Test method \\S+ threw exception|Test execution timed out|Test exceeded Timeout|Test '[^'\\n]*' exceeded|from )\\S/m", "runner": "microsoft.testing.platform (xunit, nunit: the message line comes first)", "source": "captured", "evidence": "dotnet-xunit3-mtp-fail-call"},
+          {"pattern": "/^failed .*\\)\\n +from .*\\n +(?![A-Za-z_][\\w`+\\[\\]<>,]*\\.[\\w.`+\\[\\]<>,]* ?: |Test method \\S+ threw exception|Test execution timed out|Test exceeded Timeout|Test '[^'\\n]*' exceeded)\\S/m", "runner": "microsoft.testing.platform (mstest: the from line comes first)", "source": "captured", "evidence": "dotnet-mstest-mtp-assert-are-equal"},
+          {"pattern": "/^ *(Shouldly\\.ShouldAssertException|FluentAssertions\\.Execution\\.AssertionFailedException) ?: /m", "runner": "shouldly, fluentassertions (the assertion types printed with their name)", "source": "captured", "evidence": "dotnet-mstest-vstest-fluent"}
         ],
+        "frames": [
+          {"start": "/^\\s*Error Message:\\s*$/", "end": "/^\\s*(Stack Trace:|Standard Output Messages:|(Passed|Failed|Skipped) \\S)|^(Passed|Failed)!/", "runner": "vstest", "source": "captured", "evidence": "dotnet-xunit2-vstest-asserted-timed-out"},
+          {"start": "/^failed /", "end": "/^((failed|passed|skipped) |Exit code: |Test run summary: )|\\) (passed|failed) \\[|\\) failed with [0-9]+ error/", "runner": "microsoft.testing.platform", "source": "captured", "evidence": "dotnet-xunit3-mtp-asserted-timed-out"}
+        ],
+        "passed": [
+          {"pattern": "/^[ \\t]*Passed! +- Failed: +0, Passed: +[1-9]/m", "runner": "vstest", "source": "captured", "evidence": "dotnet-xunit2-vstest-pass"},
+          {"pattern": "/^Test Run Successful\\./m", "runner": "vstest", "source": "captured", "evidence": "dotnet-xunit2-vstest-pass-normal"},
+          {"pattern": "/^Test run summary: Passed!/m", "runner": "microsoft.testing.platform", "source": "captured", "evidence": "dotnet-xunit3-mtp-pass-filter"}
+        ],
+        "result_lines": [
+          {"pattern": "/^ {0,8}Passed (?<name>[^ ].*?) \\[(?<below>< )?(?<duration>[0-9]{1,9}) (?<unit>ms|s)\\]$/", "status": "passed", "runner": "vstest", "source": "captured", "evidence": "dotnet-xunit2-vstest-pass-normal"},
+          {"pattern": "/^ {0,8}Failed (?<name>[^ ].*?) \\[[^\\]]*\\]$/", "status": "failed", "runner": "vstest", "source": "captured", "evidence": "dotnet-xunit2-vstest-fail-call"},
+          {"pattern": "/^passed (?<name>[^ ].*?) \\((?<duration>[0-9]{1,9})(?<unit>ms)\\)$/", "status": "passed", "runner": "microsoft.testing.platform", "source": "captured", "evidence": "dotnet-xunit3-mtp-pass-detailed"},
+          {"pattern": "/^failed (\\(canceled\\) )?(?<name>[^ ].*?) \\([^()]*\\)$/", "status": "failed", "runner": "microsoft.testing.platform", "source": "captured", "evidence": "dotnet-xunit3-mtp-fail-call"}
+        ],
+        "per_test_hint": "VSTest: dotnet test --logger \"console;verbosity=normal\" prints \"Passed <test> [3 ms]\" per test; Microsoft.Testing.Platform: dotnet test --output Detailed prints \"passed <test> (8ms)\"",
         "exit_codes": {
           "no_tests": [
             { "code": "0", "runner": "vstest", "source": "captured", "evidence": "dotnet-xunit3-vstest-no-tests" },
@@ -768,6 +825,7 @@
         { "kind": "gitlab_image", "image": "ruby" }
       ],
       "migration_files": ["/(^|\\/)db\\/migrate\\/[0-9]+_[^/]+\\.rb$/"],
+      "test_paths": ["spec/**/*_spec.rb", "spec/spec_helper.rb", "spec/rails_helper.rb", "spec/support/**"],
       "risky_paths": ["Rakefile"],
       "commands": {
         "truth": "tools",
@@ -805,10 +863,24 @@
           { "pattern": "/SyntaxError/", "runner": "minitest", "source": "captured", "evidence": "ruby-minitest-syntax" }
         ],
         "assertion": [
-          { "pattern": "/^\\s*expected: .+\\n\\s*got: /m", "runner": "rspec", "source": "docs", "evidence": "https://github.com/rspec/rspec-core/blob/main/features/expectation_framework_integration/aggregating_failures.feature" },
-          { "pattern": "/Expected:[\\s\\S]{0,400}?Actual:/", "runner": "minitest", "source": "captured", "evidence": "ruby-minitest-assertion" },
-          { "pattern": "/> expected but was\\s*\\n</", "runner": "test-unit", "source": "captured", "evidence": "ruby-test-unit-assertion" }
+          { "pattern": "/^[ \\t]*expected: .+\\n[ \\t]*got: /m", "runner": "rspec", "source": "docs", "evidence": "https://github.com/rspec/rspec-core/blob/main/features/expectation_framework_integration/aggregating_failures.feature" },
+          { "pattern": "/Expected:[\\s\\S]{0,100}?Actual:/", "runner": "minitest", "source": "captured", "evidence": "ruby-minitest-assertion" },
+          { "pattern": "/> expected but was\\s*\\n</", "runner": "test-unit", "source": "captured", "evidence": "ruby-test-unit-assertion" },
+          {"pattern": "/^  [0-9]{1,6}\\) Failure:$/m", "runner": "minitest", "source": "captured", "evidence": "ruby-minitest-assert"},
+          {"pattern": "/^ {0,9}Failure\\/Error: [^\\n]*\\n\\n? {0,9}expected\\b/m", "runner": "rspec", "source": "docs", "evidence": "https://github.com/rspec/rspec-expectations/blob/main/features/built_in_matchers/include.feature"}
         ],
+        "frames": [
+          {"start": "/^  [0-9]{1,6}\\) Failure:$/", "end": "/^  [0-9]{1,6}\\) (Failure|Error|Skipped):|^[0-9]{1,9} (runs|tests), /", "runner": "minitest", "source": "captured", "evidence": "ruby-minitest-asserted-timed-out"}
+        ],
+        "passed": [
+          {"pattern": "/\\b[1-9][0-9]* runs, [0-9]+ assertions, 0 failures, 0 errors\\b/", "runner": "minitest", "source": "captured", "evidence": "ruby-minitest-pass"},
+          {"pattern": "/\\b[1-9][0-9]* examples?, 0 failures\\b/", "runner": "rspec", "source": "docs", "evidence": "https://github.com/rspec/rspec-core/blob/main/features/command_line/exit_status.feature"}
+        ],
+        "result_lines": [
+          {"pattern": "/^(?<name>[A-Z][A-Za-z0-9_:]*#\\S+) = (?<duration>[0-9]{1,9}\\.[0-9]{1,9}) s = \\.\\s*$/", "unit": "s", "status": "passed", "runner": "minitest", "source": "captured", "evidence": "ruby-minitest-pass-v"},
+          {"pattern": "/^(?<name>[A-Z][A-Za-z0-9_:]*#\\S+) = [0-9.]{1,20} s = [FE]\\s*$/", "status": "failed", "runner": "minitest", "source": "captured", "evidence": "ruby-minitest-pass-v"}
+        ],
+        "per_test_hint": "Minitest: add -v (ruby -Itest <file> -v, or TESTOPTS=-v with rake test) to print \"<Class>#<test> = 0.00 s = .\" per test",
         "exit_codes": {
           "no_tests": [
             { "code": "0", "runner": "minitest", "source": "captured", "evidence": "ruby-minitest-no-tests" },
@@ -852,6 +924,7 @@
         { "kind": "tool_versions", "names": ["swift"] },
         { "kind": "match", "file": "Package.swift", "pattern": "^// swift-tools-version:? *([0-9][0-9.]*)", "group": "1", "spec_prefix": ">=" }
       ],
+      "test_paths": ["Tests/*Tests/**"],
       "risky_paths": [],
       "commands": {
         "truth": "tools",
@@ -899,6 +972,10 @@
           { "pattern": "/XCTAssert\\w* failed/", "runner": "XCTest", "source": "captured", "evidence": "swift-xctest-assertion" },
           { "pattern": "/Expectation failed:/", "runner": "swift-testing", "source": "captured", "evidence": "swift-testing-assertion" }
         ],
+        "passed": [
+          {"pattern": "/Executed [1-9][0-9]* tests?, with 0 failures/", "runner": "XCTest", "source": "captured", "evidence": "swift-xctest-pass"},
+          {"pattern": "/Test run with [1-9][0-9]* tests? .*passed after/", "runner": "swift-testing", "source": "captured", "evidence": "swift-testing-pass"}
+        ],
         "exit_codes": {
           "no_tests": [
             { "code": "0", "runner": "swift test", "source": "captured", "evidence": "swift-xctest-no-tests" },
@@ -941,6 +1018,7 @@
         { "kind": "tool_versions", "names": ["dart"] },
         { "kind": "match", "file": "pubspec.yaml", "pattern": "^  sdk: *[\"']?([\\^><=~0-9][^\"']*)", "group": "1" }
       ],
+      "test_paths": ["integration_test/**"],
       "risky_paths": ["melos.yaml", "analysis_options.yaml"],
       "commands": {
         "truth": "tools",
@@ -982,7 +1060,7 @@
           { "pattern": "/Failed to load \"/", "runner": "dart test", "source": "docs", "evidence": "https://github.com/dart-lang/test/blob/master/pkgs/test_core/lib/src/runner/load_exception.dart" }
         ],
         "assertion": [
-          { "pattern": "/^\\s*Expected: .+\\n\\s*Actual: /m", "runner": "dart test", "source": "docs", "evidence": "https://github.com/dart-lang/test/blob/master/pkgs/matcher/lib/src/expect/expect.dart" }
+          { "pattern": "/^[ \\t]*Expected: .+\\n[ \\t]*Actual: /m", "runner": "dart test", "source": "docs", "evidence": "https://github.com/dart-lang/test/blob/master/pkgs/matcher/lib/src/expect/expect.dart" }
         ],
         "exit_codes": {
           "no_tests": [

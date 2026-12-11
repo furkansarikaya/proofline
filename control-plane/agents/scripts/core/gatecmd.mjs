@@ -29,6 +29,7 @@ import { ledgerToken } from './questions.mjs';
 import { evidenceTargets, fieldOf, fileLines, fileText, gateField, gatesEnforced, planScope, scopePaths, authorizedPath, sectionValue } from './records.mjs';
 import { requireRun, runDir } from './runs.mjs';
 import { expandWords } from './shellglob.mjs';
+import { testSidePath } from './testpaths.mjs';
 import { runSecretScan } from './secretscan.mjs';
 import { exemptedPath, verifyFreeze } from './commands/verify.mjs';
 import { headSha } from './git.mjs';
@@ -82,16 +83,13 @@ export function secretScanCommand(ctx, args) {
 
 // ---- worker-evidence -----------------------------------------------------------------------------------------------------------------
 
-/** `test_like_path P` @param {string} p */
-function testLikePath(p) {
-  return /^(.*_test\..*|.*\.test\..*|.*\.spec\..*|.*Test\..*|.*Tests\..*|test_.*|.*\/test_.*|test\/.*|tests\/.*|.*\/test\/.*|.*\/tests\/.*|__tests__\/.*|.*\/__tests__\/.*|spec\/.*|.*\/spec\/.*)$/s.test(p);
-}
-
 /**
- * `green_after_change OLD NEW`. A455: a migration file (`mig`) is neither a test nor the implementation file the cycle must change; its change counts for nothing here.
- * @param {string} old @param {string} snapshot @param {(p: string) => boolean} mig
+ * `green_after_change OLD NEW`. A455: a migration file (`mig`) is neither a test nor the implementation file the cycle must change; its change counts for nothing here. A456 (issue 488
+ * C-5): the test side is testpaths.mjs `testSidePath` (`side`), the ONE test-path rule plus the test-data folders; the regular expression that stood here (`LoadTest.Core/` was a test,
+ * `App.Tests/` and `spec/models/x_spec.rb` were not) is gone.
+ * @param {string} old @param {string} snapshot @param {(p: string) => boolean} mig @param {(p: string) => boolean} side
  */
-function greenAfterChange(old, snapshot, mig) {
+function greenAfterChange(old, snapshot, mig, side) {
   const oldLines = new Set(old.split(';'));
   let impl = false;
   let changedImpl = false;
@@ -100,7 +98,7 @@ function greenAfterChange(old, snapshot, mig) {
     if (e === '') continue;
     const p = e.slice(0, e.lastIndexOf('='));
     if (mig(p)) continue;
-    const t = testLikePath(p);
+    const t = side(p);
     if (!t) impl = true;
     if (!oldLines.has(e)) { changed = true; if (!t) changedImpl = true; }
   }
@@ -111,16 +109,16 @@ function greenAfterChange(old, snapshot, mig) {
  * A423 (issue 430 AC-1): a GREEN that follows a test-only change. The snapshot holds an implementation file, and every implementation file has the content an earlier GREEN or FIX record of the path
  * already saw: no implementation changed since a GREEN, so this GREEN claims nothing about an implementation without a RED (a test split or a test fix of a fix round). A scope of test files only is
  * not relaxed (there the tests are the implementation). A455: a migration file (`mig`) is no implementation file here either.
- * @param {string} prev the scope_snapshot of that GREEN or FIX record @param {string} snapshot @param {(p: string) => boolean} mig
+ * @param {string} prev the scope_snapshot of that GREEN or FIX record @param {string} snapshot @param {(p: string) => boolean} mig @param {(p: string) => boolean} side the test side (A456)
  */
-function implUnchangedSince(prev, snapshot, mig) {
+function implUnchangedSince(prev, snapshot, mig, side) {
   if (prev === '') return false;
   const prevLines = new Set(prev.split(';'));
   let impl = false;
   for (const e of snapshot.split(';')) {
     if (e === '') continue;
     const ep = e.slice(0, e.lastIndexOf('='));
-    if (testLikePath(ep) || mig(ep)) continue;
+    if (side(ep) || mig(ep)) continue;
     impl = true;
     if (!prevLines.has(e)) return false;
   }
@@ -240,6 +238,7 @@ function recordEvidence(ctx, id, dir, topology, phase, result, stdin, quiet = fa
   const evdir = `${dir}/worker-evidence`;
   const snapshot = scopeSnapshot(ctx, scopePaths(sc.rows));
   const plan = fileLines(ctx, `${dir}/PLAN.md`);
+  const side = (/** @type {string} */ p) => testSidePath(ctx, p);   // A456 (issue 488 C-5): the ONE test-path rule plus the test-data folders
   const mig = (/** @type {string} */ p) => migrationFile(ctx, p);   // A455 (issue 488 B-5): a migration file needs no RED and is not the file a GREEN must have changed
   const migNote = migrationExemptNote(expandWords(scopePaths(sc.rows).join('\n'), ctx.cwd).filter((p) => exemptedPath(plan, p) === '' && mig(p)));   // the scope's migration files, named in the answer (A455)
   if (phase === 'GREEN' || phase === 'REFACTOR') {
@@ -249,8 +248,8 @@ function recordEvidence(ctx, id, dir, topology, phase, result, stdin, quiet = fa
       if (red === '') fail(`${phase} evidence rejected: no RED evidence for ${p} yet; record RED (the failing test, before the fix) first`);
       if (phase === 'GREEN') {
         const old = fieldOf(fileLines(ctx, red), 'scope_snapshot');
-        const sinceGreen = (/** @type {string} */ ph) => { const f = latestEvidence(ctx, evdir, ph, p); return f !== '' && implUnchangedSince(fieldOf(fileLines(ctx, f), 'scope_snapshot'), snapshot, mig); };
-        if (old !== '' && !greenAfterChange(old, snapshot, mig) && !sinceGreen('GREEN') && !sinceGreen('FIX')) {
+        const sinceGreen = (/** @type {string} */ ph) => { const f = latestEvidence(ctx, evdir, ph, p); return f !== '' && implUnchangedSince(fieldOf(fileLines(ctx, f), 'scope_snapshot'), snapshot, mig, side); };
+        if (old !== '' && !greenAfterChange(old, snapshot, mig, side) && !sinceGreen('GREEN') && !sinceGreen('FIX')) {
           fail(`GREEN evidence rejected: no implementation file changed since the RED record for ${p}; make the fix, then record GREEN. Your own work: record RED before the fix next time. A change that someone else left in the tree before you started: save the file to scratch, put it back to the base content (git show <base>:<path>, or a failing stub for a new file; never delete a file), record RED, restore it, record GREEN, all in one turn (A198)${migNote === '' ? '' : `; a migration file is no implementation file here: ${migNote.trim()}`}`);
         }
       } else if (latestEvidence(ctx, evdir, 'GREEN', p) === '' && latestEvidence(ctx, evdir, 'FIX', p) === '') fail(`REFACTOR evidence rejected: no GREEN evidence for ${p} yet`);

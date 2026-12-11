@@ -1,0 +1,14 @@
+ecosystem: ruby
+runner: rspec
+command: bundle exec rspec
+exit_code: 0
+scenario: pass
+expected_class: passed
+source: docs
+evidence: https://github.com/rspec/rspec-core/blob/main/features/command_line/exit_status.feature
+note: documented format, not captured (the tool is not installed where this was written); the text follows the tool's documentation and source
+=== OUTPUT ===
+.
+
+Finished in 0.00123 seconds (files took 0.05 seconds to load)
+1 example, 0 failures

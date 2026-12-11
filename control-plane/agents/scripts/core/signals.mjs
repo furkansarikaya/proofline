@@ -13,6 +13,8 @@ import { baselineFingerprint, pathFingerprint } from './fingerprint.mjs';
 import { git, addedLines, cQuote, catBatch, diffNames, numstat, objectExists, show, untrackedPaths, sortUnique } from './git.mjs';
 import { ecosystemRows, flattenDefinition } from './ecodata.mjs';
 import { coreDefinition, trustedDefinition } from './commandenv.mjs';
+import { presentEcosystems } from './discover.mjs';
+import { unsafePattern } from './regexsafe.mjs';
 import { sha256 } from './hash.mjs';
 import { asciiLower } from './shellglob.mjs';
 import { isFile } from './paths.mjs';
@@ -402,7 +404,9 @@ export function riskLegacyFrozen(ctx, dir) {
 /**
  * A340: a path that is test code for the visual decisions. Deliberately STRICTER than `testCodePath` (which also reads `*Test.*` and any `test/` folder): `ABTest.tsx`, `HearingTest.vue` and
  * `src/app/test/page.tsx` are product UI. Test code is a file named `*.test.*` or `*.spec.*`, a file named `*_test.*` unless it is an unambiguous UI type (`speed_test.tsx`, `hearing_test.vue`
- * are UI), a path under a root-level `tests/`, `test/`, `__tests__/`, `spec/`, `e2e/` or `cypress/` folder, or one with a `__tests__/` segment. The comparison ignores case.
+ * are UI), a path under a root-level `tests/`, `test/`, `__tests__/`, `spec/`, `e2e/` or `cypress/` folder, or one with a `__tests__/` segment. The comparison ignores case. A456 (issue 488 C-5):
+ * the generic part stays this deliberately stricter copy (the UI names above are product), and the per-ecosystem test layouts of `trustedTestPaths` (the data the ONE test-path rule of
+ * testpaths.mjs reads) count here too; tests/core/tdd-paths-488.test.mjs keeps the two in step.
  * @param {Context} ctx @param {string} p
  */
 export function strictTestPath(ctx, p) {
@@ -416,12 +420,14 @@ export function strictTestPath(ctx, p) {
 function uiData(ctx) {
   return ctx.once('ui-data', () => {
     const eco = ecosystemSets(ctx);
-    return { always: words(eco.ui), ambiguous: words(eco.uiAmbiguous), front: asciiLower(`${eco.uiDirs} ${designSurfacePaths(ctx)}`), exclude: eco.uiExclude };
+    return { always: words(eco.ui), ambiguous: words(eco.uiAmbiguous), front: asciiLower(`${eco.uiDirs} ${designSurfacePaths(ctx)}`), exclude: eco.uiExclude, tests: trustedTestPaths(ctx) };
   });
 }
 
-/** @param {{ always: string[] }} d @param {string} p */
+/** @param {{ always: string[], tests?: string }} d @param {string} p */
 function strictTestWith(d, p) {
+  // A456: a test layout of an ecosystem (`*.Tests/`, `spec/**/*.rb`, `tests.py`, SwiftPM `Tests/`: per-ecosystem `test_paths`, the same data testpaths.mjs reads) is test code here too
+  if (d.tests && pathMatches(p, d.tests)) return true;
   const l = asciiLower(p);
   const b = l.slice(l.lastIndexOf('/') + 1);
   if (/\.(test|spec)\.[^/]*$/.test(b)) return true;
@@ -487,18 +493,47 @@ export function migrationGlobs(ctx) {
  */
 export function trustedMigrationSets(ctx) {
   return ctx.once('eco-trusted-migration', () => {
-    const data = typeof (/** @type {any} */ (ctx).trustedScripts) === 'string' ? trustedDefinition(ctx) : coreDefinition();
     /** @type {Array<RegExp | string>} */ const files = []; /** @type {string[]} */ const gen = [];
-    if (!data) return { files, generated: '' };
-    let rows; try { rows = flattenDefinition(data); } catch { return { files, generated: '' }; }
+    const rows = trustedRows(ctx);
+    if (!rows) return { files, generated: '' };
     for (const [id, key, val] of rows) {
       if (key === 'migration_files' && val !== '') {
         const m = /^\/(.*)\/([a-z]*)$/s.exec(val);
-        if (m) { try { files.push(new RegExp(m[1] ?? '', m[2])); } catch { /* an invalid pattern exempts nothing */ } } else files.push(val);
+        // A456 T6: a pattern that does not compile or can backtrack badly exempts nothing (regexsafe.mjs, the check the validator applies)
+        if (m) { if (unsafePattern(m[1] ?? '', m[2] ?? '') === '') files.push(new RegExp(m[1] ?? '', m[2])); } else files.push(val);
       }
       if (id !== '*' && key === 'generated_paths' && val !== '' && !gen.includes(val)) gen.push(val);
     }
     return { files, generated: gen.join(' ') };
+  });
+}
+
+/** The flat rows of the TRUSTED definition (commandenv.mjs `trustedDefinition`, else the running core's own copy), or null when it cannot be read. @param {Context} ctx @returns {string[][] | null} */
+function trustedRows(ctx) {
+  return ctx.once('eco-trusted-rows', () => {
+    const data = typeof (/** @type {any} */ (ctx).trustedScripts) === 'string' ? trustedDefinition(ctx) : coreDefinition();
+    if (!data) return null;
+    try { return flattenDefinition(data); } catch { return null; }
+  });
+}
+
+/**
+ * A456 (issue 488 C-5, T10): the `test_paths` of the ecosystems the project has (discover.mjs `presentEcosystems` on the project root, the reader `command_env` uses), from the TRUSTED
+ * definition, space-joined: the test layouts of an ecosystem by its own convention. They REMOVE a demand (a test path has no TDD demand, no scope count, no sibling lookup, and most
+ * review gates skip it), so a run worktree's copy, which a role can edit, is never read, and a layout of an ecosystem the project does not have (`tests.py` in a Go project) never
+ * applies. @param {Context} ctx @returns {string}
+ */
+export function trustedTestPaths(ctx) {
+  return ctx.once('eco-trusted-test-paths', () => {
+    const data = typeof (/** @type {any} */ (ctx).trustedScripts) === 'string' ? trustedDefinition(ctx) : coreDefinition();
+    if (!data || !Array.isArray(data.ecosystems)) return '';
+    let ids; try { ids = presentEcosystems(ctx.root, data); } catch { return ''; }
+    /** @type {string[]} */ const out = [];
+    for (const e of data.ecosystems) {
+      if (!ids.includes(e?.id) || !Array.isArray(e.test_paths)) continue;
+      for (const val of e.test_paths) if (typeof val === 'string' && val !== '' && !/\s/.test(val) && !out.includes(val)) out.push(val);
+    }
+    return out.join(' ');
   });
 }
 

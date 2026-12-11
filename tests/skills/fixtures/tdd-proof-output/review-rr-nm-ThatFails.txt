@@ -1,0 +1,41 @@
+tool: .NET SDK 11.0.100, go 1.27.4, Ruby 4.0.10 with minitest 6.0.0 or Python 3.12.3, as the runner says (reviewer capture nm-ThatFails.txt, review round 2 of A456)
+ecosystem: dotnet
+runner: nunit Microsoft.Testing.Platform
+command: the reviewer's single-test or whole-project command for nm-ThatFails
+exit_code: 2
+scenario: nm-ThatFails (Crash*: a product exception, never RED; *Fail*, *Equal*, *Fa*, *Shouldly*, *That*: an assertion)
+expected_class: assertion
+source: captured
+captured: 2026-12-11 on macOS arm64, real run in a throwaway project by the reviewer
+redaction: the project directory written as /work; CRLF written as LF; nothing else changed
+=== OUTPUT ===
+Running tests from /work/dn/nm/bin/Debug/net11.0/nm.dll (net11.0|arm64)
+failed ThatFails (16ms)
+    Assert.That(Calc.Add(2,3), Is.EqualTo(5))
+  Expected: 5
+  But was:  0
+
+  from /work/dn/nm/bin/Debug/net11.0/nm.dll (net11.0|arm64)
+    Assert.That(Calc.Add(2,3), Is.EqualTo(5))
+    Expected: 5
+    But was:  0
+  
+    at N.A.ThatFails() in /work/dn/nm/Tests.cs:8
+    
+    1)    at N.A.ThatFails() in /work/dn/nm/Tests.cs:line 8
+    
+    
+/work/dn/nm/bin/Debug/net11.0/nm.dll (net11.0|arm64) failed with 1 error(s) [+0/x1/?0] (164ms)
+Exit code: 2
+  Standard output: NUnit Adapter 5.2.0.0: Test execution started
+  Running selected tests in /work/dn/nm/bin/Debug/net11.0/nm.dll
+     NUnit3TestExecutor discovered 1 of 1 NUnit test cases using Current Discovery mode, Non-Explicit run
+  NUnit Adapter 5.2.0.0: Test execution complete
+
+Test run summary: Failed!
+  total: 1
+  failed: 1
+  succeeded: 0
+  skipped: 0
+  duration: 276ms
+Test run completed with non-success exit code: 2. At least one test failed. See: https://aka.ms/testingplatform/exitcodes

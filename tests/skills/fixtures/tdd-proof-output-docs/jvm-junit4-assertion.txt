@@ -1,0 +1,18 @@
+ecosystem: jvm
+runner: junit 4 (maven surefire)
+command: mvn test
+exit_code: 1
+scenario: assertEquals fails: java.lang.AssertionError with expected:<5> but was:<0>
+expected_class: assertion
+source: docs
+evidence: https://github.com/junit-team/junit4/blob/main/src/main/java/org/junit/Assert.java
+note: documented format, not captured (the tool is not installed where this was written); the text follows the tool's documentation and source
+=== OUTPUT ===
+[INFO] Running com.example.MenuTest
+[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 0.012 s <<< FAILURE! -- in com.example.MenuTest
+[ERROR] com.example.MenuTest.pricesSoup -- Time elapsed: 0.004 s <<< FAILURE!
+java.lang.AssertionError: expected:<5> but was:<0>
+	at org.junit.Assert.fail(Assert.java:89)
+	at org.junit.Assert.failNotEquals(Assert.java:835)
+	at org.junit.Assert.assertEquals(Assert.java:647)
+	at com.example.MenuTest.pricesSoup(MenuTest.java:12)

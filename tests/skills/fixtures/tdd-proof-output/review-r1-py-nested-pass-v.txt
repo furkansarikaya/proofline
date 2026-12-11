@@ -1,0 +1,25 @@
+tool: .NET SDK 11.0.100, go 1.27.4, Ruby 4.0.10 with minitest 6.0.0 or Python 3.12.3, as the runner says (reviewer capture py-nested-pass-v.txt, review round 1 of A456)
+ecosystem: python
+runner: unittest
+command: the reviewer's single-test or whole-project command for py-nested-pass-v
+exit_code: 0
+scenario: py-nested-pass-v (Crash*: a product exception, never RED; *Fail*, *Equal*, *Fa*, *Shouldly*, *That*: an assertion)
+expected_class: passed
+expected_class_without_exit_code: assertion (the passing test prints an assertion message of its own: only the exit code 0 tells the run passed)
+source: captured
+captured: 2026-12-11 on macOS arm64, real run in a throwaway project by the reviewer
+redaction: the project directory written as /work; CRLF written as LF; nothing else changed
+=== OUTPUT ===
+test_nested_pass (test_menu.MenuTest.test_nested_pass) ... ok
+
+Slowest test durations
+----------------------------------------------------------------------
+0.000s     test_nested_pass (test_menu.MenuTest.test_nested_pass)
+
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+FAIL: test_x (m.T.test_x)
+Traceback (most recent call last):
+AssertionError: 0 != 5

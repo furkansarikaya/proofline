@@ -688,6 +688,10 @@
       "test_ms": 7000,
       "suite_ms": 40000
     },
+    "tests/core/tdd-paths-488.test.mjs": {
+      "test_ms": 2000,
+      "suite_ms": 10000
+    },
     "tests/core/mutant-diff-447.test.mjs": {
       "test_ms": 5000,
       "suite_ms": 30000

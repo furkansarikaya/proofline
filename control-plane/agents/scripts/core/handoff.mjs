@@ -38,6 +38,7 @@ import { fileText, gateField, gatesEnforced, ledgerLines, ledgerRows, sectionKey
 import { requireRun, runDir } from './runs.mjs';
 import { pathMatches } from './scope.mjs';
 import { pipelineClass, pipelineClassValid, taskChangedPaths, tierEffective } from './signals.mjs';
+import { testSidePath } from './testpaths.mjs';
 import { statusBlockUpdate } from './statusblock.mjs';
 import { scanKnowledgeSecrets } from './commands/runcmds.mjs';
 import { freshness, verifyKnowledgeScope, verifyScope, verifyWorkerEvidence, workerEvidenceHowTo } from './commands/verify.mjs';
@@ -233,7 +234,8 @@ export function verifyFixBound(ctx, id) {
   for (const p of delta) {
     if (scoped.includes(p) || sib.includes(p)) continue;
     // A fix needs its regression test (tdd): a test path of the frozen scope is always inside the fix.
-    if (frozen.includes(p) && pathMatches(p, '**/test/** **/tests/** **/__tests__/** **/spec/** *_test.* *.test.* *.spec.* test_*.* *Test.* *Tests.*')) continue;
+    // A456 T11: the test side of the one test-path rule (testpaths.mjs: the test globs, the project's ecosystem layouts and the test-data folders), not a list of its own
+    if (frozen.includes(p) && testSidePath(ctx, p)) continue;
     bad += ` ${p}`;
   }
   if (bad !== '') fail(`fix changed paths outside the finding's fix_scope (${f.slice(f.lastIndexOf('/') + 1)}):${bad}\nallowed fix paths (finding paths plus frozen plan scope paths sharing an acceptance criterion with them):\n${fixAllowedPaths(ctx, id, dir).map((p) => `  ${p}`).join('\n')}\na path the plan never scoped needs the user's scope approval: the lead asks (agent.sh ask, D13 block), then amends PLAN.md and runs agent.sh refreeze`);

@@ -1,0 +1,26 @@
+ecosystem: cargo
+runner: cargo test
+command: cargo test
+exit_code: 101
+scenario: assert!(x, "message"): the panic prints the message alone, the same as a panic of the product code; not classified
+expected_class: unknown
+source: docs
+evidence: https://doc.rust-lang.org/std/macro.assert.html
+note: documented format, not captured (the tool is not installed where this was written); the text follows the tool's documentation and source
+=== OUTPUT ===
+running 1 test
+test tests::prices_soup ... FAILED
+
+failures:
+
+---- tests::prices_soup stdout ----
+
+thread 'tests::prices_soup' panicked at src/lib.rs:12:9:
+price of soup must be 5
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    tests::prices_soup
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

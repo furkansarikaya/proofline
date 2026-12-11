@@ -1,0 +1,24 @@
+tool: ruby 4.0.10, minitest 6.0.0
+ecosystem: ruby
+runner: minitest
+command: ruby menu_test.rb -n test_flunk
+exit_code: 1
+scenario: flunk: the evidence is the Failure line, not a blank line
+expected_class: assertion
+source: captured
+captured: 2026-12-11 on macOS arm64, real run of the command above in a throwaway project (review round 1 of A456)
+redaction: the project directory written as /work; nothing else changed
+=== OUTPUT ===
+Run options: -n test_flunk --seed 63950
+
+# Running:
+
+F
+
+Finished in 0.000285s, 3508.7724 runs/s, 3508.7724 assertions/s.
+
+  1) Failure:
+MenuTest#test_flunk [menu_test.rb:6]:
+price rule not implemented
+
+1 runs, 1 assertions, 1 failures, 0 errors, 0 skips

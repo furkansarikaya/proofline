@@ -1,0 +1,121 @@
+tool: .NET SDK 11.0.100, go 1.27.4, Ruby 4.0.10 with minitest 6.0.0 or Python 3.12.3, as the runner says (reviewer capture tm-all-detailed.txt, review round 2 of A456)
+ecosystem: dotnet
+runner: mstest Microsoft.Testing.Platform
+command: the reviewer's single-test or whole-project command for tm-all-detailed
+exit_code: 2
+scenario: tm-all-detailed (Crash*: a product exception, never RED; *Fail*, *Equal*, *Fa*, *Shouldly*, *That*: an assertion)
+expected_class: assertion
+source: captured
+captured: 2026-12-11 on macOS arm64, real run in a throwaway project by the reviewer
+redaction: the project directory written as /work; CRLF written as LF; nothing else changed
+=== OUTPUT ===
+Running tests from /work/dn/tm/bin/Debug/net11.0/tm.dll (net11.0|arm64)
+failed FaEqual (53ms)
+  from /work/dn/tm/bin/Debug/net11.0/tm.dll (net11.0|arm64)
+  Test method T.A.FaEqual threw exception:
+  FluentAssertions.Execution.AssertionFailedException: Expected Calc.Add(2,3) to be 5, but found 0 (difference of -5).
+    at FluentAssertions.Execution.FallbackTestFramework.Throw(String message)
+    at FluentAssertions.Execution.TestFrameworkProvider.Throw(String message)
+    at FluentAssertions.Execution.DefaultAssertionStrategy.HandleFailure(String message)
+    at FluentAssertions.Execution.AssertionScope.FailWith(Func`1 failReasonFunc)
+    at FluentAssertions.Execution.AssertionScope.FailWith(Func`1 failReasonFunc)
+    at FluentAssertions.Execution.AssertionScope.FailWith(String message, Object[] args)
+    at FluentAssertions.Numeric.NumericAssertions`2.Be(T expected, String because, Object[] becauseArgs)
+    at T.A.FaEqual() in /work/dn/tm/Tests.cs:6
+    at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+    at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+    
+failed ShouldlyEqual (19ms)
+  from /work/dn/tm/bin/Debug/net11.0/tm.dll (net11.0|arm64)
+  Test method T.A.ShouldlyEqual threw exception:
+  Shouldly.ShouldAssertException: [TestMethod] public void ShouldlyEqual() { Calc.Add(2,3)
+      should be
+  5
+      but was
+  0
+    at T.A.ShouldlyEqual() in /work/dn/tm/Tests.cs:7
+    at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+    at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+    
+failed AreEqualFails (0ms)
+  from /work/dn/tm/bin/Debug/net11.0/tm.dll (net11.0|arm64)
+  Assert.AreEqual failed. Expected:<5>. Actual:<0>. 'expected' expression: '5', 'actual' expression: 'Calc.Add(2,3)'.
+    at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.ThrowAssertAreEqualFailed(Object expected, Object actual, String userMessage) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:665
+    at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.AreEqual[T](T expected, T actual, IEqualityComparer`1 comparer, String message, String expectedExpression, String actualExpression) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:492
+    at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.AreEqual[T](T expected, T actual, String message, String expectedExpression, String actualExpression) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:405
+    at T.A.AreEqualFails() in /work/dn/tm/Tests.cs:8
+    at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+    at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+failed FailCall (0ms)
+  from /work/dn/tm/bin/Debug/net11.0/tm.dll (net11.0|arm64)
+  Assert.Fail failed. menu price must be 5
+    at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.Fail(String message) in /_/src/TestFramework/TestFramework/Assertions/Assert.Fail.cs:25
+    at T.A.FailCall() in /work/dn/tm/Tests.cs:9
+    at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+    at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+failed CrashDomain (0ms)
+  from /work/dn/tm/bin/Debug/net11.0/tm.dll (net11.0|arm64)
+  Test method T.A.CrashDomain threw exception:
+  T.DomainFault: price rule violated
+    at T.Calc.Fault() in /work/dn/tm/Tests.cs:3
+    at T.A.CrashDomain() in /work/dn/tm/Tests.cs:10
+    at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+    at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+    
+failed CrashInvalidOp (0ms)
+  from /work/dn/tm/bin/Debug/net11.0/tm.dll (net11.0|arm64)
+  Test method T.A.CrashInvalidOp threw exception:
+  System.InvalidOperationException: menu missing
+    at T.A.CrashInvalidOp() in /work/dn/tm/Tests.cs:11
+    at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+    at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+    
+failed Weird ("a b, "c" (d)") (0ms)
+  from /work/dn/tm/bin/Debug/net11.0/tm.dll (net11.0|arm64)
+  Assert.AreEqual failed. Expected string length 1 but was 12. 'expected' expression: '"x"', 'actual' expression: 's'.
+  Expected: "x"
+  But was:  "a b, "c" (d)"
+  -----------^
+    at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.ThrowAssertAreEqualFailed(Object expected, Object actual, String userMessage) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:665
+    at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.AreEqual[T](T expected, T actual, IEqualityComparer`1 comparer, String message, String expectedExpression, String actualExpression) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:492
+    at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.AreEqual[T](T expected, T actual, String message, String expectedExpression, String actualExpression) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:405
+    at T.A.Weird(String s) in /work/dn/tm/Tests.cs:12
+    at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+    at System.Reflection.MethodBaseInvoker.InvokeDirectByRefWithFewArgs(Object obj, Span`1 copyOfArgs, BindingFlags invokeAttr)
+failed Weird ("çğü ünïcode") (0ms)
+  from /work/dn/tm/bin/Debug/net11.0/tm.dll (net11.0|arm64)
+  Assert.AreEqual failed. Expected string length 1 but was 11. 'expected' expression: '"x"', 'actual' expression: 's'.
+  Expected: "x"
+  But was:  "çğü ünïcode"
+  -----------^
+    at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.ThrowAssertAreEqualFailed(Object expected, Object actual, String userMessage) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:665
+    at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.AreEqual[T](T expected, T actual, IEqualityComparer`1 comparer, String message, String expectedExpression, String actualExpression) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:492
+    at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.AreEqual[T](T expected, T actual, String message, String expectedExpression, String actualExpression) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:405
+    at T.A.Weird(String s) in /work/dn/tm/Tests.cs:12
+    at InvokeStub_A.Weird(Object, Span`1)
+    at System.Reflection.MethodBaseInvoker.InvokeWithOneArg(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+passed WeirdOk ("a b, "c" (d)") (0ms)
+  from /work/dn/tm/bin/Debug/net11.0/tm.dll (net11.0|arm64)
+passed WeirdOk ("çğü ünïcode") (0ms)
+  from /work/dn/tm/bin/Debug/net11.0/tm.dll (net11.0|arm64)
+failed adds two numbers (0ms)
+  from /work/dn/tm/bin/Debug/net11.0/tm.dll (net11.0|arm64)
+  Assert.AreEqual failed. Expected:<5>. Actual:<0>. 'expected' expression: '5', 'actual' expression: 'Calc.Add(2,3)'.
+    at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.ThrowAssertAreEqualFailed(Object expected, Object actual, String userMessage) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:665
+    at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.AreEqual[T](T expected, T actual, IEqualityComparer`1 comparer, String message, String expectedExpression, String actualExpression) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:492
+    at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.AreEqual[T](T expected, T actual, String message, String expectedExpression, String actualExpression) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:405
+    at T.A.Disp() in /work/dn/tm/Tests.cs:14
+    at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+    at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+passed adds two numbers ok (0ms)
+  from /work/dn/tm/bin/Debug/net11.0/tm.dll (net11.0|arm64)
+/work/dn/tm/bin/Debug/net11.0/tm.dll (net11.0|arm64) failed with 9 error(s) [+3/x9/?0] (188ms)
+Exit code: 2
+
+Test run summary: Failed!
+  total: 12
+  failed: 9
+  succeeded: 3
+  skipped: 0
+  duration: 316ms
+Test run completed with non-success exit code: 2. At least one test failed. See: https://aka.ms/testingplatform/exitcodes

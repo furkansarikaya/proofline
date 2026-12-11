@@ -1,0 +1,20 @@
+tool: ruby 4.0.10, minitest 6.0.0
+ecosystem: ruby
+runner: minitest
+command: ruby menu_test.rb --seed 1 -v -n test_passes
+exit_code: 0
+scenario: pass (-v: one line with the duration per test)
+expected_class: passed
+source: captured
+captured: 2026-12-11 on macOS arm64, real run of the command above in a throwaway project
+redaction: no path change was needed; nothing else changed
+=== OUTPUT ===
+Run options: --seed 1 -v -n test_passes
+
+# Running:
+
+MenuTest#test_passes = 0.00 s = .
+
+Finished in 0.000409s, 2444.9879 runs/s, 2444.9879 assertions/s.
+
+1 runs, 1 assertions, 0 failures, 0 errors, 0 skips

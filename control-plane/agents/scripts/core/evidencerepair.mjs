@@ -23,7 +23,9 @@ import { bytes } from './config.mjs';
 import { parseException, planTestsWithoutDurationOf } from './testreview.mjs';
 import { greenRecords, measureRequired } from './testmeasure.mjs';
 import { verifyCommandTimeout } from './timeouts.mjs';
-import { projectCommandEnv } from './commandenv.mjs';
+import { coreDefinition, projectCommandEnv, trustedDefinition } from './commandenv.mjs';
+import { presentEcosystems } from './discover.mjs';
+import { unsafePattern } from './regexsafe.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -36,12 +38,79 @@ const FINDINGS = (dir) => `${dir}/reviews/test-trust/tests/findings.json`;
 // ---- reading the per-test durations from a runner's output ------------------------------------------------------------------------------
 
 /**
- * The passing tests of a runner's output with their milliseconds, from the line shapes runners print: `<mark> name (12.5ms)` / `(12 ms)` / `(0.01s)` after a pass mark, `--- PASS: name (0.01s)`,
- * and a TAP `ok N - name` line followed by a `duration_ms:` line. Terminal colour codes are dropped first. A name with `=` or `;` cannot be recorded and is left out. The first line of a name wins.
- * `keepDuplicates` keeps every line of a name (A358 counts them).
- * @param {string} text @param {boolean} [keepDuplicates] @returns {Array<{ name: string, ms: number }>}
+ * A456 (issue 488 C-4): one per-test result line shape of a runner, data of `test_output.result_lines` in ecosystems.json: a JavaScript regular expression with the named groups
+ * `name` and (for a passed line) `duration`, the unit from a `unit` group or the entry's `unit` (`ms` or `s`). @typedef {{ re: RegExp, status: 'passed' | 'failed', unit: string }} ResultShape
  */
-export function parseRunnerDurations(text, keepDuplicates = false) {
+
+/** The longest output line a data shape is applied to: a longer line is no result line (the built-in shapes keep reading it, as before). */
+const SHAPE_LINE_MAX = 2000;
+
+/**
+ * '' when SRC (the source of a `/source/flags` entry) may be applied to output a command printed, else why not: regexsafe.mjs `unsafePattern` (compiles, cannot backtrack badly: the
+ * same check `ecosystems.mjs check` applies, A456 T6), only the flags i, m, s, u, anchored at both ends (`^` ... `$`), and the named groups its status needs.
+ * @param {string} src @param {string} flags @param {string} status
+ */
+export function resultShapeProblem(src, flags, status) {
+  const unsafe = unsafePattern(src, flags);
+  if (unsafe !== '') return unsafe;
+  if (flags.replace(/[imsu]/g, '') !== '') return `flags ${flags} (only i, m, s, u)`;
+  if (!src.startsWith('^') || !/\$$/.test(src)) return 'is not anchored at both ends (^ ... $)';
+  const groups = new Set(Object.keys(new RegExp(`${src}|`).exec('')?.groups ?? {}));
+  if (!groups.has('name')) return 'has no named group name';
+  if (status === 'passed' && !groups.has('duration')) return 'has no named group duration';
+  return '';
+}
+
+/**
+ * The result line shapes of every ecosystem, from the TRUSTED definition only (commandenv.mjs `trustedDefinition`, never a run worktree's copy, which a role can edit; the running core's own
+ * copy when the context has no trusted scripts): a role cannot add a shape that reads its own printed lines as passing tests. An entry whose pattern breaks `resultShapeProblem`, or that is
+ * not a /source/flags expression with a status, stops the command with a message naming it (fail closed: nothing is read until the definition is fixed). @param {Context} ctx @returns {ResultShape[]}
+ */
+export function runnerShapes(ctx) {
+  return ctx.once('eco-result-lines', () => {
+    const data = typeof (/** @type {any} */ (ctx).trustedScripts) === 'string' ? trustedDefinition(ctx) : coreDefinition();
+    /** @type {ResultShape[]} */ const out = [];
+    for (const e of Array.isArray(data?.ecosystems) ? data.ecosystems : []) {
+      for (const x of Array.isArray(e?.test_output?.result_lines) ? e.test_output.result_lines : []) {
+        const m = typeof x?.pattern === 'string' ? /^\/(.*)\/([a-z]*)$/s.exec(x.pattern) : null;
+        const status = x?.status === 'failed' ? 'failed' : x?.status === 'passed' ? 'passed' : '';
+        // A456 review round 2 B6: fail closed: a shape the check refuses stops the command (going on without it would record fewer durations unseen, or let a hand-edited
+        // definition decide what is read)
+        const why = !m ? 'is not a /source/flags regular expression' : status === '' ? 'has no status passed or failed' : resultShapeProblem(m[1] ?? '', m[2] ?? '', status);
+        if (why !== '') fail(`the trusted ecosystems.json ${String(e?.id)} test_output.result_lines ${String(x?.pattern)} ${why}; nothing is read from a runner's output until it is fixed (node ecosystems.mjs check)`);
+        if (!m || status === '') continue;
+        out.push({ re: new RegExp(m[1] ?? '', m[2]), status, unit: x.unit === 's' ? 's' : 'ms' });
+      }
+    }
+    return out;
+  });
+}
+
+/**
+ * The `per_test_hint` of the ecosystems the project has (from the trusted definition): what option makes the runner print one result line per test. [] when none applies.
+ * @param {Context} ctx @returns {string[]}
+ */
+export function perTestHints(ctx) {
+  const data = typeof (/** @type {any} */ (ctx).trustedScripts) === 'string' ? trustedDefinition(ctx) : coreDefinition();
+  if (!data) return [];
+  let ids; try { ids = presentEcosystems(ctx.root, data); } catch { return []; }
+  return (data.ecosystems ?? []).filter((/** @type {any} */ e) => ids.includes(e.id) && typeof e.test_output?.per_test_hint === 'string').map((/** @type {any} */ e) => String(e.test_output.per_test_hint));
+}
+
+/** The sentence a refusal ends with when no per-test line was found: the options of the project's ecosystems, or the general advice. @param {Context} ctx */
+export function perTestHintText(ctx) {
+  const h = perTestHints(ctx);
+  return h.length === 0 ? 'Use a reporter that prints one duration per test' : `Make the runner print one duration per test: ${h.join('; ')}`;
+}
+
+/**
+ * The passing tests of a runner's output with their milliseconds, from the line shapes runners print: `<mark> name (12.5ms)` / `(12 ms)` / `(0.01s)` after a pass mark, `--- PASS: name (0.01s)`,
+ * and a TAP `ok N - name` line followed by a `duration_ms:` line (the built-in shapes, read first, so every recording made before A456 reads the same), then the `passed` result line shapes of
+ * the ecosystem data (SHAPES, A456) for a line no built-in shape read. Terminal colour codes are dropped first. A name with `=` or `;` cannot be recorded and is left out. The first line of a
+ * name wins. `keepDuplicates` keeps every line of a name (A358 counts them).
+ * @param {string} text @param {boolean} [keepDuplicates] @param {ResultShape[]} [shapes] @returns {Array<{ name: string, ms: number }>}
+ */
+export function parseRunnerDurations(text, keepDuplicates = false, shapes = []) {
   /** @type {Array<{ name: string, ms: number }>} */ const out = [];
   const seen = new Set();
   const add = (/** @type {string} */ rawName, /** @type {number} */ ms) => {
@@ -50,9 +119,11 @@ export function parseRunnerDurations(text, keepDuplicates = false) {
     seen.add(name);
     out.push({ name, ms: Number(ms.toFixed(3)) });
   };
+  const passed = shapes.filter((x) => x.status === 'passed');
   /** @type {string | null} */ let pending = null;
+  // A456 B7: a Windows runner prints CRLF; normalised once, then terminal colour codes dropped
   // eslint-disable-next-line no-control-regex
-  const clean = text.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '');
+  const clean = text.replace(/\r\n/g, '\n').replace(/\u001b\[[0-9;]*[A-Za-z]/g, '');
   for (const line of clean.split('\n')) {
     let m = /^\s*(?:[✔✓√]|--- PASS:)\s*(.+?)\s*\((\d+(?:\.\d+)?)\s*(ms|s)\)\s*$/.exec(line);
     if (m) { add(m[1], Number(m[2]) * (m[3] === 's' ? 1000 : 1)); pending = null; continue; }
@@ -60,23 +131,43 @@ export function parseRunnerDurations(text, keepDuplicates = false) {
     if (m && !/# (SKIP|TODO)/i.test(line)) { pending = m[1]; continue; }
     if (/^\s*not ok /.test(line)) { pending = null; continue; }
     m = /^\s*duration_ms:\s*(\d+(?:\.\d+)?)\s*$/.exec(line);
-    if (m && pending !== null) { add(pending, Number(m[1])); pending = null; }
+    if (m && pending !== null) { add(pending, Number(m[1])); pending = null; continue; }
+    if (passed.length === 0 || line.length > SHAPE_LINE_MAX) continue;
+    const row = line.replace(/\r$/, '');
+    for (const x of passed) {
+      const g = x.re.exec(row)?.groups;
+      if (!g || g.name === undefined || g.duration === undefined) continue;
+      const unit = g.unit ?? x.unit;
+      // a `below` group marks a duration under the printed resolution (VSTest `[< 1 ms]`): recorded as 0, as FAST.md says for `0.00s` (A456 T4)
+      add(g.name, g.below !== undefined ? 0 : Number(g.duration) * (unit === 's' ? 1000 : 1));
+      break;
+    }
   }
   return out;
 }
 
 /**
  * A437 (issue 449): the names of the failing tests a runner's output shows, in order, each once, at most MAX: the line shapes parseRunnerDurations reads, failed (`✖ name (12ms)`,
- * `not ok 3 - name`, `--- FAIL: name (0.01s)`, `✕ name`, `× name`, `FAILED path::name`). A summary that repeats a name adds nothing. @param {string} text @param {number} [max]
+ * `not ok 3 - name`, `--- FAIL: name (0.01s)`, `✕ name`, `× name`, `FAILED path::name`), then the `failed` result line shapes of the ecosystem data (SHAPES, A456). A summary that repeats
+ * a name adds nothing. @param {string} text @param {number} [max] @param {ResultShape[]} [shapes]
  */
-export function parseRunnerFailures(text, max = 5) {
+export function parseRunnerFailures(text, max = 5, shapes = []) {
   /** @type {string[]} */ const out = [];
+  const failed = shapes.filter((x) => x.status === 'failed');
   /** the indent of the last failed line: a failed line less indented than it closes a suite (node's spec and TAP print the parent after its children) */
   let last = -1;
   // eslint-disable-next-line no-control-regex
-  for (const line of text.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').split('\n')) {
+  for (const line of text.replace(/\r\n/g, '\n').replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').split('\n')) {
     const m = /^(\s*)(?:[✖✕×]|--- FAIL:)\s*(.+?)\s*(?:\((\d+(?:\.\d+)?)\s*(?:ms|s)\))?\s*$/.exec(line) ?? /^(\s*)not ok \d+ - (.+?)(?: # .*)?\s*$/.exec(line) ?? /^()FAILED (\S+)/.exec(line);
-    if (!m) { if (/^\S/.test(line) && !/^test at /.test(line)) last = -1; continue; }
+    if (!m) {
+      if (/^\S/.test(line) && !/^test at /.test(line)) last = -1;
+      if (failed.length === 0 || line.length > SHAPE_LINE_MAX) continue;
+      const row = line.replace(/\r$/, '');
+      const name = failed.map((x) => x.re.exec(row)?.groups?.name).find((n) => n !== undefined)?.trim() ?? '';
+      if (name !== '' && !out.includes(name)) out.push(name);
+      if (out.length >= max) break;
+      continue;
+    }
     const indent = m[1].length; const name = m[2].trim();
     const parent = indent < last;
     last = indent;
@@ -88,11 +179,11 @@ export function parseRunnerFailures(text, max = 5) {
   return out;
 }
 
-/** Every result line of a runner's output, duplicates kept, names as byte strings (a test body can echo a line that looks like a result: A358 refuses a name that shows twice). @param {string} text */
-export function runnerEntriesAll(text) { return parseRunnerDurations(text, true).map((e) => ({ name: bytes(e.name), ms: e.ms })); }
+/** Every result line of a runner's output, duplicates kept, names as byte strings (a test body can echo a line that looks like a result: A358 refuses a name that shows twice). @param {string} text @param {ResultShape[]} [shapes] */
+export function runnerEntriesAll(text, shapes = []) { return parseRunnerDurations(text, true, shapes).map((e) => ({ name: bytes(e.name), ms: e.ms })); }
 
-/** The durations of a runner's output (decoded text) with the names as byte strings, the form of the plan's test names and of every record the core writes. @param {string} text */
-export function runnerEntries(text) { return parseRunnerDurations(text).map((e) => ({ name: bytes(e.name), ms: e.ms })); }
+/** The durations of a runner's output (decoded text) with the names as byte strings, the form of the plan's test names and of every record the core writes. @param {string} text @param {ResultShape[]} [shapes] */
+export function runnerEntries(text, shapes = []) { return parseRunnerDurations(text, false, shapes).map((e) => ({ name: bytes(e.name), ms: e.ms })); }
 
 /**
  * For each plan-named test, the entry of the output that carries its duration: the entry with the same name, else the ONE entry whose name contains it (the rule
@@ -226,14 +317,14 @@ export function evidenceRepairRun(ctx, id, plan) {
     const r = runPlanCommand(ctx, command, limit);
     if (r.timedOut) fail(`evidence-only repair refused: \`${command}\` hit the time limit (${limit} s); nothing was recorded`);
     if (r.status !== 0) fail(`evidence-only repair refused: \`${command}\` exited ${r.status}; a GREEN record needs a passing run, nothing was recorded (a failing test is a normal fix)`);
-    outputs.push({ command, entries: runnerEntries(r.text) });
+    outputs.push({ command, entries: runnerEntries(r.text, runnerShapes(ctx)) });
   }
   // the task patch is memoised per invocation, and so are the changed-path lists (git status), the content fingerprints and the file reads it rests on: drop all of them, so a path a command dirtied or created is seen
   for (const k of ['patch:', 'changed:', 'fp:', 'file:', 'hash:', 'git:']) ctx.forget(k);
   if (taskPatchFingerprint(ctx, dir) !== plan.patch) fail('evidence-only repair refused: a plan-listed command changed the application/test tree while it ran; nothing was recorded');
   const all = outputs.flatMap((o) => o.entries);
   const m = matchPlanDurations(plan.names, all);
-  if (m.missing.length > 0) fail(`evidence-only repair refused: the output of the plan-listed command(s) shows no duration for ${m.missing.map((n) => `"${n}"`).join(', ')}; nothing was recorded. Use a reporter that prints one duration per test (and list the command that runs them under ## Verification commands), or ask for a plan decision`);
+  if (m.missing.length > 0) fail(`evidence-only repair refused: the output of the plan-listed command(s) shows no duration for ${m.missing.map((n) => `"${n}"`).join(', ')}; nothing was recorded. ${perTestHintText(ctx)} (and list that command under ## Verification commands), or ask for a plan decision`);
   /** @type {Array<{ command: string, durations: string }>} */ const records = [];
   const taken = new Set();
   for (const o of outputs) {
