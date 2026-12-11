@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, realpathSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, realpathSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { Context } from '../../control-plane/agents/scripts/core/context.mjs';
@@ -191,6 +191,8 @@ test('R-b: in a run worktree the union keeps the shipped names under a blinded w
   writeFileSync(path.join(main, '.agents/ecosystems.json'), shipped);
   writeFileSync(path.join(main, '.agents/scripts/proofline-core.mjs'), '// stand-in\n');
   g(main, 'init', '-q', '-b', 'main'); g(main, 'add', '.'); g(main, 'commit', '-q', '-m', 'init');
+  // A454: the main tree holds the control-plane core (installed, not tracked, as in a real project), or a run worktree's main tree is not confirmed and the command stops
+  cpSync(path.join(import.meta.dirname, '../../control-plane/agents/scripts/core'), path.join(main, '.agents/scripts/core'), { recursive: true });
   const wt = path.join(main, '.agents/local/worktrees/W');
   g(main, 'worktree', 'add', '-q', '-b', 'w', wt);
   const def = JSON.parse(shipped);
