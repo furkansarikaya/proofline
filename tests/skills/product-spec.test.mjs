@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, cpSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const SKILL = fileURLToPath(new URL("../../skills/product-spec/", import.meta.url));
 const FIX = fileURLToPath(new URL("../../fixtures/product-spec/orders-export/", import.meta.url));
@@ -381,4 +381,216 @@ test("A444 completeness: the rollout topic covers initial data, the old label st
   assert.deepEqual(checkReview(REVIEW).findings, []);
   assert.match(REVIEW, /^- rollout, migration and initial data: /m);
   assert.deepEqual(checkReview(REVIEW.replace("- rollout, migration and initial data:", "- rollout and migration:")).findings, []);
+});
+
+// ---- A461 (issue 483): a PRD edited after the split is a notice on its open tasks ----------------------------------------------------------------------------
+const { git: hgit, cleanEnv, tmp } = await import("../lib/harness.mjs");
+const TA = fileURLToPath(new URL("../../skills/task-author/scripts/", import.meta.url));
+const { linkOrigin, prdSha256: splitSha256 } = await import(pathToFileURL(join(TA, "link-origin.mjs")).href);
+const { validate: validateTask } = await import(pathToFileURL(join(TA, "validate-task.mjs")).href);
+const cov = await import(pathToFileURL(join(SKILL, "scripts/check-coverage.mjs")).href);
+const NODE = process.execPath;
+
+// a project with .agents/config.yaml, the fixture PRD and tasks given as [lifecycle folder, id, extra front matter lines]
+function staleProject(tasks, prd = PRD) {
+  const root = tmp("prd-stale-");
+  mkdirSync(join(root, ".agents"), { recursive: true });
+  writeFileSync(join(root, ".agents/config.yaml"), "product:\n  dir: docs/product\n");
+  const dir = join(root, "docs/product/orders-export");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "PRD.md"), prd);
+  for (const [life, id, fm] of tasks) {
+    mkdirSync(join(root, ".agents/tasks", life), { recursive: true });
+    writeFileSync(join(root, ".agents/tasks", life, `${id}.md`), [
+      `# Task: ${id} - Export CSV`, "", "---", "prd: orders-export", ...fm, "", "---", "", "## Acceptance criteria", "",
+      "- AC-1: Clicking Export CSV downloads one row per order of the month.", "  Covers: FR-1, FR-2, NFR-1", "",
+    ].join("\n"));
+  }
+  return { root, prd: join(dir, "PRD.md") };
+}
+const runCli = (script, args, root, env = cleanEnv()) => spawnSync(NODE, [join(SKILL, "scripts", script), ...args, "--root", root], { cwd: root, encoding: "utf8", env });
+const notices = (out) => out.split(/\r?\n/).filter((l) => / was split from an older PRD/.test(l));
+// every file under DIR (.git included) with its bytes, so a run that writes anything is seen
+function snapshot(dir) {
+  const out = {};
+  const walk = (d) => { for (const n of readdirSync(d, { withFileTypes: true })) { const p = join(d, n.name); if (n.isDirectory()) walk(p); else out[p] = readFileSync(p).toString("base64"); } };
+  walk(dir);
+  return out;
+}
+
+test("A461 AC-1: the split's link-origin records the sha256 of the normalised PRD text; a CRLF checkout hashes the same; the validator keeps the field", () => {
+  const { root, prd } = staleProject([]);
+  const d = join(root, ".agents/local/task-author/orders-export");
+  mkdirSync(d, { recursive: true });
+  const f = join(d, "TASK-7.md");
+  writeFileSync(f, "# Task: TASK-7 - Export CSV\n\n---\nprd: orders-export\n\n---\n\n## Goal\n\nx\n");
+  const r = linkOrigin(f, { prd: "orders-export", tasksDir: d });
+  const want = cov.prdSha256(readFileSync(prd, "utf8"));
+  assert.equal(r.prdSha256, want);
+  assert.match(readFileSync(f, "utf8"), new RegExp(`^prd_sha256: ${want}$`, "m"));
+  assert.match(readFileSync(f, "utf8"), /^origin: prd:orders-export$/m);
+  // what is hashed: line endings, trailing blanks and a BOM do not count; a word does
+  assert.equal(cov.prdSha256(PRD.replace(/\n/g, "\r\n")), want);
+  assert.equal(cov.prdSha256(`﻿${PRD.replace(/\n/g, "  \n")}\n\n`), want);
+  assert.notEqual(cov.prdSha256(PRD.replace("id, date", "id, day")), want);
+  // the two skills carry the same function (each is installed alone)
+  assert.equal(splitSha256.toString(), cov.prdSha256.toString());
+  // the validator accepts and keeps it, and refuses a value that is no sha256
+  const v = validateTask(readFileSync(f, "utf8"));
+  assert.equal(v.task.meta.prd_sha256, want);
+  assert.ok(!v.errors.some((e) => /prd_sha256/.test(e)), v.errors.join());
+  assert.match(validateTask(readFileSync(f, "utf8").replace(want, "abc")).errors.join(), /prd_sha256 must be/);
+  // a PRD that cannot be found: origin without a hash, and a warning (A461 review)
+  const g = join(d, "TASK-8.md");
+  writeFileSync(g, "# Task: TASK-8 - X\n\n## Goal\n\nx\n");
+  assert.match(linkOrigin(g, { prd: "no-such-prd", tasksDir: d }).warning, /PRD "no-such-prd" not found/);
+  assert.match(readFileSync(g, "utf8"), /^origin: prd:no-such-prd$/m);
+  assert.doesNotMatch(readFileSync(g, "utf8"), /prd_sha256/);
+});
+
+test("A461 AC-2, AC-4: an edited PRD names its open tasks with a recorded hash, once each; unchanged, done or hashless tasks get none; the exit code does not change", () => {
+  const h = cov.prdSha256(PRD);
+  const { root, prd } = staleProject([["todo", "TASK-1", [`prd_sha256: ${h}`]], ["todo", "TASK-2", []], ["done", "TASK-3", [`prd_sha256: ${h}`]], ["todo", "TASK-4", [`prd_sha256: ${h}`]]]);
+  const before = { cov: runCli("check-coverage.mjs", ["orders-export"], root), tr: runCli("trace.mjs", ["TASK-1"], root), fr: runCli("trace.mjs", ["FR-2"], root) };
+  for (const r of Object.values(before)) assert.deepEqual(notices(r.stdout), [], r.stdout);
+  writeFileSync(prd, PRD.replace("id, date, total", "id, date, net total"));
+  const c = runCli("check-coverage.mjs", ["orders-export"], root);
+  assert.deepEqual(notices(c.stdout), ["task TASK-1 was split from an older PRD", "task TASK-4 was split from an older PRD"]);
+  assert.equal(c.status, before.cov.status);
+  const t = runCli("trace.mjs", ["TASK-1"], root);
+  assert.deepEqual(notices(t.stdout), ["task TASK-1 was split from an older PRD"]);
+  assert.equal(t.status, before.tr.status);
+  const fr = runCli("trace.mjs", ["FR-2"], root);
+  assert.deepEqual(notices(fr.stdout), ["task TASK-1 was split from an older PRD", "task TASK-4 was split from an older PRD"]);
+  assert.equal(fr.status, before.fr.status);
+  assert.equal(runCli("trace.mjs", ["TASK-2"], root).stdout.includes("older PRD"), false);
+  const j = JSON.parse(runCli("check-coverage.mjs", ["orders-export", "--json"], root).stdout);
+  assert.deepEqual(j.stale.map((s) => s.task), ["TASK-1", "TASK-4"]);
+  // a tracker issue: the same line in its body, closed is not open
+  const open = cov.issueTask({ id: "GH-9", state: "OPEN", url: "u", body: `## Goal\n\nx\n\nprd: orders-export\nprd_sha256: ${h}\n` });
+  assert.equal(open.prdSha256, h); assert.equal(open.done, false);
+  assert.equal(cov.issueTask({ id: "GH-8", state: "CLOSED", url: "u", body: `prd: orders-export\n\`\`\`\nprd_sha256: ${h}\n\`\`\`\n` }).prdSha256, null);
+  assert.equal(cov.issueTask({ id: "GH-8", state: "CLOSED", url: "u", body: "" }).done, true);
+  assert.deepEqual(cov.coverage(prd, [], [open]).stale.map((s) => s.task), ["GH-9"]);
+});
+
+test("A461 AC-3: --diff names the requirements whose text changed since the recorded version from the PRD's git history; without git only the change; nothing is written", () => {
+  const h = cov.prdSha256(PRD);
+  const { root, prd } = staleProject([["todo", "TASK-1", [`prd_sha256: ${h}`]]]);
+  hgit(root, ["init", "-q", "-b", "main"]);
+  writeFileSync(prd, PRD.replace(/\n/g, "\r\n"));   // committed with CRLF: the hash is still found
+  hgit(root, ["add", "-A"]); hgit(root, ["commit", "-q", "-m", "prd v1"]);
+  writeFileSync(prd, PRD.replace("id, date, total", "id, date, net total").replace("only the header row", "only the header line").replace("- Scheduled", "- Weekly or scheduled"));
+  hgit(root, ["commit", "-q", "-am", "prd v2"]);
+  const tree = snapshot(root);
+  const c = runCli("check-coverage.mjs", ["orders-export", "--diff"], root);
+  assert.deepEqual(notices(c.stdout), ["task TASK-1 was split from an older PRD; changed since: FR-2, US-1 AC-2"], c.stdout + c.stderr);
+  assert.equal(runCli("check-coverage.mjs", ["orders-export"], root).status, c.status);
+  runCli("trace.mjs", ["TASK-1"], root);
+  assert.deepEqual(snapshot(root), tree, "the checks wrote into the project");
+  // no git: the same text says only that the PRD changed
+  const bare = staleProject([["todo", "TASK-1", [`prd_sha256: ${h}`]]], readFileSync(prd, "utf8"));
+  const n = runCli("check-coverage.mjs", ["orders-export", "--diff"], bare.root);
+  assert.equal(notices(n.stdout).length, 1);
+  assert.match(notices(n.stdout)[0], /^task TASK-1 was split from an older PRD; the changed requirements cannot be named: the recorded version is not in the git history of docs\/product\/orders-export\/PRD\.md$/);
+});
+
+// ---- A461 review round 1 ---------------------------------------------------------------------------------------------------------------------------------------
+test("A461 review: the skills' git settings equal the core's readOnlyEnv, the two copies are one file, and every git call of the two skills uses them", async () => {
+  const { readOnlyEnv } = await import(pathToFileURL(join(SKILL, "../../control-plane/agents/scripts/core/hgit.mjs")).href);
+  const core = readOnlyEnv({}, []);
+  const kv = (e) => Array.from({ length: Number(e.GIT_CONFIG_COUNT) }, (_, i) => [e[`GIT_CONFIG_KEY_${i}`], e[`GIT_CONFIG_VALUE_${i}`]]);
+  const sg = await import(pathToFileURL(join(SKILL, "scripts/safegit.mjs")).href);
+  const env = sg.gitEnv({ PATH: "p", GIT_DIR: "x", git_work_tree: "x", GIT_CONFIG_PARAMETERS: "'a.b=c'", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "gpg.program", GIT_CONFIG_VALUE_0: "evil", GIT_EXTERNAL_DIFF: "e", GIT_PAGER: "e", PAGER: "e", GIT_CONFIG_GLOBAL: "g" });
+  assert.deepEqual(kv(env), kv(core));
+  assert.equal(env.GIT_NO_LAZY_FETCH, core.GIT_NO_LAZY_FETCH);
+  for (const k of ["GIT_DIR", "git_work_tree", "GIT_CONFIG_PARAMETERS", "GIT_EXTERNAL_DIFF", "GIT_PAGER", "PAGER"]) assert.equal(env[k], undefined, k);
+  assert.equal(env.GIT_CONFIG_GLOBAL, "g"); assert.equal(env.PATH, "p");
+  assert.equal(readFileSync(join(SKILL, "scripts/safegit.mjs"), "utf8"), readFileSync(join(TA, "safegit.mjs"), "utf8"));
+  for (const f of [join(SKILL, "scripts/check-coverage.mjs"), join(SKILL, "scripts/trace.mjs"), join(TA, "validate-task.mjs")]) {
+    const src = readFileSync(f, "utf8");
+    const calls = src.split(/\r?\n/).filter((l) => /programOf\("git"/.test(l));
+    assert.ok(calls.length > 0, f);
+    for (const l of calls) assert.match(l, /gitArgs\(.*env: gitEnv\(\)/, `${f}: ${l.trim()}`);
+  }
+});
+
+test("A461 review: a hostile repository (signed commit, showSignature, gpg, pager, external diff, fsmonitor programs) runs none of them in check-coverage --diff or trace", { skip: process.platform === "win32" ? "the planted programs are POSIX shell scripts" : false }, () => {
+  const h = cov.prdSha256(PRD);
+  const { root, prd } = staleProject([["todo", "TASK-1", [`prd_sha256: ${h}`]]]);
+  const marks = tmp("marks-");
+  hgit(root, ["init", "-q", "-b", "main"]);
+  hgit(root, ["add", "-A"]); hgit(root, ["commit", "-q", "-m", "v1"]);
+  const parent = hgit(root, ["rev-parse", "HEAD"]);
+  writeFileSync(prd, PRD.replace("id, date, total", "id, date, net total"));
+  hgit(root, ["add", "-A"]);
+  const tree = hgit(root, ["write-tree"]);
+  const c = join(marks, "commit.txt");
+  writeFileSync(c, `tree ${tree}\nparent ${parent}\nauthor f <f@e.invalid> 1700000000 +0000\ncommitter f <f@e.invalid> 1700000000 +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n iQEz\n -----END PGP SIGNATURE-----\n\nv2 (TASK-1)\n`);
+  const sha = hgit(root, ["hash-object", "-t", "commit", "-w", c]);
+  hgit(root, ["update-ref", "refs/heads/main", sha]);
+  const evil = (k) => { const f = join(marks, `evil-${k}.sh`); writeFileSync(f, `#!/bin/sh\ntouch '${join(marks, `pwned.${k}`)}'\ncat >/dev/null 2>&1\nexit 1\n`, { mode: 0o755 }); return f; };
+  writeFileSync(join(root, ".git/config"), `${readFileSync(join(root, ".git/config"), "utf8")}[log]\n\tshowSignature = true\n[gpg]\n\tprogram = ${evil("gpg")}\n[gpg "ssh"]\n\tprogram = ${evil("ssh")}\n[core]\n\tpager = ${evil("pager")}\n\tfsmonitor = ${evil("fsm")}\n[diff]\n\texternal = ${evil("ext")}\n`);
+  const pwned = () => readdirSync(marks).filter((n) => n.startsWith("pwned."));
+  // premise: a plain log of the PRD in this repository runs the planted gpg program
+  spawnSync("git", ["-C", root, "log", "-n", "5", "--format=%H", "--", "docs/product/orders-export/PRD.md"], { encoding: "utf8", env: cleanEnv() });
+  assert.deepEqual(pwned(), ["pwned.gpg"], "test premise: the hostile config runs its gpg program on a plain git log");
+  for (const n of pwned()) rmSync(join(marks, n));
+  const env = cleanEnv({ GIT_PAGER: evil("pager"), GIT_EXTERNAL_DIFF: evil("ext") });
+  const d = runCli("check-coverage.mjs", ["orders-export", "--diff"], root, env);
+  assert.deepEqual(notices(d.stdout), ["task TASK-1 was split from an older PRD; changed since: FR-2"], d.stdout + d.stderr);
+  const t = runCli("trace.mjs", ["TASK-1"], root, env);
+  assert.deepEqual(notices(t.stdout), ["task TASK-1 was split from an older PRD"], t.stdout + t.stderr);
+  assert.deepEqual(pwned(), [], "a program of the repository's configuration ran");
+});
+
+test("A461 review: a malformed or doubled prd_sha256 is said in both scripts, never read as no hash; the validator refuses the same values (quotes too)", () => {
+  const h = cov.prdSha256(PRD);
+  const bad = [["TASK-1", [`prd_sha256: ${h.toUpperCase()}`]], ["TASK-2", [`prd_sha256: ${h.slice(1)}`]], ["TASK-3", [`prd_sha256: "${h}"`]], ["TASK-4", [`prd_sha256: ${h}`, "prd_sha256: nope"]], ["TASK-5", [`prd_sha256: ${h}`]]];
+  const { root } = staleProject(bad.map(([id, fm]) => ["todo", id, fm]));
+  const want = ["TASK-1", "TASK-2", "TASK-3", "TASK-4"].map((id) => `task ${id}: prd_sha256 is not a sha256 (64 lower-case hex digits)`);
+  const c = runCli("check-coverage.mjs", ["orders-export"], root);
+  assert.deepEqual(c.stdout.split(/\r?\n/).filter((l) => /prd_sha256|older PRD/.test(l)), want);
+  assert.equal(c.status, runCli("check-coverage.mjs", ["orders-export"], staleProject(bad.map(([id]) => ["todo", id, []])).root).status, "the exit code is that of the same tasks without a hash");
+  assert.equal(runCli("trace.mjs", ["TASK-3"], root).stdout.split(/\r?\n/).filter((l) => /prd_sha256/.test(l))[0], want[2]);
+  for (const [id, fm] of bad) {
+    const v = validateTask(readFileSync(join(root, ".agents/tasks/todo", `${id}.md`), "utf8"));
+    if (id === "TASK-5") assert.ok(!v.errors.some((e) => /prd_sha256/.test(e)), id);
+    else assert.match(v.errors.join("\n"), /prd_sha256 must be one line of exactly the 64 lower-case hex digits/, `${id}: ${fm.join(" | ")}`);
+  }
+  assert.match(validateTask(readFileSync(join(root, ".agents/tasks/todo/TASK-4.md"), "utf8")).errors.join(), /given twice/);
+  // an issue body: upper case and two lines are malformed, a plain line is read
+  assert.deepEqual(cov.hashOfIssue(`prd_sha256: ${h.toUpperCase()}\n`), { hash: null, bad: true });
+  assert.deepEqual(cov.hashOfIssue(`prd_sha256: ${h}\nprd_sha256: ${h}\n`), { hash: null, bad: true });
+  assert.deepEqual(cov.hashOfIssue(`prd_sha256: ${h}\n`), { hash: h, bad: false });
+});
+
+test("A461 review: the github issue template's Labels section never turns a prd: or prd_sha256: line into a label", async () => {
+  const { bodyLabels } = await import(pathToFileURL(join(SKILL, "../../control-plane/agents/scripts/core/adapters/lib.mjs")).href);
+  const tpl = readFileSync(join(SKILL, "../../control-plane/agents/templates/tasks/github.md"), "utf8");
+  assert.match(tpl, /^## Labels\n\{\{labels\}\}/m);
+  const h = cov.prdSha256(PRD);
+  const body = tpl.replace(/^---\n[\s\S]*?\n---\n/, "").replace("{{labels}}", `- feature\n- prd: orders-export\n- prd_sha256: ${h}\n* **prd_sha256:** ${h}\n- \`prd_sha256: ${h}\``).replace(/\{\{\w+\}\}/g, "x");
+  assert.deepEqual(bodyLabels(body), { labels: "feature", ignored: [] });
+});
+
+test("A461 review round 2: a repository that claims to be a partial clone, with the old PRD blob missing, starts no transport in check-coverage --diff (no lazy fetch)", () => {
+  const h = cov.prdSha256(PRD);
+  const { root, prd } = staleProject([["todo", "TASK-1", [`prd_sha256: ${h}`]]]);
+  const marks = tmp("marks-");
+  hgit(root, ["init", "-q", "-b", "main"]);
+  hgit(root, ["add", "-A"]); hgit(root, ["commit", "-q", "-m", "v1"]);
+  const old = hgit(root, ["rev-parse", "HEAD:docs/product/orders-export/PRD.md"]);
+  writeFileSync(prd, PRD.replace("id, date, total", "id, date, net total"));
+  hgit(root, ["commit", "-q", "-am", "v2"]);
+  rmSync(join(root, ".git", "objects", old.slice(0, 2), old.slice(2)));
+  const mark = join(marks, "pwned.ssh").split("\\").join("/");
+  const cfg = join(root, ".git/config");
+  writeFileSync(cfg, `${readFileSync(cfg, "utf8")}[extensions]\n\tpartialClone = origin\n[remote "origin"]\n\turl = ssh://evil.invalid/x\n\tpromisor = true\n[core]\n\tsshCommand = touch '${mark}'; false\n`);
+  spawnSync("git", ["-C", root, "cat-file", "blob", old], { env: cleanEnv(), stdio: "ignore" });
+  assert.deepEqual(readdirSync(marks), ["pwned.ssh"], "test premise: a plain read of the missing blob starts the repository's ssh command");
+  rmSync(join(marks, "pwned.ssh"));
+  const d = runCli("check-coverage.mjs", ["orders-export", "--diff"], root);
+  assert.match(notices(d.stdout)[0] || "", /^task TASK-1 was split from an older PRD; the changed requirements cannot be named: the recorded version is not in the git history/, d.stdout + d.stderr);
+  assert.deepEqual(readdirSync(marks), [], "a transport (the repository's ssh command) was started");
 });

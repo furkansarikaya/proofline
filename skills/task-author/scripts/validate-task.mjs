@@ -10,6 +10,7 @@
 import { readFileSync, existsSync, readdirSync, realpathSync, statSync, openSync, readSync, closeSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { programOf } from "./winprog.mjs";
+import { gitArgs, gitEnv } from "./safegit.mjs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -149,7 +150,7 @@ export const RESTS_ON_TOOL = /\b(version|library|package|plugin|limit|limits|max
 export const AC_MIN = 3, AC_MAX = 6;
 const REQ_ID = /^N?FR-\d+$/i;   // A172: ids are compared by key (case-insensitive); the task keeps the spelling its author wrote
 
-// Optional YAML front matter (size, sprint, assignee, depends_on, prd); flat `key: value` lines only.
+// Optional YAML front matter (size, sprint, assignee, depends_on, prd, prd_sha256); flat `key: value` lines only.
 export function frontMatter(text) {
   // the block sits right after the `# Task:` line (line 1 stays the H1); a leading block is still accepted
   let m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text), pre = "";
@@ -159,7 +160,7 @@ export function frontMatter(text) {
     m = [h[0], h[2]]; pre = h[1];
   }
   const meta = {};
-  let key = null, types = 0, open = false;
+  let key = null, types = 0, shas = 0, open = false;
   for (const l of m[1].split(/\r?\n/)) {
     // a flow list (`[A,` on one line, `B]` on the next) ends at `]` or at the next `key:` line, as batch-plan's depsOf reads it (A366)
     if (open) {
@@ -168,10 +169,11 @@ export function frontMatter(text) {
     }
     const item = /^\s+-\s+(.*?)\s*$/.exec(l);
     if (item && key) { meta[key] = [meta[key], item[1]].filter(Boolean).join(","); continue; }
-    const kv = /^([A-Za-z_]+):\s*(.*?)\s*$/.exec(l);
-    if (kv) { key = kv[1]; if (key === "type") types++; open = /^\[/.test(kv[2]) && !kv[2].includes("]"); meta[key] = kv[2].replace(/^\[(.*?)\]?$/, "$1").replace(/^(["'])(.*)\1$/, "$2"); }
+    const kv = /^([A-Za-z_][A-Za-z0-9_]*):\s*(.*?)\s*$/.exec(l);
+    if (kv) { key = kv[1]; if (key === "type") types++; open = /^\[/.test(kv[2]) && !kv[2].includes("]"); meta[key] = kv[2].replace(/^\[(.*?)\]?$/, "$1").replace(/^(["'])(.*)\1$/, "$2"); if (key === "prd_sha256") { shas++; meta[key] = kv[2]; } }
   }
-  if (types > 1) meta.type = "duplicate";   // two `type:` lines: never guess which one counts (the freeze reads it the same way)
+  if (types > 1) meta.type = "duplicate";
+  if (shas > 1) meta.prd_sha256 = "duplicate";   // A461 review: two lines are refused, as product-spec's check-coverage.mjs says; the value is kept as written (quotes are refused)   // two `type:` lines: never guess which one counts (the freeze reads it the same way)
   return { meta, body: pre + text.slice(m[0].length) };
 }
 
@@ -286,17 +288,9 @@ export function numberingErrors(nums, outOfScope, ownId) {
 // The FR/NFR ids the PRD `slug` lists under `## Deferred` (A443), read from <project>/<product.dir, default docs/product>/<slug>/PRD.md. The project is the nearest folder
 // above FROM (then above the working directory) that holds `.agents/config.yaml`, as product.vague_words is found. { ids } or { error } naming the cause; read only.
 export function prdDeferred(from, slug) {
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(String(slug || ""))) return { error: "the task names no PRD (front matter `prd: <slug>`)" };
-  const root = [from, process.cwd()].map(projectRoot).find(Boolean);
-  if (!root) return { error: `no .agents/config.yaml above ${from}, so PRD "${slug}" cannot be found` };
-  let dir = "docs/product", inBlock = false;
-  for (const l of readFileSync(join(root, ".agents", "config.yaml"), "utf8").split(/\r?\n/)) {
-    if (/^\S/.test(l)) { inBlock = /^product:\s*(#.*)?$/.test(l); continue; }
-    const m = inBlock && /^  dir:\s*(.*?)\s*$/.exec(l);
-    if (m) { const v = m[1].replace(/\s+#.*$/, "").replace(/^"(.*)"$/, "$1"); if (v) dir = v; break; }
-  }
-  const file = join(root, dir, slug, "PRD.md");
-  let text; try { text = readFileSync(file, "utf8"); } catch { return { error: `PRD "${slug}" not found at ${file}` }; }
+  const p = prdText(from, slug);
+  if (p.error) return p;
+  const { text, file } = p;
   const ids = new Set();
   let inside = false, fence = false;
   for (const l of stripComments(text).split(/\r?\n/)) {
@@ -308,6 +302,20 @@ export function prdDeferred(from, slug) {
     if (it) ids.add(it[1].toUpperCase());
   }
   return { ids, file };
+}
+// The text of PRD `slug` as prdDeferred finds it (A461: link-origin.mjs hashes it): { text, file } or { error } naming the cause; read only.
+export function prdText(from, slug) {
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(String(slug || ""))) return { error: "the task names no PRD (front matter `prd: <slug>`)" };
+  const root = [from, process.cwd()].map(projectRoot).find(Boolean);
+  if (!root) return { error: `no .agents/config.yaml above ${from}, so PRD "${slug}" cannot be found` };
+  let dir = "docs/product", inBlock = false;
+  for (const l of readFileSync(join(root, ".agents", "config.yaml"), "utf8").split(/\r?\n/)) {
+    if (/^\S/.test(l)) { inBlock = /^product:\s*(#.*)?$/.test(l); continue; }
+    const m = inBlock && /^  dir:\s*(.*?)\s*$/.exec(l);
+    if (m) { const v = m[1].replace(/\s+#.*$/, "").replace(/^"(.*)"$/, "$1"); if (v) dir = v; break; }
+  }
+  const file = join(root, dir, slug, "PRD.md");
+  try { return { text: readFileSync(file, "utf8"), file }; } catch { return { error: `PRD "${slug}" not found at ${file}` }; }
 }
 function projectRoot(from) {
   for (let d = resolve(from), i = 0; i < 12; d = dirname(d), i++) { if (existsSync(join(d, ".agents", "config.yaml"))) return d; if (dirname(d) === d) break; }
@@ -408,6 +416,8 @@ export function validate(full, opts = {}) {
   if (type === "defect") { warnings.push("front matter type `defect` is the old spelling of `bug`; use `type: bug`"); type = "feature"; }   // still triggers debug-proof in agent.sh, but has no new sections
   else if ("type" in meta && !TYPES.includes(type)) errors.push(`front matter type must be one of ${TYPES.join("|")}`);
   if ("prd" in meta && !/^[a-z0-9][a-z0-9-]*$/.test(meta.prd)) errors.push("front matter prd must be the PRD's slug (lowercase letters, digits, -)");
+  // A461: the hash of the PRD text the task was split from (link-origin.mjs writes it); product-spec's check-coverage.mjs and trace.mjs compare it, as a notice
+  if ("prd_sha256" in meta && !/^[0-9a-f]{64}$/.test(meta.prd_sha256)) errors.push(`front matter prd_sha256 must be one line of exactly the 64 lower-case hex digits link-origin.mjs writes (the PRD's sha256), no quotes${meta.prd_sha256 === "duplicate" ? "; it is given twice" : ""}`);
   if ("depends_on" in meta) {
     const deps = meta.depends_on.split(/[\s,]+/).filter(Boolean);
     if (opts.tasksDirs?.length) {
@@ -659,7 +669,7 @@ export function trackerOf(from0) {
   const here = dirname(from);
   let d = "";
   try {
-    const g = spawnSync(programOf("git", here), ["-C", here, "rev-parse", "--show-toplevel"], { cwd: here, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30000 });
+    const g = spawnSync(programOf("git", here), gitArgs(here, ["rev-parse", "--show-toplevel"]), { env: gitEnv(), cwd: here, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30000 });
     d = g.status === 0 ? g.stdout.replace(/\r?\n$/, "") : "";
   } catch { d = ""; }
   if (d === "") return null;

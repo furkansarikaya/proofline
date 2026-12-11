@@ -132,6 +132,23 @@ export function hermeticEnv(base, names, hooks = '/dev/null') {
 }
 
 /**
+ * A461 (issue 483, review round 2): the "read objects only" mode, for a call that only reads objects, the index or the configuration of a project repository. A repository that
+ * calls itself a partial clone (`extensions.partialClone`, a promisor remote) makes git FETCH a missing object by itself, through the remote's transport, whose program the
+ * repository configures (`core.sshCommand`, an `ext::` URL). Here no transport can start: `GIT_NO_LAZY_FETCH=1` (git 2.45 and later) stops the lazy fetch, and
+ * `protocol.allow=never` refuses every transport on any git version; a missing object is then an error of the call. Not the default of `hermeticEnv`: deliver, basesync and
+ * the run worktree's checkout fetch or may need a lazy fetch on purpose. The skills' `scripts/safegit.mjs` copy this mode (tests/skills/product-spec.test.mjs).
+ * @param {Record<string, string | undefined>} base @param {string[]} names @param {string} [hooks] @returns {Record<string, string>}
+ */
+export function readOnlyEnv(base, names, hooks = '/dev/null') {
+  const out = hermeticEnv(base, names, hooks);
+  const n = Number(out['GIT_CONFIG_COUNT']);
+  out[`GIT_CONFIG_KEY_${n}`] = 'protocol.allow'; out[`GIT_CONFIG_VALUE_${n}`] = 'never';
+  out['GIT_CONFIG_COUNT'] = String(n + 1);
+  out['GIT_NO_LAZY_FETCH'] = '1';
+  return out;
+}
+
+/**
  * The git directory of TREE and the common one (a linked worktree keeps `commondir`), or null when `.git` is not understood. @param {string} tree @returns {{ gitDir: string, common: string } | null}
  */
 function gitDirs(tree) {
@@ -253,7 +270,8 @@ export function blankNames(ctx, tree, bin, env) {
 /**
  * One git call on TREE with the blanking of `ctx.gitBlank` plus what `blankNames` finds in TREE and its submodules, and the file system monitor off.
  * @param {Context} ctx @param {string} tree @param {string[]} args
- * @param {{ bin?: string, env?: Record<string, string | undefined>, cwd?: string, input?: string | Buffer, stdio?: Array<'pipe' | 'ignore' | 'inherit'> }} [opt]
+ * `opt.readOnly` (A461): the "read objects only" mode of `readOnlyEnv` (no transport, no lazy fetch), for a call that only reads.
+ * @param {{ bin?: string, env?: Record<string, string | undefined>, cwd?: string, input?: string | Buffer, stdio?: Array<'pipe' | 'ignore' | 'inherit'>, readOnly?: boolean }} [opt]
  */
 export function hgit(ctx, tree, args, opt = {}) {
   // `git status` starts a git in each checked out submodule, and that reads the SUBMODULE's own configuration (its filter drivers): submodules are never entered (S2)
@@ -261,7 +279,7 @@ export function hgit(ctx, tree, args, opt = {}) {
   const bin = opt.bin ?? 'git';
   const env = opt.env ?? ctx.childEnv();
   return proc.run(bin, ['-C', tree, ...a], {
-    cwd: opt.cwd ?? ctx.cwd, env: hermeticEnv(env, blankNames(ctx, tree, bin, env), hooksOff()), input: opt.input, stdio: opt.stdio ?? [opt.input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'],
+    cwd: opt.cwd ?? ctx.cwd, env: (opt.readOnly ? readOnlyEnv : hermeticEnv)(env, blankNames(ctx, tree, bin, env), hooksOff()), input: opt.input, stdio: opt.stdio ?? [opt.input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'],
   });
 }
 

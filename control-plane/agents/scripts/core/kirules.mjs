@@ -87,7 +87,7 @@ export function canon(ctx, rec, fid) {
 export function listable(ctx, gate, place) {
   if (gateRefused(gate)) return `${gate} findings are never listed as known issues (SECRETS and SECURITY always stop the task)`;
   if (!placeOk(place)) return `the place '${place}' is not a repository path (path or path:line of a tracked file): a finding whose place cannot be computed stays blocking`;
-  const r = hgit(ctx, kiPlaces(ctx).main, ['ls-files', '--error-unmatch', '--', placePath(place)]); // reads the index: hermetic (A248 round 7)
+  const r = hgit(ctx, kiPlaces(ctx).main, ['ls-files', '--error-unmatch', '--', placePath(place)], { readOnly: true }); // reads the index: hermetic (A248 round 7)
   return r.status === 0 ? null : `the place ${placePath(place)} is not a tracked file of the project`;
 }
 

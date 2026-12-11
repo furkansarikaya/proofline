@@ -28,7 +28,7 @@ const byteCmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
  */
 function rows(ctx, top) {
   const r = hgit(ctx, top, ['grep', '-n', '-I', '-E', '--untracked', '--exclude-standard', '-e', GREP_RE, '--', '.',
-    ':(exclude)*.md', ':(exclude).agents', ':(exclude).claude', ':(exclude)docs/wiki']);
+    ':(exclude)*.md', ':(exclude).agents', ':(exclude).claude', ':(exclude)docs/wiki'], { readOnly: true });
   const text = r.stdout.toString('latin1');
   /** @type {Array<{ f: string, ln: string, lim: string, imp: string, key: string }>} */ const out = [];
   for (const line of text.split('\n')) {

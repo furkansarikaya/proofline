@@ -13,7 +13,7 @@ import { test } from 'node:test';
 import * as proc from '../../control-plane/agents/scripts/core/proc.mjs';
 import { hermeticFetch, importProvenTip, sbMainPark } from '../../control-plane/agents/scripts/core/deliver.mjs';
 import { hooksOff, hooksOffDir } from '../../control-plane/agents/scripts/core/hooksoff.mjs';
-import { blankNames, hermeticEnv, hgit, indexHasGitlinks, parseDrivers, populatedGitlinks, repoDrivers } from '../../control-plane/agents/scripts/core/hgit.mjs';
+import { blankNames, hermeticEnv, hgit, indexHasGitlinks, parseDrivers, populatedGitlinks, readOnlyEnv, repoDrivers } from '../../control-plane/agents/scripts/core/hgit.mjs';
 import { addedLines, diffNames, git, numstat, trackedPaths, untrackedPaths } from '../../control-plane/agents/scripts/core/git.mjs';
 
 const FIXED = new Date(Date.UTC(2031, 0, 2, 3, 4, 5));
@@ -926,4 +926,30 @@ test('A264: a hostile NUL folder in the work tree: core.hooksPath=NUL (the old s
     assert.ok(!existsSync(mark), 'a hook of the NUL folder ran through the push command');
     if (process.platform === 'win32') assert.ok(/^[A-Za-z]:\//.test(off) && existsSync(off), `the hooks-off folder is an absolute existing folder: ${off}`);
   } finally { if (nul !== '') rmSync(nul, { recursive: true, force: true }); s.done(); }
+});
+
+// A461 (issue 483, review round 2): a repository that calls itself a partial clone makes git fetch a missing object by itself, through a transport whose program the repository
+// names (core.sshCommand). The "read objects only" mode (readOnlyEnv, hgit readOnly) starts no transport: the read fails instead.
+test('A461: readOnly mode: a missing object of a claimed partial clone starts no transport (core.sshCommand of the repository never runs); hermeticEnv is unchanged', () => {
+  const s = scratch();
+  try {
+    const t = repo(s);
+    const old = s.git(t, 'rev-parse', 'HEAD:f.txt').trim();
+    writeFileSync(`${t}/f.txt`, 'two\n'); s.git(t, 'commit', '-qam', 'two');
+    rmSync(path.join(t, '.git', 'objects', old.slice(0, 2), old.slice(2)));
+    const mark = `${s.dir}/MARK`;
+    s.git(t, 'config', 'extensions.partialClone', 'origin'); s.git(t, 'config', 'remote.origin.url', 'ssh://evil.invalid/x');
+    s.git(t, 'config', 'remote.origin.promisor', 'true'); s.git(t, 'config', 'core.sshCommand', `touch ${mark}; false`);
+    spawnSync('git', ['-C', t, 'cat-file', 'blob', old], { env: s.env, stdio: 'ignore' });
+    assert.ok(existsSync(mark), 'test premise: a plain read of the missing object starts the repository\'s ssh command (a lazy fetch)');
+    rmSync(mark);
+    const r = hgit(ctxOf(s, t), t, ['cat-file', 'blob', old], { readOnly: true });
+    assert.notEqual(r.status, 0, 'the missing object is an error of the call');
+    assert.ok(!existsSync(mark), 'a transport started in the read-only mode');
+    const e = readOnlyEnv({}, []);
+    const kv = Object.fromEntries(Array.from({ length: Number(e['GIT_CONFIG_COUNT']) }, (_, i) => [e[`GIT_CONFIG_KEY_${i}`], e[`GIT_CONFIG_VALUE_${i}`]]));
+    assert.equal(kv['protocol.allow'], 'never'); assert.equal(e['GIT_NO_LAZY_FETCH'], '1');
+    assert.equal(Number(e['GIT_CONFIG_COUNT']), Number(hermeticEnv({}, [])['GIT_CONFIG_COUNT']) + 1, 'readOnly is hermeticEnv plus protocol.allow');
+    assert.equal(hermeticEnv({}, [])['GIT_NO_LAZY_FETCH'], undefined, 'the default keeps the lazy fetch: deliver and the run worktree may need it');
+  } finally { s.done(); }
 });

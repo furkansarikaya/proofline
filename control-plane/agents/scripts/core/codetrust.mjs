@@ -210,7 +210,7 @@ export function codeAudit(root, plHome, env) {
   // the hermetic helper (A248: a repository's fsmonitor, filter drivers and hooks never run for a call that reads its index); a stand-in context, this module has no other
   const hctx = /** @type {any} */ ({ root, cwd: root, childEnv: () => gitEnv });
   /** @param {string[]} a */
-  const git = (a) => hgit(hctx, root, a);
+  const git = (a) => hgit(hctx, root, a, { readOnly: true }); // A461: reads only, so no transport (a partial clone's lazy fetch) can start
   /** @type {Array<[string, string, string]>} [where, mode, blob + path] */
   const tracked = [];
   // a case-insensitive checkout (macOS, Windows: core.ignorecase=true) lets `.agents/Scripts/x` stand in for a shipped `.agents/scripts/x`, and APFS also folds Unicode (`.agents/ſcripts/x`
