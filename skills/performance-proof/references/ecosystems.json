@@ -541,6 +541,7 @@
     {
       "id": "dotnet",
       "name": ".NET (sln, slnx, csproj, fsproj, vbproj)",
+      "command_env": { "DOTNET_CLI_UI_LANGUAGE": "en" },
       "worktree_deps": { "folders": [] },
       "audit": [{ "tool": "dotnet", "command": "dotnet list package --vulnerable --include-transitive" }],
       "fast_tests": { "test_markers": ["\\[(Fact|Theory|Test|TestMethod|TestCase)\\b"], "files": ["*.cs", "*.fs", "*.vb"], "fake_clock": { "status": "supported", "facility": "an injected TimeProvider (.NET 8 and later); FakeTimeProvider only when the project already references Microsoft.Extensions.TimeProvider.Testing" }, "sleep": ["Thread.Sleep", "Task.Delay", "Sleep(", "Delay("], "clock_reads": ["DateTime.Now", "DateTime.UtcNow", "DateTimeOffset.Now", "DateTimeOffset.UtcNow", "Stopwatch.StartNew"] },

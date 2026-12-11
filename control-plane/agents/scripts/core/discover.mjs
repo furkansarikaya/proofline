@@ -11,6 +11,7 @@
 import { closeSync, openSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import * as proc from './proc.mjs';
+import { projectCommandVars, withCommandEnv } from './commandenv.mjs';
 import { lineHoldsSecret } from './secretscan.mjs';
 import { asciiLower, awkGlobRegExp as globToRegExp } from './shellglob.mjs';
 
@@ -20,7 +21,7 @@ import { asciiLower, awkGlobRegExp as globToRegExp } from './shellglob.mjs';
  */
 
 /** The ecosystem definition shipped next to the scripts folder (the control plane's `ecosystems.json`, the single source of what each ecosystem looks like). */
-function loadEcosystems() {
+export function loadEcosystems() {
   const f = new URL('../../ecosystems.json', import.meta.url);
   try { return JSON.parse(readFileSync(f, 'utf8')); } catch (e) { throw new Error(`ecosystems.json is missing or invalid (${/** @type {Error} */ (e).message})`); }
 }
@@ -308,6 +309,16 @@ function select(eco, data, root, marks, truncated) {
   return { mode: 'targeted', dir: dirs[0], target: '', why: '' };
 }
 
+/**
+ * The ids of the ecosystems the project at ROOT has: one or more of its project or solution files below ROOT (the walk of `d_markers`, the prune dirs not entered), in the
+ * order of the definition. Read in process: no program is started (A453). @param {string} root @param {any} [definition] the parsed ecosystems.json (default: the shipped one) @returns {string[]}
+ */
+export function presentEcosystems(root, definition) {
+  const data = definition ?? loadEcosystems();
+  const { markers: marks } = markers(root, data);
+  return (data.ecosystems ?? []).filter((/** @type {any} */ e) => hits(e, data, marks).some(([k]) => k === 'P' || k === 'S')).map((/** @type {any} */ e) => String(e.id));
+}
+
 /** @typedef {{ id: string, mode: 'bare' | 'targeted', dir: string, target: string }} Planned */
 
 /** A Makefile / justfile / Taskfile: the first file of NAMES that exists decides; each target found is set for the whole repository. @param {string} root @param {string[]} files @param {(k: Kind) => RegExp} re @param {string} runner @param {(k: Kind, c: string) => void} set @param {boolean} [needTasks] */
@@ -465,15 +476,18 @@ export const TRIAL_SECONDS = 600;
  * `verify_commands`: trial-run every discovered command (one by one, also inside a list); a failing one is dropped and the others of its list stay. A command with a
  * shell operator is never run. SAY gets each line of the report.
  * @param {string} root @param {Pick<Discovery, 'build' | 'test' | 'lint'>} cmds @param {(line: string) => void} say
- * @param {{ seconds?: number, env?: NodeJS.ProcessEnv }} [o] @returns {Record<Kind, string[]>}
+ * @param {{ seconds?: number, env?: NodeJS.ProcessEnv, vars?: Array<[string, string]> }} [o] @returns {Record<Kind, string[]>}
  */
 export function verifyCommands(root, cmds, say, o = {}) {
   /** @type {Record<Kind, string[]>} */ const kept = { build: [], test: [], lint: [] };
+  // A453: a trial run is a run of the project's command, so it gets the project's command_env (the user's own variables win): O.vars from the caller's trusted definition, else the
+  // running core's own copy; a file under ROOT is never read
+  const env = KINDS.some((k) => cmds[k].some((c) => c !== '')) ? withCommandEnv(o.env ?? process.env, o.vars ?? projectCommandVars(root).vars) : o.env;
   for (const k of KINDS) {
     for (const c of cmds[k]) {
       if (c === '') continue;
       if (!isSafeCommand(c)) { say(`  commands.${k} has shell operators, not trial-run and left empty: ${c}`); continue; }
-      const r = runWithTimeout(o.seconds ?? TRIAL_SECONDS, proc.userShellArgv(c), { cwd: root, env: o.env });
+      const r = runWithTimeout(o.seconds ?? TRIAL_SECONDS, proc.userShellArgv(c), { cwd: root, env });
       if (r.status === 0) { say(`  verified commands.${k}: ${c}`); kept[k].push(c); } else say(`  commands.${k} trial failed, left empty: ${c}`);
     }
   }

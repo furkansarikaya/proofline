@@ -23,6 +23,7 @@ import { bytes } from './config.mjs';
 import { parseException, planTestsWithoutDurationOf } from './testreview.mjs';
 import { greenRecords, measureRequired } from './testmeasure.mjs';
 import { verifyCommandTimeout } from './timeouts.mjs';
+import { projectCommandEnv } from './commandenv.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -203,7 +204,7 @@ export function runPlanCommand(ctx, command, limit) {
     const fd = openSync(`${tmpd}/out`, 'w');
     let r;
     try {
-      r = proc.runUserCommand(command, { cwd: ctx.root, env: ctx.childEnv(), input: '', stdio: ['pipe', fd, fd], timeoutMs: limit * 1000, group: true, killSignal: 'SIGKILL' });
+      r = proc.runUserCommand(command, { cwd: ctx.root, env: projectCommandEnv(ctx), input: '', stdio: ['pipe', fd, fd], timeoutMs: limit * 1000, group: true, killSignal: 'SIGKILL' });
     } finally { closeSync(fd); }
     return { status: r.status, timedOut: r.timedOut === true, text: readCapped(`${tmpd}/out`) };
   } finally { rmSync(tmpd, { recursive: true, force: true }); }

@@ -22,6 +22,7 @@ import { asciiLower, pathMatches } from './shellglob.mjs';
 import { importedModules, runFiles, testTitles } from './greenrun.mjs';
 import { claimedBy, scanRules } from './waitscan.mjs';
 import { tmScaleMilli, verifyCommandTimeout } from './timeouts.mjs';
+import { projectCommandEnv } from './commandenv.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 /** @typedef {import('./config.mjs').Config} Config */
@@ -481,7 +482,7 @@ export function realRunner(ctx, limitSeconds) {
     const fd = openSync(`${dir}/out`, 'w');
     try {
       const t0 = monoMs();
-      const r = proc.runUserCommand(command, { cwd: ctx.root, env: ctx.childEnv(), input: '', stdio: ['pipe', fd, fd], timeoutMs: limitSeconds * 1000, group: true, killSignal: 'SIGKILL' });
+      const r = proc.runUserCommand(command, { cwd: ctx.root, env: projectCommandEnv(ctx), input: '', stdio: ['pipe', fd, fd], timeoutMs: limitSeconds * 1000, group: true, killSignal: 'SIGKILL' });
       const ms = monoMs() - t0;
       return r.timedOut === true ? { status: 124, ms, timedOut: true } : { status: r.status, ms };
     } finally { closeSync(fd); rmSync(dir, { recursive: true, force: true }); }

@@ -26,6 +26,7 @@ import { metricsJson, metricsLine } from './runend.mjs';
 import { claudeUsage, findCodexRollout, tokenDelta, toolsRecord } from './toolstats.mjs';
 import { now } from './clock.mjs';
 import { unapprovedClearings } from './exceptionsapproval.mjs';
+import { projectCommandEnv } from './commandenv.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -442,7 +443,7 @@ export function reproduceRecheck(ctx, id, role, reportFile, evlines, required) {
     const dir = mkdtempSync(path.join(tmpdir(), 'proofline-rerun-'));
     const fd = openSync(`${dir}/out`, 'w');
     /** @type {{ status: number, timedOut?: boolean }} */ let r;
-    try { r = proc.runUserCommand(c, { cwd: ctx.root, env: ctx.childEnv(), input: '', stdio: ['pipe', fd, fd], timeoutMs: secs * 1000, group: true }); } finally { closeSync(fd); }
+    try { r = proc.runUserCommand(c, { cwd: ctx.root, env: projectCommandEnv(ctx), input: '', stdio: ['pipe', fd, fd], timeoutMs: secs * 1000, group: true }); } finally { closeSync(fd); }
     const outText = readFileSync(`${dir}/out`, 'latin1');
     rmSync(dir, { recursive: true, force: true });
     const rc = r.timedOut === true ? 124 : r.status;

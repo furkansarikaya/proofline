@@ -28,6 +28,7 @@ import * as proc from './proc.mjs';
 import { codexConfigDir, codexTrust, permissionLine, sandboxPermission, trustStep } from './codexsandbox.mjs';
 import { binOf, commandV } from './runtimedetect.mjs';
 import { applyScale, proposeScale } from './scale.mjs';
+import { cLocaleOf, envHas, projectCommandVars, trustedDefinition } from './commandenv.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -546,6 +547,23 @@ class Doctor {
     else this.fail(`ecosystems: ${headJoined(o.text, 2)} (run: proofline upgrade)`);
   }
 
+  /**
+   * A453 (issue 486): the `command_env` variables the control plane adds to the project's commands and to the role runtimes (read-only; nothing is printed for a project whose
+   * ecosystems carry none). A variable the user already set is kept and named; beside a C or POSIX locale nothing is added, and that is a WARN.
+   */
+  doctorCommandEnv() {
+    // the main tree's .agents/ecosystems.json through the trusted resolution the project's own core uses (commandenv.mjs trustedDefinition), never the plugin's copy beside this doctor
+    const p = projectCommandVars(this.root, trustedDefinition(this.ctx));
+    for (const r of p.refused) this.warn(`command environment: ${r} of ecosystems.json is not a language variable proofline accepts, so it is never added (A453)`);
+    if (p.vars.length === 0) return;
+    const named = p.vars.map(([k, v]) => `${k}=${v}`).join(' ');
+    const loc = cLocaleOf(this.ctx.env);
+    if (loc !== '') { this.warn(`command environment: ${named} (ecosystems: ${p.ids.join(' ')}) is NOT added, because your environment holds ${loc} and the two together are not safe (A453); unset it to get English tool output`); return; }
+    const added = p.vars.filter(([k]) => !envHas(this.ctx.env, k));
+    const kept = p.vars.filter(([k]) => envHas(this.ctx.env, k));
+    this.pass(`command environment: ${added.length === 0 ? 'nothing' : added.map(([k, v]) => `${k}=${v}`).join(' ')} added to the project's commands and the roles' runtimes (ecosystems: ${p.ids.join(' ')})${kept.length === 0 ? '' : `; kept your own ${kept.map(([k]) => k).join(' ')}`}`);
+  }
+
   doctorVersion() {
     const inst = this.val('proofline_version', '');
     if (inst === '') return;
@@ -945,6 +963,7 @@ class Doctor {
     this.doctorConfigAndApproval();
     this.doctorTimeouts();
     this.doctorEcosystems();
+    this.doctorCommandEnv();
     this.doctorLeadModel();
     this.doctorRuntimes();
     this.doctorHooks();
