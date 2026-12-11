@@ -784,6 +784,10 @@
       "test_ms": 40000,
       "suite_ms": 120000
     },
+    "tests/core/split-run-482.test.mjs": {
+      "test_ms": 17000,
+      "suite_ms": 17000
+    },
     "tests/core/run4a-classify.test.mjs": {
       "test_ms": 15000,
       "suite_ms": 50000

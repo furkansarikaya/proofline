@@ -430,12 +430,14 @@ test("the core's command table has all 139 commands, each once", async () => {
 
 test("agent.sh subcommands named in Markdown exist in the core's command table", async () => {
   const have = new Set(await commandNames());
+  // A459: `agent.sh cli <name>` is the launcher's door to the core's closed set of CLI subcommands (core/commands/cli.mjs CLI_COMMANDS); the name after it is checked there
+  const { CLI_COMMANDS } = await import(pathToFileURL(join(REPO, "control-plane/agents/scripts/core/commands/cli.mjs")).href);
   const bad = [];
   for (const f of mdFiles) {
     if (f === "CHANGELOG.md" || f === "docs/decisions.md") continue; // history may name removed commands
     const text = readFileSync(join(REPO, f), "utf8");
-    for (const m of [...text.matchAll(/`([^`\n]+)`/g)].flatMap((s) => [...s[1].matchAll(/\bagent\.sh ([a-z][a-z0-9-]+)/g)])) {
-      if (!have.has(m[1])) bad.push(`${f}: agent.sh ${m[1]}`);
+    for (const m of [...text.matchAll(/`([^`\n]+)`/g)].flatMap((s) => [...s[1].matchAll(/\bagent\.sh ([a-z][a-z0-9-]+)(?: ([a-z][a-z0-9-]*))?/g)])) {
+      if (m[1] === "cli" ? !Object.hasOwn(CLI_COMMANDS, m[2] ?? "") : !have.has(m[1])) bad.push(`${f}: agent.sh ${m[1] === "cli" ? `cli ${m[2] ?? ""}` : m[1]}`);
     }
   }
   assert.deepEqual([...new Set(bad)], []);

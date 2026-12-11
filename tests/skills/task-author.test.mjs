@@ -526,3 +526,86 @@ test("A427 (#427 AC-6): requirement ids come only from a criterion's own marker 
   assert.match(bad.errors.join("\n"), /AC-1 Covers must list requirement ids such as `Covers: FR-1, NFR-2` \(not an id: lines together cover every FR\)/);
   assert.equal(bad.task.covers, undefined);
 });
+
+// A459 (issue #482 AC-2): criteria moved out of a task keep their numbers. The task they left names them in `## Out of scope` with `Moved to: <id> (AC-a, AC-b)`, the task that
+// took them over with `Moved from: <id> (AC-a, AC-b)`; a gap no such line explains is still the numbering error, and a malformed line is an error that says what is wrong.
+const SPLIT = `# Task: GH-2 — Menu page
+
+## Goal
+Show the menu.
+
+## Context
+The menu page lists dishes.
+
+## Acceptance criteria
+- AC-1: The menu page returns HTTP 200 and lists every dish of the seed data.
+- AC-2: A dish without a price shows the text "price on request".
+- AC-5: The page shows the allergen icons of each dish.
+- AC-6: An unknown category returns HTTP 404.
+
+## Out of scope
+- The order flow.
+Moved to: GH-9 (AC-3, AC-4)
+
+## Constraints
+None stated by the user.
+
+## Risks
+Large menus.
+
+## Suggested class
+STANDARD — one page
+
+## Verification commands
+npm test
+`;
+const RECEIVER = SPLIT.replace("# Task: GH-2 — Menu page", "# Task: GH-9 — Menu search")
+  .replace(/- AC-1:.*\n- AC-2:.*\n- AC-5:.*\n- AC-6:.*\n/, "- AC-3: A search for a dish name returns the matching dishes.\n- AC-4: An empty search shows the whole menu.\n")
+  .replace("Moved to: GH-9 (AC-3, AC-4)", "Moved from: GH-2 (AC-3, AC-4)");
+
+test("A459 (#482 AC-2): a task keeps the numbers of the criteria it kept when `Moved to:` names every missing one; the receiving task keeps theirs with `Moved from:`", () => {
+  assert.deepEqual(validate(SPLIT).errors, []);
+  assert.deepEqual(validate(SPLIT.replace("Moved to: GH-9 (AC-3, AC-4)", "  - Moved to: GH-9 (AC-3)\n  * Moved to: GH-10 (AC-4)")).errors, []);
+  assert.deepEqual(validate(RECEIVER).errors, []);
+  // the receiving task may add criteria of its own after the ones it took over, or already have AC-1 and AC-2 before them
+  assert.deepEqual(validate(RECEIVER.replace("- AC-4: An empty search shows the whole menu.\n", "- AC-4: An empty search shows the whole menu.\n- AC-5: A search shows at most 20 dishes.\n")).errors, []);
+  assert.deepEqual(validate(RECEIVER.replace("- AC-3:", "- AC-1: The search box shows a placeholder text.\n- AC-2: The search rejects input over 100 characters.\n- AC-3:")).errors, []);
+  // criteria moved off the end leave no gap: the line is still read and checked
+  assert.deepEqual(validate(GOOD.replace("Password reset flow.", "Password reset flow.\nMoved to: T-2 (AC-4)")).errors, []);
+});
+
+test("A459 (#482 AC-2): a gap without the line, and every malformed split line, is an error that names the problem", () => {
+  const gap = validate(SPLIT.replace("Moved to: GH-9 (AC-3, AC-4)\n", ""));
+  assert.deepEqual(gap.errors.filter((e) => /numbering/.test(e)), [
+    'AC numbering must be sequential from AC-1: AC-3 is missing (a criterion moved to another task is named in "## Out of scope" as `Moved to: <id> (AC-3)`)',
+    'AC numbering must be sequential from AC-1: AC-4 is missing (a criterion moved to another task is named in "## Out of scope" as `Moved to: <id> (AC-4)`)']);
+  const e = (from, to) => validate(SPLIT.replace(from, to)).errors.join("\n");
+  assert.match(e("(AC-3, AC-4)", "(AC-3)"), /AC-4 is missing/);
+  assert.match(e("(AC-3, AC-4)", "(AC-3, AC-4, AC-5)"), /"Moved to:" names AC-5, which the task still has/);
+  assert.match(e("(AC-3, AC-4)", "(AC-3, AC-3, AC-4)"), /AC-3 is named by more than one "Moved to:" or "Moved from:" line/);
+  assert.match(e("Moved to: GH-9 (AC-3, AC-4)", "Moved to: GH-9 (AC-3)\nMoved to: GH-10 (AC-3, AC-4)"), /AC-3 is named by more than one/);
+  for (const bad of ["Moved to: GH-9 AC-3, AC-4", "Moved to: (AC-3, AC-4)", "Moved to: GH-9 (3, 4)", "Moved to: GH-9 ()", "Moved to: GH 9 (AC-3, AC-4)", "Moved to: GH-9 (AC-3, AC-4) later"]) {
+    assert.match(e("Moved to: GH-9 (AC-3, AC-4)", bad), /Out of scope "Moved to:" line is not in the form `Moved to: <id> \(AC-<n>\[, AC-<n>\]\)`/, bad);
+  }
+  for (const bad of ["moved to: GH-9 (AC-3, AC-4)", "**Moved to:** GH-9 (AC-3, AC-4)", "Moved to GH-9 (AC-3, AC-4)", "1. Moved to: GH-9 (AC-3, AC-4)"]) {
+    assert.match(e("Moved to: GH-9 (AC-3, AC-4)", bad), /Out of scope line ".*" is not in the form `Moved to: <id> \(AC-<n>\[, AC-<n>\]\)` or `Moved from: <id>/, bad);
+  }
+  assert.match(e("Moved to: GH-9 (AC-3, AC-4)", "Moved to: GH-2 (AC-3, AC-4)"), /"Moved to:" line names the task itself \(GH-2\)/);
+  // the receiving task: a number it took over must be there, and an own criterion below the first one taken over closes the gap rule again
+  const r = (from, to) => validate(RECEIVER.replace(from, to)).errors.join("\n");
+  assert.match(r("(AC-3, AC-4)", "(AC-3, AC-4, AC-5)"), /"Moved from:" names AC-5, which the task does not have/);
+  assert.match(r("- AC-3:", "- AC-1: The search box shows a placeholder text.\n- AC-3:"), /AC-2 is missing/);
+  assert.match(r("Moved from: GH-2 (AC-3, AC-4)\n", ""), /AC-1 is missing/);
+  // order and repeats stay errors
+  assert.match(errs(GOOD.replace("AC-2", "AC-3")), /AC numbering must be sequential from AC-1: AC-3 follows AC-3/);
+  assert.match(errs(SPLIT.replace("- AC-5:", "- AC-7:").replace("- AC-6:", "- AC-5:").replace("(AC-3, AC-4)", "(AC-3, AC-4, AC-6)")), /AC-5 follows AC-7/);
+});
+
+test("A459 review: a criterion number below 1 or with a leading zero is an error, in the criteria and in a split line; a split line inside a code block is no line of the rule", () => {
+  assert.deepEqual(validate(GOOD.replace("- AC-1:", "- AC-0: The login page returns HTTP 200.\n- AC-1:")).errors, ["AC-0: criterion numbers start at AC-1"]);
+  assert.deepEqual(validate(GOOD.replace("- AC-1:", "- AC-01:")).errors, ["AC-01: a leading zero is not allowed; write AC-1"]);
+  assert.match(validate(SPLIT.replace("(AC-3, AC-4)", "(AC-0, AC-3, AC-4)")).errors.join("\n"), /Out of scope "Moved to:" line names AC-0: criterion numbers start at AC-1/);
+  assert.match(validate(SPLIT.replace("(AC-3, AC-4)", "(AC-03, AC-4)")).errors.join("\n"), /Out of scope "Moved to:" line names AC-03: a leading zero is not allowed; write AC-3/);
+  const fenced = validate(SPLIT.replace("Moved to: GH-9 (AC-3, AC-4)", "```\nMoved to: GH-9 (AC-3, AC-4)\n```")).errors.join("\n");
+  assert.match(fenced, /AC-3 is missing/);
+});
