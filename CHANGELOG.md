@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.277 — 2026-12-11
+
 - Fix (A457, issue 497): two tests added on 2026-12-11 pass on the Windows core leg again: the run worktree tamper test removes the hidden `.git` file before rewriting it, and the fake Windows launcher of the test helpers is built once per process in its own folder instead of a sandbox folder an earlier test removed; the Test policy says how a new Windows-sensitive test is checked before merge
 
 ## 0.0.276 — 2026-12-11
