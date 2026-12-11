@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { scanCommand } from '../../adapters/claude/hooks/command-scan.mjs';
 import { host, isAbsPath, pathKey, posix, winSpell } from '../../adapters/claude/hooks/lib/text.mjs';
 import { buildContext, physicalPath } from '../../adapters/claude/hooks/lib/context.mjs';
-import { Deny, dn, stateOf } from '../../adapters/claude/hooks/guards/kit.mjs';
+import { Deny, dn, foldCtx, stateOf } from '../../adapters/claude/hooks/guards/kit.mjs';
 import { landing, scratchGuard } from '../../adapters/claude/hooks/guards/scratch.mjs';
 import { writeRule } from '../../adapters/claude/hooks/guards/bash.mjs';
 import { dbCheckToken, dbGuardCmd, dbTokens, scratchPath } from '../../adapters/claude/hooks/guards/db.mjs';
@@ -50,6 +50,7 @@ before(() => {
   writeFileSync(F('proj/file.txt'), 'x\n');
   writeFileSync(F('proj/var/data/dev.sqlite'), 'x\n');
   for (const f of ['proj/db.db', 'proj/prod.data', 'proj/var/data/w.sqlite']) writeFileSync(F(f), 'x\n'); // A452: a name that matches by letter case alone is the database file when a file is there
+  mk('proj/src/App.Db'); writeFileSync(F('proj/src/Store.Db'), 'x\n'); // A452: a directory named like a database file in another letter case, and a file
   writeFileSync(F('x/kill.sh'), `#!/bin/sh\n${['pk', 'ill'].join('')} node\n`);
   writeFileSync(F('x/ok.sh'), '#!/bin/sh\necho hi\n');
   if (!onWindows) writeFileSync(F('w/repo/file.txt'), 'x\n');
@@ -389,6 +390,29 @@ test('dbGuardCmd on a Windows host: a database file named with a drive path in a
     await assert.rejects(dbGuardCmd(ctx, scanCommand(cmd)), (e) => e instanceof Deny, cmd);
   }
   await dbGuardCmd(ctx, scanCommand('cat C:/proj/notes.md'));
+});
+
+test('A452 on a Windows host: the lower-case second pass keeps the directory exemption of the first (it asked the volume for the name as typed); a file in another letter case stays refused', async () => {
+  win(); host.drive = () => 'C:';
+  /** @param {any} c @param {string} cmd @returns {Promise<string | null>} */
+  const verdict = async (c, cmd) => { try { await dbGuardCmd(c, scanCommand(cmd)); return null; } catch (e) { if (e instanceof Deny) return e.reason; throw e; } };
+  // the path fields foldCtx folds (dbCtx carries only those the database guard reads)
+  const caseCtx = () => Object.assign(dbCtx(), { mainRoot: R('proj'), sroot: R('proj'), sharedLocal: R('proj/.agents/local'), localDir: R('proj/.agents/local'), agentPath: R('proj/.agents/agent.sh') });
+  const prevVolume = useFsCase(createFsCase({ probe: () => true }));
+  try {
+    for (const cmd of ['cd src/App.Db', "dotnet build 'src\\App.Db'",`ls ${R('proj/src/App.Db')}`]) {
+      const ctx = caseCtx();
+      assert.equal(await verdict(ctx, cmd), null, `first pass refused: ${cmd}`);
+      // the second pass of bash.mjs: the command folded (NTFS folds ASCII case) against the context folded the same way, the state shared
+      assert.equal(await verdict(foldCtx(ctx, cmd), cmd.replace(/[A-Z]/g, (ch) => ch.toLowerCase())), null, `second pass refused: ${cmd}`);
+    }
+    for (const cmd of ['cat src/Store.Db', 'cat src/store.db']) {
+      const ctx = caseCtx();
+      const first = await verdict(ctx, cmd);
+      const second = first ?? await verdict(foldCtx(ctx, cmd), cmd.toLowerCase());
+      assert.match(second ?? '(allowed)', /names the database file/, `not refused: ${cmd}`);
+    }
+  } finally { useFsCase(prevVolume); }
 });
 
 test('scratchPath: a scratch file under $TMPDIR is scratch in any drive spelling; `..`, a junction into the project and the physical form of $TMPDIR', () => {

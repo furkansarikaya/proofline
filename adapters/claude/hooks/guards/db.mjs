@@ -132,8 +132,11 @@ function dbIsPath(ctx, tok0) {
     const g = w ? g0.replace(/\\/g, '/').replace(/[A-Z]/g, (c) => c.toLowerCase()) : g0;
     for (const tok of toks) {
       if (!matches(g, tok)) continue;
-      // the configured spelling is a database file whatever is there: the entry as written or in lower case (a Windows host), the name as typed (the second pass)
-      const asWritten = w ? [sp, tok0.replace(/\\/g, '/')].some((t) => matches(g, t) || matches(g0.replace(/\\/g, '/'), t)) : (typed === null || typed.includes(tok0));
+      // the configured spelling is a database file whatever is there: the entry as written or in lower case (a Windows host), the name as typed (the second pass). The second pass
+      // runs on a Windows host too (NTFS folds case): there the folded entry matches every folded token, so a token the command did not spell this way is judged by the answer
+      // the first pass got for the name as typed, as elsewhere
+      const asTyped = typed === null || typed.includes(tok0);
+      const asWritten = asTyped && (!w || [sp, tok0.replace(/\\/g, '/')].some((t) => matches(g, t) || matches(g0.replace(/\\/g, '/'), t)));
       if (asWritten || !caseOnlyDirectory(ctx, w ? sp : tok0)) return true;
     }
     if (alias && isAliasOf(g, (toks[0] ?? '').slice((toks[0] ?? '').lastIndexOf('/') + 1))) return true;
