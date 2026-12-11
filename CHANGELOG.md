@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.274 — 2026-12-11
+
 - Fix (A453, issue 486): the project's build, test, lint and install commands, the plan-listed commands the control plane runs and the role runtimes get the `command_env` of the project's ecosystems from `ecosystems.json` (`.NET`: `DOTNET_CLI_UI_LANGUAGE=en`), so a tool prints English on a machine whose system language is not English; the command text is never rewritten, a variable you set is kept, such a command does not get the control plane's `LC_ALL=C`, and nothing is added beside a C or POSIX locale. Only language variables are accepted (no loader, path or git variable). `proofline doctor` names what it adds. No generic locale variable is set.
 
 ## 0.0.273 — 2026-12-11
