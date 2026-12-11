@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.279 — 2026-12-12
+
 - Fix (A459, issue 482): a task split during its run keeps its criteria numbers: `Moved to: <id> (AC-3, AC-4)` in the task they left and `Moved from: <id> (AC-3, AC-4)` in the task that took them over (`## Out of scope`) let the task validator accept exactly those gaps, the tracker import keeps the numbers a body writes (it renumbered from AC-1, so `issue-create` accepted a body the validator refused), `agent.sh help` lists `cli task-op` and `cli task-adapter`, and the lead's LIFECYCLE writes the whole `sh .agents/scripts/agent.sh cli task-op edit` command and one split procedure.
 
 ## 0.0.278 — 2026-12-12
