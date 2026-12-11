@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.272 — 2026-12-11
+
 - Fix (A451, issue 487): a run file the language check refuses at `handoff DONE` is fixed without a code change whether or not a gate record binds it. The artifact-only amend also takes a run report, a submitted version of one and a RED worker-evidence record that no gate binds (no gate focus runs again, SECRETS does; a file a current gate record binds by hash still redoes that gate); the `expected_failure` of a RED record is written again with a `rewrite: RED-<n>` line under the amend that names it, nothing else of a record changes and the replaced record is kept by its hash; a run file may be named run-relative in `fix_scope`; every DONE language refusal names the way and the commands for the kind of file it hit; `worker-evidence` runs the language check on `command`, `target` and `expected_failure` when the record is written; a report that `submit --report` wrote and then refused for its language no longer stays in the run.
 
 ## 0.0.271 — 2026-12-09
