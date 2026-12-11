@@ -372,6 +372,10 @@
       "test_ms": 45000,
       "suite_ms": 65000
     },
+    "tests/core/command-env-486.test.mjs": {
+      "test_ms": 16000,
+      "suite_ms": 31000
+    },
     "tests/core/commandsprop.test.mjs": {
       "test_ms": 7500,
       "suite_ms": 15000

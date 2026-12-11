@@ -36,6 +36,7 @@ import { KINDS, ambigNotes, discoverCommands, joinCommands, runWithTimeout, veri
 import { applyScale, proposeScale } from '../scale.mjs';
 import { configCommand } from '../cfgcli.mjs';
 import { detectPlatform, detectText, droppedNetVars, fieldOf, linkText, platformEnv, warnText } from '../platform.mjs';
+import { projectCommandVars, trustedDefinition } from '../commandenv.mjs';
 
 /** @typedef {import('../context.mjs').Context} Context */
 
@@ -273,7 +274,7 @@ function discoverCli(ctx, args) {
   say(`discovered commands: build='${joinCommands(found.build)}' test='${joinCommands(found.test)}' lint='${joinCommands(found.lint)}'`);
   for (const n of ambigNotes(found.ambig)) say(`  ${n}`);
   let cmds = { build: found.build, test: found.test, lint: found.lint };
-  if (verify) { say('verifying commands (trial runs)...'); cmds = verifyCommands(path.resolve(ctx.cwd, root), cmds, say, { env: ctx.env }); }
+  if (verify) { say('verifying commands (trial runs)...'); cmds = verifyCommands(path.resolve(ctx.cwd, root), cmds, say, { env: ctx.env, vars: projectCommandVars(path.resolve(ctx.cwd, root), trustedDefinition(ctx)).vars }); }
   if (out !== '') writeFileSync(out, KINDS.flatMap((k) => cmds[k].map((c) => `${k}\t${c}\n`)).join(''));
   return 0;
 }

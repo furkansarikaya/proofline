@@ -19,7 +19,7 @@ export const RECIPE = 'scaffold orchestrated no STANDARD autonomous';
 const FAKE_CODEX = `#!/bin/sh
 # argv -> $FAKE_LOC/codex.argv, stdin -> codex.stdin, AGENT_ROLE -> codex.role; FAKE_CODEX picks the behaviour
 loc=$FAKE_LOC; printf '%s\\n' "$@" > "$loc/codex.argv"; cat > "$loc/codex.stdin"; echo "$AGENT_ROLE" > "$loc/codex.role"
-printf '%s\\n' "$HOME" > "$loc/codex.home"; printf '%s\\n' "\${CODEX_HOME:-}" > "$loc/codex.codex_home"
+env > "$loc/codex.env"; printf '%s\\n' "$HOME" > "$loc/codex.home"; printf '%s\\n' "\${CODEX_HOME:-}" > "$loc/codex.codex_home"
 o=''; while [ $# -gt 0 ]; do [ "$1" = -o ] && o=$2; shift; done
 sub() { # RESULT: the specialist's own submit, as its status file
   mkdir -p "$FAKE_ROOT/.agents/local/submissions"
@@ -67,7 +67,7 @@ esac
 `;
 
 const FAKE_CLAUDE = `#!/bin/sh
-loc=$FAKE_LOC; printf '%s\\n' "$@" > "$loc/claude.argv"; cat > "$loc/claude.stdin"; echo "$AGENT_ROLE" > "$loc/claude.role"; echo "\${HOME:-}" > "$loc/claude.home"
+loc=$FAKE_LOC; printf '%s\\n' "$@" > "$loc/claude.argv"; cat > "$loc/claude.stdin"; echo "$AGENT_ROLE" > "$loc/claude.role"; echo "\${HOME:-}" > "$loc/claude.home"; env > "$loc/claude.env"
 sub() {
   mkdir -p "$FAKE_ROOT/.agents/local/submissions"
   printf 'status=ok\\ntask=LC\\nrole=%s\\nresult=%s\\ngate=\\nraw=results/001-%s.result.md\\n' "$AGENT_ROLE" "$1" "$AGENT_ROLE" > "$FAKE_ROOT/.agents/local/submissions/$PROOFLINE_AGENT.status"
@@ -189,7 +189,7 @@ export function fixture(o = {}) {
     ledger: () => readFileSync(path.join(a, 'runs/LC/LEDGER.log'), 'utf8'),
     setConfig: (c) => writeConfig(dir, c),
     reset: () => {
-      for (const f of readdirSync(loc)) if (['submissions', 'fake'].includes(f) || /\.(argv|stdin|role|home|codex_home|pid|pids|sig|ready)$/.test(f) || ['attempts', 'release', 'term.log'].includes(f)) rmSync(path.join(loc, f), { recursive: true, force: true });
+      for (const f of readdirSync(loc)) if (['submissions', 'fake'].includes(f) || /\.(argv|stdin|role|home|codex_home|env|pid|pids|sig|ready)$/.test(f) || ['attempts', 'release', 'term.log'].includes(f)) rmSync(path.join(loc, f), { recursive: true, force: true });
       rmSync(path.join(a, 'runs/LC/dispatch'), { recursive: true, force: true }); rmSync(path.join(a, 'runs/LC/results'), { recursive: true, force: true });
       rmSync(path.join(loc, 'codex-limit'), { force: true });   // the project's Codex limit window (A411) is shared by every dispatch: each test starts without one
     },

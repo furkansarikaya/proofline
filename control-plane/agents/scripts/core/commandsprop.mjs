@@ -11,6 +11,7 @@ import { cfgCmds, cfgSet, lintState } from './configset.mjs';
 import { KINDS, discoverCommands, verifyCommands } from './discover.mjs';
 import { ProoflineError } from './errors.mjs';
 import { sha256File } from './hash.mjs';
+import { projectCommandVars, trustedDefinition } from './commandenv.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -55,7 +56,7 @@ export function proposeCommands(ctx) {
     return 0;
   }
   say(ctx, 'proving the discovered commands, one run each...');
-  const kept = verifyCommands(ctx.root, { build: cmds.build, test: cmds.test, lint: cmds.lint }, (l) => say(ctx, l), { env: ctx.env });
+  const kept = verifyCommands(ctx.root, { build: cmds.build, test: cmds.test, lint: cmds.lint }, (l) => say(ctx, l), { env: ctx.env, vars: projectCommandVars(ctx.root, trustedDefinition(ctx)).vars });
   // no time is written into the proposal: freshness is the approval request's own requested_at (A200 review)
   const rows = empty.flatMap((k) => kept[/** @type {'build' | 'test' | 'lint'} */ (k)].map((c) => `${k}\t${c}\n`));
   if (rows.length === 0) {

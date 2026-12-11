@@ -244,6 +244,12 @@ export function validate(data = loadEcosystems()) {
     for (const k of BENCH_KEYS) need(k in (e.benchmark ?? {}), `${w}: benchmark.${k} missing`);
     // optional: a browser-test dependency the project declares in `manifest` and has installed under `deps_dir` (probe_visual of agent.sh)
     if (e.browser_test !== undefined) need(typeof e.browser_test.manifest === "string" && /^[A-Za-z0-9._-]+$/.test(e.browser_test.manifest) && typeof e.browser_test.deps_dir === "string" && /^[A-Za-z0-9._-]+$/.test(e.browser_test.deps_dir) && Array.isArray(e.browser_test.names) && e.browser_test.names.length > 0, `${w}: browser_test needs manifest, deps_dir (plain names) and a non-empty names array`);
+    // A453 (optional): the environment variables that make the ecosystem's tools print English (a language variable each, its name ending in _UI_LANGUAGE, _LANGUAGE, _LANG or _LOCALE, never LANG, LANGUAGE or LC_*, never a C or POSIX value in any letter case;
+    // the core applies the same rule, core/commandenv.mjs, and leaves out what it refuses)
+    if (e.command_env !== undefined) {
+      need(e.command_env !== null && typeof e.command_env === "object" && !Array.isArray(e.command_env) && Object.keys(e.command_env).length > 0, `${w}: command_env must be a non-empty object of variables`);
+      for (const [k, v] of Object.entries(e.command_env ?? {})) need(/^[A-Z][A-Z0-9_]{0,63}(_UI_LANGUAGE|_LANGUAGE|_LANG|_LOCALE)$/.test(k) && !/^(LANG|LANGUAGE|LC_[A-Z0-9_]*)$/.test(k) && !/^(PATH|LD_|DYLD_|GIT_|NODE_|NPM_|PYTHON|PERL|RUBY|JAVA_|BASH_|ENV$|SHELL|HOME$|TMP|TEMP|PROOFLINE_|AGENT_|CLAUDE|CODEX|ANTHROPIC|OPENAI|RTK_)/.test(k) && typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/.test(v) && !/^(C|POSIX)([._@].*)?$/i.test(v), `${w}: command_env ${k} must be a language variable (upper case, ending in _UI_LANGUAGE, _LANGUAGE, _LANG or _LOCALE, not LANG, LANGUAGE or LC_*, no loader, path or git variable) with a short language tag value, never C or POSIX`);
+    }
     // A185: git-ignored dependency folders a run worktree gets its own copy of (never a link into the main tree)
     need(Array.isArray(e.worktree_deps?.folders), `${w}: worktree_deps.folders must be an array`);
     for (const x of e.worktree_deps?.folders ?? []) need(/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(x) && !x.split("/").some((q) => q === "." || q === ".." || q === ".git" || q === ".agents"), `${w}: worktree_deps.folders entry ${x} must be a plain relative folder name`);

@@ -38,6 +38,7 @@ import { reviewInputs } from './testreview.mjs';
 import { tmScaled, verifyCommandTimeout } from './timeouts.mjs';
 import { prepareWorktree } from './worktree.mjs';
 import { latin1Buf } from './wirebytes.mjs';
+import { projectCommandEnv } from './commandenv.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 /** @typedef {{ status: number, out: string, err: string }} Result */
@@ -199,11 +200,11 @@ export function runCommand(ctx, cwd, command, file, limit) {
     const stdio = /** @type {Array<'ignore' | number>} */ (['ignore', fd, fd]);
     // Windows never uses a `timeout` command: System32 holds timeout.exe, a pause command with other arguments (A265); the Node timer below is the limit there
     const timeoutBin = process.platform === 'win32' ? null : commandV('timeout', ctx.env);
-    if (timeoutBin) return proc.run('timeout', [String(limit), ...proc.userShellArgv(command)], { cwd, env: ctx.childEnv(), stdio }).status;
+    if (timeoutBin) return proc.run('timeout', [String(limit), ...proc.userShellArgv(command)], { cwd, env: projectCommandEnv(ctx), stdio }).status;
     // no `timeout` on this machine (macOS): the limit still holds, with Node's own timer. The command leads a process group that is killed whole when it ends or
     // is stopped (no grandchild writes on after the record is sealed), and an expired limit is 124 whatever status the command then reports (a command that traps
     // TERM and exits 0 is no pass, A202).
-    const r = proc.runUserCommand(command, { cwd, env: ctx.childEnv(), stdio, timeoutMs: limit * 1000, group: true });
+    const r = proc.runUserCommand(command, { cwd, env: projectCommandEnv(ctx), stdio, timeoutMs: limit * 1000, group: true });
     return r.timedOut === true ? 124 : r.status;
   } finally { closeSync(fd); }
 }

@@ -51,6 +51,7 @@ import { sectionValue } from './records.mjs';
 import { tmScaled } from './timeouts.mjs';
 import { pipelineClassValid } from './signals.mjs';
 import { latin1Buf } from './wirebytes.mjs';
+import { contextCommandVars, withCommandEnv } from './commandenv.mjs';
 
 /** @typedef {import('./context.mjs').Io} Io */
 /** @typedef {(argv: string[], io: Io) => number} Runner */
@@ -111,6 +112,25 @@ export { cksum };
 export function startDispatch(io, argv, options) {
   const d = new Dispatcher(io, argv, options);
   return { done: d.main(), interrupt: (s) => d.interrupt(s) };
+}
+
+/**
+ * The environment of a role runtime (Claude, Codex or a command template; the first attempt, a retry and a failover alike): the lead's ENV, the dispatch variables, the HOME of the
+ * runtime and the project's `command_env` (A453, withCommandEnv: the lead's own values win, nothing is added beside a C or POSIX locale), so a role's own build or test command prints
+ * English as the control plane's runs do. Nothing else is added.
+ * @param {NodeJS.ProcessEnv} env @param {{ role: string, token: string, focus: string, rt: string, start: string, vars: Array<[string, string]>, platform?: string }} o @returns {NodeJS.ProcessEnv}
+ */
+export function workerEnv(env, o) {
+  /** @type {NodeJS.ProcessEnv} */
+  const w = withCommandEnv({ ...env, AGENT_ROLE: o.role, PROOFLINE_AGENT: o.token, PROOFLINE_FOCUS: o.focus, PROOFLINE_DISPATCH_RUNTIME: o.rt, PROOFLINE_DISPATCH_START: o.start }, o.vars, o.platform);
+  if (o.rt === 'codex' && (env.PROOFLINE_CODEX_HOME_DIR ?? '') !== '') {
+    w.HOME = env.PROOFLINE_CODEX_HOME_DIR; w.CODEX_HOME = `${env.PROOFLINE_CODEX_HOME_DIR}/.codex`;
+  } else if (o.rt !== 'codex' && (env.PROOFLINE_REAL_HOME ?? '') !== '') {
+    // A Codex lead runs with an isolated HOME (the end-to-end harness, A21); a Claude specialist started from it needs the operator's own HOME and login,
+    // or it fails with "not logged in" (failover run).
+    w.HOME = env.PROOFLINE_REAL_HOME;
+  }
+  return w;
 }
 
 class Dispatcher {
@@ -662,15 +682,7 @@ class Dispatcher {
       this.status = 127;
       writeFileSync(this.log, `runtime binary not found: ${argv[0]}\n`);
     } else {
-      /** @type {NodeJS.ProcessEnv} */
-      const env = { ...this.env, AGENT_ROLE: role, PROOFLINE_AGENT: this.token, PROOFLINE_FOCUS: this.focus, PROOFLINE_DISPATCH_RUNTIME: rt, PROOFLINE_DISPATCH_START: String(nowEpoch()) };
-      if (rt === 'codex' && (this.env.PROOFLINE_CODEX_HOME_DIR ?? '') !== '') {
-        env.HOME = this.env.PROOFLINE_CODEX_HOME_DIR; env.CODEX_HOME = `${this.env.PROOFLINE_CODEX_HOME_DIR}/.codex`;
-      } else if (rt !== 'codex' && (this.env.PROOFLINE_REAL_HOME ?? '') !== '') {
-        // A Codex lead runs with an isolated HOME (the end-to-end harness, A21); a Claude specialist started from it needs the operator's own HOME and login,
-        // or it fails with "not logged in" (failover run).
-        env.HOME = this.env.PROOFLINE_REAL_HOME;
-      }
+      const env = workerEnv(this.env, { role, token: this.token, focus: this.focus, rt, start: String(nowEpoch()), vars: contextCommandVars(this.ctx()) });
       this.status = await this.runTimed(argv, env, input);
     }
     if (this.interrupted !== null) await this.onInterrupted();
