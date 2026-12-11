@@ -143,9 +143,11 @@ async function generatedPath(ctx, rel, ci) {
       const project = ctx.agents?.coreDir ?? '';
       const core = project !== '' && existsSync(`${project}/core/ecodata.mjs`) ? project : own;
       try {
-        const eco = await import(pathToFileURL(`${core}/core/ecodata.mjs`).href);
+        let eco = await import(pathToFileURL(`${core}/core/ecodata.mjs`).href);
+        // A458: the definition is read by ecodata.mjs `rowsBesideScripts` only; a project core older than it is read through the core shipped with this hook
+        if (typeof eco.rowsBesideScripts !== 'function') eco = await import(pathToFileURL(`${own}/core/ecodata.mjs`).href);
         const sg = await import(pathToFileURL(`${core}/core/shellglob.mjs`).href);
-        const rows = (project !== '' ? eco.rowsOf(`${project}/../ecosystems.json`) : null) ?? eco.rowsOf(`${own}/../ecosystems.json`) ?? [];
+        const rows = (project !== '' ? eco.rowsBesideScripts(project) : null) ?? eco.rowsBesideScripts(own) ?? [];
         const globs = [...new Set(rows.filter((/** @type {string[]} */ r) => r[0] !== '*' && r[1] === 'generated_paths' && r[2] !== '').map((/** @type {string[]} */ r) => r[2]))].join(' ');
         if (globs === '') return null;
         const low = sg.asciiLower(globs);

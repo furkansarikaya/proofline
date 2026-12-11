@@ -4,9 +4,7 @@
 // (in the environment, or in the command text, which a shell then applies) is never overridden, and a `command_env` is never combined with a C or POSIX locale on the same command:
 // with one, the control plane does not add its own `LC_ALL=C` (childEnv) and adds nothing at all when the user's own environment holds a C or POSIX locale. The control plane's own
 // tool calls (git and the rest) keep childEnv() as it was.
-import { lstatSync, readFileSync } from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { coreDefinition, trustedDefinition } from './ecodata.mjs';
 import { presentEcosystems } from './discover.mjs';
 import { asciiLower, asciiUpper } from './shellglob.mjs';
 
@@ -51,32 +49,8 @@ export function commandVarsOf(definition, ids) {
   return { vars, refused };
 }
 
-/** The most bytes a definition file may have (the shipped one is about 65 KB). */
-const MAX_DEFINITION_BYTES = 4 * 1024 * 1024;
-
-/** The parsed definition in FILE: a regular file (never a symbolic link, a folder or a device) of at most MAX_DEFINITION_BYTES that is valid JSON; null otherwise. @param {string} file */
-function readDefinition(file) {
-  try {
-    const st = lstatSync(file);
-    if (!st.isFile() || st.size > MAX_DEFINITION_BYTES) return null;
-    return JSON.parse(readFileSync(file, 'utf8'));
-  } catch { return null; }
-}
-
-/** The definition shipped beside the running core (its own copy). */
-export function coreDefinition() { return readDefinition(fileURLToPath(new URL('../../ecosystems.json', import.meta.url))); }
-
-/**
- * THE definition `command_env` is read from (A453), for every reader that has a context (the control plane's runs, the dispatcher, doctor, `discover --verify`, the commands proposal):
- * `ecosystems.json` in the folder above the TRUSTED scripts (`ctx.trustedScripts`, the resolution ecodata.mjs ecosystemRowsAll uses): the project's `.agents/ecosystems.json` of the
- * MAIN tree, also when the command runs for a run worktree, so a copy in a worktree (which a role can edit) is never read. In an installed project that main-tree file is the project's
- * installed copy: proofline's code-trust check compares it with the plugin's (codetrust.mjs CODE_DIRS, doctor), and the name rule above holds whatever it says. When it is missing, not a
- * regular file, larger than the cap or not JSON, the running core's own copy is read, never another project path. Doctor started from the plugin resolves the same main-tree file.
- * @param {Context} ctx
- */
-export function trustedDefinition(ctx) {
-  return readDefinition(path.join(path.resolve(ctx.trustedScripts, '..'), 'ecosystems.json')) ?? coreDefinition();
-}
+// A458 (fix round 1, R3): the definition file is read in ecodata.mjs only (the one module that resolves it); the two resolvers are re-exported for the readers of command_env.
+export { coreDefinition, trustedDefinition } from './ecodata.mjs';
 
 /**
  * The ecosystems of the project at ROOT and the `command_env` they bring, from DEFINITION (default: the running core's own copy; never a file under ROOT). A missing or unreadable

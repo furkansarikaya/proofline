@@ -2,7 +2,7 @@
 // Stage 4, package 4C: `submit` (agent.sh 0.0.47 `submit_result`): a specialist hands its result over; this builds the result document (header, findings
 // table, evidence lines, reasons), checks what it can before recording, snapshots the artifact and calls `record` IN PROCESS (there is no nested
 // `sh agent.sh record`). Every refusal is the shell's "submit rejected: ..." text, exit 1.
-import { skillScript } from './paths.mjs';
+import { skillDir, skillFile, skillMissingNote, skillScript, skillsHome } from './paths.mjs';
 import { asciiLower } from './shellglob.mjs';
 import { FINDING_RULE_IDS, findingRuleId } from './findingrules.mjs';
 import { latin1Buf } from './wirebytes.mjs';
@@ -131,16 +131,20 @@ function notMutatedRow(ctx, id, rows) {
   return { row: `blocking|reviews/test-trust/tests/findings.json|${NOT_MUTATED_TEXT}${acs.length} of ${acs.length + claims} criteria not mutated (time cap): ${acs.join(' ')}|${NOT_MUTATED_EVIDENCE}`, err: '' };
 }
 
+/** Does a verifier PASS need reproduced evidence (A107)? When the verify-proof skill is installed in the main tree (A458: never the run worktree's copy). @param {Context} ctx */
+export function verifierReproduces(ctx) { return existsSync(skillDir(skillsHome(ctx), 'verify-proof')); }
+
 /** `verify_tests_findings ID` (A171): '' when fine, else the refusal text; warnings go to stderr. @param {Context} ctx @param {string} id */
 function verifyTestsFindings(ctx, id) {
-  const s = `${ctx.root}/.agents/skills/test-trust/scripts/validate-findings.mjs`;
+  const home = skillsHome(ctx);   // A458: the main tree's copy in a run worktree
+  const s = skillFile(home, 'test-trust', 'validate-findings.mjs');
   const dir = runDir(ctx, id);
   const f = `${dir}/reviews/test-trust/tests/findings.json`;
   // A285: first and whatever the skill is: a finding that quotes a plan exception counts only when the USER approved that exact line (fail closed: a findings.json that cannot be read is refused)
   if (isFileFollow(f)) { const u = unapprovedClearings(ctx, dir, id, f); if (u !== '') return u; }
-  if (!isFileFollow(s)) return '';
+  if (!isFileFollow(s)) { const n = skillMissingNote(home, 'test-trust', 'validate-findings.mjs'); if (n !== '') ctx.err(`${n}\n`); return ''; }
   if (!isFileFollow(f)) return 'the tests review needs reviews/test-trust/tests/findings.json (test-trust diff mode, scope.diff.claims for every criterion of PLAN ## Tests); the report alone is not enough';
-  const a = [skillScript(s), f];
+  const a = [skillScript(home, 'test-trust', 'validate-findings.mjs'), f];
   if (isFileFollow(`${dir}/PLAN.md`)) a.push('--plan', `${dir}/PLAN.md`);
   // A407: a review dispatched by this version (its `decide` row in the sealed ledger says claims=narrow) gives every claim files and command, or scope full-suite with a reason;
   // the older fieldless form stays readable only for a run with no such row (an earlier version's dispatch, the Core invariant fixtures)
@@ -491,7 +495,7 @@ export function submitResult(ctx, id, args) {
     }
     // A107: a PASS is re-derived
     if (gaterole && res === 'PASS') {
-      const rq = role === 'verifier' && existsSync(`${ctx.root}/.agents/skills/verify-proof`);
+      const rq = role === 'verifier' && verifierReproduces(ctx);
       const rr = reproduceRecheck(ctx, id, role, `${d}/${norm}`, evlines, rq);
       if (rr.problems.length > 0) {
         for (const p of rr.problems) rows.push(`blocking|${norm}|${p}|agent.sh submit re-ran the recorded command (A107)`);

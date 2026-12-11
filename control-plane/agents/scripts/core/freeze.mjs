@@ -20,7 +20,7 @@ import { enforceTaskBranch, localTaskSource, localTaskSourceRun, setRunValue, ta
 import { languageFailText, languageScanFiles } from './language.mjs';
 import { led, quietly } from './lifeutil.mjs';
 import { freezeHashPresent } from './next.mjs';
-import { isFile, skillScript } from './paths.mjs';
+import { isFile, skillFile, skillMissingNote, skillScript, skillsHome } from './paths.mjs';
 import { PathKinds, planKindClaims, scopeKindRows } from './pathkind.mjs';
 import { planMigrationShape } from './plancheck.mjs';
 import * as proc from './proc.mjs';
@@ -57,12 +57,13 @@ export function requireScopeMapping(ctx, id) {
 
 /** `require_ac_coverage ID` (A129) @param {Context} ctx @param {string} id */
 export function requireAcCoverage(ctx, id) {
-  const script = `${ctx.root}/.agents/skills/plan-contract/scripts/validate-plan.mjs`;
+  const home = skillsHome(ctx);   // A458: the main tree's copy in a run worktree
+  const script = skillFile(home, 'plan-contract', 'validate-plan.mjs');
   const dir = runDir(ctx, id);
   const cls = pipelineClass(ctx, dir);
-  if (!isFile(script)) { ctx.out('note: AC coverage not checked (the plan-contract skill is not installed)\n'); return; }
+  if (!isFile(script)) { const n = skillMissingNote(home, 'plan-contract', 'validate-plan.mjs'); ctx.out(`note: AC coverage not checked (the plan-contract skill is not installed)\n${n !== '' ? `${n}\n` : ''}`); return; }
   if (cls === '') { ctx.out('note: AC coverage not checked (the run has no pipeline classification)\n'); return; }
-  const r = proc.run(process.execPath, [skillScript(script), `${dir}/PLAN.md`, `${dir}/TASK.md`, '--class', cls, '--repo', ctx.root], { cwd: ctx.cwd, env: ctx.childEnv(), stdio: ['ignore', 'pipe', 'ignore'] });
+  const r = proc.run(process.execPath, [skillScript(home, 'plan-contract', 'validate-plan.mjs'), `${dir}/PLAN.md`, `${dir}/TASK.md`, '--class', cls, '--repo', ctx.root], { cwd: ctx.cwd, env: ctx.childEnv(), stdio: ['ignore', 'pipe', 'ignore'] });
   const hits = textLines(r.stdout.toString('latin1')).filter((l) => /: maps to no scope path and no explicit test$|: maps to no criterion$/.test(l));
   if (hits.length === 0) return;
   const joined = hits.map((h) => `${h};`).join('').replace(/;$/, '');

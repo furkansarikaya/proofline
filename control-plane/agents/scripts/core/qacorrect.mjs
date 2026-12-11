@@ -7,7 +7,7 @@
 // record must be a FAIL that names the scenario; the coverage check of verify-qa-plan (and the qa-plan skill's validator when installed) runs on the corrected file, which is put back byte for
 // byte on any refusal. One sealed ledger row `qa-correct` keeps the scenario id and the old and new sha256, and the old bytes stay as a snapshot. The other gates keep their records (their
 // `qa_plan_sha256` reaches the current one through that row: gates.mjs `gateBoundToContract`); the QA gate and VERIFY, which read the QA plan, are recorded again.
-import { skillScript } from './paths.mjs';
+import { skillFile, skillMissingNote, skillScript, skillsHome } from './paths.mjs';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { verifyQaPlanBound } from './commands/verify.mjs';
 import { fail } from './errors.mjs';
@@ -108,9 +108,10 @@ export function correctQaScenario(ctx, id, scenario, text, reason) {
     const hits = languageScanFiles(ctx, [qaFile], `${dir}/`);
     if (hits.length > 0) fail(languageFailText(hits.join(' ')));
     verifyQaPlanBound(ctx, id); // the coverage check of verify-qa-plan: never skipped
-    const v = `${ctx.root}/.agents/skills/qa-plan/scripts/validate-qa.mjs`;
-    if (existsSync(v)) {
-      const r = proc.run(process.execPath, [skillScript(v), 'plan', qaFile, '--task', `${dir}/TASK.md`, '--plan', `${dir}/PLAN.md`], { cwd: ctx.root, env: ctx.childEnv(), input: '', stdio: ['pipe', 'pipe', 'pipe'] });
+    const home = skillsHome(ctx);   // A458: the main tree's copy in a run worktree
+    const note = skillMissingNote(home, 'qa-plan', 'validate-qa.mjs'); if (note !== '') ctx.err(`${note}\n`);
+    if (existsSync(skillFile(home, 'qa-plan', 'validate-qa.mjs'))) {
+      const r = proc.run(process.execPath, [skillScript(home, 'qa-plan', 'validate-qa.mjs'), 'plan', qaFile, '--task', `${dir}/TASK.md`, '--plan', `${dir}/PLAN.md`], { cwd: ctx.root, env: ctx.childEnv(), input: '', stdio: ['pipe', 'pipe', 'pipe'] });
       if (r.status !== 0) fail(`validate-qa.mjs rejects the corrected QA plan: ${(r.stdout.toString('latin1') + r.stderr.toString('latin1')).replace(/\n+/g, ' ').trim()}`);
     }
   } catch (e) { write(original); throw e; }

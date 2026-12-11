@@ -126,6 +126,17 @@ with the same reason and `proofline doctor` reports it as one FAIL line; nothing
 worktree (`git -C <main> worktree repair <worktree>`), remove it from the main tree (`sh .agents/scripts/agent.sh worktree-remove <ID>`), or run
 the command from the main tree. Accepted limits: [docs/limits.md](../limits.md) row A454.1.
 
+What judges a run in a worktree comes from the confirmed main tree, never from the worktree's tracked `.agents/` (A458): every skill script the
+control plane starts (the plan, QA, task, verify, findings, visual and wiki validators, the gates, design-sync) is the main tree's copy, by its real
+path, which must stay inside the main tree's `.agents/skills` (a link out of it stops the command with a message; this holds in the main tree as
+well), and every `ecosystems.json` key whose entries can remove or relax a demand (`browser_test`, `benchmark`, `advisory`, `prune`,
+`worktree_deps`, `test_retry`, the narrow sets of A455, a UI glob used to explain a change away) is read from the main tree's definition; a key
+that only adds a demand (the risky, dependency, UI, migration and security globs, the wait names) is the union of both copies. A task that changes a
+skill script or the ecosystem data on purpose (work on proofline in a project that installs it, `proofline upgrade` inside a run worktree) is
+judged by the main tree's copies during its own run: its change takes effect after the merge. A skill or script that only the run worktree has
+is treated as not installed, exactly as a missing skill is (a refusal stays a refusal, a note stays a note), and the command says so in one
+line that names the main tree and the way out: merge the change, or run `proofline upgrade` in the main tree. Accepted limits: row A458.1.
+
 ## Hook cost (A188)
 
 Every tool call starts the runtime hook (PreToolUse for Edit, Write, Bash, Read, Grep and Glob; PostToolUse for every tool), so the number of

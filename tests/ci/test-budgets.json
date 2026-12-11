@@ -292,6 +292,10 @@
       "test_ms": 6000,
       "suite_ms": 60000
     },
+    "tests/core/trusted-scripts-data-495.test.mjs": {
+      "test_ms": 6000,
+      "suite_ms": 60000
+    },
     "tests/core/visual-stale.test.mjs": {
       "test_ms": 20000,
       "suite_ms": 370000

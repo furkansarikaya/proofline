@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix (A458, issue 495): in a run worktree the control plane no longer starts the worktree's own copy of a skill script (the plan, QA, task, verify, findings, visual and wiki validators, the gates, design-sync) or reads the worktree's `ecosystems.json` where an entry removes or relaxes a demand (`browser_test`, `benchmark`, `advisory`, `prune`, `worktree_deps`, `test_retry`, the test globs of the mutation order, a UI glob that explained a visual content signal away): both come from the confirmed main tree, a skill script by its real path inside the main tree's `.agents/skills` (a link out of that folder stops the command with a message, in the main tree too), and a key that only adds a demand keeps the union with the worktree's copy. A skill that only the run worktree has (an upgrade not merged yet) is treated as not installed, and the command says so in one line naming the main tree and the way (merge, or `proofline upgrade` in the main tree). `cli worktree-deps <MAIN> <DIR>` reads the definition of the main tree it names. Every reader of `ecosystems.json` is listed in A458 and a test fails on a new one.
+
 ## 0.0.279 — 2026-12-12
 
 - Fix (A459, issue 482): a task split during its run keeps its criteria numbers: `Moved to: <id> (AC-3, AC-4)` in the task they left and `Moved from: <id> (AC-3, AC-4)` in the task that took them over (`## Out of scope`) let the task validator accept exactly those gaps, the tracker import keeps the numbers a body writes (it renumbered from AC-1, so `issue-create` accepted a body the validator refused), `agent.sh help` lists `cli task-op` and `cli task-adapter`, and the lead's LIFECYCLE writes the whole `sh .agents/scripts/agent.sh cli task-op edit` command and one split procedure.

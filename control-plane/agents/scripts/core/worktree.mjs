@@ -11,7 +11,7 @@
 import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync, appendFileSync, chmodSync, constants } from 'node:fs';
 import path from 'node:path';
 import { bytes } from './config.mjs';
-import { ecosystemRowsAt } from './ecodata.mjs';
+import { ecosystemRowsForMain } from './ecodata.mjs';
 import { fail } from './errors.mjs';
 import { wtLinked } from './commands/runcmds.mjs';
 import { isDir, isFile } from './paths.mjs';
@@ -60,10 +60,11 @@ function plainRel(f) {
 }
 
 /**
- * The flat ecosystem definition of the project (ecosystems.json; the control plane's own when the project has none): rows `<id> TAB <path> TAB <value>`.
- * @param {Context} ctx @param {string} main @returns {string[][] | null}
+ * The flat ecosystem definition of the project whose main tree MAIN is (the control plane's own when it has none): rows `<id> TAB <path> TAB <value>`. A458: through ecodata.mjs
+ * `ecosystemRowsForMain`, never a path of its own: MAIN's definition by the trusted resolution for that root (a MAIN in a run worktree folder, such as the build-record export
+ * started there, resolves to the confirmed main tree; an unconfirmed one stops). @param {Context} ctx @param {string} main @returns {string[][] | null}
  */
-function ecoRows(ctx, main) { return ecosystemRowsAt(`${main}/.agents`, path.join(ctx.trustedScripts, '..')); }
+function ecoRows(ctx, main) { return ecosystemRowsForMain(ctx, main); }
 
 /** A copy of SRC at DST: copy-on-write where the file system has one, a plain copy otherwise; symbolic links stay links. @param {string} src @param {string} dst */
 function cloneTree(src, dst) {

@@ -3,7 +3,7 @@
 // where each role reports (`artifact_paths`, `artifact_allowed`), the result kinds and finding prefixes, the header and findings parsers, the cited
 // evidence checks, the skill validators, the reproduced-evidence re-run, the evidence of an UNSUPPORTED result, the classification flip and the
 // per-step metrics.
-import { skillScript } from './paths.mjs';
+import { skillDir, skillFile, skillMissingNote, skillScript, skillsHome } from './paths.mjs';
 import { asciiLower, asciiUpper } from './shellglob.mjs';
 import { lintState } from './configset.mjs';
 import { closeSync, lstatSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -321,15 +321,15 @@ const oneLineText = (s) => s.replace(/\n/g, ' ');
  */
 export function skillValidator(ctx, id, role, focus, artifact) {
   const d = runDir(ctx, id);
-  const root = ctx.root;
+  const home = skillsHome(ctx);   // A458: the main tree's skills in a run worktree, never the worktree's tracked copy
   let k;
   if (role === 'verifier') k = 'verify-proof';
   else if (role === 'reviewer' && focus === 'tests') k = 'test-trust';
   else if (role === 'reviewer' && (focus === 'plan' || focus === 'rules' || focus === 'rules+tests')) k = 'proof-review';
   else return { text: '', rc: 0 };
-  if (!isDirectory(`${root}/.agents/skills/${k}`)) return { text: `NOSKILL ${k}`, rc: 0 };
+  if (!isDirectory(skillDir(home, k))) { const n = skillMissingNote(home, k); if (n !== '') ctx.err(`${n}\n`); return { text: `NOSKILL ${k}`, rc: 0 }; }   // A458 R1: the note when only the worktree has it
   if (role === 'verifier') {
-    const s = `${root}/.agents/skills/verify-proof/scripts/validate-verify.mjs`;
+    const s = skillFile(home, 'verify-proof', 'validate-verify.mjs');
     if (!plainOrLinkFile(s)) return { text: `UNRUN ${s} is missing`, rc: 0 };
     const a = [];
     if (plainOrLinkFile(`${d}/TASK.md`)) a.push('--task', `${d}/TASK.md`);
@@ -344,26 +344,26 @@ export function skillValidator(ctx, id, role, focus, artifact) {
     }
     let r;
     // A455 (found in review round 1): the validator runs its main() only when argv[1] is its own real path; through a linked project path it did nothing and exited 0 (a PASS)
-    try { r = nodeRun(ctx, [skillScript(s), `${d}/${artifact}`, ...a]); } finally { if (tmp !== '') rmSync(tmp, { recursive: true, force: true }); }
+    try { r = nodeRun(ctx, [skillScript(home, 'verify-proof', 'validate-verify.mjs'), `${d}/${artifact}`, ...a]); } finally { if (tmp !== '') rmSync(tmp, { recursive: true, force: true }); }
     if (r.status !== 0) return { text: `validate-verify.mjs rejects ${artifact}: ${oneLineText(r.text.replace(/\n+$/, ''))}`, rc: 1 };
     const verdicts = (fileText(ctx, `${d}/${artifact}`) ?? '').split('\n').map((l) => new RegExp(`^Verdict:${WSC}*([A-Z]*)${WSC}*$`).exec(l)).filter((m) => m !== null);
     const v = verdicts.length > 0 ? /** @type {RegExpExecArray} */ (verdicts[verdicts.length - 1])[1] : '';
     return { text: `${v === 'PASS' ? 'PASS' : 'FAIL'} verify-proof/scripts/validate-verify.mjs`, rc: 0 };
   }
   if (role === 'reviewer' && focus === 'tests') {
-    const s = `${root}/.agents/skills/test-trust/scripts/gate.mjs`; const f = `${d}/reviews/test-trust/tests/findings.json`;
+    const s = skillFile(home, 'test-trust', 'gate.mjs'); const f = `${d}/reviews/test-trust/tests/findings.json`;
     if (!(plainOrLinkFile(s) && plainOrLinkFile(f))) return { text: 'UNRUN reviews/test-trust/tests/findings.json or the test-trust gate script is missing', rc: 0 };
     // A285: the gate counts only confirmed findings, so the quoted plan exceptions are checked again here: a findings.json edited after the submit cannot clear
-    const gated = nodeRun(ctx, [skillScript(s), 'gate', f]).status === 0 && unapprovedClearings(ctx, d, id, f) === '';
+    const gated = nodeRun(ctx, [skillScript(home, 'test-trust', 'gate.mjs'), 'gate', f]).status === 0 && unapprovedClearings(ctx, d, id, f) === '';
     return { text: `${gated ? 'PASS' : 'FAIL'} test-trust/scripts/gate.mjs`, rc: 0 };
   }
   const sub = focus === 'plan' ? 'plan' : focus === 'rules' ? 'rules' : 'small';
   const f = `${d}/reviews/proof-review/${sub}/findings.json`;
-  const v = `${root}/.agents/skills/proof-review/scripts/validate-findings.mjs`; const s = `${root}/.agents/skills/proof-review/scripts/gate.mjs`;
+  const v = skillFile(home, 'proof-review', 'validate-findings.mjs'); const s = skillFile(home, 'proof-review', 'gate.mjs');
   if (!(plainOrLinkFile(f) && plainOrLinkFile(v) && plainOrLinkFile(s))) return { text: `UNRUN reviews/proof-review/${sub}/findings.json or the proof-review scripts are missing`, rc: 0 };
-  const o = nodeRun(ctx, [skillScript(v), f]);
+  const o = nodeRun(ctx, [skillScript(home, 'proof-review', 'validate-findings.mjs'), f]);
   if (o.status !== 0) return { text: `validate-findings.mjs rejects reviews/proof-review/${sub}/findings.json: ${oneLineText(o.text.replace(/\n+$/, ''))}`, rc: 1 };
-  return { text: `${nodeRun(ctx, [skillScript(s), f]).status === 0 ? 'PASS' : 'FAIL'} proof-review/scripts/gate.mjs`, rc: 0 };
+  return { text: `${nodeRun(ctx, [skillScript(home, 'proof-review', 'gate.mjs'), f]).status === 0 ? 'PASS' : 'FAIL'} proof-review/scripts/gate.mjs`, rc: 0 };
 }
 
 /** @param {string} f */

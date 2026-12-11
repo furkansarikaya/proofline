@@ -12,7 +12,7 @@ import path from 'node:path';
 import { userScript } from './adapters/index.mjs';
 import { AdapterExit, importEngine } from './adapters/lib.mjs';
 import { ProoflineError } from './errors.mjs';
-import { isFile, skillScript } from './paths.mjs';
+import { isFile, skillFile, skillMissingNote, skillScript, skillShown, skillsHome } from './paths.mjs';
 import * as proc from './proc.mjs';
 import { taskOpCommand } from './trackersync.mjs';
 
@@ -32,9 +32,13 @@ const line = (s) => s.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 400);
 export function checkIssueBody(ctx, adapter, title, bodyFile) {
   const target = adapter === 'mcp' ? 'markdown' : adapter; // the mcp source imports with the markdown template (adapters/mcp.mjs)
   const tpl = `${ctx.root}/.agents/templates/tasks/${target}.md`;
-  const validator = `${ctx.root}/.agents/skills/task-author/scripts/validate-task.mjs`;
+  const home = skillsHome(ctx);   // A458: the main tree's copy in a run worktree
+  const validator = skillFile(home, 'task-author', 'validate-task.mjs');
   if (!isFile(tpl)) return { ok: false, errors: [`the task template ${path.relative(ctx.root, tpl)} is missing, so the required fields cannot be checked (run: proofline upgrade)`], warnings: [] };
-  if (!isFile(validator)) return { ok: false, errors: [`the task validator .agents/skills/task-author/scripts/validate-task.mjs is not installed, so the body cannot be checked (install the task-author skill: proofline upgrade)`], warnings: [] };
+  if (!isFile(validator)) {
+    const note = skillMissingNote(home, 'task-author', 'validate-task.mjs');   // R1: the worktree has it, the main tree does not
+    return { ok: false, errors: [note !== '' ? `the task validator ${skillShown('task-author', 'validate-task.mjs')} is not in the main tree, so the body cannot be checked: ${note.replace(/^note: /, '')}` : `the task validator ${skillShown('task-author', 'validate-task.mjs')} is not installed, so the body cannot be checked (install the task-author skill: proofline upgrade)`], warnings: [] };
+  }
   let body;
   try { body = readFileSync(path.resolve(ctx.cwd, bodyFile), 'latin1'); } catch { return { ok: false, errors: [`the body file ${bodyFile} cannot be read`], warnings: [] }; }
   // (1) the required fields, as the import of batch-plan and start reads them
@@ -54,7 +58,7 @@ export function checkIssueBody(ctx, adapter, title, bodyFile) {
   const dir = mkdtempSync(path.join(tmpdir(), 'pl-issue-'));
   try {
     writeFileSync(`${dir}/TASK.md`, Buffer.from(canonical, 'latin1'));
-    const r = proc.run(process.execPath, [skillScript(validator), `${dir}/TASK.md`, '--json'], { cwd: dir, env: ctx.childEnv(), stdio: ['ignore', 'pipe', 'pipe'], timeoutMs: 60000 });
+    const r = proc.run(process.execPath, [skillScript(home, 'task-author', 'validate-task.mjs'), `${dir}/TASK.md`, '--json'], { cwd: dir, env: ctx.childEnv(), stdio: ['ignore', 'pipe', 'pipe'], timeoutMs: 60000 });
     /** @type {any} */ let j = null;
     try { j = JSON.parse(r.stdout.toString('utf8')); } catch { j = null; }
     if (j === null || typeof j !== 'object' || !Array.isArray(j.errors) || !Array.isArray(j.warnings) || (r.status !== 0 && r.status !== 1)) {
