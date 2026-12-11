@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.275 — 2026-12-11
+
 - Fix (A454, issue 492): a run worktree whose `.git` file was rewritten, removed or replaced, or a `GIT_DIR`, `GIT_COMMON_DIR` or `GIT_WORK_TREE` in the environment, no longer makes the control plane or the hook use the worktree's own `.agents` scripts, ecosystem data, core or shared state: the main tree is taken from the worktree's path and confirmed by git in the main tree, and a command whose main tree cannot be confirmed stops with a message that names the worktree
 
 ## 0.0.274 — 2026-12-11
