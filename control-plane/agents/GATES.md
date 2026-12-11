@@ -186,8 +186,8 @@ migration path signal is a risky path, so the tier is full and REVIEW_DATA exist
   report, A43). `record` refuses it unless the file holds the validator's `RESULT: UNSUPPORTED` line (visual:
   or `INCONCLUSIVE`) and its sha256 is the one cited; a printed `BASE:` must be the run's base. Cross-checks on
   the script's own signals: every contract file `risk_compute` found in the diff must appear in contract-proof's
-  `FILE: compared|unsupported <path>` lines with at least one unsupported, and every changed `.sql` migration
-  must appear as `FILE: unsupported <path>` in `validate-migration.mjs --repo` output. The gate record keeps
+  `FILE: compared|unsupported <path>` lines with at least one unsupported, and every changed migration (any path of the
+  `migration` signal, config and ecosystem paths, generated companions included, A455) must appear as `FILE: unsupported <path>` in `validate-migration.mjs --repo` output. The gate record keeps
   `unsupported_evidence: <path>@<sha12>` (the record turns stale if the file changes), and `pipeline` and `next`
   print it. The evidence must be the submitting role's own file (its focus folder, its
   `reports/snapshots/<sha12>-<role>-...` snapshot or `reports/<NNN>-<role>...`). An INCONCLUSIVE in the evidence

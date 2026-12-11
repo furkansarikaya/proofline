@@ -2,6 +2,7 @@
 // Stage 4, package 4C: `submit` (agent.sh 0.0.47 `submit_result`): a specialist hands its result over; this builds the result document (header, findings
 // table, evidence lines, reasons), checks what it can before recording, snapshots the artifact and calls `record` IN PROCESS (there is no nested
 // `sh agent.sh record`). Every refusal is the shell's "submit rejected: ..." text, exit 1.
+import { skillScript } from './paths.mjs';
 import { asciiLower } from './shellglob.mjs';
 import { FINDING_RULE_IDS, findingRuleId } from './findingrules.mjs';
 import { latin1Buf } from './wirebytes.mjs';
@@ -14,7 +15,7 @@ import { ProoflineError, fail } from './errors.mjs';
 import { gateFingerprint, hashFile } from './fingerprint.mjs';
 import { languageFailText, languageScanFiles } from './language.mjs';
 import { oneLine, readStdin } from './lifeutil.mjs';
-import { pipelineClass, riskFocusRole } from './signals.mjs';
+import { migrationExemptNote, pipelineClass, riskFocusRole } from './signals.mjs';
 import { recordText } from './record.mjs';
 import { fileText, gateField, ledgerRows, textLines } from './records.mjs';
 import { NOT_MUTATED_EVIDENCE, NOT_MUTATED_TEXT, carriedWaiversForRows, gatesDir, taskPatchFingerprint, testReviewClock, testReviewMinutesCap } from './gates.mjs';
@@ -139,7 +140,7 @@ function verifyTestsFindings(ctx, id) {
   if (isFileFollow(f)) { const u = unapprovedClearings(ctx, dir, id, f); if (u !== '') return u; }
   if (!isFileFollow(s)) return '';
   if (!isFileFollow(f)) return 'the tests review needs reviews/test-trust/tests/findings.json (test-trust diff mode, scope.diff.claims for every criterion of PLAN ## Tests); the report alone is not enough';
-  const a = [s, f];
+  const a = [skillScript(s), f];
   if (isFileFollow(`${dir}/PLAN.md`)) a.push('--plan', `${dir}/PLAN.md`);
   // A407: a review dispatched by this version (its `decide` row in the sealed ledger says claims=narrow) gives every claim files and command, or scope full-suite with a reason;
   // the older fieldless form stays readable only for a run with no such row (an earlier version's dispatch, the Core invariant fixtures)
@@ -439,7 +440,8 @@ export function submitResult(ctx, id, args) {
       /** @type {ReturnType<typeof workerEvidenceMissing> | null} */ let w = null;
       try { w = workerEvidenceMissing(ctx, id); } catch (e) { if (!(e instanceof ProoflineError)) throw e; }
       if (w && w.enforced && w.expected === 'implementer' && w.missing !== '') {
-        submitFail(`DONE needs worker evidence first: no valid RED+GREEN record for:${w.missing}. ${workerEvidenceHowTo(id, w.missing.trim().split(' ').join(','))}. Then submit DONE again (a TDD exemption in PLAN.md replaces it for an exempt path)`);
+        const note = migrationExemptNote(w.exempt);
+        submitFail(`DONE needs worker evidence first: no valid RED+GREEN record for:${w.missing}. ${workerEvidenceHowTo(id, w.missing.trim().split(' ').join(','))}. Then submit DONE again (a TDD exemption in PLAN.md replaces it for an exempt path)${note === '' ? '' : `; ${note.trim()}`}`);
       }
     }
     if (role === 'verifier' && res !== 'BLOCKED' && res !== 'NEEDS_INPUT') { const m = verifyDesignSync(ctx, id); if (m !== '') submitFail(m); }

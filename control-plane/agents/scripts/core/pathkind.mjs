@@ -3,7 +3,7 @@
 // ecosystem), the knowledge scope, document paths, test paths, path kinds, scope-kind rows and design surfaces. Local to the tools package;
 // the run library has its own readers of the same facts (NEEDS-LATER: one copy).
 import { unsupported } from './errors.mjs';
-import { ecosystemSets } from './signals.mjs';
+import { ecosystemSets, generatedPath } from './signals.mjs';
 import { asciiLower, caseMatch, expandWords, pathMatches } from './shellglob.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -116,6 +116,12 @@ export class PathKinds {
    * counted. A fixture folder exempts DATA only: a file there that review.executable_code names (a script, a setup module) counts as code. @param {string} p
    */
   testOrFixture(p) { return this.testCodePath(p) || (pathMatches(p, FIXTURE_GLOBS) && !pathMatches(p, this.cfg.get('review.executable_code', EXECUTABLE_CODE_DEFAULT))); }
+
+  /**
+   * A455 (issue 488 B-3): the path kind `generated`, data only (`generated_paths` of the trusted ecosystems.json, signals.mjs generatedPath): a file the migration tool writes beside the migration and nobody edits by
+   * hand (the EF Core designer file and model snapshot). It does not count against `max_scope_paths`; its derived kind stays `code`, so every gate still reads it. @param {string} p
+   */
+  generated(p) { return generatedPath(this.ctx, p); }
 
   /** `derived_kind PATH` @param {string} p */
   derivedKind(p) { return this.testCodePath(p) ? 'test' : this.pathKind(p); }

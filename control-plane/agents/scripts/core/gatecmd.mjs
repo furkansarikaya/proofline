@@ -15,7 +15,7 @@ import { addStanding } from './standing.mjs';
 import { measureBinding, measureRows, measureWhere } from './standingmeasure.mjs';
 import { recordSurvivors } from './survivors.mjs';
 import { findingWaiverKey, gateFocus, gateOwner, gateStatus, notMutatedFinding, resolveTopology, taskPatchFingerprint } from './gates.mjs';
-import { taskChangedPaths } from './signals.mjs';
+import { migrationExemptNote, migrationFile, taskChangedPaths } from './signals.mjs';
 import { gateDefaultArtifact, gatePreconditions, validGateName, writeGate } from './gatewrite.mjs';
 import { artifactAllowed, artifactPaths } from './resultutil.mjs';
 import { scopeEntryPaths } from './reopen.mjs';
@@ -87,8 +87,11 @@ function testLikePath(p) {
   return /^(.*_test\..*|.*\.test\..*|.*\.spec\..*|.*Test\..*|.*Tests\..*|test_.*|.*\/test_.*|test\/.*|tests\/.*|.*\/test\/.*|.*\/tests\/.*|__tests__\/.*|.*\/__tests__\/.*|spec\/.*|.*\/spec\/.*)$/s.test(p);
 }
 
-/** `green_after_change OLD NEW` @param {string} old @param {string} snapshot */
-function greenAfterChange(old, snapshot) {
+/**
+ * `green_after_change OLD NEW`. A455: a migration file (`mig`) is neither a test nor the implementation file the cycle must change; its change counts for nothing here.
+ * @param {string} old @param {string} snapshot @param {(p: string) => boolean} mig
+ */
+function greenAfterChange(old, snapshot, mig) {
   const oldLines = new Set(old.split(';'));
   let impl = false;
   let changedImpl = false;
@@ -96,6 +99,7 @@ function greenAfterChange(old, snapshot) {
   for (const e of snapshot.split(';')) {
     if (e === '') continue;
     const p = e.slice(0, e.lastIndexOf('='));
+    if (mig(p)) continue;
     const t = testLikePath(p);
     if (!t) impl = true;
     if (!oldLines.has(e)) { changed = true; if (!t) changedImpl = true; }
@@ -106,15 +110,17 @@ function greenAfterChange(old, snapshot) {
 /**
  * A423 (issue 430 AC-1): a GREEN that follows a test-only change. The snapshot holds an implementation file, and every implementation file has the content an earlier GREEN or FIX record of the path
  * already saw: no implementation changed since a GREEN, so this GREEN claims nothing about an implementation without a RED (a test split or a test fix of a fix round). A scope of test files only is
- * not relaxed (there the tests are the implementation). @param {string} prev the scope_snapshot of that GREEN or FIX record @param {string} snapshot
+ * not relaxed (there the tests are the implementation). A455: a migration file (`mig`) is no implementation file here either.
+ * @param {string} prev the scope_snapshot of that GREEN or FIX record @param {string} snapshot @param {(p: string) => boolean} mig
  */
-function implUnchangedSince(prev, snapshot) {
+function implUnchangedSince(prev, snapshot, mig) {
   if (prev === '') return false;
   const prevLines = new Set(prev.split(';'));
   let impl = false;
   for (const e of snapshot.split(';')) {
     if (e === '') continue;
-    if (testLikePath(e.slice(0, e.lastIndexOf('=')))) continue;
+    const ep = e.slice(0, e.lastIndexOf('='));
+    if (testLikePath(ep) || mig(ep)) continue;
     impl = true;
     if (!prevLines.has(e)) return false;
   }
@@ -234,23 +240,25 @@ function recordEvidence(ctx, id, dir, topology, phase, result, stdin, quiet = fa
   const evdir = `${dir}/worker-evidence`;
   const snapshot = scopeSnapshot(ctx, scopePaths(sc.rows));
   const plan = fileLines(ctx, `${dir}/PLAN.md`);
+  const mig = (/** @type {string} */ p) => migrationFile(ctx, p);   // A455 (issue 488 B-5): a migration file needs no RED and is not the file a GREEN must have changed
+  const migNote = migrationExemptNote(expandWords(scopePaths(sc.rows).join('\n'), ctx.cwd).filter((p) => exemptedPath(plan, p) === '' && mig(p)));   // the scope's migration files, named in the answer (A455)
   if (phase === 'GREEN' || phase === 'REFACTOR') {
     for (const p of targets) {
-      if (exemptedPath(plan, p) !== '') continue;
+      if (exemptedPath(plan, p) !== '' || mig(p)) continue;
       const red = latestEvidence(ctx, evdir, 'RED', p);
       if (red === '') fail(`${phase} evidence rejected: no RED evidence for ${p} yet; record RED (the failing test, before the fix) first`);
       if (phase === 'GREEN') {
         const old = fieldOf(fileLines(ctx, red), 'scope_snapshot');
-        const sinceGreen = (/** @type {string} */ ph) => { const f = latestEvidence(ctx, evdir, ph, p); return f !== '' && implUnchangedSince(fieldOf(fileLines(ctx, f), 'scope_snapshot'), snapshot); };
-        if (old !== '' && !greenAfterChange(old, snapshot) && !sinceGreen('GREEN') && !sinceGreen('FIX')) {
-          fail(`GREEN evidence rejected: no implementation file changed since the RED record for ${p}; make the fix, then record GREEN. Your own work: record RED before the fix next time. A change that someone else left in the tree before you started: save the file to scratch, put it back to the base content (git show <base>:<path>, or a failing stub for a new file; never delete a file), record RED, restore it, record GREEN, all in one turn (A198)`);
+        const sinceGreen = (/** @type {string} */ ph) => { const f = latestEvidence(ctx, evdir, ph, p); return f !== '' && implUnchangedSince(fieldOf(fileLines(ctx, f), 'scope_snapshot'), snapshot, mig); };
+        if (old !== '' && !greenAfterChange(old, snapshot, mig) && !sinceGreen('GREEN') && !sinceGreen('FIX')) {
+          fail(`GREEN evidence rejected: no implementation file changed since the RED record for ${p}; make the fix, then record GREEN. Your own work: record RED before the fix next time. A change that someone else left in the tree before you started: save the file to scratch, put it back to the base content (git show <base>:<path>, or a failing stub for a new file; never delete a file), record RED, restore it, record GREEN, all in one turn (A198)${migNote === '' ? '' : `; a migration file is no implementation file here: ${migNote.trim()}`}`);
         }
       } else if (latestEvidence(ctx, evdir, 'GREEN', p) === '' && latestEvidence(ctx, evdir, 'FIX', p) === '') fail(`REFACTOR evidence rejected: no GREEN evidence for ${p} yet`);
     }
   }
   // #265 package B (A275): a run started with the measure=1 stamp (sealed in its ledger) must report the duration of the new tests with every GREEN that
   // covers a non-exempt path. A run started before the stamp existed keeps the optional field.
-  if (phase === 'GREEN' && !durationsGiven && measureRequired(ctx, id) && targets.some((p) => exemptedPath(plan, p) === '')) {
+  if (phase === 'GREEN' && !durationsGiven && measureRequired(ctx, id) && targets.some((p) => exemptedPath(plan, p) === '' && !mig(p))) {
     fail('GREEN evidence requires `test_durations: <test name>=<milliseconds>[; ...]` (the duration of each new test, read from the GREEN run output, never an estimate): this run was started with the test measurement (#265); a run started before it does not need the line');
   }
   if (phase === 'GREEN' && durationsGiven && durations === '') fail('test_durations is empty: name each new test with its measured milliseconds');
@@ -282,7 +290,7 @@ function recordEvidence(ctx, id, dir, topology, phase, result, stdin, quiet = fa
   try { size = statSync(out).size; } catch { /* none */ }
   if (size === 0) { rmSync(out, { force: true }); fail(`worker evidence file was not actually written (empty or missing after redirect): ${out}`); }
   ctx.forget('file:');
-  if (!quiet) ctx.out(`worker evidence recorded: ${id} ${phase}-${seq} (${result})\n`);
+  if (!quiet) ctx.out(`worker evidence recorded: ${id} ${phase}-${seq} (${result})\n${migNote}`);
   return 0;
 }
 

@@ -4,7 +4,7 @@ description: Designs the data side of a change for the project's actual database
 license: MIT
 disable-model-invocation: true
 metadata:
-  version: "0.0.275"
+  version: "0.0.276"
 ---
 
 # data-design
@@ -139,7 +139,7 @@ output with `--repo` (`node <skill-dir>/scripts/validate-migration.mjs <run>/rev
 --repo <repo> > <run>/reviews/data-migration/validator.txt`: it prints `RESULT: UNSUPPORTED` and one
 `FILE: unsupported <file>` per cited migration) and submit `--result UNSUPPORTED --reason "<what is missing>"
 --evidence reviews/data-migration/validator.txt`; the control plane refuses it without that file, without
-`--repo`, or when a changed `.sql` migration is not cited in `## Migrations` (A102). The agent never deploys; the rollback plan
+`--repo`, or when a changed migration (generated too) is not cited in `## Migrations` (A102). The agent never deploys; the rollback plan
 stays in `## Rollback` and the completion report.
 
 <!-- proofline:shared-rules:begin v1 -->

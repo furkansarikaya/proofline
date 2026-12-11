@@ -334,7 +334,7 @@ test('sc_scope_kind_column: the scope kind column is a claim: a mislabelled code
     if (inStd && l.includes('max_scope_paths:')) { inStd = false; return l.replace(/[0-9]+/, '1'); }
     return l;
   }).join('\n'));
-  expectMsg('a code file labelled content lowered the scope bound', 'code paths (content and document paths are not counted)', A(d, ['freeze', 'LC'], { bind: true }));
+  expectMsg('a code file labelled content lowered the scope bound', 'code paths (content, document, test, fixture and generated paths are not counted)', A(d, ['freeze', 'LC'], { bind: true }));
   // a plan without the column is derived; an unknown word is treated as code
   d = unfrozen('STANDARD', { scopeNamed: 'notes.md' }); wr(d, 'notes.md', ''); kindClaim(plan(d), 'notes.md', 'banana');
   let k = A(d, ['scope-kinds', 'LC']).out.split('\n');

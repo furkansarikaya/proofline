@@ -18,6 +18,7 @@ import { TASK_EXC_MAX_LINE, TASK_EXC_MAX_LINES } from './exclimits.mjs';
 import { fileText, ledgerLines, ledgerRows, parseLedgerLine, textLines } from './records.mjs';
 import { planVerificationCommands } from './resultutil.mjs';
 import { runDir } from './runs.mjs';
+import { migrationFile } from './signals.mjs';
 import { asciiLower } from './shellglob.mjs';
 import { pathMatches } from './scope.mjs';
 import { greenRecords, measureRequired, measureRun, planKinds, recordedTestPin, supersededGreens, supersederFilter, testCmdPin, controlGreenFor } from './testmeasure.mjs';
@@ -209,8 +210,9 @@ export function collect(ctx, id) {
   const claimed = files.filter((f) => claimedBy(f, rules).length > 0);
   /** @type {Set<string>} */ const tests = new Set();
   const scan = scanFiles(ctx.root, claimed, rules, (f, text) => { if (isTestFile(f, text, rules, testGlobs) || testCodePath(ctx, f)) { tests.add(f); return ['wait', 'clock_read']; } return ['clock_read']; });
-  // A379: the production files whose units the reviewer mutates, security-relevant ones first (the order HOLLOW.md tells the reviewer to scan units in)
-  const mutationOrder = securityOrder(ctx, claimed.filter((f) => scan.scanned.includes(f) && !tests.has(f)));
+  // A379: the production files whose units the reviewer mutates, security-relevant ones first (the order HOLLOW.md tells the reviewer to scan units in). A455 (issue 488 B-5): never a
+  // migration file (the migration and its generated companions): no test is asked for it; the data-design migration validation of REVIEW_DATA proves it
+  const mutationOrder = securityOrder(ctx, claimed.filter((f) => scan.scanned.includes(f) && !tests.has(f) && !migrationFile(ctx, f)));
   const waitFiles = new Set(scan.candidates.filter((c) => c.kind === 'wait').map((c) => c.file));
   const plan = fileText(ctx, `${dir}/PLAN.md`) ?? '';
   const exceptions = planExceptions(plan);

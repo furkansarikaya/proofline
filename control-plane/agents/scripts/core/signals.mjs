@@ -10,8 +10,9 @@ import { grepTextLines, grepTextStatus } from './grepfile.mjs';
 import { unsupported } from './errors.mjs';
 import { samePath } from './pathin.mjs';
 import { baselineFingerprint, pathFingerprint } from './fingerprint.mjs';
-import { git, addedLines, catBatch, diffNames, numstat, objectExists, show, untrackedPaths, sortUnique } from './git.mjs';
-import { ecosystemRows } from './ecodata.mjs';
+import { git, addedLines, cQuote, catBatch, diffNames, numstat, objectExists, show, untrackedPaths, sortUnique } from './git.mjs';
+import { ecosystemRows, flattenDefinition } from './ecodata.mjs';
+import { coreDefinition, trustedDefinition } from './commandenv.mjs';
 import { sha256 } from './hash.mjs';
 import { asciiLower } from './shellglob.mjs';
 import { isFile } from './paths.mjs';
@@ -24,26 +25,49 @@ import { blockOnlyText, designSurfaceNames, firstGlob, inKnowledgeScope, install
 // ---- ecosystem data (A173): the risky and dependency globs, read from ecosystems.json as data ----------------------------------------
 
 /**
- * `eco_sets`: the risky set and the dependency set, space-joined, from the flat ecosystem definition. `loaded` is false when the
- * definition is not readable (the config globs alone apply, and `pipeline` prints a warning).
- * @param {Context} ctx @returns {{ loaded: boolean, risky: string, dependency: string, ui: string, uiAmbiguous: string, uiDirs: string, uiConfig: string, uiExclude: string }}
+ * The rows `ecosystemSets` reads (A455 review round 2). In the main tree: the project's definition, as before. In a run worktree, whose `.agents/ecosystems.json` is tracked content a
+ * role can rewrite: `add` is the UNION of the trusted main-tree definition (commandenv.mjs `trustedDefinition`) and the worktree's copy, so a copy can add a glob and never remove one;
+ * `trusted` is the main-tree definition alone, for the sets whose entries REMOVE a demand. @param {Context} ctx @returns {{ add: string[][] | null, trusted: string[][] | null }}
+ */
+function ecoRowSets(ctx) {
+  return ctx.once('eco-row-sets', () => {
+    const local = ecosystemRows(ctx);
+    const ts = /** @type {any} */ (ctx).trustedScripts;
+    if (typeof ts !== 'string' || path.resolve(ts) === path.resolve(ctx.scripts)) return { add: local, trusted: local };
+    const def = trustedDefinition(ctx);
+    let tr = null; try { tr = def ? flattenDefinition(def) : null; } catch { tr = null; }
+    return { add: tr && local ? [...tr, ...local] : tr ?? local, trusted: tr ?? local };
+  });
+}
+
+/**
+ * `eco_sets`: the risky set and the dependency set, space-joined, from the flat ecosystem definition. `loaded` is false when the definition is not readable (the config globs alone
+ * apply, and `pipeline` prints a warning). Every set here ADDS a review (risky: never tier small; dependency: the dependencies focus; ui, uiAmbiguous, uiDirs, uiConfig: the visual
+ * signal and its staleness; A455 `migration`, global and per-ecosystem `migration_paths`, also part of the risky set: the signal, REVIEW_DATA, the tier), so in a run worktree it is
+ * the union of the trusted main-tree definition and the worktree's copy (`ecoRowSets`): a copy can add and never remove. Two sets REMOVE something and come from the trusted
+ * definition only: `uiExclude` (a backend folder whose scripts raise no visual signal) and `dependencyTrusted` (the manifests the sibling-test lookup skips). The narrow sets of A455
+ * that exempt from tests are `trustedMigrationSets`.
+ * @param {Context} ctx @returns {{ loaded: boolean, risky: string, dependency: string, dependencyTrusted: string, ui: string, uiAmbiguous: string, uiDirs: string, uiConfig: string, uiExclude: string, migration: string }}
  */
 export function ecosystemSets(ctx) {
   return ctx.once('eco-sets', () => {
-    const rows = ecosystemRows(ctx);
-    if (!rows) return { loaded: false, risky: '', dependency: '', ui: '', uiAmbiguous: '', uiDirs: '', uiConfig: '', uiExclude: '' };
-    const r = new Set(); const d = new Set(); const u = new Set(); const ua = new Set(); const ud = new Set(); const uc = new Set(); const ux = new Set();
-    /** @type {string[]} */ const rl = []; /** @type {string[]} */ const dl = []; /** @type {string[]} */ const ul = []; /** @type {string[]} */ const ual = []; /** @type {string[]} */ const udl = []; /** @type {string[]} */ const ucl = []; /** @type {string[]} */ const uxl = [];
-    for (const [id, key, val] of rows) {
-      if ((id === '*' && key === 'risky_paths') || (id !== '*' && (key === 'risky_paths' || key === 'manifests' || key === 'locks' || key === 'settings'))) { if (!r.has(val)) { r.add(val); rl.push(val); } }
-      if (id !== '*' && (key === 'manifests' || key === 'locks' || key === 'settings')) { if (!d.has(val)) { d.add(val); dl.push(val); } }
-      if (id === '*' && key === 'ui_paths.always' && !u.has(val)) { u.add(val); ul.push(val); }
-      if (id === '*' && key === 'ui_paths.ambiguous' && !ua.has(val)) { ua.add(val); ual.push(val); }
-      if (id === '*' && key === 'ui_exclude' && !ux.has(val)) { ux.add(val); uxl.push(val); }
-      if (id === '*' && key === 'ui_config' && !uc.has(val)) { uc.add(val); ucl.push(val); }
-      if (id === '*' && key === 'ui_dirs' && !ud.has(val)) { ud.add(val); udl.push(val); }
-    }
-    return { loaded: true, risky: rl.join(' '), dependency: dl.join(' '), ui: ul.join(' '), uiAmbiguous: ual.join(' '), uiDirs: udl.join(' '), uiConfig: ucl.join(' '), uiExclude: uxl.join(' ') };
+    const { add: rows, trusted } = ecoRowSets(ctx);
+    if (!rows) return { loaded: false, risky: '', dependency: '', dependencyTrusted: '', ui: '', uiAmbiguous: '', uiDirs: '', uiConfig: '', uiExclude: '', migration: '' };
+    /** @param {string[][]} src @param {(id: string, key: string) => boolean} want */
+    const set = (src, want) => { /** @type {string[]} */ const out = []; for (const [id, key, val] of src) if (want(id ?? '', key ?? '') && val !== undefined && !out.includes(val)) out.push(val); return out.join(' '); };
+    const isDep = (/** @type {string} */ id, /** @type {string} */ key) => id !== '*' && (key === 'manifests' || key === 'locks' || key === 'settings');
+    return {
+      loaded: true,
+      risky: set(rows, (id, key) => (id === '*' && key === 'risky_paths') || (id !== '*' && (key === 'risky_paths' || key === 'manifests' || key === 'locks' || key === 'settings')) || key === 'migration_paths'),
+      dependency: set(rows, isDep),
+      dependencyTrusted: set(trusted ?? [], isDep),
+      ui: set(rows, (id, key) => id === '*' && key === 'ui_paths.always'),
+      uiAmbiguous: set(rows, (id, key) => id === '*' && key === 'ui_paths.ambiguous'),
+      uiDirs: set(rows, (id, key) => id === '*' && key === 'ui_dirs'),
+      uiConfig: set(rows, (id, key) => id === '*' && key === 'ui_config'),
+      uiExclude: set(trusted ?? [], (id, key) => id === '*' && key === 'ui_exclude'),
+      migration: set(rows, (_id, key) => key === 'migration_paths'),
+    };
   });
 }
 
@@ -263,8 +287,7 @@ export function tierCompute(ctx, dir) {
     const cl = cfg.get('review.code_like_markdown', '.agents/** skills/** roles/** adapters/** .claude/** .codex/** AGENTS.md CLAUDE.md **/SKILL.md **/*.prompt.md');
     let rp = `${cfg.get('review.risky_paths', '')} ${eco.risky}`;
     if (rp.startsWith(' ')) rp = rp.slice(1);
-    let mg = '';
-    for (const n of riskNames(ctx)) if (cfg.get(`risk.${n}.check`, '') === 'migration') mg += ` ${cfg.get(`risk.${n}.paths`, '')}`;
+    const mg = ` ${migrationGlobs(ctx)}`;   // A455: the config's migration paths and the ecosystem migration set
     const changed = taskChangedPaths(ctx, dir);
     const lines = pathChangedLines(ctx, dir, changed);
     let docs = true; let risky = false; let files = 0; let total = 0;
@@ -428,13 +451,78 @@ export function designSurfacePaths(ctx) {
   return out.trim();
 }
 
-/** `risk_paths ID NAME`: the globs of one signal, plus the ecosystem set when its check is `dependencies`. @param {Context} ctx @param {string} dir @param {string} name */
+/**
+ * `risk_paths ID NAME`: the globs of one signal, plus the ecosystem set when its check is `dependencies`, plus the ecosystem migration set when its check is `migration` (A455).
+ * The migration set is not bound into `freeze.risk_sha256` (like the risky and UI sets). In a run worktree it is the union of the trusted main-tree definition and the worktree's
+ * copy (`ecosystemSets`), so a role editing that copy can add a migration glob and never remove one; the main tree's definition changes only through `proofline upgrade` or the
+ * user, and such a change while a run is open can change the set for a frozen run (docs/limits.md A455.1). @param {Context} ctx @param {string} dir @param {string} name
+ */
 export function riskPaths(ctx, dir, name) {
   const cfg = ctx.config();
   let g = cfg.get(`risk.${name}.paths`, '');
-  const dep = ecosystemSets(ctx).dependency;
-  if (cfg.get(`risk.${name}.check`, '') === 'dependencies' && dep !== '' && !riskEcoUnbound(ctx, dir)) g = `${g} ${dep}`;
+  const eco = ecosystemSets(ctx);
+  const check = cfg.get(`risk.${name}.check`, '');
+  if (check === 'dependencies' && eco.dependency !== '' && !riskEcoUnbound(ctx, dir)) g = `${g} ${eco.dependency}`;
+  if (check === 'migration' && eco.migration !== '') g = `${g} ${eco.migration}`;
   return g.startsWith(' ') ? g.slice(1) : g;
+}
+
+/**
+ * A455: the globs of every signal whose check is `migration` (the config's paths and the ecosystem migration set): the WIDE set, which raises the signal, REVIEW_DATA and
+ * the tier. It never exempts a file from a test (`migrationFile` does, from the narrow set). @param {Context} ctx @returns {string}
+ */
+export function migrationGlobs(ctx) {
+  return ctx.once('migration-globs', () => {
+    let g = '';
+    for (const n of riskNames(ctx)) if (ctx.config().get(`risk.${n}.check`, '') === 'migration') g += ` ${riskPaths(ctx, '', n)}`;
+    return g.trim();
+  });
+}
+
+/**
+ * A455: the NARROW sets that remove a demand, read from the TRUSTED definition only (commandenv.mjs `trustedDefinition`: the main tree's `.agents/ecosystems.json` beside the
+ * trusted scripts, else the running core's own copy; never a run worktree's copy, which a role can rewrite). `files`: `migration_files` of every ecosystem and of `global`, the
+ * file shapes a migration tool writes into its own folder (a `/source/flags` entry is a regular expression on the whole path, anything else a glob); `generated`: per-ecosystem
+ * `generated_paths`, the files the tool writes beside a migration that nobody edits by hand. @param {Context} ctx @returns {{ files: Array<RegExp | string>, generated: string }}
+ */
+export function trustedMigrationSets(ctx) {
+  return ctx.once('eco-trusted-migration', () => {
+    const data = typeof (/** @type {any} */ (ctx).trustedScripts) === 'string' ? trustedDefinition(ctx) : coreDefinition();
+    /** @type {Array<RegExp | string>} */ const files = []; /** @type {string[]} */ const gen = [];
+    if (!data) return { files, generated: '' };
+    let rows; try { rows = flattenDefinition(data); } catch { return { files, generated: '' }; }
+    for (const [id, key, val] of rows) {
+      if (key === 'migration_files' && val !== '') {
+        const m = /^\/(.*)\/([a-z]*)$/s.exec(val);
+        if (m) { try { files.push(new RegExp(m[1] ?? '', m[2])); } catch { /* an invalid pattern exempts nothing */ } } else files.push(val);
+      }
+      if (id !== '*' && key === 'generated_paths' && val !== '' && !gen.includes(val)) gen.push(val);
+    }
+    return { files, generated: gen.join(' ') };
+  });
+}
+
+/** A455: the path kind `generated` (`generated_paths` of the trusted definition): a file a migration tool writes beside a migration and nobody edits by hand. @param {Context} ctx @param {string} p */
+export function generatedPath(ctx, p) {
+  const g = trustedMigrationSets(ctx).generated;
+  return g !== '' && pathMatches(p, g);
+}
+
+/**
+ * A455 (issue 488 B-5): a migration file, the NARROW set: a path a `migration_files` entry of the trusted definition matches, or a generated path; never a document. No RED or
+ * GREEN is asked for it, no sibling test is looked up, it is not the implementation file a GREEN must change and it is not mutated: the data-design migration validation of
+ * REVIEW_DATA proves it. The callers print the paths they exempt (`migrationExemptNote`). @param {Context} ctx @param {string} p
+ */
+export function migrationFile(ctx, p) {
+  if (p.includes('\n') || pathMatches(p, '*.md *.mdx *.rst *.adoc *.txt')) return false;
+  if (generatedPath(ctx, p)) return true;
+  return trustedMigrationSets(ctx).files.some((f) => (typeof f === 'string' ? pathMatches(p, f) : f.test(p)));
+}
+
+/** A455: the one line that names the paths exempted from the test demand as migration files ('' when none). @param {string[]} paths */
+export function migrationExemptNote(paths) {
+  const u = [...new Set(paths)].sort();
+  return u.length === 0 ? '' : `note: no test asked for these migration files (ecosystems.json migration_files and generated_paths; REVIEW_DATA's migration focus proves them, A455): ${u.map(cQuote).join(' ')}\n`;   // c-quoted: a path prints no raw control character
 }
 
 /** Verbatim copy of contract-proof's NOT_A_CONTRACT (risk-test asserts equality, A92). */

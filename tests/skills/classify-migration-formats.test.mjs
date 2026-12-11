@@ -227,6 +227,41 @@ test("A452 A-2: an EF Core designer file and model snapshot are model descriptio
   assert.deepEqual(scanMigrations([fx("efcore/AppDbContextModelSnapshot.cs")]).unanalyzed, []);
 });
 
+test("A455 F4: a model description holds nothing but builder statements; the files dotnet ef 11 writes for SQLite, SQL Server and PostgreSQL stay model descriptions, a call of anything else inside the generated method is code", () => {
+  const honest = ["efcore/20261211141055_AddMenu.Designer.cs", "efcore/AppDbContextModelSnapshot.cs", "efcore-sqlserver/20261211182519_Init.Designer.cs", "efcore-sqlserver/AppDbContextModelSnapshot.cs", "efcore-npgsql/20261211182537_Init.Designer.cs", "efcore-npgsql/AppDbContextModelSnapshot.cs"];
+  const r = classifyFiles(honest.map((f) => fx(f)));
+  assert.deepEqual(r.files.map((f) => f.method), honest.map(() => "model-description"), "a stock designer file or snapshot is no longer a model description");
+  assert.equal(r.unanalyzed, undefined);
+  for (const m of ["efcore-sqlserver/20261211182519_Init.cs", "efcore-npgsql/20261211182537_Init.cs"]) assert.equal(isModelDescription(readFileSync(fx(m), "utf8")), false, m);
+  const base = readFileSync(fx("efcore-sqlserver/20261211182519_Init.Designer.cs"), "utf8");
+  const at = "#pragma warning disable 612, 618\n";
+  for (const bad of ['System.IO.File.Delete("/etc/x");', 'modelBuilder.HasAnnotation("a", System.IO.File.ReadAllText("x"));', 'var z = Wipe();', "for (;;) { }", 'modelBuilder.HasAnnotation($"{Wipe()}", 1);',
+    "EvilExtensions.Run(modelBuilder);", 'SqlServerModelBuilderExtensions.Wipe(System.IO.File.Delete("x"));', "modelBuilder = null;", 'modelBuilder.Entity("X", b => { Wipe(); });', 'modelBuilder.HasAnnotation("a", new Process());']) {
+    const text = base.replace(at, `${at}${bad}\n`);
+    assert.equal(isModelDescription(text), false, bad);
+    assert.equal(one("20261211182519_Init.Designer.cs", text).files[0].method, "token-scan", bad);
+  }
+});
+
+test("A455 R2: the model description is an allow-list: reflection on the builder, an unknown builder or extension method, a static extension class no generated file uses, or any member beside the build method makes the file code", () => {
+  const base = readFileSync(fx("efcore-sqlserver/20261211182519_Init.Designer.cs"), "utf8");
+  const at = "#pragma warning disable 612, 618\n";
+  for (const bad of ['modelBuilder.Model.FindEntityType("App.Menu").ClrType.GetMethod("Wipe").Invoke(null, null);', 'modelBuilder.Model.GetType().Assembly.CreateInstance("App.Evil");',
+    "modelBuilder.WipePayments();", "SqlServerWipeExtensions.Wipe(modelBuilder);", "SqlServerModelBuilderExtensions.Wipe(modelBuilder);"]) assert.equal(isModelDescription(base.replace(at, `${at}${bad}\n`)), false, bad);
+  const member = (m) => base.replace("    /// <inheritdoc />\n    protected override void BuildTargetModel", `    ${m}\n\n    /// <inheritdoc />\n    protected override void BuildTargetModel`);
+  assert.notEqual(member("x"), base, "the fixture shape changed");
+  for (const m of ['readonly object x = new App.Wiper { Target = "Payments" };', "static int n;", "public int P { get; set; }", "class Nested { }", "public X() { }"]) assert.equal(isModelDescription(member(m)), false, m);
+});
+
+test("A455 fix round 3: a using alias, a global using or an extern alias makes a model description code: an alias can point an allowed extension class name at another type", () => {
+  const honest = ["efcore/20261211141055_AddMenu.Designer.cs", "efcore/AppDbContextModelSnapshot.cs", "efcore-sqlserver/20261211182519_Init.Designer.cs", "efcore-sqlserver/AppDbContextModelSnapshot.cs", "efcore-npgsql/20261211182537_Init.Designer.cs", "efcore-npgsql/AppDbContextModelSnapshot.cs"];
+  for (const f of honest) assert.equal(isModelDescription(readFileSync(fx(f), "utf8")), true, f);
+  const ss = readFileSync(fx("efcore-sqlserver/AppDbContextModelSnapshot.cs"), "utf8");
+  const at = "using Microsoft.EntityFrameworkCore;\n";
+  assert.ok(ss.includes(at), "the fixture shape changed");
+  for (const bad of ["using SqlServerModelBuilderExtensions = App.Evil;", "global using Microsoft.EntityFrameworkCore;", "extern alias Evil;"]) assert.equal(isModelDescription(ss.replace(at, `${at}${bad}\n`)), false, bad);
+});
+
 // ---- fix round 1 of A452: the classifier fails closed. The down path is recognised only where the format is certain, anything in doubt is the up path,
 // and an up-path call the scan cannot read makes the file unanalyzed. Each case below gave `destructive: no` (or lost its down path) before.
 const cs = (members) => `public partial class M : Migration\n{\n${members}\n}\n`;

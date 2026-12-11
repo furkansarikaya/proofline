@@ -16,7 +16,7 @@ import { currentBranch, git, headSha, trackedPaths, untrackedPaths } from '../gi
 import { taskPatchFingerprint, taskOwnedPaths } from '../gates.mjs';
 import { ledgerAppend, verifySeal } from '../ledger.mjs';
 import { enforceTaskBranch, localTaskSource, localTaskSourceRun, setRunValue, taskSourceContractHash } from '../lifecycle.mjs';
-import { isFile } from '../paths.mjs';
+import { isFile, skillScript } from '../paths.mjs';
 import { notRunRelative, realpathPosix } from '../pathin.mjs';
 import * as proc from '../proc.mjs';
 import { askCommand, verifyAssumptions } from '../questions.mjs';
@@ -652,7 +652,7 @@ export function knowledgeDrift(ctx, id) {
   const sync = `${runDir(ctx, id)}/design/SYNC.md`;
   const script = `${ctx.root}/.agents/skills/design-sync/scripts/design-sync.mjs`;
   if (!isFile(sync) || !isFile(script)) return [];
-  const r = proc.run(process.execPath, ['.agents/skills/design-sync/scripts/design-sync.mjs', '--root', '.'], { cwd: ctx.root, env: ctx.childEnv(), stdio: ['ignore', 'pipe', 'ignore'] });
+  const r = proc.run(process.execPath, [skillScript(script), '--root', '.'], { cwd: ctx.root, env: ctx.childEnv(), stdio: ['ignore', 'pipe', 'ignore'] });
   let j;
   try { j = JSON.parse(r.stdout.toString('utf8')); } catch { return []; }
   let drift = '';

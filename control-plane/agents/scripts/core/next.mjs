@@ -27,7 +27,7 @@ import { assumptionBlocked, assumptionShapeErrors, planMigrationShape, scopeTest
 import * as proc from './proc.mjs';
 import { fileLines, fileText, gateField, gatesEnforced, ledgerRows, planDestructive, planScope, planSectionPresent, sectionKeyPresent, sectionValue, textLines, WS } from './records.mjs';
 import { activeRun, knownControlArtifact, requireRun, runDir } from './runs.mjs';
-import { pipelineClass, pipelineClassValid, pipelineNeeds, pipelineValue, riskGateFocuses, riskMissingFlags, runAutonomy, tierEffective } from './signals.mjs';
+import { migrationExemptNote, pipelineClass, pipelineClassValid, pipelineNeeds, pipelineValue, riskGateFocuses, riskMissingFlags, runAutonomy, tierEffective } from './signals.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -466,6 +466,7 @@ function implementing(ctx, id, d, o, r, emit) {
     // A332: the DONE row alone is not enough; when the cheap worker-evidence check fails, IMPLEMENTED would be refused, so the implementer goes back (with the recording command)
     /** @type {ReturnType<typeof workerEvidenceMissing> | null} */ let w = null;
     try { w = workerEvidenceMissing(ctx, id); } catch { w = null; }
+    if (w && w.enforced && w.exempt.length > 0) emit(migrationExemptNote(w.exempt));   // A455: what the worker-evidence check did not ask a test for
     if (w && w.enforced && w.missing !== '') {
       o(`dispatch.sh ${id} implementer`);
       r(`DONE recorded without worker-evidence RED/GREEN for${w.missing}: re-dispatch and tell it to record them with agent.sh worker-evidence (${workerEvidenceHowTo(id)}); do not record IMPLEMENTED yet`);

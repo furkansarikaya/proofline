@@ -765,17 +765,124 @@ export function unanalyzedReason(src, actions, file = "") {
 // A file that describes a model and holds no migration operation (A452): the designer file and the model snapshot an EF Core migration is written with.
 // Decided by the shape of the content alone: a `BuildTargetModel` or `BuildModel` method on a class marked `[DbContext(` that is a migration's partial
 // (`[Migration(`) or a `ModelSnapshot`, and nothing else that could run: no use of a migration builder anywhere, and outside that one method no call
-// and no other method (attributes and a property with a literal value are all the generated files hold). Anything more is scanned as code.
+// and no other method (attributes and a property with a literal value are all the generated files hold). A455: inside that method every statement must be what
+// the generator writes (`modelBuilderStatementsOnly`); a call of anything else there (`File.Delete(...)`) makes the file code. Anything more is scanned as code.
+// A shape check, not a proof: an allowed builder name that a project extension method shadows is accepted; the SECURITY review still reads every file.
 export function isModelDescription(src) {
   const code = maskCode(src);
   if (!(/\[\s*DbContext\s*\(/.test(code) && (/\[\s*Migration\s*\(/.test(code) || /:\s*ModelSnapshot\b/.test(code)))) return false;
   if (/migrationbuilder/i.test(code)) return false;
-  const builds = [...code.matchAll(/\boverride\s+void\s+Build(?:Target)?Model\s*\(\s*ModelBuilder\s+\w+\s*\)\s*\{/g)];
+  // A455 fix round 3: an alias can make an allowed name (`SqlServerModelBuilderExtensions`) point at another type, so a file with a `using <Name> = ...;` alias,
+  // a `global using` or an `extern alias` is code
+  if (/\busing\s+@?[A-Za-z_]\w*\s*=|\bglobal\s+using\b|\bextern\s+alias\b/.test(code)) return false;
+  const builds = [...code.matchAll(/\boverride\s+void\s+Build(?:Target)?Model\s*\(\s*ModelBuilder\s+(\w+)\s*\)\s*\{/g)];
   if (builds.length !== 1 || !balanced(code)) return false;
   const open = builds[0].index + builds[0][0].length - 1;
-  let rest = code.slice(0, builds[0].index) + code.slice(blockEnd(code, open));
+  const close = blockEnd(code, open);
+  if (!modelBuilderStatementsOnly(code.slice(open + 1, close - 1), src.slice(open + 1, close - 1), builds[0][1])) return false;
+  let rest = code.slice(0, builds[0].index) + code.slice(close);
   for (let prev = ""; prev !== rest;) { prev = rest; rest = rest.replace(/\[\s*(?:DbContext|Migration)\s*\((?:[^()]|\([^()]*\))*\)\s*\]/g, ""); }
-  return !/[(]|=>\s*[^\s"]/.test(rest);
+  if (/[(]|=>\s*[^\s"]/.test(rest)) return false;
+  // A455 review round 2: one type in the file, and its body holds nothing but the build method and, in a snapshot, the generated `LastMigrationId` property: no field, other
+  // property, event, initializer, constructor or nested type
+  if ((code.match(/\b(class|struct|interface|record|enum|delegate)\b/g) ?? []).length !== 1) return false;
+  const cls = /\bclass\s+\w+\s*(?::\s*ModelSnapshot\s*)?\{/.exec(code);
+  if (!cls || cls.index > builds[0].index) return false;
+  const bodyOpen = cls.index + cls[0].length - 1;
+  const bodyClose = blockEnd(code, bodyOpen);
+  if (bodyClose < close) return false;
+  const body = code.slice(bodyOpen + 1, builds[0].index).replace(/\b(protected|public|internal|private)\s*$/, "") + code.slice(close, bodyClose - 1);
+  return /^\s*(public\s+override\s+string\s+LastMigrationId\s*=>\s*"[^"]*"\s*;)?\s*$/.test(body);
+}
+
+// The body of a generated `BuildModel`/`BuildTargetModel` (A455, fail closed): nothing but statements on the model builder parameter PARAM, on the parameter of a
+// builder lambda nested in it, or on a local the generator assigns from one (`var id = b.Property<int>("Id")...;`), and the provider's static extension calls whose
+// first argument is such a builder (`SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);`). An argument is a literal, a constant or enum member (`DeleteBehavior.Cascade`),
+// `typeof(...)`, a nested builder lambda, another such chain, an anonymous seed object (`new { Id = 1 }`), an array of literals, or a value of a plain data type
+// (`new DateTime(...)`, `new Guid(...)`, `new byte[0]`); `#pragma warning` lines and braces too. Anything else (any other call, assignment, loop, interpolated or
+// raw string) makes it code. MASKED has its strings blanked, RAW is the same span unmasked.
+// A455 review round 2, allow-lists (fail closed): the provider extension calls that real generated files show (the six EF Core fixtures of this repository), and the model-building
+// API names a chain may use: those the fixtures show plus the EF Core builder surface the generator is known to write. A name not listed (`.Model`, `.GetType`, a custom extension)
+// makes the file code; a real generated file that uses an unlisted name is then read by a reviewer, the safe side.
+const EXT_CALLS = new Set(["NpgsqlModelBuilderExtensions.HasPostgresExtension", "NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns", "NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn",
+  "SqlServerModelBuilderExtensions.UseIdentityColumns", "SqlServerPropertyBuilderExtensions.UseIdentityColumn"]);
+const BUILDER_NAMES = new Set(("Property HasColumnType IsRequired Entity ValueGeneratedOnAdd ValueGeneratedOnAddOrUpdate ValueGeneratedOnUpdate ValueGeneratedNever ToTable ToView Navigation " +
+  "HasKey HasIndex HasForeignKey HasAnnotation HasData WithMany WithOne OnDelete IsUnique HasOne HasMany HasDefaultSchema WithOwner OwnsOne OwnsMany StartsAt IncrementsBy " +
+  "HasSequence HasPrecision HasMaxLength HasFilter HasDefaultValueSql HasDefaultValue HasComputedColumnSql HasCheckConstraint IsConcurrencyToken HasDiscriminator HasValue " +
+  "HasBaseType HasDatabaseName HasComment IsUnicode IsFixedLength HasConstraintName HasPrincipalKey HasName IsDescending ToJson").split(" "));
+const DATA_TYPES = new Set(["DateTime", "DateTimeOffset", "Guid", "TimeSpan", "DateOnly", "TimeOnly", "decimal", "BigInteger"]);
+const ARRAY_TYPES = new Set(["byte", "sbyte", "short", "ushort", "int", "uint", "long", "ulong", "float", "double", "decimal", "bool", "char", "string", "Guid", "DateTime", "object"]);
+export function modelBuilderStatementsOnly(masked, raw, param) {
+  if (/\$\s*@?"|@\$"|"""/.test(raw)) return false;
+  const toks = [];
+  for (let i = 0; i < masked.length;) {
+    const c = masked[i];
+    if (/\s/.test(c)) { i++; continue; }
+    if (c === "#") { const e = masked.indexOf("\n", i); const line = masked.slice(i, e < 0 ? masked.length : e); if (!/^#pragma\s+warning\s+(disable|restore)\b[\w\s,]*$/.test(line.trim())) return false; i = e < 0 ? masked.length : e; continue; }
+    if (c === '"' || (c === "@" && masked[i + 1] === '"')) { const s = masked.indexOf('"', c === "@" ? i + 2 : i + 1); if (s < 0) return false; toks.push({ t: "str" }); i = s + 1; continue; }
+    if (c === "'") { const s = masked.indexOf("'", i + 1); if (s < 0) return false; toks.push({ t: "str" }); i = s + 1; continue; }
+    let m = /^[A-Za-z_][A-Za-z0-9_]*/.exec(masked.slice(i, i + 200));
+    if (m) { toks.push({ t: "id", v: m[0] }); i += m[0].length; continue; }
+    m = /^[0-9][0-9A-Za-z_.]*/.exec(masked.slice(i, i + 200));
+    if (m) { if (!/^[0-9][0-9_]*(\.[0-9][0-9_]*)?([eE][+-]?[0-9]+)?[mMdDfFlLuU]{0,2}$/.test(m[0])) return false; toks.push({ t: "num" }); i += m[0].length; continue; }
+    if (masked.startsWith("=>", i)) { toks.push({ t: "=>" }); i += 2; continue; }
+    if ("{}()[]<>.,;=-?:".includes(c)) { toks.push({ t: c }); i++; continue; }
+    return false;
+  }
+  const allowed = new Set([param]);
+  let k = 0;
+  const peek = (o = 0) => toks[k + o] ?? { t: "end" };
+  const eat = (t) => { if (peek().t !== t) throw 0; return toks[k++]; };
+  const isId = (o = 0) => peek(o).t === "id";
+  const typeArgs = () => { // <int>, <byte[]>, <Dictionary<string, object>>
+    eat("<"); let d = 1;
+    while (d > 0) { const x = toks[k++]; if (!x) throw 0; if (x.t === "<") d++; else if (x.t === ">") d--; else if (!["id", ".", ",", "?", "[", "]"].includes(x.t)) throw 0; }
+  };
+  const args = (close) => { if (peek().t === close) { k++; return; } for (;;) { if (isId() && peek(1).t === ":") k += 2; expr(); if (peek().t === ",") { k++; continue; } eat(close); return; } };
+  const tail = () => { let n = 0; while (peek().t === ".") { k++; if (!BUILDER_NAMES.has(eat("id").v)) throw 0; if (peek().t === "<") typeArgs(); if (peek().t === "(") { k++; args(")"); } else throw 0; n++; } return n; };
+  const chain = () => { const v = eat("id").v; if (!allowed.has(v)) throw 0; tail(); };
+  const lambda = () => {
+    if (peek().t === "(") { k++; for (;;) { allowed.add(eat("id").v); if (peek().t === ",") { k++; continue; } eat(")"); break; } } else allowed.add(eat("id").v);
+    eat("=>");
+    if (peek().t === "{") { k++; while (peek().t !== "}") stmt(); k++; } else expr();
+  };
+  const newExpr = () => {
+    eat("id"); // `new`
+    if (peek().t === "{") { k++; while (peek().t !== "}") { eat("id"); eat("="); expr(); if (peek().t === ",") k++; else break; } eat("}"); return; }
+    if (peek().t === "[") { eat("["); eat("]"); eat("{"); args("}"); return; }
+    let ty = eat("id").v;
+    if (ty === "System" && peek().t === ".") { k++; ty = eat("id").v; }
+    if (peek().t === "[") { if (!ARRAY_TYPES.has(ty)) throw 0; k++; if (peek().t === "num") k++; eat("]"); if (peek().t === "{") { k++; args("}"); } return; }
+    if (!DATA_TYPES.has(ty)) throw 0;
+    eat("("); args(")");
+  };
+  const expr = () => {
+    const x = peek();
+    if (x.t === "-") { k++; eat("num"); return; }
+    if (x.t === "num" || x.t === "str") { k++; return; }
+    if (x.t === "(") { // a lambda with a parameter list
+      let j = k + 1; while (toks[j] && toks[j].t !== ")") j++;
+      if (toks[j + 1]?.t !== "=>") throw 0;
+      lambda(); return;
+    }
+    if (x.t !== "id") throw 0;
+    if (["null", "true", "false"].includes(x.v)) { k++; return; }
+    if (x.v === "typeof") { k++; eat("("); eat("id"); while (peek().t === ".") { k++; eat("id"); } if (peek().t === "<") typeArgs(); eat(")"); return; }
+    if (x.v === "new") { newExpr(); return; }
+    if (peek(1).t === "=>") { lambda(); return; }
+    if (allowed.has(x.v)) { chain(); return; }
+    k++; // a constant or an enum member: dotted names, no call
+    while (peek().t === ".") { k++; eat("id"); }
+    if (peek().t === "(" || peek().t === "<") throw 0;
+  };
+  const stmt = () => {
+    if (isId() && peek().v === "var" && isId(1) && peek(2).t === "=") { k++; const name = eat("id").v; k++; chain(); eat(";"); allowed.add(name); return; }
+    if (isId() && peek(1).t === "." && isId(2) && EXT_CALLS.has(`${peek().v}.${peek(2).v}`)) { k += 3; eat("("); if (!(isId() && allowed.has(peek().v))) throw 0; args(")"); eat(";"); return; }
+    const v = eat("id").v; if (!allowed.has(v)) throw 0;
+    if (tail() === 0) throw 0;
+    eat(";");
+  };
+  try { while (k < toks.length) stmt(); return true; } catch { return false; }
 }
 
 // A file that is a down migration by its name (A452): `down.sql` beside `up.sql`, `<name>.down.sql` beside `<name>.up.sql` (both must be readable, so the

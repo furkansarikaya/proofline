@@ -253,7 +253,7 @@ function lintTask(ctx, pk, id, file, cls) {
   /** @type {string[][]} */ const out = [];
   const text = rd(file);
   const paths = lintPaths(ctx, text);
-  const kinds = paths.map((p) => [pk.testOrFixture(p) ? 'test' : pk.pathKind(p), p]);   // A364: a test or fixture path is neither code nor content for the limit
+  const kinds = paths.map((p) => [pk.testOrFixture(p) ? 'test' : pk.generated(p) ? 'generated' : pk.pathKind(p), p]);   // A364, A455: a test, fixture or generated path is neither code nor content for the limit
   const code = kinds.filter((k) => k[0] === 'code').length;
   const cont = kinds.filter((k) => k[0] === 'content').length;
   let max = Number(ctx.config().get(`pipelines.${cls}.max_scope_paths`, '15'));

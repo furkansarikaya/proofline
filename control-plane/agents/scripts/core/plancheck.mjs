@@ -4,7 +4,7 @@
 import { sha256 } from './hash.mjs';
 import { listNames } from './ledger.mjs';
 import { fileLines, fileText, gateField, planDestructive, readBytes, scopeMappings, scopePaths, siblingTestPaths, textLines, WS } from './records.mjs';
-import { ecosystemSets, pipelineClass, pipelineNeeds } from './signals.mjs';
+import { ecosystemSets, migrationFile, pipelineClass, pipelineNeeds } from './signals.mjs';
 import { git } from './git.mjs';
 import { PathKinds } from './pathkind.mjs';
 import { pathMatches } from './shellglob.mjs';
@@ -262,13 +262,14 @@ function scopeTestReadersOf(ctx, plan) {
   const rows = scopePaths(scopeMappings(plan).rows);
   const pk = new PathKinds(ctx);
   const eco = ecosystemSets(ctx);
-  const dep = eco.loaded ? eco.dependency : '';
+  const dep = eco.loaded ? eco.dependencyTrusted : '';   // A455 round 2: a skip of the lookup, so from the trusted definition only
   const ls = git(ctx, ['ls-files', '-s', '-z']);
   if (ls.status !== 0) return [];
   /** @type {Map<string, string>} */ const blob = new Map();
   for (const e of ls.out.split('\0')) { const t = e.indexOf('\t'); if (t > 0) blob.set(e.slice(t + 1), e.slice(0, t).split(' ')[1] ?? ''); }
   const tracked = [...blob.keys()].filter((p) => p !== '' && !p.startsWith('.agents/')).sort();
-  const targets = rows.filter((p) => blob.has(p) && !pk.siblingOk(p) && !(dep !== '' && pathMatches(p, dep)) && !/(^|\/)[^/]*lock[^/]*$/i.test(p));
+  // A455 (issue 488 B-5): a migration file is not searched for either: no test is asked for it, so no sibling test is looked up
+  const targets = rows.filter((p) => blob.has(p) && !pk.siblingOk(p) && !(dep !== '' && pathMatches(p, dep)) && !/(^|\/)[^/]*lock[^/]*$/i.test(p) && !migrationFile(ctx, p));
   if (targets.length === 0) return [];
   const known = new Set([...rows, ...siblingTestPaths(plan)]);
   const tests = tracked.filter((p) => !known.has(p) && pk.testCodePath(p));

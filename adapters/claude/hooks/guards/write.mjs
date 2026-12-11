@@ -8,6 +8,8 @@ import { deny } from './kit.mjs';
 import { alwaysProtected, controlRecord, erasable, mainCopyOfWorktreeRun, nrPathOk, outsideOk, relpath, relpathAbs, roTail, targetOk } from './paths.mjs';
 import { dbCheckToken, dbLoad } from './db.mjs';
 import { jget } from '../lib/text.mjs';
+import { existsSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /** @typedef {import('../lib/context.mjs').HookContext} Ctx */
 
@@ -67,6 +69,13 @@ export async function fileTool(ctx, tool) {
     }
     return null;
   }
+  // A455 (issue 488 B-4): a generated file (ecosystems.json `generated_paths`) is not edited by hand while a run is open, whoever asks: the tool that generates it may write it
+  if (tool !== 'Read' && tool !== 'Grep' && tool !== 'Glob') {
+    for (const tg of targets) {
+      const { rel, ci } = await relpathAbs(ctx, tg);
+      if (!rel.startsWith('@') && await generatedPath(ctx, rel, ci)) deny(`${tool} ${tg}: ${rel} is a generated file (generated_paths of .agents/ecosystems.json: the migration tool writes it beside the migration); do not edit it by hand: run the tool that generates it through the shell instead (A455)`);
+    }
+  }
   for (const tg of targets) {
     let why = await targetOk(ctx, tg);
     if (why !== null) {
@@ -115,4 +124,36 @@ async function languageCheck(ctx, tool) {
   } else text = `${ctx.get('tool_input.content', 'tool_input.new_string')}\n`;
   const r = await ctx.agent(['language-check', '-', lp], { input: text });
   if (r.status !== 0) deny(`${tool} ${lp}: ${(r.stdout + r.stderr).replace(/\n+$/, '')}`);
+}
+
+/** Per-event memo of the generated-path matcher. @type {WeakMap<object, Promise<((rel: string, ci: boolean) => boolean) | null>>} */
+const GENERATED = new WeakMap();
+
+/**
+ * A455: is REL a generated path? The globs are the `generated_paths` of the main tree's `.agents/ecosystems.json`, read in this process through the project's own core
+ * (core/ecodata.mjs rows, core/shellglob.mjs matcher): no process is started and nothing is walked. When that file cannot be read (missing, not JSON), the core's own shipped
+ * copy is read (the control plane's `ecosystems.json` beside the core this hook belongs to); only when neither is readable is nothing refused (a tripwire, not a boundary,
+ * docs/limits.md A455.1). On a volume that folds case both sides are compared in ASCII lower case (a refusal: the wider match is the safe one). @param {Ctx} ctx @param {string} rel @param {boolean} ci
+ */
+async function generatedPath(ctx, rel, ci) {
+  let m = GENERATED.get(ctx);
+  if (!m) {
+    m = (async () => {
+      const own = fileURLToPath(new URL('../../../../control-plane/agents/scripts', import.meta.url));   // the core shipped with this hook (a checkout or the plugin)
+      const project = ctx.agents?.coreDir ?? '';
+      const core = project !== '' && existsSync(`${project}/core/ecodata.mjs`) ? project : own;
+      try {
+        const eco = await import(pathToFileURL(`${core}/core/ecodata.mjs`).href);
+        const sg = await import(pathToFileURL(`${core}/core/shellglob.mjs`).href);
+        const rows = (project !== '' ? eco.rowsOf(`${project}/../ecosystems.json`) : null) ?? eco.rowsOf(`${own}/../ecosystems.json`) ?? [];
+        const globs = [...new Set(rows.filter((/** @type {string[]} */ r) => r[0] !== '*' && r[1] === 'generated_paths' && r[2] !== '').map((/** @type {string[]} */ r) => r[2]))].join(' ');
+        if (globs === '') return null;
+        const low = sg.asciiLower(globs);
+        return (/** @type {string} */ p, /** @type {boolean} */ fold) => (fold ? sg.pathMatches(sg.asciiLower(p), low) : sg.pathMatches(p, globs));
+      } catch { return null; }
+    })();
+    GENERATED.set(ctx, m);
+  }
+  const f = await m;
+  return f !== null && !rel.includes('\n') && f(rel, ci);
 }

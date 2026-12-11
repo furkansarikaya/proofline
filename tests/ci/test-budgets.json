@@ -684,6 +684,10 @@
       "test_ms": 3000,
       "suite_ms": 10000
     },
+    "tests/core/migration-recognition-488.test.mjs": {
+      "test_ms": 7000,
+      "suite_ms": 40000
+    },
     "tests/core/mutant-diff-447.test.mjs": {
       "test_ms": 5000,
       "suite_ms": 30000
@@ -879,6 +883,10 @@
     "tests/core/signals.test.mjs": {
       "test_ms": 10000,
       "suite_ms": 15000
+    },
+    "tests/core/skill-spawn-realpath.test.mjs": {
+      "test_ms": 2000,
+      "suite_ms": 10000
     },
     "tests/core/table.test.mjs": {
       "test_ms": 2000,
@@ -1079,6 +1087,10 @@
     "tests/hook/fscase.test.mjs": {
       "test_ms": 20000,
       "suite_ms": 20000
+    },
+    "tests/hook/generated-guard-488.test.mjs": {
+      "test_ms": 2000,
+      "suite_ms": 10000
     },
     "tests/hook/guards-file.test.mjs": {
       "test_ms": 15000,

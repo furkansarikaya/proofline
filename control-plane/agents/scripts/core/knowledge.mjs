@@ -14,7 +14,7 @@ import { verifySeal } from './ledger.mjs';
 import { localTaskSourceRun, setRunValue } from './lifecycle.mjs';
 import { justificationOk, led, must, need, quietly } from './lifeutil.mjs';
 import { git, untrackedPaths } from './git.mjs';
-import { isFile } from './paths.mjs';
+import { isFile, skillScript } from './paths.mjs';
 import * as proc from './proc.mjs';
 import { fileText, sectionKeyPresent, sectionValue, textLines, gatesEnforced } from './records.mjs';
 import { knownControlArtifact, requireRun, runDir } from './runs.mjs';
@@ -79,7 +79,7 @@ function wikiLintRun(ctx, owned) {
   if (!isFile(`${ctx.root}/.agents/skills/llm-wiki/scripts/validate-wiki.mjs`)) fail('knowledge-done blocked (A200): the wiki lint cannot run because .agents/skills/llm-wiki/scripts/validate-wiki.mjs is missing. Install the llm-wiki skill into .agents/skills/llm-wiki/ (its scripts/validate-wiki.mjs), then run knowledge-done again');
   for (const d of dirs) {
     if (!existsSync(`${ctx.root}/${d}`)) continue;
-    const r = proc.run(process.execPath, ['.agents/skills/llm-wiki/scripts/validate-wiki.mjs', d, '--root', '.'], { cwd: ctx.root, env: ctx.childEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+    const r = proc.run(process.execPath, [skillScript(`${ctx.root}/.agents/skills/llm-wiki/scripts/validate-wiki.mjs`), d, '--root', '.'], { cwd: ctx.root, env: ctx.childEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
     const text = Buffer.concat([r.stdout, r.stderr]).toString('latin1').replace(/\n+$/, '');
     if (r.status === 0) continue;
     if (r.status === 1) {

@@ -3,9 +3,10 @@
 // where each role reports (`artifact_paths`, `artifact_allowed`), the result kinds and finding prefixes, the header and findings parsers, the cited
 // evidence checks, the skill validators, the reproduced-evidence re-run, the evidence of an UNSUPPORTED result, the classification flip and the
 // per-step metrics.
+import { skillScript } from './paths.mjs';
 import { asciiLower, asciiUpper } from './shellglob.mjs';
 import { lintState } from './configset.mjs';
-import { closeSync, lstatSync, mkdtempSync, openSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { closeSync, lstatSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { hashFile } from './fingerprint.mjs';
@@ -19,7 +20,7 @@ import { fileText, gateField, sectionValue, textLines } from './records.mjs';
 import { configuredRuntime } from './execpolicy.mjs';
 import { inside, isLocalAbsolute, notRunRelative, realpathPosix } from './pathin.mjs';
 import { runDir } from './runs.mjs';
-import { riskSignals } from './signals.mjs';
+import { migrationFile, riskSignals } from './signals.mjs';
 import { verifyCommandTimeout } from './timeouts.mjs';
 import { listNames } from './ledger.mjs';
 import { metricsJson, metricsLine } from './runend.mjs';
@@ -27,6 +28,7 @@ import { claudeUsage, findCodexRollout, tokenDelta, toolsRecord } from './toolst
 import { now } from './clock.mjs';
 import { unapprovedClearings } from './exceptionsapproval.mjs';
 import { projectCommandEnv } from './commandenv.mjs';
+import { latin1Buf } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -287,6 +289,28 @@ function nodeRun(ctx, args) {
   return { status: r.status, text: r.stdout.toString('latin1') + r.stderr.toString('latin1') };
 }
 
+/**
+ * A455: PLAN.md as validate-verify reads it at the verifier's submit: every scope entry whose path is a migration file (signals.mjs `migrationFile`, the trusted narrow set) and
+ * that has no `tdd_exemption` gets one, the exemption the control plane grants it. The standalone skill run reads PLAN.md as written. @param {Context} ctx @param {string} text
+ */
+export function migrationExemptPlan(ctx, text) {
+  const lines = text.split('\n');
+  if (lines[0] !== '---') return text;
+  const end = lines.indexOf('---', 1);
+  if (end < 0) return text;
+  /** @type {string[]} */ const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const l = /** @type {string} */ (lines[i]);
+    out.push(l);
+    const m = i < end ? /^ {2}- path: (.+)$/.exec(l) : null;
+    if (!m) continue;
+    let has = false;
+    for (let j = i + 1; j < end && !/^ {2}- path: /.test(/** @type {string} */ (lines[j])); j++) if (/^ {4}tdd_exemption: /.test(/** @type {string} */ (lines[j]))) has = true;
+    if (!has && migrationFile(ctx, (m[1] ?? '').trim())) out.push('    tdd_exemption: "migration file: no test is asked for it, the data-design migration validation of REVIEW_DATA proves it (A455)"');
+  }
+  return out.join('\n');
+}
+
 /** @param {string} s */
 const oneLineText = (s) => s.replace(/\n/g, ' ');
 
@@ -309,8 +333,18 @@ export function skillValidator(ctx, id, role, focus, artifact) {
     if (!plainOrLinkFile(s)) return { text: `UNRUN ${s} is missing`, rc: 0 };
     const a = [];
     if (plainOrLinkFile(`${d}/TASK.md`)) a.push('--task', `${d}/TASK.md`);
-    if (plainOrLinkFile(`${d}/PLAN.md`)) a.push('--plan', `${d}/PLAN.md`);
-    const r = nodeRun(ctx, [s, `${d}/${artifact}`, ...a]);
+    // A455 (issue 488 B-5): the validator asks a tdd_exemption on every scope path of a criterion proven by a command; a migration file (the trusted narrow set) needs no test,
+    // so the plan it reads gives each such path that has none the exemption the control plane grants (a copy in a temporary folder; PLAN.md is not touched)
+    let tmp = '';
+    const planText = plainOrLinkFile(`${d}/PLAN.md`) ? fileText(ctx, `${d}/PLAN.md`) : null;
+    if (planText !== null) {
+      const withMig = migrationExemptPlan(ctx, planText);
+      if (withMig === planText) a.push('--plan', `${d}/PLAN.md`);
+      else { tmp = mkdtempSync(path.join(tmpdir(), 'proofline-verify-')); writeFileSync(`${tmp}/PLAN.md`, latin1Buf(withMig)); a.push('--plan', `${tmp}/PLAN.md`); }
+    }
+    let r;
+    // A455 (found in review round 1): the validator runs its main() only when argv[1] is its own real path; through a linked project path it did nothing and exited 0 (a PASS)
+    try { r = nodeRun(ctx, [skillScript(s), `${d}/${artifact}`, ...a]); } finally { if (tmp !== '') rmSync(tmp, { recursive: true, force: true }); }
     if (r.status !== 0) return { text: `validate-verify.mjs rejects ${artifact}: ${oneLineText(r.text.replace(/\n+$/, ''))}`, rc: 1 };
     const verdicts = (fileText(ctx, `${d}/${artifact}`) ?? '').split('\n').map((l) => new RegExp(`^Verdict:${WSC}*([A-Z]*)${WSC}*$`).exec(l)).filter((m) => m !== null);
     const v = verdicts.length > 0 ? /** @type {RegExpExecArray} */ (verdicts[verdicts.length - 1])[1] : '';
@@ -320,16 +354,16 @@ export function skillValidator(ctx, id, role, focus, artifact) {
     const s = `${root}/.agents/skills/test-trust/scripts/gate.mjs`; const f = `${d}/reviews/test-trust/tests/findings.json`;
     if (!(plainOrLinkFile(s) && plainOrLinkFile(f))) return { text: 'UNRUN reviews/test-trust/tests/findings.json or the test-trust gate script is missing', rc: 0 };
     // A285: the gate counts only confirmed findings, so the quoted plan exceptions are checked again here: a findings.json edited after the submit cannot clear
-    const gated = nodeRun(ctx, [s, 'gate', f]).status === 0 && unapprovedClearings(ctx, d, id, f) === '';
+    const gated = nodeRun(ctx, [skillScript(s), 'gate', f]).status === 0 && unapprovedClearings(ctx, d, id, f) === '';
     return { text: `${gated ? 'PASS' : 'FAIL'} test-trust/scripts/gate.mjs`, rc: 0 };
   }
   const sub = focus === 'plan' ? 'plan' : focus === 'rules' ? 'rules' : 'small';
   const f = `${d}/reviews/proof-review/${sub}/findings.json`;
   const v = `${root}/.agents/skills/proof-review/scripts/validate-findings.mjs`; const s = `${root}/.agents/skills/proof-review/scripts/gate.mjs`;
   if (!(plainOrLinkFile(f) && plainOrLinkFile(v) && plainOrLinkFile(s))) return { text: `UNRUN reviews/proof-review/${sub}/findings.json or the proof-review scripts are missing`, rc: 0 };
-  const o = nodeRun(ctx, [v, f]);
+  const o = nodeRun(ctx, [skillScript(v), f]);
   if (o.status !== 0) return { text: `validate-findings.mjs rejects reviews/proof-review/${sub}/findings.json: ${oneLineText(o.text.replace(/\n+$/, ''))}`, rc: 1 };
-  return { text: `${nodeRun(ctx, [s, f]).status === 0 ? 'PASS' : 'FAIL'} proof-review/scripts/gate.mjs`, rc: 0 };
+  return { text: `${nodeRun(ctx, [skillScript(s), f]).status === 0 ? 'PASS' : 'FAIL'} proof-review/scripts/gate.mjs`, rc: 0 };
 }
 
 /** @param {string} f */
@@ -534,7 +568,10 @@ export function unsupportedEvidenceCheck(ctx, id, role, focus, raw) {
     if (rows.some((l) => l.startsWith('FILE: ')) && !rows.some((l) => l.startsWith('FILE: unsupported '))) return { err: `UNSUPPORTED refused: ${p} lists every contract file as compared; the result is PASS or FAIL (A102)` };
   } else if (focus === 'migration') {
     if (rows.some((l) => l.startsWith('WARN no --repo'))) return { err: `UNSUPPORTED_EVIDENCE ${p} is validate-migration output without --repo; re-run it with --repo <repo> (A102)` };
-    const files = [...new Set(riskSignals(ctx, d).filter((s) => s.name === 'migration' && s.source === 'diff' && s.path.endsWith('.sql')).map((s) => s.path))].sort();
+    // A455 (issue 488 B-2): every changed path a migration signal matched (config and ecosystem migration paths), not only `.sql`, generated companions included: EF runs a
+    // designer file's `partial class` too, so a destructive step placed there must be classified (the classifier reports an honest one as `model-description`)
+    const isMig = (/** @type {string} */ n) => ctx.config().get(`risk.${n}.check`, '') === 'migration';
+    const files = [...new Set(riskSignals(ctx, d).filter((s) => isMig(s.name) && s.source === 'diff').map((s) => s.path))].sort();
     for (const c of files) {
       if (!rows.includes(`FILE: unsupported ${c}`)) return { err: `UNSUPPORTED refused: the changed migration ${c} is not listed 'FILE: unsupported ${c}' in ${p}; cite it in the report's ## Migrations and re-run validate-migration.mjs --repo (A102)` };
     }

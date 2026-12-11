@@ -194,6 +194,12 @@ export function validate(data = loadEcosystems()) {
   need(globs(g.ui_dirs), "global.ui_dirs must be a non-empty array of path globs (the frontend directories, A340)");
   need(globs(g.ui_config), "global.ui_config must be a non-empty array of path globs (the files that drive the look of the UI: theme, tokens, tailwind, postcss, vite, A340)");
   need(globs(g.ui_exclude), "global.ui_exclude must be a non-empty array of path globs (backend route folders such as pages/api that never make a script a UI file, A340)");
+  // A455 (optional): the folders and files of a database migration whatever the ecosystem (the case variants of config `risk.migration.paths`), added at read time to that signal and to the risky set
+  if (g.migration_paths !== undefined) need(globs(g.migration_paths), "global.migration_paths must be a non-empty array of path globs (database migration folders and files, A455)");
+  // A455 (optional, global and per ecosystem): migration_files, the NARROW set that exempts a file from the test demand: the file shapes a migration tool writes into its own folder,
+  // each a glob or a /source/flags regular expression on the whole path that compiles and cannot backtrack badly. The core reads it from the trusted copy only.
+  const fileShapes = (v) => Array.isArray(v) && v.length > 0 && v.every((x) => { if (typeof x !== "string" || x === "") return false; const m = /^\/(.*)\/([a-z]*)$/s.exec(x); if (!m) return true; try { new RegExp(m[1], m[2]); } catch { return false; } return !backtracks(m[1]); });
+  if (g.migration_files !== undefined) need(fileShapes(g.migration_files), "global.migration_files must be a non-empty array of path globs or /regular expressions/ that cannot backtrack (A455)");
   need(Array.isArray(g.test_retry) && g.test_retry.length > 0, "global.test_retry must be a non-empty array");
   for (const x of g.test_retry ?? []) {
     need(typeof x.file === "string" && x.file !== "" && typeof x.pattern === "string" && x.pattern !== "" && typeof x.what === "string" && x.what !== "", "global.test_retry entries need file, pattern and what");
@@ -280,6 +286,11 @@ export function validate(data = loadEcosystems()) {
       need(strs(a?.locks) && strs(a?.watch) && (a?.locks ?? []).every((/** @type {string} */ x) => !x.includes("/")), `${w}: advisory.locks (file names at the root) and watch are required`);
       need(Object.keys(a ?? {}).every((k) => ["kind", "url", "locks", "watch"].includes(k)), `${w}: advisory has only kind, url, locks and watch`);
     }
+    // A455 (optional): migration_paths, the ecosystem's own migration folders and files, the WIDE set (added at read time to the signal whose check is `migration` and to the
+    // risky set: it adds a review); generated_paths, the files its migration tool writes beside a migration and nobody edits by hand (path kind `generated`: not counted
+    // against max_scope_paths, no test asked, refused to the Edit and Write tools during a run; read from the trusted copy only)
+    for (const k of ["migration_paths", "generated_paths"]) if (e[k] !== undefined) need(globs(e[k]), `${w}: ${k} must be a non-empty array of path globs (A455)`);
+    if (e.migration_files !== undefined) need(fileShapes(e.migration_files), `${w}: migration_files must be a non-empty array of path globs or /regular expressions/ that cannot backtrack (A455)`);
     for (const x of e.native_ui ?? []) need(typeof x.file === "string" && ["mobile", "shell", "desktop"].includes(x.kind) && typeof x.platform === "string" && typeof x.why === "string", `${w}: native_ui entries need file, platform, kind (mobile, shell or desktop) and why`);
     for (const x of e.benchmark?.dependencies ?? []) need(Array.isArray(x.in) && x.in.length > 0 && typeof x.contains === "string" && typeof x.why === "string", `${w}: benchmark.dependencies entries need in, contains and why`);
     for (const x of e.benchmark?.files ?? []) need(typeof x.glob === "string" && typeof x.contains === "string" && typeof x.why === "string", `${w}: benchmark.files entries need glob, contains and why`);

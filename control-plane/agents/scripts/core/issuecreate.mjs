@@ -12,7 +12,7 @@ import path from 'node:path';
 import { userScript } from './adapters/index.mjs';
 import { AdapterExit, importEngine } from './adapters/lib.mjs';
 import { ProoflineError } from './errors.mjs';
-import { isFile } from './paths.mjs';
+import { isFile, skillScript } from './paths.mjs';
 import * as proc from './proc.mjs';
 import { taskOpCommand } from './trackersync.mjs';
 
@@ -54,7 +54,7 @@ export function checkIssueBody(ctx, adapter, title, bodyFile) {
   const dir = mkdtempSync(path.join(tmpdir(), 'pl-issue-'));
   try {
     writeFileSync(`${dir}/TASK.md`, Buffer.from(canonical, 'latin1'));
-    const r = proc.run(process.execPath, [validator, `${dir}/TASK.md`, '--json'], { cwd: dir, env: ctx.childEnv(), stdio: ['ignore', 'pipe', 'pipe'], timeoutMs: 60000 });
+    const r = proc.run(process.execPath, [skillScript(validator), `${dir}/TASK.md`, '--json'], { cwd: dir, env: ctx.childEnv(), stdio: ['ignore', 'pipe', 'pipe'], timeoutMs: 60000 });
     /** @type {any} */ let j = null;
     try { j = JSON.parse(r.stdout.toString('utf8')); } catch { j = null; }
     if (j === null || typeof j !== 'object' || !Array.isArray(j.errors) || !Array.isArray(j.warnings) || (r.status !== 0 && r.status !== 1)) {
