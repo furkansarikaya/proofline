@@ -27,9 +27,12 @@ export async function handle(ctx) {
       try { append(`${localDir}/records/${aidf}.txt`, `proofline: window-open refused for proofline-${prole} (${aidf}): ${nlToSpace(r.stderr)}\n`); } catch { /* ignore */ }
     }
   }
+  // A454: a window that could not open because the main tree is unconfirmed is said to the specialist with the way out, not only in the record
+  const stop = ctx.mainStop ?? '';
   const rart = prole === 'explorer'
     ? `--report .agents/runs/${act}/scratch/${aidf}-report.md (write the report to EXACTLY this file, never a generic scratch name such as r.md, or pass --report - with the text on stdin; the script assigns the numbered report name, pass no --artifact)`
     : '[--artifact <path of your report>]';
   const text = `proofline: active run ${act} (run dir .agents/runs/${act}). You are role ${prole}; your agent token is ${aidf}. Prefix every state-changing agent.sh command with AGENT_ROLE=${prole}. Report your result with: AGENT_ROLE=${prole} sh .agents/scripts/agent.sh submit ${act} --agent ${aidf} --confidence <high|medium|low> [--focus F] ${rart} [--findings FILE] [--reason T] [--questions FILE]. The script builds the header, fingerprint and hashes and returns any rejection to you: fix what it names and submit again. Your final message is free text; the result is the submission.`;
-  return `{"hookSpecificOutput":{"hookEventName":"SubagentStart","additionalContext":"${jesc(text)}"}}\n`;
+  const said = stop === '' ? text : `proofline: STOP: ${stop}. ${text}`;
+  return `{"hookSpecificOutput":{"hookEventName":"SubagentStart","additionalContext":"${jesc(said)}"}}\n`;
 }

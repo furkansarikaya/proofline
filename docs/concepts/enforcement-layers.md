@@ -116,6 +116,15 @@ questions and `RUN.yaml` stay protected and the worktree's `.agents/local/**` st
 registered, a crafted folder) the old project-relative path applies, which is denied as runtime state. State that belongs to no run
 (`batch approvals metrics friction prompts`) is the main tree's and is reached by path, never through a link.
 
+Which main tree a run worktree belongs to is taken from its PATH, never from its `.git` file (A454): a root in
+`<main>/.agents/local/worktrees/<name>` has the main tree `<main>` (the outermost one), which must hold the control-plane core and be confirmed by
+`git worktree list` run in that main tree (without `GIT_DIR`, `GIT_COMMON_DIR`, `GIT_WORK_TREE`). When it cannot be confirmed (a worktree git no
+longer lists, a folder that only looks like one, a project inside a run worktree, a run worktree of a worktree you made yourself) every command
+there stops with `proofline: <root> lies in a run worktree folder ..., but its main tree could not be confirmed: <what was found>`, the hook denies
+with the same reason and `proofline doctor` reports it as one FAIL line; nothing of the worktree is used in its place. To recover: repair the
+worktree (`git -C <main> worktree repair <worktree>`), remove it from the main tree (`sh .agents/scripts/agent.sh worktree-remove <ID>`), or run
+the command from the main tree. Accepted limits: [docs/limits.md](../limits.md) row A454.1.
+
 ## Hook cost (A188)
 
 Every tool call starts the runtime hook (PreToolUse for Edit, Write, Bash, Read, Grep and Glob; PostToolUse for every tool), so the number of

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.275 — 2026-12-11
+
+- Fix (A454, issue 492): a run worktree whose `.git` file was rewritten, removed or replaced, or a `GIT_DIR`, `GIT_COMMON_DIR` or `GIT_WORK_TREE` in the environment, no longer makes the control plane or the hook use the worktree's own `.agents` scripts, ecosystem data, core or shared state: the main tree is taken from the worktree's path and confirmed by git in the main tree, and a command whose main tree cannot be confirmed stops with a message that names the worktree
+
 ## 0.0.274 — 2026-12-11
 
 - Fix (A453, issue 486): the project's build, test, lint and install commands, the plan-listed commands the control plane runs and the role runtimes get the `command_env` of the project's ecosystems from `ecosystems.json` (`.NET`: `DOTNET_CLI_UI_LANGUAGE=en`), so a tool prints English on a machine whose system language is not English; the command text is never rewritten, a variable you set is kept, such a command does not get the control plane's `LC_ALL=C`, and nothing is added beside a C or POSIX locale. Only language variables are accepted (no loader, path or git variable). `proofline doctor` names what it adds. No generic locale variable is set.

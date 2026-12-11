@@ -5,7 +5,6 @@
 import path from 'node:path';
 import { Config, bytes } from './config.mjs';
 import { ProoflineError } from './errors.mjs';
-import { inRunWorktrees } from './pathin.mjs';
 import { projectRoot, sharedRoot } from './paths.mjs';
 
 /**
@@ -63,6 +62,7 @@ export class Context {
     this.role = canonRole(this.rawRole === '' ? 'lead' : this.rawRole);
     /** @type {Config | null} */ this._config = null;
     /** @type {string | null} */ this._shared = null;
+    /** @type {ProoflineError | null} */ this._sharedStop = null;
     /** @type {Array<['out' | 'err', Buffer]>} */ this.chunks = [];
     /** @type {Map<string, unknown>} */ this.memo = new Map();
     /** lines the handler declares must survive the output cap (A365, outputshape.mjs): only the control plane's own state registers one, never text it reads @type {string[]} */
@@ -102,17 +102,21 @@ export class Context {
 
   /** The main working tree (`sr_main`). */
   sharedMain() {
-    if (this._shared === null) this._shared = sharedRoot(this.root, this.env);
+    if (this._shared === null) {
+      if (this._sharedStop !== null) throw this._sharedStop;   // A454: an unconfirmed main tree stops every use, without another git process
+      try { this._shared = sharedRoot(this.root, this.env); } catch (e) { if (e instanceof ProoflineError) this._sharedStop = e; throw e; }
+    }
     return this._shared;
   }
 
   /**
    * The scripts folder whose helper scripts (platform.sh, the test suites of `agent.sh test`) this command may start: the project's own. In a run worktree the
-   * worktree's copy is never started (it is tracked content a task could have rewritten), so the main tree's serves.
+   * worktree's copy is never started (it is tracked content a task could have rewritten), so the main tree's serves. A454: sharedMain differs from the root only for a
+   * confirmed run worktree and stops the command when it cannot confirm one, so this is never the worktree's own folder.
    */
   get trustedScripts() {
     const main = this.sharedMain();
-    return this.root !== main && inRunWorktrees(main, this.root, process.platform, process.platform === 'win32' ? undefined : (p) => p) ? `${main}/.agents/scripts` : this.scripts;
+    return main !== this.root ? `${main}/.agents/scripts` : this.scripts;
   }
 
   /** `run_dir ID` @param {string} id */
