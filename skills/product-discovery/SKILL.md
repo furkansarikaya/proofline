@@ -4,7 +4,7 @@ description: Discovers a product problem with the user in the main session befor
 license: MIT
 disable-model-invocation: true
 metadata:
-  version: "0.0.272"
+  version: "0.0.273"
 ---
 
 # product-discovery
