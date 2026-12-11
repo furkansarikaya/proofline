@@ -5,6 +5,8 @@ import { lstatSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } fr
 import path from 'node:path';
 import { now } from './clock.mjs';
 import { fail } from './errors.mjs';
+import { languageFailText, languageHitOfText } from './language.mjs';
+import { latestFindingFile } from './next.mjs';
 import { approvalNorm, approvalsDirOf, findApproval } from './approvals.mjs';
 import { consumeApproval, mutantNeedFor, mutationBudget, nextNum, planMutantNeed, requireLead, waiveCanon, waiveGroupIds, waiveTarget, requireOpenRun } from './approve.mjs';
 import { gateFingerprint, hashFile } from './fingerprint.mjs';
@@ -12,7 +14,7 @@ import { standingWaiverKey } from './knownissues.mjs';
 import { addStanding } from './standing.mjs';
 import { measureBinding, measureRows, measureWhere } from './standingmeasure.mjs';
 import { recordSurvivors } from './survivors.mjs';
-import { findingWaiverKey, gateFocus, gateOwner, gateStatus, notMutatedFinding, resolveTopology } from './gates.mjs';
+import { findingWaiverKey, gateFocus, gateOwner, gateStatus, notMutatedFinding, resolveTopology, taskPatchFingerprint } from './gates.mjs';
 import { taskChangedPaths } from './signals.mjs';
 import { gateDefaultArtifact, gatePreconditions, validGateName, writeGate } from './gatewrite.mjs';
 import { artifactAllowed, artifactPaths } from './resultutil.mjs';
@@ -209,6 +211,7 @@ function recordEvidence(ctx, id, dir, topology, phase, result, stdin, quiet = fa
   const commandText = fieldFromText(stdin, 'command');
   const targetText = fieldFromText(stdin, 'target');
   const expectedFailure = fieldFromText(stdin, 'expected_failure');
+  if (fieldFromText(stdin, 'rewrite') !== '') return rewriteEvidence(ctx, id, dir, phase, result, stdin);
   if (commandText === '') fail('worker evidence requires a non-empty command');
   // #265 AC-2 (A273): GREEN may carry the duration of each new test, read from the run's own output: `test_durations: name=ms[; name=ms]`
   const durationsGiven = stdin.split('\n').some((l) => l.startsWith('test_durations:'));
@@ -273,12 +276,75 @@ function recordEvidence(ctx, id, dir, topology, phase, result, stdin, quiet = fa
   const codex = ctx.env.CODEX_SESSION_ID;
   if (codex !== undefined && codex !== '') t += `codex_session_id: "${codex}"\n`;
   t += `timestamp: "${now().iso}"\n`;
+  evidenceLanguage(ctx, out, t);
   try { writeFileSync(out, latin1Buf(t)); } catch { rmSync(out, { force: true }); fail(`failed to write worker evidence file (sandbox denied write?): ${out}`); }
   let size = 0;
   try { size = statSync(out).size; } catch { /* none */ }
   if (size === 0) { rmSync(out, { force: true }); fail(`worker evidence file was not actually written (empty or missing after redirect): ${out}`); }
   ctx.forget('file:');
   if (!quiet) ctx.out(`worker evidence recorded: ${id} ${phase}-${seq} (${result})\n`);
+  return 0;
+}
+
+/**
+ * A451 (issue 487 AC-5): the free text an agent gives a worker-evidence record (`command`, `target`, `expected_failure`) is checked with the run-artifact language check when the
+ * record is written, judged under the path the record gets, as `handoff DONE` judges the file (`verifyRunLanguage`). A refusal names the fields that hold the text and writes nothing.
+ * `test_durations` is NOT checked here (review round 1): its test names are read from the runner's output, also by the control plane's own GREEN record, and a project whose test
+ * titles are not English must still be able to record GREEN; DONE judges that line as before. @param {Context} ctx @param {string} out the path the record is written to @param {string} text the record
+ */
+function evidenceLanguage(ctx, out, text) {
+  const FIELDS = ['command', 'target', 'expected_failure'];
+  const given = FIELDS.map((k) => [k, fieldFromText(text, k)]).filter(([, v]) => v !== '');
+  if (languageHitOfText(ctx, out, given.map(([k, v]) => `${k}: ${v}\n`).join('')) === 0) return;
+  const fields = given.filter(([k, v]) => languageHitOfText(ctx, out, `${k}: ${v}\n`) !== 0).map(([k]) => k);
+  const where = `the worker-evidence form (${fields.length > 0 ? fields.join(', ') : 'its fields taken together'})`;
+  fail(`worker evidence rejected: nothing was recorded. The free-text fields command, target and expected_failure are checked with the run-artifact language check when the record is written, as handoff DONE checks the file. ${languageFailText(where, [])}`);
+}
+
+/**
+ * A451 (issue 487 AC-2): `worker-evidence ID RED fail` with a `rewrite: RED-<n>` line writes the `expected_failure` of an existing RED record again, in English, with no code change.
+ * Only under the artifact-only amend that names the record (the user's or the lead's, A434; its REOPEN record lists it under `rewrite:`), and only while the task-owned patch is the one
+ * that amend recorded. ONLY `expected_failure` changes (review round 1): it is the one field that is prose; the command, the target and the durations are what the record claims ran,
+ * and with the scope snapshot, the base, the contract hashes and the time they stay byte for byte. The new text passes the checks of a new record (the RED reason, the language check).
+ * The replaced record is kept whole beside it as `worker-evidence/replaced-<sha256>-<name>.txt` (history: no `.yaml` name, so no reader of the records and no DONE scan takes it), its
+ * hash is in the record (`rewrites_sha256`) and in the sealed ledger. @param {Context} ctx @param {string} id @param {string} dir @param {string} phase @param {string} result @param {string} stdin
+ */
+function rewriteEvidence(ctx, id, dir, phase, result, stdin) {
+  const name = fieldFromText(stdin, 'rewrite').trim();
+  if (phase !== 'RED') fail(`worker-evidence rewrite refused: only the expected_failure of a RED record is written again; a ${phase} record holds no prose (its command, target and durations are what it proves)`);
+  if (!/^RED-[0-9]+$/.test(name)) fail(`worker-evidence rewrite: 'rewrite: ${name}' is not a RED record name (want RED-<n>)`);
+  const rel = `worker-evidence/${name}.yaml`;
+  const file = `${dir}/${rel}`;
+  const f = latestFindingFile(ctx, dir);
+  const allowed = f !== '' && gateField(ctx, f, 'result') === 'reopen' && gateField(ctx, f, 'artifact_only') === 'yes' && gateField(ctx, f, 'rewrite').split(',').includes(rel);
+  if (!allowed) fail(`worker-evidence rewrite refused: ${rel} is written again only under an artifact-only amend that names it (the lead, with the user's authorization: agent.sh amend ${id} with fix_scope: .agents/runs/${id}/${rel}); a record is never edited otherwise`);
+  if (gateField(ctx, f, 'patch_sha256') !== taskPatchFingerprint(ctx, dir)) fail(`worker-evidence rewrite refused: the tree changed since the amend ${f.slice(f.lastIndexOf('/') + 1)}; a record is written again only on the tree its amend recorded (record new evidence for a code change)`);
+  if (!isFile(file)) fail(`worker-evidence rewrite refused: ${rel} does not exist`);
+  const old = fileText(ctx, file) ?? '';
+  const lines = old.split('\n');
+  if (fieldOf(lines, 'result') !== result) fail(`worker-evidence rewrite refused: ${name} records result ${fieldOf(lines, 'result')}, not ${result}`);
+  for (const k of ['command', 'target']) {
+    const v = fieldFromText(stdin, k);
+    if (v !== '' && v !== fieldFromText(old, k)) fail(`worker-evidence rewrite refused: the ${k} of a record is not written again (${name} keeps ${k}: ${fieldFromText(old, k)}): it is what the record claims ran; only expected_failure is`);
+  }
+  if (stdin.split('\n').some((l) => l.startsWith('test_durations:'))) fail('worker-evidence rewrite refused: test_durations is a measurement and is not written again; only expected_failure is');
+  const expected = fieldFromText(stdin, 'expected_failure');
+  if (expected === '') fail("worker-evidence rewrite needs the text to write again: 'expected_failure: <what failed, in English>'");
+  if (!justificationOk(expected)) fail('RED evidence requires a specific, non-generic expected_failure (>=20 chars, not a stock phrase)');
+  if (!lines.some((l) => l.startsWith('expected_failure: '))) fail(`worker-evidence rewrite refused: ${name} holds no expected_failure line`);
+  const was = hashFile(file);
+  const under = `gates/${f.slice(f.lastIndexOf('/') + 1)}`;
+  const kept = lines.filter((l) => !l.startsWith('rewrites_sha256: ') && !l.startsWith('rewritten_under: ')).map((l) => (l.startsWith('expected_failure: ') ? `expected_failure: ${expected}` : l));
+  while (kept.length > 0 && kept[kept.length - 1] === '') kept.pop();
+  const text = `${kept.join('\n')}\nrewrites_sha256: "${was}"\nrewritten_under: "${under}"\n`;
+  evidenceLanguage(ctx, file, text);
+  const copy = `worker-evidence/replaced-${was}-${name}.txt`;
+  try { writeFileSync(`${dir}/${copy}`, latin1Buf(old)); } catch { fail(`failed to keep the replaced record (sandbox denied write?): ${dir}/${copy}`); }
+  if (hashFile(`${dir}/${copy}`) !== was) { rmSync(`${dir}/${copy}`, { force: true }); fail(`failed to keep the replaced record: ${copy} does not hold the bytes of ${rel}; nothing was written again`); }
+  try { writeFileSync(file, latin1Buf(text)); } catch { fail(`failed to write worker evidence file (sandbox denied write?): ${file}`); }
+  ctx.forget('file:');
+  ledgerIf(ctx, id, 'evidence-rewrite', 'IMPLEMENTING', 'IMPLEMENTING', `${rel}@${hashFile(file)} was=${was} kept=${copy} under=${under}`);
+  ctx.out(`worker evidence written again: ${id} ${name} (expected_failure only; the replaced record is kept as ${copy} and recorded by hash in the record and the ledger)\n`);
   return 0;
 }
 

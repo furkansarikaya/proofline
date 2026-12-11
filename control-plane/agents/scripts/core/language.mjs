@@ -282,6 +282,15 @@ export function languageScanFiles(ctx, files, hint = '', as = new Map()) {
   return hits;
 }
 
+/**
+ * A451 (issue 487): the hit of a text that is not on disk yet, judged under the path it will be written to (a worker-evidence record before it is written): the line of the third
+ * foreign letter that is not quoted product text, 0 for none. The same rules as `languageScanFiles`. @param {Context} ctx @param {string} file @param {string} text latin1 bytes
+ */
+export function languageHitOfText(ctx, file, text) {
+  const { history, epochs } = historyOf(ctx);
+  return languageHit(ctx, file, text, '', history, epochs);
+}
+
 /** `language_fail_text WHERE` @param {string} where @param {string[] | null} [ownerHits] the hits whose owner is named from the path (all of WHERE by default; A434: the artifact of a gate record names its role elsewhere) */
 export function languageFailText(where, ownerHits = null) {
   // A352: who must fix which file; the owner rewrites it, no other role edits it and nobody transliterates it

@@ -12,7 +12,8 @@ import { catFile, git, objectExists, sortUnique, trackedPaths, untrackedPaths } 
 import { sha256 } from './hash.mjs';
 import { boundNames, listNames, verifySeal } from './ledger.mjs';
 import { isFile } from './paths.mjs';
-import { authorizedPath, fileLines, fileText, gateField, gatesEnforced, ledgerRows, parseLedgerLine, planScope, planSectionPresent, sectionValue, textLines } from './records.mjs';
+import { canonRel } from './resultutil.mjs';
+import { authorizedPath, fileLines, fileText, gateField, gatesEnforced, ledgerRows, parseLedgerLine, planScope, planSectionPresent, sectionValue, textLines, WS } from './records.mjs';
 import { knownControlArtifact, runDir } from './runs.mjs';
 import { findingBatchAccepted, findingKnownIssue, findingStandingWaived } from './knownissues.mjs';
 import { findingStandingMeasured } from './standingmeasure.mjs';
@@ -887,6 +888,79 @@ export function currentGateRecord(ctx, dir, id, gate, focus) {
   if (art !== '' || focus !== '-') return art;
   return gateAmendCarry(ctx, dir, id, gate, 'patch', taskPatchFingerprint(ctx, dir));
 }
+
+/** The pattern of the snapshots `submit` made of a run file (`reports/snapshots/<sha12>-<role>-<path with _>`). @param {string} rel run-relative */
+export const snapshotsOf = (rel) => new RegExp(`^reports/snapshots/[0-9a-f]{12}-[a-z_]+-${rel.replace(/\//g, '_').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+
+/** A run-relative path as the run folder spells it: the `.agents/runs/<ID>/` prefix and a leading `./` dropped, `//` and `/./` folded (`canonRel`). @param {string} p @param {string} id */
+export function runRelPath(p, id) {
+  let q = p.startsWith(`.agents/runs/${id}/`) ? p.slice(`.agents/runs/${id}/`.length) : p;
+  if (q.startsWith('./')) q = q.slice(2);
+  return canonRel(q);
+}
+
+/**
+ * The files the `EVIDENCE:` lines of a result cite, read exactly as `record` reads them when it checks each one (record.mjs: any white space after the colon, `path sha` or
+ * `path@sha`, several cites on a line) and normalized by `runRelPath` (review round 2 of A451: the raw token is never compared). @param {string} raw the result text @param {string} id
+ * @returns {string[]}
+ */
+export function evidenceCites(raw, id) {
+  /** @type {string[]} */ const out = [];
+  for (const line of raw.split('\n')) {
+    if (!/^EVIDENCE:/.test(line)) continue;
+    for (const el of line.replace(new RegExp(`^EVIDENCE:${WS}*`), '').replace(/ /g, '@').split(/[ \t\n]+/).filter((x) => x !== '')) {
+      const at = el.lastIndexOf('@');
+      out.push(runRelPath(at < 0 ? el : el.slice(0, at), id));
+    }
+  }
+  return out;
+}
+
+/** The identity of a file on its volume (device and file number), null when it cannot be read. @param {string} f */
+function fileIdentity(f) { try { const st = statSync(f, { bigint: true }); return st.isFile() ? `${st.dev}:${st.ino}` : null; } catch { return null; } }
+
+/**
+ * Whether a path a gate record binds (its artifact, its unsupported evidence, a file its result cites; normalized by `runRelPath`) is the run file REL or a submitted version of it.
+ * THE comparison of A451, used by the amend and by the DONE scan (review round 2). A match by spelling (letter case ignored) or by the snapshot name pattern binds; so does file
+ * identity: the bound path and REL, or one of REL's submitted versions, are the same file on disk, however the path is spelled (a volume that folds letter case or other characters, a
+ * link). Fail closed: a bound path that names no readable file binds every run file, so its gate runs again. @param {string} dir the run folder @param {string} bound @param {string} rel
+ */
+export function bindsRunFile(dir, bound, rel) {
+  if (bound === '') return false;
+  const snap = snapshotsOf(rel);
+  if (bound.toLowerCase() === rel.toLowerCase() || snap.test(bound)) return true;
+  const idb = fileIdentity(`${dir}/${bound}`);
+  if (idb === null) return true;
+  let names = []; try { names = readdirSync(`${dir}/reports/snapshots`); } catch { /* none */ }
+  return [rel, ...names.map((n) => `reports/snapshots/${n}`).filter((n) => snap.test(n))].some((c) => fileIdentity(`${dir}/${c}`) === idb);
+}
+
+/**
+ * A451 (issue 487): what the record that decides each required gate focus now binds by hash: its `artifact`, its `unsupported_evidence` and every file an `EVIDENCE:` line of the
+ * result file it hashes (`result_file`) cites, each normalized (`runRelPath`, `evidenceCites`). A run file one of them names (`bindingHolds`) is evidence a gate relied on: it changes
+ * only when that gate focus runs again (the artifact-only amend, A434).
+ * @param {Context} ctx @param {string} dir @param {string} id @returns {Array<{ key: string, rec: string, artifact: string, cited: string[] }>}
+ */
+export function currentBindings(ctx, dir, id) {
+  /** @type {Array<{ key: string, rec: string, artifact: string, cited: string[] }>} */ const out = [];
+  if (!gatesEnforced(ctx, dir)) return out;
+  for (const g of requiredGates(ctx, dir)) {
+    for (const fc of ['-', ...riskGateFocuses(ctx, dir, g)]) {
+      const rec = currentGateRecord(ctx, dir, id, g, fc);
+      if (rec === '') continue;
+      /** @type {string[]} */ const cited = [];
+      const ue = gateField(ctx, rec, 'unsupported_evidence').replace(/@[^@]*$/, '');
+      if (ue !== '') cited.push(runRelPath(ue, id));
+      const rf = gateField(ctx, rec, 'result_file');
+      if (rf !== '') cited.push(...evidenceCites(fileText(ctx, `${dir}/${rf}`) ?? '', id));
+      out.push({ key: `${g}:${fc === '-' ? gateFocus(g) : fc}`, rec, artifact: gateField(ctx, rec, 'artifact'), cited: [...new Set(cited)] });
+    }
+  }
+  return out;
+}
+
+/** Whether a current binding (an entry of `currentBindings`) holds the run file REL: by its artifact or by a file it cites (`bindsRunFile`). @param {string} dir @param {{ artifact: string, cited: string[] }} b @param {string} rel */
+export const bindingHolds = (dir, b, rel) => bindsRunFile(dir, b.artifact, rel) || b.cited.some((c) => bindsRunFile(dir, c, rel));
 
 /**
  * A434 (issue 446 AC-4): the status a gate focus had before the last amend, for a run that ended (FAILED, BLOCKED) with that focus missing: the latest record of it before the amend's
