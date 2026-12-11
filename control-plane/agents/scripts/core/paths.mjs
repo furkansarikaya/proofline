@@ -132,3 +132,12 @@ export function toMsysPath(p, platform = process.platform) {
   const m = /^([A-Za-z]):\/(.*)$/s.exec(n);
   return m ? `/${m[1].replace(/[A-Z]/, (c) => c.toLowerCase())}${m[2] ? `/${m[2]}` : ''}` : n;
 }
+
+/**
+ * A455 (review round 2): the path the control plane starts a skill script by. Several skill scripts run their main() only when `process.argv[1]` resolves to their own path, and
+ * Node gives a main module its REAL path: started through a linked project path (a temporary folder on macOS, a linked checkout) such a validator did nothing and exited 0, which
+ * the caller read as accepted. Every spawn site of a skill script passes its path through here (tests/core/skill-spawn-realpath.test.mjs keeps the list). @param {string} p
+ */
+export function skillScript(p) {
+  try { return realpathSync.native(p); } catch { return p; }
+}

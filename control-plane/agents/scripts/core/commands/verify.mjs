@@ -19,7 +19,7 @@ import {
 import { isFile } from '../paths.mjs';
 import { WS, authorizedPath, evidenceTargets, fieldOf, fileLines, fileText, gateField, gatesEnforced, ledgerRows, planScope, scopePaths, sectionKeyPresent, sectionValue, textLines } from '../records.mjs';
 import { knownControlArtifact, requireRun, runDir } from '../runs.mjs';
-import { controlPlaneOnly, pipelineClass, pipelineDeclared, pipelineNeeds, pipelineReview, pipelineClassValid, planEntries, riskFreezeOk } from '../signals.mjs';
+import { controlPlaneOnly, pipelineClass, pipelineDeclared, pipelineNeeds, pipelineReview, pipelineClassValid, migrationExemptNote, migrationFile, planEntries, riskFreezeOk } from '../signals.mjs';
 import { inKnowledgeScope } from '../scope.mjs';
 import { asciiLower, expandWords, pathMatches } from '../shellglob.mjs';
 import { taskType } from '../taskfile.mjs';
@@ -531,11 +531,11 @@ export function workerEvidenceHowTo(id, paths = '') {
  * and a valid GREEN or FIX record of the expected role. Reads only; no freeze or exemption validation (the handoff does both). `enforced` is false when the policy does not require
  * worker evidence for the run.
  * @param {Context} ctx @param {string} id
- * @returns {{ enforced: boolean, topology: string, expected: string, missing: string }}
+ * @returns {{ enforced: boolean, topology: string, expected: string, missing: string, exempt: string[] }}
  */
 export function workerEvidenceMissing(ctx, id) {
   const dir = runDir(ctx, id);
-  if (!sectionKeyPresent(ctx, dir, 'worker_evidence', 'required')) return { enforced: false, topology: '', expected: '', missing: '' };
+  if (!sectionKeyPresent(ctx, dir, 'worker_evidence', 'required')) return { enforced: false, topology: '', expected: '', missing: '', exempt: [] };
   let topology = sectionValue(ctx, dir, 'execution', 'topology');
   if (topology !== 'standalone' && topology !== 'orchestrated') {
     topology = ctx.config().get('default_topology', '');
@@ -546,16 +546,18 @@ export function workerEvidenceMissing(ctx, id) {
   const rows = mappingsOrFail(ctx, dir);
   const plan = fileLines(ctx, `${dir}/PLAN.md`);
   let missing = '';
+  /** @type {string[]} */ const exempt = [];
   const names = (/** @type {RegExp} */ re) => listNames(evdir, re).map((n) => `${evdir}/${n}`);
   const red = names(/^RED-.*\.yaml$/);
   const green = [...names(/^GREEN-.*\.yaml$/), ...names(/^FIX-.*\.yaml$/)];
   for (const p of shellWords(ctx, scopePaths(rows))) {
     if (exemptedPath(plan, p) !== '') continue;
+    if (migrationFile(ctx, p)) { exempt.push(p); continue; }   // A455 (issue 488 B-5): no test is asked for a migration file; REVIEW_DATA's migration focus proves it (the callers name it)
     const redOk = red.some((f) => evidenceCovers(ctx, f, p) && validEvidenceFile(ctx, id, dir, f, expected));
     const greenOk = green.some((f) => evidenceCovers(ctx, f, p) && validEvidenceFile(ctx, id, dir, f, expected));
     if (!(redOk && greenOk)) missing += ` ${p}`;
   }
-  return { enforced: true, topology, expected, missing };
+  return { enforced: true, topology, expected, missing, exempt };
 }
 
 /** @param {Context} ctx @param {string} id */
@@ -567,8 +569,9 @@ export function verifyWorkerEvidence(ctx, id) {
   checkFreeze(ctx, id);
   validateTddExemptions(ctx, dir);
   const w = workerEvidenceMissing(ctx, id);
-  if (w.missing !== '') fail(`worker-evidence verification failed: ${id}: missing valid RED+GREEN implementation evidence (topology=${w.topology}, expected role=${w.expected}; or TDD exemption) for:${w.missing}`);
-  ctx.out(`worker-evidence verified: ${id} (topology=${w.topology})\n`);
+  const note = migrationExemptNote(w.exempt);
+  if (w.missing !== '') fail(`worker-evidence verification failed: ${id}: missing valid RED+GREEN implementation evidence (topology=${w.topology}, expected role=${w.expected}; or TDD exemption) for:${w.missing}${note === '' ? '' : `; ${note.trim()}`}`);
+  ctx.out(`worker-evidence verified: ${id} (topology=${w.topology})\n${note}`);
   return 0;
 }
 

@@ -128,7 +128,7 @@ the task-owned tree outside an attested window FAILS IMPLEMENTED, every gate, CO
 Every scope path needs RED (`fail`, specific `expected_failure`) and GREEN/FIX (`pass`) evidence from
 `agent.sh worker-evidence <ID> <RED|GREEN|REFACTOR|FIX> <pass|fail>` (stdin `command`, `target`,
 `expected_failure`), recorded by the topology's owner and bound to the frozen hashes, or a specific
-`tdd_exemption` in PLAN.md. `command`, `target` and `expected_failure` are checked with the run-artifact language check when the record is written (A451). `handoff IMPLEMENTED` FAILS otherwise.
+`tdd_exemption` in PLAN.md; a migration file (the narrow `migration_files` shapes of the trusted ecosystem data and its generated companions) needs neither, REVIEW_DATA's migration focus proves it and a `note:` line names it (A455). `command`, `target` and `expected_failure` are checked with the run-artifact language check when the record is written (A451). `handoff IMPLEMENTED` FAILS otherwise.
 
 ## Gates, fix loop, completion
 

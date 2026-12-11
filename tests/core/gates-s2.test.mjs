@@ -163,7 +163,7 @@ test('sc_scope_content: a content or document path is not counted against max_sc
   assert.equal(fr.status, 0, `a content path counted against the scope bound: ${fr.text}`);
   const e = unfrozen('STANDARD', { scopeNamed: 'tool.sh', scopeExtra: 'AC-1' });
   narrow(e, 2);
-  refused(a(e, ['freeze', 'LC']), 'a code path over the bound froze', 'code paths (content and document paths are not counted)');
+  refused(a(e, ['freeze', 'LC']), 'a code path over the bound froze', 'code paths (content, document, test, fixture and generated paths are not counted)');
 });
 
 /** A batch approval of a summary and a recorded split answer with a ceiling. @param {string} d @param {number} ceiling @param {boolean} [change] */

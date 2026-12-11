@@ -29,6 +29,8 @@
       "azure-pipelines*.yml", ".travis.yml", ".drone.yml", "appveyor.yml", "cloudbuild.yaml", ".buildkite/**", ".woodpecker/**", ".gitlab/**",
       "Dockerfile", "**/Dockerfile*", "**/Containerfile*", "docker-compose*.yml", "docker-compose*.yaml", "compose*.yml", "compose*.yaml"
     ],
+    "migration_paths": ["**/Migrations/**", "**/Migration/**"],
+    "migration_files": ["/(^|\\/)(migrations|migrate)\\/[^/]+\\.sql$/", "/(^|\\/)migrations\\/[^/]+\\/(up|down|migration)\\.sql$/", "/(^|\\/)priv\\/repo\\/migrations\\/[0-9]+_[^/]+\\.exs$/"],
     "security_paths": [
       "**/*approv*.*", "**/*permission*.*", "**/*guard*.*", "**/*sandbox*.*", "**/*login*.*", "**/*session*.*", "**/*token*.*", "**/*password*.*", "**/*credential*.*", "**/*secret*.*",
       "**/*parse*.*", "**/*deserializ*.*", "**/*sanitiz*.*", "**/*escape*.*", "**/*exec*.*", "**/*spawn*.*", "**/*shell*.*", "**/*http*.*", "**/*socket*.*", "**/*network*.*", "**/*upload*.*"
@@ -104,6 +106,7 @@
         { "kind": "match", "file": "package.json", "flatten": "true", "pattern": "\"volta\" *: *\\{[^}]*\"node\" *: *\"([^\"]*)\"", "group": "1" },
         { "kind": "gitlab_image", "image": "node" }
       ],
+      "migration_files": ["/(^|\\/)migrations\\/[0-9]{13,14}[-_][^/]+\\.(js|cjs|mjs|ts)$/", "/(^|\\/)migrations\\/Migration[0-9]{14}\\.(js|ts)$/"],
       "risky_paths": ["turbo.json", "nx.json", "lerna.json", "rush.json"],
       "commands": {
         "truth": "scripts",
@@ -214,6 +217,7 @@
         { "kind": "match", "file": "runtime.txt", "pattern": "^python-([0-9][0-9.]*)", "group": "1" },
         { "kind": "gitlab_image", "image": "python" }
       ],
+      "migration_files": ["/(^|\\/)migrations\\/[0-9]{4}_[^/]+\\.py$/", "/(^|\\/)(alembic|migrations)\\/versions\\/[^/]+\\.py$/"],
       "risky_paths": ["tox.ini", "noxfile.py"],
       "commands": {
         "truth": "tools",
@@ -306,6 +310,7 @@
         { "kind": "tool_versions", "names": ["golang", "go"] },
         { "kind": "gitlab_image", "image": "golang" }
       ],
+      "migration_files": ["/(^|\\/)migrations\\/[0-9]+_[^/]+\\.go$/"],
       "risky_paths": [],
       "commands": {
         "truth": "tools",
@@ -398,7 +403,9 @@
         { "kind": "match", "file": "build.gradle.kts", "flatten": "true", "pattern": "JavaLanguageVersion\\.of\\(([0-9]+)\\)", "group": "1" },
         { "kind": "match", "file": "build.gradle", "flatten": "true", "pattern": "JavaLanguageVersion\\.of\\(([0-9]+)\\)", "group": "1" }
       ],
+      "migration_files": ["/(^|\\/)db\\/migration\\/(V[0-9][0-9._]*__|U[0-9][0-9._]*__|R__)[^/]+\\.sql$/", "/(^|\\/)db\\/changelog\\/[^\\n]*\\.(xml|yaml|yml|json|sql)$/"],
       "risky_paths": ["gradlew", "gradlew.bat", "mvnw", "mvnw.cmd", "**/buildSrc/**", "**/build-logic/**", "**/.mvn/**"],
+      "migration_paths": ["**/db/changelog/**"],
       "commands": {
         "truth": "tools",
         "tools": ["mvn", "gradle", "./gradlew"],
@@ -483,6 +490,7 @@
         { "kind": "tool_versions", "names": ["rust"] },
         { "kind": "match", "file": "Cargo.toml", "pattern": "^rust-version *= *\"([^\"]*)\"", "group": "1", "spec_prefix": ">=" }
       ],
+      "migration_files": ["/(^|\\/)migration\\/src\\/m[0-9]{8}_[0-9]{6}_[^/]+\\.rs$/"],
       "risky_paths": ["build.rs", "rust-toolchain", "rust-toolchain.toml", "deny.toml"],
       "commands": {
         "truth": "tools",
@@ -572,7 +580,9 @@
         { "kind": "match", "file": "global.json", "flatten": "true", "pattern": "\"sdk\"[^}]*\"version\" *: *\"([^\"]*)\"", "group": "1" },
         { "kind": "tool_versions", "names": ["dotnet", "dotnet-core"] }
       ],
+      "migration_files": ["/(^|\\/)Migrations\\/[0-9]{14}_[^/]+\\.cs$/"],
       "risky_paths": ["Directory.Build.rsp", "*.sln", "*.slnx"],
+      "generated_paths": ["**/Migrations/*.Designer.cs", "**/Migrations/*ModelSnapshot.cs"],
       "commands": {
         "truth": "tools",
         "tools": ["dotnet"],
@@ -679,6 +689,7 @@
         { "kind": "match", "file": "composer.json", "flatten": "true", "pattern": "\"require\" *: *\\{[^}]*\"php\" *: *\"([^\"]*)\"", "group": "1" },
         { "kind": "gitlab_image", "image": "php" }
       ],
+      "migration_files": ["/(^|\\/)database\\/migrations\\/[0-9]{4}_[0-9]{2}_[0-9]{2}_[0-9]{6}_[^/]+\\.php$/"],
       "risky_paths": [],
       "commands": {
         "truth": "scripts",
@@ -756,6 +767,7 @@
         { "kind": "match", "file": "Gemfile", "pattern": "^ruby [\"']([^\"']*)[\"']", "group": "1" },
         { "kind": "gitlab_image", "image": "ruby" }
       ],
+      "migration_files": ["/(^|\\/)db\\/migrate\\/[0-9]+_[^/]+\\.rb$/"],
       "risky_paths": ["Rakefile"],
       "commands": {
         "truth": "tools",

@@ -39,6 +39,24 @@ function nonEmpty(out) { return out.split('\n').filter((l) => l !== ''); }
 export function needsCQuote(name) { return /[\x00-\x1f\x7f-\xff"\\]/.test(name); }
 
 /**
+ * A455 (review round 2): NAME in git's c-quoted form (`core.quotePath`) when it holds a control character (C0, DEL or C1), a double quote or a backslash, else as it is
+ * (non-ASCII letters and spaces print raw, fix round 3): `\a \b \t \n \v \f \r \" \\` by name, any other control byte, DEL and a byte of 0x80 or more as three octal
+ * digits. A message that names a path prints no raw control character. @param {string} name
+ */
+export function cQuote(name) {
+  if (!/[\x00-\x1f\x7f-\x9f"\\]/.test(name)) return name;
+  const named = /** @type {Record<string, string>} */ ({ '\x07': '\\a', '\b': '\\b', '\t': '\\t', '\n': '\\n', '\v': '\\v', '\f': '\\f', '\r': '\\r', '"': '\\"', '\\': '\\\\' });
+  let out = '"';
+  for (const c of name) {
+    const n = c.charCodeAt(0);
+    if (named[c] !== undefined) out += named[c];
+    else if (n < 0x20 || n >= 0x7f) for (const b of n > 0xff ? Buffer.from(c, 'utf8') : [n]) out += `\\${b.toString(8).padStart(3, '0')}`;
+    else out += c;
+  }
+  return `${out}"`;
+}
+
+/**
  * One `git status` for both lists (the working tree against the index, the index against HEAD, and the untracked files): the same paths as
  * `diff --name-only`, `diff --cached --name-only` and `ls-files --others --exclude-standard`, in one process. Not used for a delivered
  * run (its paths are measured from the base commit). Read-only (`--no-optional-locks`: the index is not refreshed on disk).

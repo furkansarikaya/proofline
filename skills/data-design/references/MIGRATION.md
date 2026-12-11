@@ -43,7 +43,12 @@ outside its own block (an up that calls it, an alias), or when a C# migration ho
 the file has no down path at all. Line ends are read as LF. A file that describes the model and holds no migration operation (a
 designer file, a model snapshot: one generated build method, no use of a migration builder and no other
 method or call; recognised by its content, `method: model-description`) has no actions and is not
-`unanalyzed`.
+`unanalyzed`. Inside that method every statement must be what the generator writes (A455): a call chain on
+the model builder, on a nested builder lambda's parameter or on a local assigned from one, or a provider's
+`...Extensions` call on such a builder, with literals, constants, `typeof`, seed objects and plain data
+values as arguments; anything else there (`File.Delete(...)`, another call, a loop) makes the file code.
+Cite a changed designer file and snapshot in `## Migrations` too: the control plane asks an UNSUPPORTED
+report for every changed migration file, generated companions included.
 
 Up-path code the scan cannot follow makes the file `unanalyzed`: a call that hands the migration object
 (the builder, `op`, `queryRunner`, `knex`, a transaction, a connection, a table object) to a helper; in PHP

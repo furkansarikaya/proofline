@@ -13,7 +13,7 @@ Flaky, hollow and slow keep the definitions and evidence criteria of [FLAKY.md](
 
 ## 2. Find the scope (read-only)
 
-1. Split the changed paths into **test files** (the project's own test layout: naming convention, test directories, what the runner discovers) and **production files**. Documentation, config and generated files are neither; ignore them.
+1. Split the changed paths into **test files** (the project's own test layout: naming convention, test directories, what the runner discovers) and **production files**. Documentation, config and generated files are neither; ignore them. A database migration (a file of the control plane's narrow `migration_files` shapes, and the files its tool generates beside it) is neither too: the data-design migration validation proves it, no test is asked for it, and the control plane's `mutation-order:` list leaves it out (A455).
 2. **Changed tests**: tests added or edited in the changed test files (read the hunks; a test whose body did not change is not a changed test, even in a changed file).
 3. **Changed units**: production functions, methods or types with an added or modified line in the changed production files (hunk headers plus reading). Deleted-only units are not mutated. Record each as `file:name`.
 4. **Covering tests**: tests that exercise a changed unit (imports, calls, names, fixtures; one level of indirection through a direct caller is enough). Tests already in the changed-tests set count once.

@@ -32,7 +32,7 @@ A364. Weight comes from the work, decided by the control plane, never by an agen
 | COMPLEX, CRITICAL | 3 (`pipelines.<CLASS>.max_fix_rounds`) | 30 (`pipelines.<CLASS>.mutation_budget`) | never |
 
 A class key replaces the global value for that class, except a global value below the default (2 fix rounds, 20 mutants) that the project set itself, which is kept (a stricter project setting wins; to keep the default for COMPLEX or CRITICAL set the class key); fix rounds stay bounded (1 to 10) and a value above the class default is still the plan's `## Test review budget` with your `scope` approval, or your
-`mutation_budget` approval ([gate set](#fix-loop)). A `max_scope_paths` count leaves out test files and fixture or test-data files (`fixtures/`, `testdata/`, `__snapshots__/`; data only: a script in a fixture folder counts as code); a product file stays counted.
+`mutation_budget` approval ([gate set](#fix-loop)). A `max_scope_paths` count leaves out test files and fixture or test-data files (`fixtures/`, `testdata/`, `__snapshots__/`; data only: a script in a fixture folder counts as code) and generated files (`generated_paths` of the ecosystem data, A455); a product file stays counted.
 
 The light profile (`profiles.light` in the config) holds while the class is TRIVIAL or STANDARD, the sealed task says `type: content` or `type: docs`, the plan has no `## Data`, no destructive flag and no risk
 focus except the plain visual one, and every scope path and changed path is documentation text or an image (`profiles.light.content_globs`, default `*.md *.mdx *.txt *.rst *.adoc` and common image types): json, xml, html, svg, css, scripts, tests, fixtures and configuration make the run full, as does a risky, dependency, CI or code-like path. The check
