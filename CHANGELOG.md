@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.276 — 2026-12-11
+
 - Fix (A455, issue 488): a database migration is recognised in the layouts the lower-case config globs missed (`Migrations/` of EF Core, a Liquibase `db/changelog/`), from `migration_paths` in `ecosystems.json`, so it raises the `migration` signal and REVIEW_DATA; an UNSUPPORTED migration report must list every changed migration, its generated companions included; a migration file of the narrow `migration_files` shapes (the files a migration tool writes into its own folder, read from the main tree's trusted definition only) is asked no RED/GREEN, gets no sibling-test lookup and is not mutated, and the paths exempted are printed; the files a migration tool writes beside a migration (path kind `generated`: the EF Core designer file and model snapshot) are not counted against `max_scope_paths`, are refused to the Edit and Write tools while a run is open (run the tool instead) and are still scanned by SECRETS; data-design takes a designer file or snapshot for a model description only when it holds nothing but a build method whose every statement uses the listed model-building API; in a run worktree the ecosystem sets that add a review are the union with the main tree's definition, so a role cannot remove one; every skill validator the control plane starts is started by its real path (through a linked project path `qa-correct`'s validate-qa, like validate-verify before, did nothing and was read as accepted)
 
 ## 0.0.275 — 2026-12-11
