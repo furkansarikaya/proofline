@@ -6,7 +6,15 @@
 (`--` and `/* */` comments, `'...'` / `E'...'` strings, `$tag$` bodies and quoted identifiers are never
 matched as keywords) and split on `;` and SQL Server `GO` lines. Other files (ORM, document-store
 migrations) get a token scan (`dropColumn`, `remove_column`, `RemoveField`, `deleteMany`, `$unset`, ...) plus
-a SQL scan of their string literals. Each action gets a `kind`, an `object` and a `class`:
+a SQL scan of their string literals, and the operations of the migration APIs are read by name: every
+method called on the migration object of a tool (the migration builder, `op`, `migrations`, `Schema`,
+`queryInterface`, `queryRunner`, a schema builder), every statement of a migration DSL inside `def up`,
+`def change` and `def down`, every change element of an XML or YAML changelog, and on the table object of a
+create or alter block every method whose name begins with a verb that changes or removes. A create
+operation is a `safe` action (`create_table`, `create_index`, `create_other`, `add_column`, ...). **An
+operation of the up path that the scan does not know makes the file `unanalyzed`**, whatever known operation
+stands beside it: it is never taken for additive (code that runs at migration time, such as a data
+function, and a changelog in JSON are in this class). Each action gets a `kind`, an `object` and a `class`:
 
 | class | kinds (and condition) |
 |---|---|
@@ -15,7 +23,38 @@ a SQL scan of their string literals. Each action gets a `kind`, an `object` and 
 | safe | `create_table`, `create_index`, `create_other`, `add_column` (nullable or with default), `add_constraint`, `drop_not_null`, `set_default`, `drop_default`, `insert`, NULL-only `update`, `alter_other` table options, `other` (transaction control, grants, comments) |
 | unknown | anything not recognised (`DO` blocks, `CALL`/`EXEC`, `DELIMITER` scripts, unknown ALTER actions) |
 
-`destructive: yes` when any action is `destructive` or `unknown`. Pass the files that define the touched
+Only the up path decides `destructive`; an action of the down path carries `path: down` and is reported as
+`down_destructive`. The down path is recognised only where the format is certain; anything in doubt is the
+up path. By the file's type: Python, a module-level `def downgrade` / `def down` or one of a top-level class,
+and a `reverse_sql=` or `reverse_code=` argument; Ruby and Elixir, `def down` of the migration class or
+module and `<dir>.down` of a `reversible do |dir|` block (by indentation); C#, an `override ... Down(`
+method; PHP, `function down(`; JavaScript and TypeScript, an exported `down` or a `down` member of an object
+or a class whose value is a function; Go, the function goose registers as the down function (the second
+argument of `goose.AddMigration...`; without a registration nothing is down path). The brace languages are
+read by braces on text whose strings (C# interpolation holes nested), and comments are blanked; when the
+braces of a file do not pair up, the whole file is the up path. A Liquibase changelog (XML or YAML by file
+type and root): its real `<rollback>` elements and `rollback:` keys, never text in a comment, a CDATA
+section, an `sql` element or a block scalar. SQL: the section after `-- +goose Down`, `-- +migrate Down` or
+`-- migrate:down` in a comment, up to the next up marker. A down file: `down.sql` beside `up.sql`,
+`<name>.down.sql` beside `<name>.up.sql` (the pair must be there, a name alone moves nothing to the down
+path), and an undo file `U<version>__<name>.sql`. A line counts as down path only when all of it is inside
+the block. When the rollback tags of an XML changelog do not pair up, when the name of a down function is used
+outside its own block (an up that calls it, an alias), or when a C# migration holds `#if`/`#elif`/`#else`,
+the file has no down path at all. Line ends are read as LF. A file that describes the model and holds no migration operation (a
+designer file, a model snapshot: one generated build method, no use of a migration builder and no other
+method or call; recognised by its content, `method: model-description`) has no actions and is not
+`unanalyzed`.
+
+Up-path code the scan cannot follow makes the file `unanalyzed`: a call that hands the migration object
+(the builder, `op`, `queryRunner`, `knex`, a transaction, a connection, a table object) to a helper; in PHP
+any statement of any `up()` that is not a `Schema::` operation, a `DB::` query the scan reads or a condition on
+what exists, and anywhere in it, nested code included, a static call on another class or a `->` call that does
+not start at the table object of a schema closure, `Schema::` or `DB::`; in Ruby and Elixir model or library code called on a class; a call through an entity manager or
+a connection other than an execute call; and an execute call whose argument is not one literal (a
+concatenation, a format call, an interpolated placeholder). In an alter block a column type names the added
+column (`add_column <table>.<column>`), so the plan row for it is checked like the SQL one.
+
+`destructive: yes` when any action is `destructive` or `unknown`, or a file is `unanalyzed`. Pass the files that define the touched
 tables with `--context` so type changes can be proven widening; without them a type change is destructive.
 A classification is never argued away: to make a step non-destructive, change the step.
 A destructive plan separates the phases: the destructive step sits in phase `contract` (a separate, later migration file of this change) or `deferred` (a later task), after a

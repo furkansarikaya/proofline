@@ -14,6 +14,7 @@ import path from 'node:path';
 import { Config, bytes } from './config.mjs';
 import { cfgMergeSafe } from './cfgcli.mjs';
 import { cfgCmds, cfgSet } from './configset.mjs';
+import { DB_CLIENTS_DEFAULT, DB_DEFAULTS_BEFORE, DB_MIGRATE_DEFAULT } from './commands/data.mjs';
 import { CliDie } from './cliio.mjs';
 import { KINDS, ambigNotes, discoverCommands, joinCommands, verifyCommands } from './discover.mjs';
 import { codeAudit, problemText, shaTolerant } from './codetrust.mjs';
@@ -449,6 +450,18 @@ class Install {
           const [k, from, to] = m.split(':');
           if (Config.load(w).get(k, '') === from) { try { cfgSet(w, k, to); } catch { /* the key stays */ } }
         }
+      }
+    }
+    if (p.mode === 'upgrade') {
+      // A452 (issue 488): the default database lists changed (file-writing commands are no longer refused, commands that apply, undo or wipe are). A project whose value is,
+      // byte for byte, a default an earlier version shipped moves to the new default; a value you changed is never touched (the A202 rule above, without a version bound:
+      // the old value itself is the evidence that nobody edited it).
+      const now = /** @type {Record<string, string>} */ ({ 'database.clients': DB_CLIENTS_DEFAULT, 'database.migrate_commands': DB_MIGRATE_DEFAULT });
+      for (const [k, before] of Object.entries(DB_DEFAULTS_BEFORE)) {
+        if (!before.includes(Config.load(w).get(k, ''))) continue;
+        let ok = false;
+        try { ok = cfgSet(w, k, `"${now[k]}"`) && Config.load(w).get(k, '') === now[k]; } catch { ok = false; }
+        this.plog(ok ? 'merged' : 'warn', ok ? `.agents/config.yaml (${k}: the earlier shipped default replaced by the new one)` : `config key not updated: ${k}`);
       }
     }
     this.cfgSetIf(w, 'proofline_version', u(p.version));

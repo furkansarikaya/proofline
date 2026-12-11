@@ -13,7 +13,7 @@
     },
     "down_destructive": { "description": "yes when a destructive or unknown action sits on the down (rollback) path; the up path alone decides `destructive`", "enum": ["yes", "no"] },
     "unanalyzed": {
-      "description": "non-SQL files the token scan could not understand (run-time built SQL, no recognised operation): never silently skipped, the check is UNSUPPORTED for them",
+      "description": "non-SQL files the token scan could not understand (run-time built SQL, no recognised operation, or an operation of the up path that it does not know): never silently skipped, the check is UNSUPPORTED for them",
       "type": "array",
       "items": { "type": "object", "additionalProperties": false, "required": ["file", "reason"], "properties": { "file": { "type": "string", "minLength": 1 }, "reason": { "type": "string", "minLength": 1 } } }
     },
@@ -25,7 +25,7 @@
         "required": ["file", "method"],
         "properties": {
           "file": { "type": "string", "minLength": 1 },
-          "method": { "enum": ["sql", "token-scan"] }
+          "method": { "description": "model-description: a file that describes the model and holds no migration operation (a designer file, a model snapshot); it has no actions and is never unanalyzed", "enum": ["sql", "token-scan", "model-description"] }
         }
       }
     },

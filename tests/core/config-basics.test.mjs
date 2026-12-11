@@ -7,6 +7,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { tempDir } from '../lib/tempdir.mjs';
 import { configLines } from '../../control-plane/agents/scripts/core/config.mjs';
+import { DB_DEFAULTS_BEFORE } from '../../control-plane/agents/scripts/core/commands/data.mjs';
 import { Context } from '../../control-plane/agents/scripts/core/context.mjs';
 import { doctorCommand } from '../../control-plane/agents/scripts/core/doctor.mjs';
 import { BASIC_KEYS, basicsLines } from '../../control-plane/agents/scripts/core/configbasics.mjs';
@@ -26,9 +27,16 @@ const kept = (/** @type {string[]} */ ls) => ls.filter((l) => !RETIRED.some((r) 
 /** Keys added since 0.0.195 on purpose, each with its decision; no existing key is renamed, moved or changed by them. A423: the bound of the fix rounds a failing SECRETS gate alone opens */
 const ADDED = ['review.max_secrets_fix_rounds=2'];
 const withoutAdded = (/** @type {string[]} */ ls) => ls.filter((l) => !ADDED.includes(l));
-test('the shipped config parses to exactly the keys and values of 0.0.195 (no key renamed, moved or changed), but the two keys A386 retired and the keys added since', () => {
+/** Values changed since 0.0.195 on purpose, each with its decision; the key stays where it was. A452 (issue 488): the two default lists of the database guard (`proofline upgrade` moves a project that still holds the 0.0.195 value) */
+const CHANGED = ['database.clients=', 'database.migrate_commands='];
+const keyOnly = (/** @type {string[]} */ ls) => ls.map((l) => (CHANGED.find((c) => l.startsWith(c)) ?? l));
+test('the shipped config parses to exactly the keys and values of 0.0.195 (no key renamed, moved or changed), but the two keys A386 retired, the keys added since and the two values A452 changed', () => {
   for (const a of ADDED) assert.ok(parsed(shipped).includes(a), `the added key ${a} is not in the shipped config`);
-  assert.deepEqual(withoutAdded(parsed(shipped)), kept(parsed(old)));
+  assert.deepEqual(keyOnly(withoutAdded(parsed(shipped))), keyOnly(kept(parsed(old))));
+  for (const c of CHANGED) {
+    assert.notEqual(parsed(shipped).find((l) => l.startsWith(c)), parsed(old).find((l) => l.startsWith(c)), `${c} is listed as changed but has its 0.0.195 value`);
+    assert.deepEqual(DB_DEFAULTS_BEFORE[/** @type {'database.clients'} */ (c.slice(0, -1))], [/** @type {string} */ (parsed(old).find((l) => l.startsWith(c))).slice(c.length)], `${c}: the 0.0.195 value is the earlier default the upgrade replaces`);
+  }
   assert.equal(configLines(shipped).length, kept(configLines(old)).length + ADDED.length);
   assert.equal(parsed(old).length - kept(parsed(old)).length, 2, 'the 0.0.195 text had both retired keys');
 });

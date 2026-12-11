@@ -119,6 +119,7 @@ test("non-SQL migrations: token scan, SQL in strings, comments ignored", () => {
     "m1.js:3:drop_column:first_name:destructive",
     "m1.js:5:drop_column:users.last_name:destructive",
     "m1.js:6:delete:?:destructive",
+    "m2.js:1:add_column:users.nickname:safe", // A452: a column type in an alter block is the added column a plan row names
     "m3.py:2:rename_column:user:breaking",
   ]);
 });

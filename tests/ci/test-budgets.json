@@ -1064,6 +1064,10 @@
       "test_ms": 15000,
       "suite_ms": 55000
     },
+    "tests/hook/db-migrate-commands.test.mjs": {
+      "test_ms": 5500,
+      "suite_ms": 35000
+    },
     "tests/hook/fscase.test.mjs": {
       "test_ms": 20000,
       "suite_ms": 20000
@@ -1209,6 +1213,10 @@
       "suite_ms": 10000
     },
     "tests/skills/check-shared.test.mjs": {
+      "test_ms": 2000,
+      "suite_ms": 10000
+    },
+    "tests/skills/classify-migration-formats.test.mjs": {
       "test_ms": 2000,
       "suite_ms": 10000
     },

@@ -1,0 +1,14 @@
+databaseChangeLog:
+  - changeSet:
+      id: 3
+      author: dev
+      changes:
+        - dropTable:
+            tableName: legacy_items
+      rollback:
+        - createTable:
+            tableName: legacy_items
+            columns:
+              - column:
+                  name: id
+                  type: int

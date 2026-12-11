@@ -48,6 +48,6 @@ needs the lead's amendment and, for a destructive change, a new user approval) o
 
 `reviews/data-design/REVIEW.md` (artifact and ledger in one; a restart re-reads it): the exact command, the classifier JSON (or its path), the validator output
 verbatim, then one row per finding. Result header: `ROLE: reviewer`, `FOCUS: data`, `RESULT` per the table,
-`CONFIDENCE: high` (all changed files `method: sql`) or `medium` (any `token-scan`), `ARTIFACT:
+`CONFIDENCE: high` (all changed files `method: sql`; a `model-description` file does not count) or `medium` (any `token-scan`), `ARTIFACT:
 reviews/data-design/REVIEW.md <sha256>`. Findings table rows: `| REVIEW_DATA-<n> | blocking | <file:line> | <validator
 message> (code <code>) | validate-data.mjs output |`.

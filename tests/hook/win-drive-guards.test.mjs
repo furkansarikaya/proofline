@@ -49,6 +49,7 @@ before(() => {
   if (!onWindows) { mk('w/repo'); mk('D:/other'); }
   writeFileSync(F('proj/file.txt'), 'x\n');
   writeFileSync(F('proj/var/data/dev.sqlite'), 'x\n');
+  for (const f of ['proj/db.db', 'proj/prod.data', 'proj/var/data/w.sqlite']) writeFileSync(F(f), 'x\n'); // A452: a name that matches by letter case alone is the database file when a file is there
   writeFileSync(F('x/kill.sh'), `#!/bin/sh\n${['pk', 'ill'].join('')} node\n`);
   writeFileSync(F('x/ok.sh'), '#!/bin/sh\necho hi\n');
   if (!onWindows) writeFileSync(F('w/repo/file.txt'), 'x\n');

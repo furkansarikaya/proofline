@@ -74,6 +74,40 @@ export function scratchPath(ctx, p0) {
   return true;
 }
 
+/** The file system calls of the case exemption, replaceable by a test that counts them (A452). */
+const caseFs = { statSync };
+/** @param {{ statSync: typeof statSync }} ops */
+export function useCaseFs(ops) { const prev = caseFs.statSync; caseFs.statSync = ops.statSync; return { statSync: prev }; }
+/** At most this many tokens of one hook call are looked up; any further one is the database file (fail closed). */
+const CASE_DIR_CAP = 64;
+
+/**
+ * A452 (issue 488): a token that is a database file name ONLY because letter case is not held against it (`src/App.Db` for `*.db` on a volume that folds case, on a Windows host,
+ * or in the lower-case second pass) names no database file in one case only: a directory is there (`cd src/App.Db`, `dotnet build src/App.Db`). Anything else is the database file:
+ * a file, a pattern (`data/*.DB`), a path nothing exists under (a command may create it), also a bare name given to an option (`-n App.Db`). The answer is one `stat` per distinct token as
+ * typed, memoised for the hook call (the lower-case second pass reuses the answer of the typed spelling), and after CASE_DIR_CAP lookups the rest are refused. The spelling the config itself names never comes here.
+ * @param {import('../lib/context.mjs').HookContext} ctx @param {string} tok
+ */
+function caseOnlyDirectory(ctx, tok) {
+  const p = tok.replace(/\\/g, '/');
+  if (/[*?[]/.test(p)) return false;
+  const abs = isAbsPath(p) ? p : `${posix(ctx.cwd || process.cwd())}/${p}`;
+  const st = /** @type {any} */ (stateOf(ctx));
+  st.caseDirs ??= new Map(); // the token as typed -> the answer
+  st.caseFolded ??= new Map(); // its fold spelling -> the answer: the lower-case second pass reuses it instead of a second stat
+  st.caseStats ??= 0;
+  const lower = /** @type {any} */ (ctx).lower === true;
+  const fk = fold(abs);
+  if (lower ? st.caseFolded.has(fk) : st.caseDirs.has(abs)) return lower ? st.caseFolded.get(fk) : st.caseDirs.get(abs);
+  if (st.caseStats >= CASE_DIR_CAP) return false;
+  st.caseStats++;
+  let dir = false;
+  try { dir = caseFs.statSync(abs).isDirectory(); } catch { dir = false; }
+  if (!lower) st.caseDirs.set(abs, dir);
+  st.caseFolded.set(fk, (st.caseFolded.get(fk) ?? true) && dir); // two typed spellings of one fold spelling: a directory only when both are
+  return dir;
+}
+
 /** `db_is_path TOKEN`. @param {import('../lib/context.mjs').HookContext} ctx @param {string} tok0 */
 function dbIsPath(ctx, tok0) {
   // A271: on a Windows host the token is read in one spelling (backslashes, `C:\x`, `/c/x`, `\\srv\share\x`, trailing dots) and compared without case
@@ -89,20 +123,26 @@ function dbIsPath(ctx, tok0) {
     try { long = posix(realpathSync.native(isAbsPath(sp) ? sp : `${ctx.cwd ?? ''}/${sp}`)); } catch { /* not there */ }
     if (long !== '') toks.push(low(long)); else alias = true;
   }
-  for (const g0 of stateOf(ctx).dbPaths.split(/[ \t\n]+/).filter((x) => x !== '')) {
+  const entries = stateOf(ctx).dbPaths.split(/[ \t\n]+/).filter((x) => x !== '');
+  /** @param {string} g @param {string} tok */
+  const matches = (g, tok) => (g.includes('/') ? (globMatch(g, tok) || globMatch(`*/${g}`, tok)) : globMatch(g, tok.slice(tok.lastIndexOf('/') + 1)));
+  // A452: the second pass has lower-cased the command, so a name the command did not spell this way matches by its letter case alone
+  const typed = /** @type {any} */ (ctx).lower === true && typeof /** @type {any} */ (ctx).unfolded === 'string' ? /** @type {string} */ (/** @type {any} */ (ctx).unfolded) : null;
+  for (const g0 of entries) {
     const g = w ? g0.replace(/\\/g, '/').replace(/[A-Z]/g, (c) => c.toLowerCase()) : g0;
     for (const tok of toks) {
-      if (g.includes('/')) { if (globMatch(g, tok) || globMatch(`*/${g}`, tok)) return true; } else if (globMatch(g, tok.slice(tok.lastIndexOf('/') + 1))) return true;
+      if (!matches(g, tok)) continue;
+      // the configured spelling is a database file whatever is there: the entry as written or in lower case (a Windows host), the name as typed (the second pass)
+      const asWritten = w ? [sp, tok0.replace(/\\/g, '/')].some((t) => matches(g, t) || matches(g0.replace(/\\/g, '/'), t)) : (typed === null || typed.includes(tok0));
+      if (asWritten || !caseOnlyDirectory(ctx, w ? sp : tok0)) return true;
     }
     if (alias && isAliasOf(g, (toks[0] ?? '').slice((toks[0] ?? '').lastIndexOf('/') + 1))) return true;
   }
   // A278: on a volume that folds case (and any Unicode normalization form) `DATA.DB` is the file `*.db` names; the probe runs only for a token that matches in the fold spelling alone
   if (!w) {
     const ft = fold(tok0);
-    for (const g0 of stateOf(ctx).dbPaths.split(/[ \t\n]+/).filter((x) => x !== '')) {
-      const g = fold(g0);
-      const hit = g.includes('/') ? (globMatch(g, ft) || globMatch(`*/${g}`, ft)) : globMatch(g, ft.slice(ft.lastIndexOf('/') + 1));
-      if (hit && insensitiveAt(isAbsPath(tok0) ? tok0 : `${ctx.cwd ?? '.'}/${tok0}`)) return true;
+    for (const g0 of entries) {
+      if (matches(fold(g0), ft) && insensitiveAt(isAbsPath(tok0) ? tok0 : `${ctx.cwd ?? '.'}/${tok0}`) && !caseOnlyDirectory(ctx, tok0)) return true;
     }
   }
   return false;
@@ -191,12 +231,14 @@ export async function dbGuardCmd(ctx, scan) {
       } else deny(`${cw} is a database client; no agent connects to a database while a run is open (a test suite builds its own throwaway database)`);
     }
     const joined = `${cw} ${args.replace(/\n/g, ' ')}`;
+    // A452: also the form in which a quoted word with blanks stays one word (`--project "My App"`), so an option value cannot hide the subcommand; either form matching refuses
+    const quoted = `${cw} ${args.split('\n').map((t) => t.replace(/[ \t]/g, '\u00a0')).join(' ')}`;
     // A278: on a volume that folds case `Prisma migrate reset` and `python3 Manage.py migrate` are the configured commands at any position: the pattern is read without case, and the text also in its fold spelling
     const folds = foldCommands(ctx, joined);
-    const joinedF = folds ? fold(joined) : joined;
+    const forms = [joined, quoted, ...(folds ? [fold(joined), fold(quoted)] : [])];
     for (const pat of st.dbMigrate) {
       const re = ereToJs(pat, folds ? 'i' : '');
-      if (re && (grepq(re, joined) || (folds && grepq(re, joinedF)))) {
+      if (re && forms.some((f) => grepq(re, f))) {
         deny(`'${cw}' runs a migration, seed or schema command (matches database.migrate_commands). No agent runs one in any environment: the project's test command exercises migrations on the suite's own throwaway database, and applying a destructive step is the user's decision after the destructive approval`);
       }
     }
