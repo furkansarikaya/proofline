@@ -1,0 +1,12 @@
+tasks:
+  adapter: markdown
+  dir: .agents/tasks
+design_docs:
+  architecture: docs/design/ARCHITECTURE.md
+pipelines:
+  STANDARD:
+    max_scope_paths: 15
+  COMPLEX:
+    max_scope_paths: 15
+  CRITICAL:
+    max_scope_paths: 12

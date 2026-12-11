@@ -609,3 +609,222 @@ test("A459 review: a criterion number below 1 or with a leading zero is an error
   const fenced = validate(SPLIT.replace("Moved to: GH-9 (AC-3, AC-4)", "```\nMoved to: GH-9 (AC-3, AC-4)\n```")).errors.join("\n");
   assert.match(fenced, /AC-3 is missing/);
 });
+
+// ---- A460 (issue 479): the scope estimate of the split ------------------------------------------------------------------------------------------------------------------------------
+// The fixtures (tests/skills/fixtures/task-author-scope/<name>/) are the projects split mode reads (config.yaml, ARCHITECTURE.md) and the split output the skill must produce for them
+// (expected/: SPLIT.md with the `## Scope estimate` table, the task files, and the planned paths per task as the skill writes them for scope-estimate.mjs). No model runs here: the
+// helper's output and the validators are checked on that hand-written output. `modules`: 37 counted paths over the COMPLEX limit of 15, proposed as three tasks (AC-1, AC-2);
+// `no-paths`: the design document names modules only (AC-4); `pattern`: one change in four modules, 20 counted paths kept as one task (AC-5).
+import { pathToFileURL } from "node:url";
+import { readdirSync, copyFileSync } from "node:fs";
+import { Context } from "../../control-plane/agents/scripts/core/context.mjs";
+import { PathKinds, EXECUTABLE_CODE_DEFAULT as CORE_EXEC } from "../../control-plane/agents/scripts/core/pathkind.mjs";
+import { FIXTURE_GLOBS as CORE_FIXTURE, TEST_PATH_GLOBS as CORE_TEST } from "../../control-plane/agents/scripts/core/testpaths.mjs";
+
+const ESTIMATE = fileURLToPath(new URL("../../skills/task-author/scripts/scope-estimate.mjs", import.meta.url));
+const est = await import(pathToFileURL(ESTIMATE).href);
+const SCOPE_FX = fileURLToPath(new URL("fixtures/task-author-scope/", import.meta.url));
+const REPO = fileURLToPath(new URL("../../", import.meta.url));
+
+/** A project in a temporary folder: .agents/config.yaml, the ecosystem definition, docs/design/ARCHITECTURE.md and marker files at the root. */
+function scopeProject(configText, markers = [], arch = null) {
+  const d = tempDir("se-");
+  mkdirSync(join(d, ".agents", "scripts"), { recursive: true });
+  writeFileSync(join(d, ".agents", "config.yaml"), configText);
+  copyFileSync(join(REPO, "control-plane/agents/ecosystems.json"), join(d, ".agents", "ecosystems.json"));
+  for (const m of markers) { mkdirSync(join(d, m, ".."), { recursive: true }); writeFileSync(join(d, m), "x\n"); }
+  if (arch !== null) { mkdirSync(join(d, "docs", "design"), { recursive: true }); writeFileSync(join(d, "docs", "design", "ARCHITECTURE.md"), arch); }
+  return d;
+}
+const runEstimate = (args) => spawnSync(process.execPath, [ESTIMATE, ...args], { encoding: "utf8" });
+/** The planned paths a design document lists: the backticked repository paths under its `## Planned paths` heading (a module name is no path). */
+function plannedPaths(md) {
+  const lines = md.split(/\r?\n/); const at = lines.indexOf("## Planned paths");
+  if (at < 0) return [];
+  const end = lines.findIndex((l, i) => i > at && /^## /.test(l));
+  return lines.slice(at + 1, end < 0 ? lines.length : end).flatMap((l) => [...l.matchAll(/`([^`\s]+\/[^`\s]+\.[A-Za-z0-9]+)`/g)].map((m) => m[1]));
+}
+/** The rows of the `## Scope estimate` table of a split output; the header must be the documented one. */
+function estimateRows(split) {
+  const lines = split.split(/\r?\n/); const at = lines.indexOf("## Scope estimate");
+  assert.ok(at >= 0, "the split output has no ## Scope estimate section");
+  const t = lines.slice(at + 1).filter((l) => l.startsWith("|"));
+  const end = lines.slice(at + 1).findIndex((l) => /^## /.test(l));
+  const table = lines.slice(at + 1, end < 0 ? undefined : at + 1 + end).filter((l) => l.startsWith("|"));
+  assert.ok(t.length >= 3);
+  assert.equal(table[0], "| task | estimated counted paths | limit | basis |");
+  assert.match(table[1], /^\|(-+\|){4}$/);
+  return table.slice(2).map((l) => { const [task, n, limit, basis] = l.slice(1, -1).split("|").map((c) => c.trim()); return { task, n, limit, basis }; });
+}
+const fx = (name, ...p) => join(SCOPE_FX, name, ...p);
+const taskFiles = (name) => readdirSync(fx(name, "expected", "tasks")).filter((f) => f.endsWith(".md")).sort();
+
+test("A460 (#479 AC-7): the helper's copy of the freeze's counting agrees with the core over a table of paths, in projects of several ecosystems and with the shipped config", () => {
+  assert.equal(est.TEST_PATH_GLOBS, CORE_TEST); assert.equal(est.FIXTURE_GLOBS, CORE_FIXTURE); assert.equal(est.EXECUTABLE_CODE_DEFAULT, CORE_EXEC);
+  const shipped = readFileSync(join(REPO, "control-plane/agents/config.yaml"), "utf8");
+  const TABLE = [
+    "src/Menu.Persistence/MenuDbContext.cs", "src/Menu.Persistence/Migrations/20261210120000_Init.cs", "src/Menu.Persistence/Migrations/20261210120000_Init.Designer.cs",
+    "src/Menu.Persistence/Migrations/MenuDbContextModelSnapshot.cs", "src/Menu.Tests/MenuTests.cs", "tests/Menu.Tests/MenuTests.cs", "src/Menu.Persistence/Menu.Persistence.csproj",
+    "docs/design/ARCHITECTURE.md", "docs/adr/0001-modules.md", "src/notes.md", "README.md", "content/blog/post.mdx", "src/app/page.tsx", "src/app/page.test.tsx", "tests/fixtures/menu.json",
+    "tests/fixtures/setup.js", "fixtures/data.json", "src/__snapshots__/x.snap", "src/auth/login.test.ts", "src/auth/login.ts", "spec/models/menu_spec.rb", "lib/tests.py",
+    "db/migrate/20260101_add.rb", "migrations/0001_init.sql", "src/config.ts", "src/menu.config.test.js", "package-lock.json", ".github/workflows/ci.yml", "src/LoadTest.Core/Runner.cs",
+    "cypress/support/commands.ts", "app/models/menu.rb", "public/logo.svg", "src/styles.css", "Dockerfile", "src/Api/appsettings.json", "internal/menu/menu_test.go", "testdata/x.go",
+    "db/migrate/20260101_menu_test.rb", "test/dummy/db/migrate/20260101_menu.rb", "src/App/Migrations/20261210120000_AddTest.cs",
+  ];
+  const projects = [
+    ["", shipped, []], ["dotnet", shipped, ["App.sln"]], ["npm", shipped, ["package.json"]], ["python", shipped, ["pyproject.toml"]], ["ruby", shipped, ["Gemfile"]], ["go", shipped, ["go.mod"]],
+    ["README at the root (a glob word of doc_paths expands to it, as in the core)", shipped, ["README.md", "App.sln"]],
+    ["a doc_paths class with a matching root file", "verification:\n  doc_paths: \"docs/ *.md [Cc]hangelog*\"\n", ["Changelog.txt", "App.sln"]],
+    ["a doc_paths glob with a slash (the core refuses it)", "verification:\n  doc_paths: \"docs/ content/*.md\"\n", ["App.sln"]],
+    ["an architecture document glob with a slash (the core refuses it)", "design_docs:\n  architecture: docs/arch/*.md\n", ["App.sln"]],
+    ["a project's own settings", "review:\n  executable_code: \"*.cs *.ts\"\n  risky_paths: \"**/billing/**\"\nverification:\n  doc_paths: docs/ content/ *.md\nknowledge_scope_root: docs/design/\ndesign_docs:\n  adr_dir: docs/decisions/\n  design:\n    surfaces:\n      web:\n        doc: docs/ui/WEB.md\n", ["App.sln"]],
+  ];
+  const bad = [];
+  for (const [label, cfg, markers] of projects) {
+    const d = scopeProject(cfg, markers);
+    const s = join(d, ".agents", "scripts", "agent.sh");
+    const pk = new PathKinds(new Context({ env: {}, cwd: d, scriptPath: s, stdout: { write() {} }, stderr: { write() {} } }, s));
+    const { kindOf, refused } = est.classifier({ root: d, config: est.configValues(cfg) });
+    let coreRefused = false;
+    for (const p of [...TABLE, "docs/ui/WEB.md", "docs/decisions/0002.md", "src/billing/InvoiceTests.cs", "Changelog.txt", "changelog.md", "content/page.md", "docs/arch/x.md"]) {
+      // a config word the core refuses throws "input not supported" (the freeze cannot run); the helper gives such a path no kind
+      let pathKind; try { pathKind = pk.pathKind(p); } catch (e) { if (!/not supported/.test(String(e?.message))) throw e; pathKind = "unclassified"; coreRefused = true; }
+      const kind = pk.testOrFixture(p) ? "test|fixture" : pk.generated(p) ? "generated" : pathKind;   // core/batchplan.mjs
+      const counted = pathKind === "code" && !pk.testOrFixture(p) && !pk.generated(p);   // core/freeze.mjs, the plan claiming no kind
+      const k = kindOf(p);
+      if ((k === "code") !== counted || (["test", "fixture"].includes(k) ? "test|fixture" : k) !== kind) bad.push(`${label || "(no ecosystem)"} ${p}: core ${kind}, helper ${k}`);
+    }
+    if (coreRefused !== (refused.length > 0)) bad.push(`${label}: core refused ${coreRefused}, helper refused ${refused.join("; ")}`);
+    if (label.startsWith("a doc_paths class")) assert.equal(kindOf("Changelog.txt"), "content");
+  }
+  assert.deepEqual(bad, [], bad.join("\n"));
+});
+
+test("A460 (#479 AC-7): scope-estimate prints the counted paths, the others by kind and the limit with its source; over the limit it still exits 0 and it writes nothing", () => {
+  const d = scopeProject("pipelines:\n  COMPLEX:\n    max_scope_paths: 3\n", ["App.sln"]);
+  const list = join(d, "planned.paths");
+  // CRLF, a bullet, backticks, a ./ prefix, a comment and a repeated path are read as the same list
+  writeFileSync(list, "# Menu module\r\n- `src/Menu/MenuDbContext.cs`\r\n./src/Menu/Dish.cs\r\nsrc/Menu/Dish.cs\r\nsrc/Menu/Repo.cs\r\nsrc/Menu/Migrations/1_X.Designer.cs\r\ntests/Menu.Tests/DishTests.cs\r\ntests/fixtures/dishes.json\r\ndocs/design/DATA.md\r\nsrc/Host/Program.cs\r\n");
+  const before = readdirSync(d).sort().join();
+  const r = runEstimate([list, "--class", "COMPLEX", "--config", join(d, ".agents", "config.yaml")]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^scope estimate \(an estimate, never a gate\): 4 counted paths, limit 3 for COMPLEX \(pipelines\.COMPLEX\.max_scope_paths of .*config\.yaml\)\n/);
+  assert.match(r.stdout, /counted \(code\):\n  src\/Menu\/MenuDbContext\.cs\n  src\/Menu\/Dish\.cs\n  src\/Menu\/Repo\.cs\n  src\/Host\/Program\.cs\n/);
+  assert.match(r.stdout, /not counted, test \(1\):\n  tests\/Menu\.Tests\/DishTests\.cs\nnot counted, fixture \(1\):\n  tests\/fixtures\/dishes\.json\nnot counted, generated \(1\):\n  src\/Menu\/Migrations\/1_X\.Designer\.cs\nnot counted, content \(1\):\n  docs\/design\/DATA\.md\n/);
+  assert.match(r.stdout, /over the limit by 1: propose the task split/);
+  assert.equal(readdirSync(d).sort().join(), before, "the helper wrote a file");
+  const j = JSON.parse(runEstimate([list, "--class", "COMPLEX", "--limit", "4", "--root", d, "--json"]).stdout);
+  assert.deepEqual([j.limit, j.limit_source, j.counted.length, j.over, j.excluded.generated], [4, "--limit", 4, false, ["src/Menu/Migrations/1_X.Designer.cs"]]);
+  // no default is guessed: without a limit it says how to give one; a config without the key names the freeze's own value and says so
+  const none = runEstimate([list, "--class", "COMPLEX"]);
+  assert.equal(none.status, 2); assert.match(none.stderr, /give the limit: --limit <n>, or --config/);
+  // a config word the core refuses (the freeze stops with "input not supported"): named, and the paths that need the document check get no kind instead of a wrong one
+  const rf = scopeProject("design_docs:\n  architecture: docs/arch/*.md\n");
+  const r3 = runEstimate([list, "--class", "COMPLEX", "--config", join(rf, ".agents", "config.yaml")]);
+  assert.equal(r3.status, 0);
+  assert.match(r3.stdout, /; 1 paths not classified: the estimate is incomplete\nthe freeze will refuse this config value \(input not supported\): design_docs\.architecture: `docs\/arch\/\*\.md` is a glob with a slash or a leading dot;/);
+  assert.match(r3.stdout, /not counted, unclassified \(1\):\n  docs\/design\/DATA\.md\n/);
+  const r2 = runEstimate([list, "--class", "STANDARD", "--config", join(d, ".agents", "config.yaml")]);
+  assert.match(r2.stdout, /limit 15 for STANDARD \(pipelines\.STANDARD\.max_scope_paths is not set in .*; 15 is the freeze's value for a class without the key \(core\/freeze\.mjs\)\)/);
+  assert.equal(runEstimate([list, "--class", "HUGE", "--limit", "3"]).status, 2);
+});
+
+test("A460 review (#479): a line that is not one path is not counted but listed with its number, and the totals say the estimate is incomplete; paths are normalised before repeats are dropped", () => {
+  const text = ["src\\orders\\a.ts", "src/orders/", "./src/x.ts", "././src/x.ts", "src/x.ts", "", "# comment", "src/my file.ts", "- `src/b.ts` — the repository", "* src/c.ts",
+    "`src/d.ts`, `src/e.ts`", "src/x.ts ", ".\\src\\y.ts", "src//z.ts", "src/./w.ts", "src/z.ts", "\tsrc/tab.ts", "1. `src/f.ts`", "- `tests/a.test.ts` — the test", "C:\\x\\y.cs", "../outside/x.cs", "/abs/p.ts"].join("\r\n");
+  const r = est.readPaths(text);
+  assert.deepEqual(r.paths, ["src/orders/a.ts", "src/x.ts", "src/c.ts", "src/y.ts", "src/z.ts", "src/w.ts", "src/tab.ts", "src/f.ts"]);
+  assert.deepEqual(r.notRead.map((l) => l.line), [2, 8, 9, 11, 19, 20, 21, 22]);
+  assert.equal(r.notRead[3].text, "`src/d.ts`, `src/e.ts`");
+  const d = tempDir("se-odd-"); const list = join(d, "odd.paths"); writeFileSync(list, text);
+  const out = runEstimate([list, "--class", "COMPLEX", "--limit", "3", "--root", d]);
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /^scope estimate \(an estimate, never a gate\): 8 counted paths, limit 3 for COMPLEX \(--limit\); 8 lines not read as a path: the estimate is incomplete\n/);
+  assert.match(out.stdout, /lines not read as a path \(8; one path per line\):\n  line 2: src\/orders\/\n  line 8: src\/my file\.ts\n  line 9: - `src\/b\.ts` — the repository\n  line 11: `src\/d\.ts`, `src\/e\.ts`\n/);
+  assert.deepEqual(JSON.parse(runEstimate([list, "--class", "COMPLEX", "--limit", "3", "--root", d, "--json"]).stdout).not_read.length, 8);
+  assert.match(readFileSync(join(REPO, "skills/task-author/references/SCOPE-ESTIMATE.md"), "utf8"), /a line that is not one path .* is not counted: the helper lists it with its line number/);
+});
+
+test("A460 (#479 AC-1, AC-2): a task over the COMPLEX limit is proposed already split; the table holds the helper's numbers and the parts are valid drafts with depends_on from the content", () => {
+  const arch = readFileSync(fx("modules", "ARCHITECTURE.md"), "utf8");
+  const d = scopeProject(readFileSync(fx("modules", "config.yaml"), "utf8"), ["App.sln"], arch);
+  const cfg = join(d, ".agents", "config.yaml");
+  const whole = plannedPaths(arch);
+  assert.equal(whole.length, 52);
+  writeFileSync(join(d, "whole.paths"), whole.join("\n"));
+  const all = JSON.parse(runEstimate([join(d, "whole.paths"), "--class", "COMPLEX", "--config", cfg, "--json"]).stdout);
+  assert.deepEqual([all.counted.length, all.limit, all.over], [37, 15, true]);
+  const split = readFileSync(fx("modules", "expected", "SPLIT.md"), "utf8");
+  assert.match(split, /^The whole request: 37 counted paths, over the COMPLEX limit of 15; proposed as TASK-001, TASK-002 and TASK-003\.$/m);
+  const rows = estimateRows(split);
+  const files = taskFiles("modules");
+  assert.deepEqual(rows.map((r) => r.task), files.map((f) => f.slice(0, 8)), "one row per proposed task");
+  const parts = [];
+  for (const row of rows) {
+    const p = fx("modules", "expected", "paths", `${row.task}.txt`);
+    parts.push(...est.readPaths(readFileSync(p, "utf8")).paths);
+    const j = JSON.parse(runEstimate([p, "--class", "COMPLEX", "--config", cfg, "--root", d, "--json"]).stdout);
+    assert.equal(row.n, String(j.counted.length), `${row.task}: the table says ${row.n}, the helper counts ${j.counted.length}`);
+    assert.equal(row.limit, "15 (COMPLEX)"); assert.equal(j.over, false, row.task);
+    assert.match(row.basis, /^docs\/design\/ARCHITECTURE\.md ## Planned paths: /);
+  }
+  assert.deepEqual([...parts].sort(), [...whole].sort(), "every planned path is in exactly one part");
+  for (const f of files) {
+    const text = readFileSync(fx("modules", "expected", "tasks", f), "utf8");
+    const v = validate(text);
+    assert.deepEqual([v.errors, v.warnings], [[], []], f);
+    assert.match(text, /^- AC-1: /m, `${f}: a part never written before is numbered from AC-1`);
+  }
+  const deps = checkDeps(fx("modules", "expected", "tasks"));
+  assert.deepEqual(deps.errors, []);
+  assert.deepEqual(deps.edges.map((e) => e.join(">")).sort(), ["TASK-002>TASK-001", "TASK-003>TASK-001"]);
+  assert.match(split, /## Dependency check\n\n\| task \| depends_on \| reason \(from the content\) \|/);
+});
+
+test("A460 (#479 AC-4): no design document lists the planned paths: no estimate is guessed, the task carries the Assumption line and is not split", () => {
+  assert.deepEqual(plannedPaths(readFileSync(fx("no-paths", "ARCHITECTURE.md"), "utf8")), [], "a module name was taken for a path");
+  const rows = estimateRows(readFileSync(fx("no-paths", "expected", "SPLIT.md"), "utf8"));
+  assert.deepEqual(rows.map((r) => [r.task, r.n, r.limit]), [["TASK-001", "unavailable", "15 (COMPLEX)"]]);
+  assert.match(rows[0].basis, /^no design document lists the planned paths/);
+  const files = taskFiles("no-paths");
+  assert.equal(files.length, 1);
+  const text = readFileSync(fx("no-paths", "expected", "tasks", files[0]), "utf8");
+  assert.deepEqual(validate(text).errors, []);
+  const ctx = text.slice(text.indexOf("## Context"), text.indexOf("## Acceptance criteria"));
+  assert.match(ctx, /^Assumption: scope estimate unavailable: no design document lists the planned paths$/m);
+});
+
+test("A460 (#479 AC-5): one pattern repeated in four modules is over the limit and stays one task: the basis says pattern x 4 and the Assumption line names the freeze question and its expected answer", () => {
+  const arch = readFileSync(fx("pattern", "ARCHITECTURE.md"), "utf8");
+  const d = scopeProject(readFileSync(fx("pattern", "config.yaml"), "utf8"), ["App.sln"], arch);
+  const list = fx("pattern", "expected", "paths", "TASK-001.txt");
+  assert.deepEqual(est.readPaths(readFileSync(list, "utf8")).paths, plannedPaths(arch));
+  const j = JSON.parse(runEstimate([list, "--class", "COMPLEX", "--config", join(d, ".agents", "config.yaml"), "--json"]).stdout);
+  assert.deepEqual([j.counted.length, j.over, j.excluded.test.length, j.excluded.generated.length], [20, true, 4, 8]);
+  const rows = estimateRows(readFileSync(fx("pattern", "expected", "SPLIT.md"), "utf8"));
+  assert.deepEqual(rows.map((r) => [r.task, r.n, r.limit]), [["TASK-001", "20", "15 (COMPLEX)"]]);
+  assert.match(rows[0].basis, /pattern x 4/);
+  const files = taskFiles("pattern");
+  assert.equal(files.length, 1, "the pattern was split only to get under the limit");
+  const text = readFileSync(fx("pattern", "expected", "tasks", files[0]), "utf8");
+  assert.deepEqual(validate(text).errors, []);
+  const ctx = text.slice(text.indexOf("## Context"), text.indexOf("## Acceptance criteria"));
+  assert.match(ctx, /^Assumption: the scope estimate \(20 counted paths\) is over the COMPLEX limit of 15 only because one pattern repeats \(pattern x 4\); the task is not split for its size, the freeze may ask the split question, and `proceed without splitting` is the expected answer\.$/m);
+  // the line is the reference's template, filled in
+  const tpl = readFileSync(join(REPO, "skills/task-author/references/SCOPE-ESTIMATE.md"), "utf8");
+  assert.ok(tpl.includes("    Assumption: the scope estimate (<n> counted paths) is over the <CLASS> limit of <limit> only because one pattern repeats (pattern x <N>); the task is not split for its size, the freeze may ask the split question, and `proceed without splitting` is the expected answer.\n"));
+});
+
+test("A460 (#479 AC-3, AC-6): the numbers follow creation order and depends_on sets the order of work, said once in task-sources.md, once in workflow.md's scope-limit paragraph and once in the skill", () => {
+  const once = (text, re, where) => assert.equal((text.match(new RegExp(re.source, "g")) ?? []).length, 1, where);
+  const sources = readFileSync(join(REPO, "docs/concepts/task-sources.md"), "utf8");
+  once(sources, /opened one after another in dependency order .*so a tracker gives them consecutive numbers\. The number never sets the order of work: `depends_on` does/, "task-sources.md");
+  const workflow = readFileSync(join(REPO, "docs/concepts/workflow.md"), "utf8");
+  const para = workflow.split("\n").find((l) => l.startsWith("A plan with more scope paths than `pipelines.<CLASS>.max_scope_paths`")) ?? "";
+  once(para, /When a run still needs a split, the new task takes the next free tracker number and `depends_on` sets the order/, "workflow.md");
+  assert.match(para, /only the user's answer `proceed without splitting` lets it continue/);
+  assert.match(readFileSync(join(REPO, "skills/task-author/SKILL.md"), "utf8"), /^- \*\*Split\.\*\* .*each deliverable alone/m, "the one-task-per-deliverable rule");
+  const skill = ["SKILL.md", ...readdirSync(join(REPO, "skills/task-author/references")).filter((f) => f.endsWith(".md")).map((f) => `references/${f}`)].map((f) => readFileSync(join(REPO, "skills/task-author", f), "utf8")).join("\n");
+  once(skill, /so a tracker gives them consecutive numbers; the order of work is `depends_on`, never the number/, "task-author skill text");
+  once(skill, /the freeze's split question, the answer `proceed without splitting` and the standing preference `proceed-unsplit` are unchanged; the new task takes the next free tracker number/, "task-author skill text");
+});

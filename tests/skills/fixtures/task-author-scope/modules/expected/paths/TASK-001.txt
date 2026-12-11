@@ -1,0 +1,12 @@
+src/BuildingBlocks/BuildingBlocks.csproj
+src/BuildingBlocks/Persistence/ModuleDbContext.cs
+src/BuildingBlocks/Persistence/UnitOfWork.cs
+src/BuildingBlocks/Persistence/OutboxMessage.cs
+src/BuildingBlocks/Persistence/PersistenceRegistration.cs
+tests/BuildingBlocks.Tests/UnitOfWorkTests.cs
+src/Host/Host.csproj
+src/Host/Program.cs
+src/Host/ModuleRegistration.cs
+src/Host/appsettings.json
+tests/Host.Tests/StartupTests.cs
+docs/design/DATA.md
