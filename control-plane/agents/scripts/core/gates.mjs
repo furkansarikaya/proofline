@@ -921,14 +921,15 @@ function fileIdentity(f) { try { const st = statSync(f, { bigint: true }); retur
 
 /**
  * Whether a path a gate record binds (its artifact, its unsupported evidence, a file its result cites; normalized by `runRelPath`) is the run file REL or a submitted version of it.
- * THE comparison of A451, used by the amend and by the DONE scan (review round 2). A match by spelling (letter case ignored) or by the snapshot name pattern binds; so does file
+ * THE comparison of A451, used by the amend and by the DONE scan (review round 2). A match by spelling (ASCII letter case ignored) or by the snapshot name pattern binds; so does file
  * identity: the bound path and REL, or one of REL's submitted versions, are the same file on disk, however the path is spelled (a volume that folds letter case or other characters, a
  * link). Fail closed: a bound path that names no readable file binds every run file, so its gate runs again. @param {string} dir the run folder @param {string} bound @param {string} rel
  */
 export function bindsRunFile(dir, bound, rel) {
   if (bound === '') return false;
   const snap = snapshotsOf(rel);
-  if (bound.toLowerCase() === rel.toLowerCase() || snap.test(bound)) return true;
+  // ASCII letters only (the core never maps a whole byte string with the locale's case tables): a difference in any other letter is left to the file identity below
+  if (asciiLower(bound) === asciiLower(rel) || snap.test(bound)) return true;
   const idb = fileIdentity(`${dir}/${bound}`);
   if (idb === null) return true;
   let names = []; try { names = readdirSync(`${dir}/reports/snapshots`); } catch { /* none */ }

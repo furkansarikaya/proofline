@@ -3,6 +3,7 @@
 // formats and the order of the checks and writes are those of agent.sh 0.0.47.
 import { mkdirSync, readdirSync, writeFileSync, copyFileSync, existsSync } from 'node:fs';
 import { now } from './clock.mjs';
+import { asciiLower } from './shellglob.mjs';
 import { fail, ProoflineError } from './errors.mjs';
 import { findApproval, kindSlug, pendingRequest, approvalExample, approvalsDirOf } from './approvals.mjs';
 import { approvalTarget, mutantNeedFor, mutationBudget, requestApproval, runLanguage, nextNum, consumeApproval, requireLead, requireOpenRun } from './approve.mjs';
@@ -133,8 +134,9 @@ function onDiskSpelling(dir, rel) {
   let cur = dir; let differs = false; /** @type {string[]} */ const real = [];
   for (const part of rel.split('/')) {
     let names = []; try { names = readdirSync(cur); } catch { return ''; }
-    const hit = names.includes(part) ? part : names.find((n) => n.toLowerCase() === part.toLowerCase());
-    if (hit === undefined) return '';
+    const hit = names.includes(part) ? part : names.find((n) => asciiLower(n) === asciiLower(part));
+    // no entry of that spelling (ASCII letter case aside), yet the volume opens the path: it folds another letter, so the spelling differs from the entry it found (fail closed)
+    if (hit === undefined) { if (!existsSync(`${cur}/${part}`)) return ''; differs = true; real.push(part); cur = `${cur}/${part}`; continue; }
     if (hit !== part) differs = true;
     real.push(hit); cur = `${cur}/${hit}`;
   }

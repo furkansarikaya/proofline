@@ -292,6 +292,11 @@ test('attack: the code-free amend takes no other run file and lets no tree chang
   }
   // a run path spelled in another letter case than the file the run holds is refused for its spelling, whether or not the volume would open the file under that name
   for (const rel of ['reports/004-Implementer.md', 'Reports/004-implementer.md', 'worker-evidence/red-1.yaml']) refused(A(d, ['amend', 'LC'], { input: AMEND(`${RUN}/${rel}`) }), `the amend took ${rel}`, `whose spelling differs from the file in the run: ${RUN}/${rel}`);
+  // the same for a letter outside ASCII: refused for its spelling where the volume folds it, as no such run file where it does not
+  wr(d, 'reports/005-impl\u00e9menter.md', GOOD_REPORT);
+  const na = A(d, ['amend', 'LC'], { input: AMEND(`${RUN}/reports/005-impl\u00c9menter.md`) });
+  assert.notEqual(na.status, 0, 'the amend took a path whose non-ASCII letter case differs from the file in the run');
+  assert.match(na.text, /whose spelling differs from the file in the run|not the artifact of a current gate record/, na.text);
   refused(A(d, ['amend', 'LC'], { input: AMEND(`${RUN}/${REPORT},impl.txt`) }), 'a mixed fix_scope was accepted', 'mixes run artifacts');
   accepted(A(d, ['amend', 'LC'], { input: AMEND(`${RUN}/${REPORT}`) }), 'the amend of a run report');
   const p = copyOf(d);
@@ -408,6 +413,9 @@ test('review: the comparison of a bound path with a run file, on any volume: the
   assert.equal(bindsRunFile(d, 'worker-evidence/red-1.yaml', RED), true, 'another letter case binds, whether or not the volume folds it');
   assert.equal(bindsRunFile(d, snap, REPORT), true, 'a submitted version binds its report');
   assert.equal(bindsRunFile(d, snap.toUpperCase().replace('REPORTS/SNAPSHOTS', 'reports/snapshots'), REPORT), true, 'a submitted version in another letter case binds its report');
+  // a letter-case pair outside ASCII is not compared by spelling: a volume that folds it gives one file (identity binds), any other holds no file under the cited name (fail closed)
+  w('worker-evidence/R\u00c9D-9.yaml');
+  assert.equal(bindsRunFile(d, 'worker-evidence/r\u00e9d-9.yaml', 'worker-evidence/R\u00c9D-9.yaml'), true, 'a non-ASCII letter-case pair is silently missed');
   assert.equal(bindsRunFile(d, 'worker-evidence/GREEN-1.yaml', RED), false, 'another record does not bind');
   assert.equal(bindsRunFile(d, 'reports/005-implementer.md', REPORT), false, 'another report does not bind');
   assert.equal(bindsRunFile(d, snap, 'reports/005-implementer.md'), false, 'the submitted version of another report does not bind');
