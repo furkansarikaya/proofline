@@ -41,7 +41,7 @@ export function parseTask(text) {
   const acs = [];
   for (const line of (secs.get("Acceptance criteria") || [])) {
     const m = /^(?:[-*]\s+)?AC-(\d+):\s*(.*)$/.exec(line);
-    if (m) acs.push({ n: Number(m[1]), text: m[2].trim(), lines: [m[2].trim()] });
+    if (m) acs.push({ n: Number(m[1]), raw: m[1], text: m[2].trim(), lines: [m[2].trim()] });
     else if (acs.length && /^\s+\S/.test(line)) { acs[acs.length - 1].text += " " + line.trim(); acs[acs.length - 1].lines.push(line.trim()); }
   }
   const first = (secs.get("Suggested class") || []).map((l) => l.trim()).find(Boolean) || "";
@@ -226,6 +226,63 @@ export function deferredTo(lines) {
   }
   return out;
 }
+// A459 (issue 482 AC-2): criteria moved to another task keep their numbers. In `## Out of scope` the task they left names them on its own line `Moved to: <id> (AC-3, AC-4)` and
+// the task that took them over `Moved from: <id> (AC-3, AC-4)` (optionally after `- ` or `* `). The numbering check then accepts a missing number that a `Moved to:` line names,
+// and, in a task with `Moved from:` lines and no criterion of its own below the lowest number taken over, the numbers below it (they stayed in the source task). Everything else
+// is strict: the numbers ascend without repeats, a number is named once over all these lines, a `Moved to:` number is absent, a `Moved from:` number present, the id is not
+// the task's own; the id is not looked up. A line that starts with the phrase in another shape (other case, bold, numbered, no colon) is refused with the form, never skipped.
+const OWN_MOVED = /^\s*(?:[-*]\s+)?Moved (to|from):(.*)$/;
+export const MOVED_FORM = "`Moved to: <id> (AC-<n>[, AC-<n>])` or `Moved from: <id> (AC-<n>[, AC-<n>])` on its own line (optionally after `- `)";
+export function movedLines(lines) {
+  const out = [];
+  let fence = false;
+  for (const l of lines) {
+    if (/^\s*(```|~~~)/.test(l)) { fence = !fence; continue; }
+    if (fence) continue;   // a line inside a code block is an example, not a line of the rule
+    const m = OWN_MOVED.exec(l);
+    if (!m) {
+      if (/^moved (to|from)\b/i.test(l.replace(LEAD_MARKS, ""))) out.push({ error: `Out of scope line "${l.trim()}" is not in the form ${MOVED_FORM}` });
+      continue;
+    }
+    const v = /^ ([A-Za-z0-9][\w-]*) \((AC-\d+(?:, AC-\d+)*)\)\s*$/.exec(m[2]);
+    if (!v) { out.push({ error: `Out of scope "Moved ${m[1]}:" line is not in the form \`Moved ${m[1]}: <id> (AC-<n>[, AC-<n>])\`: "${l.trim()}"` }); continue; }
+    const raws = v[2].split(", ").map((x) => x.slice(3));
+    const badNum = raws.find((x) => !/^[1-9]\d*$/.test(x));
+    if (badNum !== undefined) { out.push({ error: `Out of scope "Moved ${m[1]}:" line names AC-${badNum}: ${acNumberProblem(badNum)}` }); continue; }
+    out.push({ kind: m[1], id: v[1], nums: raws.map(Number) });
+  }
+  return out;
+}
+// Why a written criterion number is not canonical (A459): AC-0 and below are no criterion, a leading zero is another spelling of the id other readers compare as text.
+export function acNumberProblem(raw) {
+  return Number(raw) < 1 ? "criterion numbers start at AC-1" : `a leading zero is not allowed; write AC-${Number(raw)}`;
+}
+// The numbering errors of a task's criteria NUMS (in their order) given its `## Out of scope` lines and its own id (A459; before it: sequential from AC-1, no gap at all).
+export function numberingErrors(nums, outOfScope, ownId) {
+  const errors = [], to = new Set(), from = new Set(), named = new Set();
+  for (const p of movedLines(outOfScope)) {
+    if (p.error) { errors.push(p.error); continue; }
+    if (ownId && p.id === ownId) errors.push(`Out of scope "Moved ${p.kind}:" line names the task itself (${p.id})`);
+    for (const n of p.nums) {
+      if (named.has(n)) { errors.push(`AC-${n} is named by more than one "Moved to:" or "Moved from:" line`); continue; }
+      named.add(n); (p.kind === "to" ? to : from).add(n);
+    }
+  }
+  const present = new Set(nums);
+  for (const n of to) if (present.has(n)) errors.push(`"Moved to:" names AC-${n}, which the task still has`);
+  for (const n of from) if (!present.has(n)) errors.push(`"Moved from:" names AC-${n}, which the task does not have`);
+  if (!nums.length) return errors;
+  for (let i = 1; i < nums.length; i++) if (nums[i] <= nums[i - 1]) errors.push(`AC numbering must be sequential from AC-1: AC-${nums[i]} follows AC-${nums[i - 1]}`);
+  const low = from.size ? Math.min(...from) : 0;
+  const sourceKept = low > 0 && !nums.some((n) => n < low);
+  // the walk starts above the kept-in-source numbers and stops after 20 missing numbers, so a huge AC number costs nothing
+  for (let g = sourceKept ? low : 1, missing = 0, top = Math.max(...nums); g < top && missing < 20; g++) {
+    if (present.has(g) || to.has(g)) continue;
+    missing++;
+    errors.push(`AC numbering must be sequential from AC-1: AC-${g} is missing (a criterion moved to another task is named in "## Out of scope" as \`Moved to: <id> (AC-${g})\`)`);
+  }
+  return errors;
+}
 // The FR/NFR ids the PRD `slug` lists under `## Deferred` (A443), read from <project>/<product.dir, default docs/product>/<slug>/PRD.md. The project is the nearest folder
 // above FROM (then above the working directory) that holds `.agents/config.yaml`, as product.vague_words is found. { ids } or { error } naming the cause; read only.
 export function prdDeferred(from, slug) {
@@ -396,8 +453,9 @@ export function validate(full, opts = {}) {
   const covers = {};
   // A366 (issue 338 U4): 3 to 6 outcome-focused criteria; a warning that names the count, never a refusal
   if (t.acs.length > 0 && (t.acs.length < AC_MIN || t.acs.length > AC_MAX)) warnings.push(`the task has ${t.acs.length} acceptance criteri${t.acs.length === 1 ? "on" : "a"}; 3 to 6 outcome-focused criteria are expected (${t.acs.length > AC_MAX ? "group them by outcome or split the task" : "state each observable outcome with a number, a path or an exact message"})`);
-  t.acs.forEach((ac, i) => {
-    if (ac.n !== i + 1) errors.push(`AC numbering must be sequential from AC-1 (found AC-${ac.n} at position ${i + 1})`);
+  for (const ac of t.acs) if (!/^[1-9]\d*$/.test(ac.raw)) errors.push(`AC-${ac.raw}: ${acNumberProblem(ac.raw)}`);   // A459
+  errors.push(...numberingErrors(t.acs.map((ac) => ac.n), t.secs.get("Out of scope") || [], t.id));   // A459: a gap only with its `Moved to:` / `Moved from:` line
+  t.acs.forEach((ac) => {
     const cv = coversOf(ac.lines);
     const fe = FEASIBILITY.exec(cv.text);
     const text = fe ? cv.text.replace(FEASIBILITY, "").replace(/\s+/g, " ").trim() : cv.text;

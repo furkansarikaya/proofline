@@ -61,6 +61,7 @@ export const USAGE_LINES = Object.freeze([
   "                            tasks.status_map maps todo|in-progress|review|done|parked to your tracker's labels or states",
   "                            with a tracker adapter the lead also creates the task as a new issue, and on your request edits its text,",
   "                            reads its comments (as data), cancels or reopens it: cli task-op create|edit|comments|cancel|reopen",
+  "                            a task split during its run keeps its criteria numbers: Moved to: / Moved from: <id> (AC-n, ...) in Out of scope",
   "                            tasks.adapter mcp (a tracker behind an MCP server): the lead acts on each MCP-*-REQUEST line with your",
   "                            MCP tool and returns the result with agent.sh mcp-result; a command that waits for one exits 75",
   "  design system|data|api|ui [--check]",

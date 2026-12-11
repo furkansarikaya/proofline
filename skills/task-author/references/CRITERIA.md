@@ -7,7 +7,9 @@ One or two sentences: who gets what and why, in the user's terms.
 Facts only: what exists today (`path:symbol`), links the user gave, stated assumptions (`Assumption: ...`, only after a NEEDS_INPUT round).
 
 ## Acceptance criteria
-Format, one per line, numbered from 1 without gaps: `AC-1: <situation> -> <observable outcome>`; a continuation line is indented.
+Format, one per line, numbered from 1 without gaps (except criteria moved by a split, below): `AC-1: <situation> -> <observable outcome>`; a continuation line is indented.
+
+<a id="moved-criteria"></a>**Criteria moved by a split keep their numbers (A459).** When criteria move from one task to another (a task split during its run), both tasks keep the moved criteria's text and numbers, and each names them in `## Out of scope` on its own line: the task they left `Moved to: <id> (AC-3, AC-4)`, the task that took them over `Moved from: <id> (AC-3, AC-4)` (optionally after `- `; the id is the other task's, written as a task id, not looked up). The validator then accepts a missing number that a `Moved to:` line names, and in a task with `Moved from:` lines and no criterion of its own below the lowest number taken over, the numbers below it. Everything else is an error: a gap no line names, numbers out of order or repeated, a number named twice, a `Moved to:` number the task still has, a `Moved from:` number it lacks, the task's own id, a number below `AC-1` or with a leading zero, and a line that starts with the phrase in any other shape; a line inside a code block is not read. The tracker import (and so `agent.sh issue-create`) keeps the numbers when every criterion carries one.
 
 A good criterion:
 - names the trigger (input, state, user action) and the observable result;
@@ -79,7 +81,7 @@ Run each item; any "no" is fixed before returning. Run `validate-task.mjs` befor
 
 1. Every `AC-n` is observable behaviour (a verb a test can assert).
 2. No criterion dictates implementation unless the user stated it, and then the statement is also in Constraints.
-3. Criteria are numbered from 1, no gaps, each is one behaviour.
+3. Criteria are numbered from 1, no gaps (a split's `Moved to:`/`Moved from:` lines aside), each is one behaviour.
 4. Out of scope is explicit and non-empty.
 5. Every line traces to the request, the issue, or a `path:symbol` fact; nothing was invented.
 6. The class matches the highest indicator and names it.

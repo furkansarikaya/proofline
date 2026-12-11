@@ -57,3 +57,16 @@ test('A442 (issue #460): the record of the issues proofline created is the contr
     }
   }
 });
+
+// A459 (issue #482 AC-1): the documented spelling of the tracker edit (`agent.sh cli task-op edit`) is the lead's during a run; the core started directly with node is refused
+// to the lead too (the hook's control-plane tripwire), and every subagent role is refused the edit (the control plane's role check refuses it as well, trackersync.mjs).
+test('agent.sh cli task-op edit: allowed to the lead in a run, refused to subagent roles; node proofline-core cli task-op is refused', async () => {
+  const d = copyProject(withRun, base);
+  const edit = 'sh .agents/scripts/agent.sh cli task-op edit GH-7 - .agents/local/assignments/LC/022-issue-body.md';
+  assert.equal(await pre(d, edit, {}), null, 'the lead was refused the documented edit');
+  for (const agent of ['proofline-task-author', 'proofline-reviewer', 'proofline-implementer']) {
+    assert.ok(await pre(d, edit, { agent_type: agent, agent_id: 'a1' }), `${agent} was let through`);
+  }
+  const why = await pre(d, 'node .agents/scripts/proofline-core.mjs cli task-op edit GH-7 - body.md', {});
+  assert.ok(why && /proofline-core/.test(why), `the direct node start was let through (${why})`);
+});

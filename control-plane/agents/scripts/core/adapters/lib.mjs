@@ -363,18 +363,24 @@ function body(s) {
   while (n > i && trim(a[n - 1]) === '') n--;
   return a.slice(i, n).join('\n');
 }
-/** @param {string} s */
+/**
+ * The criteria as `- AC-<n>: <text>` lines. A459 (issue 482): when EVERY criterion is written with its own `AC-<n>`, each keeps that number, leading zeros dropped
+ * (a task split in a run keeps the numbers of the criteria it moved, `Moved to:`/`Moved from:` in Out of scope; the validator judges the numbering); when any criterion
+ * has none, they are numbered 1..n in order, as before.
+ * @param {string} s
+ */
 function criteria(s) {
-  let k = 0; let o = '';
+  /** @type {{ own: string | null, text: string, more: string[] }[]} */ const items = [];
   for (const raw of s.split('\n')) {
     let l = raw;
     if (trim(l) === '') continue;
-    if (k > 0 && /^[ \t]+[^ \t]/.test(l) && !/^[ \t]+([-*+]|[0-9]+[.)])[ \t]/.test(l)) { o += `\n  ${trim(l)}`; continue; }
-    l = trim(l).replace(/^[-*+][ \t]+(\[[ xX]\][ \t]+)?/, '').replace(/^[0-9]+[.)][ \t]+/, '').replace(/^AC-[0-9]+[:.)][ \t]*/, '');
-    k++;
-    o += `${o === '' ? '' : '\n'}- AC-${k}: ${l}`;
+    if (items.length > 0 && /^[ \t]+[^ \t]/.test(l) && !/^[ \t]+([-*+]|[0-9]+[.)])[ \t]/.test(l)) { items[items.length - 1].more.push(trim(l)); continue; }
+    l = trim(l).replace(/^[-*+][ \t]+(\[[ xX]\][ \t]+)?/, '').replace(/^[0-9]+[.)][ \t]+/, '');
+    const own = /^AC-([0-9]+)[:.)][ \t]*/.exec(l);
+    items.push({ own: own ? own[1].replace(/^0+(?=[0-9])/, '') : null, text: own ? l.slice(own[0].length) : l, more: [] });
   }
-  return o;
+  const keep = items.every((it) => it.own !== null);
+  return items.map((it, i) => [`- AC-${keep ? it.own : i + 1}: ${it.text}`, ...it.more.map((m) => `  ${m}`)].join('\n')).join('\n');
 }
 
 /**

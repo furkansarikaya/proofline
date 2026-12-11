@@ -60,7 +60,8 @@ forms, case-insensitive, headings inside code fences ignored) and writes `TASK.m
 - Canonical sections in order; `## Context` starts with `Source: <tracker> <url or path>`. Unmapped sections are
   kept in Context as `###` subsections; template fields that are not canonical (labels, components, `x_*`) are
   appended as extra `##` sections. Acceptance criteria are numbered `- AC-n:` mechanically (bullets, checkboxes,
-  numbered lists); meaning is never rewritten.
+  numbered lists); when every criterion is written as `AC-<n>` the numbers are kept (A459: a split task keeps its
+  numbers; leading zeros dropped), else they are numbered 1..n; meaning is never rewritten.
 - A field that is empty (also `_No response_`, `TBD`) and required (always `goal`, `acceptance_criteria`,
   `out_of_scope`, `constraints`, `risks`, plus the template's `required:`) is **missing**: nothing is written,
   the adapter prints `MISSING <field>` per line on stdout and exits 3. The lead turns the list into `NEEDS_INPUT`
