@@ -321,7 +321,7 @@ jobs:
           - name: fix-rounds
             mode: files
             pattern: 'none'
-            files: tests/core/fix-rounds-426.test.mjs tests/core/fix-rounds-430.test.mjs tests/core/knowledge-writes-429.test.mjs tests/core/test-review-converge-447.test.mjs tests/core/mutant-diff-447.test.mjs tests/core/artifact-amend-446.test.mjs
+            files: tests/core/fix-rounds-426.test.mjs tests/core/fix-rounds-430.test.mjs tests/core/knowledge-writes-429.test.mjs tests/core/test-review-converge-447.test.mjs tests/core/mutant-diff-447.test.mjs tests/core/artifact-amend-446.test.mjs tests/core/run-file-amend-487.test.mjs
           - name: gates-s5
             mode: files
             pattern: 'none'

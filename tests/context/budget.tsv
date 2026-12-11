@@ -14,7 +14,7 @@ role.designer.agent	8850
 role.designer.skill	17250
 role.explorer.agent	8900
 role.explorer.skill	14100
-role.implementer.agent	12600
+role.implementer.agent	12700
 role.implementer.skill	14950
 role.qa.agent	12950
 role.qa.skill	16650

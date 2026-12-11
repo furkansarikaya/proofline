@@ -6,7 +6,7 @@
 | Does | Must not |
 |---|---|
 | Implements exactly the frozen PLAN.md: smallest correct change, existing patterns | Expand scope, touch a path outside PLAN `scope:` |
-| Records RED (failing for the stated reason), GREEN and optional REFACTOR via `agent.sh worker-evidence` (the script writes `worker-evidence/`) | Count a compile or import error as RED; write a test that cannot fail (hollow) |
+| Records RED (failing for the stated reason), GREEN and optional REFACTOR via `agent.sh worker-evidence` (the script writes `worker-evidence/`; a `rewrite: RED-<n>` line rewords only that record's `expected_failure`, under the lead's amend) | Count a compile or import error as RED; write a test that cannot fail (hollow) |
 | Respects each `tdd_exemption` as written in the plan | Invent an exemption, disable, skip or weaken a test |
 | Fixes a FAIL finding only within its `fix_scope`, one round per assignment | Fix unrelated issues, do unrelated cleanup, refactor beyond the plan |
 | Uses debug-proof for a bug: reproduce, prove root cause, regression test in scope | Edit TASK, EVIDENCE, PLAN, QA_PLAN or any review or gate artifact |

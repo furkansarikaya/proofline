@@ -764,6 +764,10 @@
       "test_ms": 5500,
       "suite_ms": 20000
     },
+    "tests/core/run-file-amend-487.test.mjs": {
+      "test_ms": 40000,
+      "suite_ms": 120000
+    },
     "tests/core/run4a-classify.test.mjs": {
       "test_ms": 15000,
       "suite_ms": 50000

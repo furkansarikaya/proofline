@@ -267,6 +267,7 @@ export function submitResult(ctx, id, args) {
   const tmp = mkdtempSync(path.join(tmpdir(), 'proofline-submit.'));
   const d = runDir(ctx, id);
   /** @type {Alloc} */ const alloc = { p: '', created: '', owner: '' };
+  /** @type {{ rel: string, prior: Buffer | null } | null} */ let wrote = null;
   /** @param {string} msg @returns {never} */
   const submitFail = (msg) => {
     if (alloc.created !== '') { rmSync(`${d}/${alloc.created}`, { force: true }); if (alloc.owner !== '') rmSync(alloc.owner, { force: true }); }
@@ -402,6 +403,8 @@ export function submitResult(ctx, id, args) {
       if (rp === '' || notRunRelative(rp)) submitFail(`--artifact must be a run-relative path: ${art}`);
       const rk = gaterole && res !== 'DONE' && res !== 'NEEDS_INPUT' ? 'gate' : 'task';
       if (!artifactAllowed(role, rk, focus, rp)) submitFail(`artifact ${rp} is outside the paths ${role}${focus !== '' ? ` (FOCUS ${focus})` : ''} reports in: ${artifactPaths(role, rk, focus)}`);
+      // A451 (issue 487): what stood at the path before this submission wrote its report there (null: nothing), to put back when the language check refuses the report
+      try { wrote = { rel: rp, prior: isFileFollow(`${d}/${rp}`) ? readFileSync(`${d}/${rp}`) : null }; } catch { wrote = null; }
       try { mkdirSync(path.dirname(`${d}/${rp}`), { recursive: true }); copyFileSync(`${tmp}/report.in`, `${d}/${rp}`); } catch { submitFail(`could not write ${rp}`); }
       art = rp;
     }
@@ -509,7 +512,15 @@ export function submitResult(ctx, id, args) {
       }
     }
     const hits = languageScanFiles(ctx, langFiles, `${d}/`, langAs);
-    if (hits.length > 0) submitFail(languageFailText(hits.join(' ').split(`${tmp}/rows`).join('your findings')));
+    if (hits.length > 0) {
+      // A451 (issue 487): a report this submission wrote into the run from --report and then refused does not stay there, where no later write-time check sees it and `handoff DONE`
+      // refuses it (the agent keeps its own file); an explorer's allocated name is removed by submitFail
+      let undone = '';
+      if (wrote !== null && wrote.rel !== alloc.created && hits.some((h) => h.replace(/:[0-9]+$/, '').endsWith(`/${wrote?.rel}`))) {
+        try { if (wrote.prior === null) rmSync(`${d}/${wrote.rel}`, { force: true }); else writeFileSync(`${d}/${wrote.rel}`, wrote.prior); undone = `. The refused text was not kept in the run: ${wrote.rel} is ${wrote.prior === null ? 'removed' : 'as it was before this submission'}; fix your own file and submit again`; } catch { /* the DONE check still sees it */ }
+      }
+      submitFail(`${languageFailText(hits.join(' ').split(`${tmp}/rows`).join('your findings'))}${undone}`);
+    }
     // A43: the result cites an immutable copy of the artifact
     const kind = gaterole && res !== 'DONE' && res !== 'NEEDS_INPUT' ? 'gate' : 'task';
     if (!artifactAllowed(role, kind, focus, norm)) submitFail(`artifact ${norm} is outside the paths ${role}${focus !== '' ? ` (FOCUS ${focus})` : ''} reports in: ${artifactPaths(role, kind, focus)}`);

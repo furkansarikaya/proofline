@@ -21,6 +21,7 @@ import { followupNext, survivorsNext } from './edgecases.mjs';
 import { budgetNote, inflightDispatch, inflightParts, removeMarkers, staleMarkers } from './dispatch.mjs';
 import { boundNames, listNames } from './ledger.mjs';
 import { isFile } from './paths.mjs';
+import { languageScanFiles } from './language.mjs';
 import { afterFrontMatter } from './taskfile.mjs';
 import { assumptionBlocked, assumptionShapeErrors, planMigrationShape, scopeTestReadersLine, taskDefectError, taskDefectFixes } from './plancheck.mjs';
 import * as proc from './proc.mjs';
@@ -475,8 +476,21 @@ function implementing(ctx, id, d, o, r, emit) {
   // A434: after an artifact-only amend nothing is implemented: IMPLEMENTED on the unchanged tree, then the gates it names run again
   const f = latestFindingFile(ctx, d);
   if (f !== '' && gateField(ctx, f, 'result') === 'reopen' && gateField(ctx, f, 'artifact_only') === 'yes' && gateField(ctx, f, 'patch_sha256') === taskPatchFingerprint(ctx, d)) {
+    const n = f.slice(f.lastIndexOf('/') + 1, f.lastIndexOf('/') + 4);
+    // A451 (issue 487): a run report or a worker-evidence record the amend named is written again by its owner first, while it still holds the refused text
+    const pre = `.agents/runs/${id}/`;
+    const todo = scopeEntryPaths(gateField(ctx, f, 'fix_scope')).filter((p) => p.startsWith(pre) && !p.startsWith(`${pre}reports/snapshots/`) && /^(reports|worker-evidence)\//.test(p.slice(pre.length)));
+    const open = languageScanFiles(ctx, todo.map((p) => `${ctx.root}/${p}`)).map((h) => h.replace(/:[0-9]+$/, ''));
+    if (open.length > 0) {
+      const lead = sectionValue(ctx, d, 'execution', 'topology') === 'standalone';
+      if (!lead) o(`dispatch.sh ${id} implementer`);
+      o(`agent.sh handoff ${id} IMPLEMENTED`);
+      r(`artifact-only amend ${n}: no code change; first ${lead ? 'the lead' : 'the implementer'} writes ${open.join(', ')} again in English (a report: write it and agent.sh submit ${id} --result DONE --artifact <path> --report <file>; a RED worker-evidence record: agent.sh worker-evidence with a 'rewrite: RED-<n>' line and the new expected_failure), then IMPLEMENTED`);
+      return;
+    }
+    const redo = gateField(ctx, f, 'redo').split(',').filter((x) => x !== '');
     o(`agent.sh handoff ${id} IMPLEMENTED`);
-    r(`artifact-only amend ${f.slice(f.lastIndexOf('/') + 1, f.lastIndexOf('/') + 4)}: no code change and no implementer; after IMPLEMENTED, SECRETS and ${gateField(ctx, f, 'redo').split(',').join(' ')} run again, the other gates keep their records`);
+    r(`artifact-only amend ${n}: no code change and no implementer; after IMPLEMENTED, SECRETS${redo.length > 0 ? ` and ${redo.join(' ')}` : ''} run${redo.length > 0 ? '' : 's'} again, the other gates keep their records`);
     return;
   }
   o(`dispatch.sh ${id} implementer`); o(`agent.sh handoff ${id} IMPLEMENTED`); emit(fixPathsLines(ctx, id, d)); r('implementation in progress');

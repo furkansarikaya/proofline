@@ -22,21 +22,22 @@ import { ensurePlanningWindow } from './planningattest.mjs';
 import { settleSpecialists } from './specialists.mjs';
 import { recordSurvivors } from './survivors.mjs';
 import { survivorsStopText } from './edgecases.mjs';
-import { amendReopens, currentGateRecord, fixRoundsSpent, fixRoundsUsed, gateLatestFile, gateStatus, maxFixRounds, secretsFixRoundsUsed, notMutatedFinding, testReviewCap, testReviewCapReason, testReviewClock, testReviewMinutesCap, testReviewRounds, patchManifest, reopenedFindings, requiredGates, taskPatchFingerprint, verifyLifecycleGates, verifyMutationOwnership, verifyRequiredGates } from './gates.mjs';
+import { amendReopens, bindingHolds, currentBindings, resolveTopology, snapshotsOf, fixRoundsSpent, fixRoundsUsed, gateLatestFile, gateStatus, maxFixRounds, secretsFixRoundsUsed, notMutatedFinding, testReviewCap, testReviewCapReason, testReviewClock, testReviewMinutesCap, testReviewRounds, patchManifest, reopenedFindings, requiredGates, taskPatchFingerprint, verifyLifecycleGates, verifyMutationOwnership, verifyRequiredGates } from './gates.mjs';
 import { git } from './git.mjs';
-import { languageFailText, languageScanFiles } from './language.mjs';
+import { languageFailText, languageHitOfText, languageOwner, languageScanFiles } from './language.mjs';
 import { ledgerAppend, verifySeal } from './ledger.mjs';
 import { askQuestion } from './questions.mjs';
 import { enforceTaskBranch, ledgerIf, setRunValue } from './lifecycle.mjs';
 import { fieldFromText, justificationOk, led, must, readStdin } from './lifeutil.mjs';
 import { BUILD_STEP, buildRecordMissing, buildRecordUnmakeable, fixAllowedPaths, fixScopeSiblings, fixScopeUnion, latestFindingFile, scopeEntryPaths } from './next.mjs';
+import { amendableRunFile } from './reopen.mjs';
 import { planMigrationShape, taskDefectError, taskDefectFixes } from './plancheck.mjs';
 import * as proc from './proc.mjs';
 import { applyApprovedBudget } from './gatecmd.mjs';
 import { fileText, gateField, gatesEnforced, ledgerLines, ledgerRows, sectionKeyPresent, sectionValue, textLines, validTaskId } from './records.mjs';
 import { requireRun, runDir } from './runs.mjs';
 import { pathMatches } from './scope.mjs';
-import { pipelineClass, pipelineClassValid, riskGateFocuses, taskChangedPaths, tierEffective } from './signals.mjs';
+import { pipelineClass, pipelineClassValid, taskChangedPaths, tierEffective } from './signals.mjs';
 import { statusBlockUpdate } from './statusblock.mjs';
 import { scanKnowledgeSecrets } from './commands/runcmds.mjs';
 import { freshness, verifyKnowledgeScope, verifyScope, verifyWorkerEvidence, workerEvidenceHowTo } from './commands/verify.mjs';
@@ -366,22 +367,66 @@ export function verifyRunLanguage(ctx, id) {
   };
   walk(dir, true);
   files.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  // A434: the artifact of a record an artifact-only amend replaced is history, like the gate records (never edited, never scanned again); the artifact of a record that decides a gate now is scanned
+  // A434: the artifact of a record an artifact-only amend replaced is history, like the gate records (never edited, never scanned again); the artifact of a record that decides a gate now is scanned.
+  // A451: a copy under reports/snapshots/ is history only while its bytes are the ones its name was made from (`<sha12>-`): an edited copy is scanned again
+  // (review round 1) and only while no current gate record binds it in any way: as its artifact, as unsupported evidence or as a file its result cites
   const { current, replaced } = artifactRecords(ctx, dir, id);
-  const hits = languageScanFiles(ctx, files.filter((f) => !replaced.has(f.slice(dir.length + 1)) || current.has(f.slice(dir.length + 1))));
+  const bindings = currentBindings(ctx, dir, id);
+  const boundNow = (/** @type {string} */ rel) => bindings.some((b) => bindingHolds(dir, b, rel));
+  const intact = (/** @type {string} */ rel) => { const m = /^reports\/snapshots\/([0-9a-f]{12})-/.exec(rel); return m === null || hashFile(`${dir}/${rel}`).slice(0, 12) === m[1]; };
+  const hits = languageScanFiles(ctx, files.filter((f) => { const rel = f.slice(dir.length + 1); return !replaced.has(rel) || current.has(rel) || boundNow(rel) || !intact(rel); }));
   if (hits.length === 0) return;
-  // A434 (issue 446 AC-2): a hit in the hashed artifact of a gate record names the role that wrote it (from the record) and the way to DONE; nobody edits that file in place
-  const way = [];
-  for (const h of hits) {
-    const rel = h.replace(/:[0-9]+$/, '').slice(`.agents/runs/${id}/`.length);
-    const rec = current.get(rel);
-    if (rec === undefined) continue;
-    const g = gateField(ctx, rec, 'gate'); const fc = gateField(ctx, rec, 'focus'); const role = gateField(ctx, rec, 'role');
-    way.push(`.agents/runs/${id}/${rel} is the hashed artifact of gates/${rec.slice(rec.lastIndexOf('/') + 1)} (gate ${g}${fc === '' ? '' : ` focus ${fc}`}), written by the ${role} role: it is never edited in place (an edit makes the gate stale and a gate cannot be recorded in CODE_DONE). The way to DONE: ask the user to authorize an artifact-only amend, then printf 'reason: <what is wrong in the report>\\nfix_scope: .agents/runs/${id}/${rel}\\nfix_instruction: the ${role} role writes the ${g}${fc === '' ? '' : ` ${fc}`} report again in English and submits it\\nauthorized_by: <the user's words>\\n' | agent.sh amend ${id}; agent.sh handoff ${id} IMPLEMENTED (no code change); agent.sh secret-scan ${id}; dispatch the ${role} role for ${g}${fc === '' ? '' : ` --focus ${fc}`}; then CODE_DONE, the completion report and DONE (the other gates keep their records while the tree is unchanged)`);
-  }
+  // A434 (issue 446 AC-2), A451 (issue 487 AC-3): every hit names the way to DONE for the kind of file it is, with the command; nobody edits a hashed copy in place
+  const hitRels = hits.map((h) => h.replace(/:[0-9]+$/, '').slice(`.agents/runs/${id}/`.length));
+  const lead = resolveTopology(ctx, dir) === 'standalone';
+  const way = hitRels.map((rel) => languageWay(ctx, dir, id, rel, current, bindings, hitRels, lead)).filter((w) => w !== '');
   const owners = hits.filter((h) => !current.has(h.replace(/:[0-9]+$/, '').slice(`.agents/runs/${id}/`.length)));
   const base = languageFailText(hits.join(' '), owners);
   fail(way.length === 0 ? base : `${base}. ${way.join('. ')}`);
+}
+
+/**
+ * A451 (issue 487 AC-3): the way to DONE for one run file the language check refused, by the kind of file: the hashed artifact of a current gate record (A434), a file such a record
+ * binds another way (the report its artifact snapshots, evidence its result cites), a run report, a submitted version of one, a worker-evidence record, any other run file.
+ * @param {Context} ctx @param {string} dir @param {string} id @param {string} rel run-relative @param {Map<string, string>} current @param {ReturnType<typeof currentBindings>} bindings
+ * @param {string[]} hitRels every refused file @param {boolean} lead whether the lead records the worker evidence itself (standalone)
+ */
+function languageWay(ctx, dir, id, rel, current, bindings, hitRels, lead) {
+  const p = `.agents/runs/${id}/${rel}`;
+  const tail = `agent.sh handoff ${id} IMPLEMENTED (no code change); agent.sh secret-scan ${id}`;
+  const amend = (/** @type {string} */ reason, /** @type {string} */ instr) => `ask the user to authorize an artifact-only amend, then printf 'reason: ${reason}\\nfix_scope: ${p}\\nfix_instruction: ${instr}\\nauthorized_by: <the user's words>\\n' | agent.sh amend ${id}`;
+  const rec = current.get(rel);
+  if (rec !== undefined) {
+    const g = gateField(ctx, rec, 'gate'); const fc = gateField(ctx, rec, 'focus'); const role = gateField(ctx, rec, 'role');
+    return `${p} is the hashed artifact of gates/${rec.slice(rec.lastIndexOf('/') + 1)} (gate ${g}${fc === '' ? '' : ` focus ${fc}`}), written by the ${role} role: it is never edited in place (an edit makes the gate stale and a gate cannot be recorded in CODE_DONE). The way to DONE: ask the user to authorize an artifact-only amend, then printf 'reason: <what is wrong in the report>\\nfix_scope: ${p}\\nfix_instruction: the ${role} role writes the ${g}${fc === '' ? '' : ` ${fc}`} report again in English and submits it\\nauthorized_by: <the user's words>\\n' | agent.sh amend ${id}; agent.sh handoff ${id} IMPLEMENTED (no code change); agent.sh secret-scan ${id}; dispatch the ${role} role for ${g}${fc === '' ? '' : ` --focus ${fc}`}; then CODE_DONE, the completion report and DONE (the other gates keep their records while the tree is unchanged)`;
+  }
+  const kind = amendableRunFile(rel);
+  // (review round 1) a worker-evidence record whose refused text is outside `expected_failure` (the command, the target, a test name of test_durations: what the record proves) is
+  // written again by no command: the rewrite takes the expected failure only, and a new record does not remove this one
+  if (/^worker-evidence\/(RED|GREEN|REFACTOR|FIX)-[0-9]+\.yaml$/.test(rel)) {
+    const rest = (fileText(ctx, `${dir}/${rel}`) ?? '').split('\n').filter((l) => !l.startsWith('expected_failure: ')).join('\n');
+    if (kind !== 'evidence' || languageHitOfText(ctx, `${dir}/${rel}`, rest) !== 0) return `${p} is a worker-evidence record that holds the non-English text in what it proves (its command, its target or a test name of test_durations), not only in expected_failure: no command writes those fields again (the rewrite of a record takes the expected failure only, and recording the phase again leaves this record in the run). Put the hit to the user with agent.sh ask ${id}`;
+  }
+  const bound = bindings.filter((b) => bindingHolds(dir, b, rel));
+  const evidenceStep = () => { const n = rel.slice('worker-evidence/'.length, -'.yaml'.length); const ph = n.slice(0, n.indexOf('-'));
+    return `the ${lead ? 'lead' : 'implementer role'} writes the expected failure again: printf 'rewrite: ${n}\\nexpected_failure: <what failed, in English>\\n' | agent.sh worker-evidence ${id} ${ph} fail (only expected_failure is written again; the command, the target, the scope snapshot and the hashes stay, and the replaced record is kept beside it by its hash)`; };
+  if (bound.length > 0) {
+    const gates = bound.map((b) => { const g = gateField(ctx, b.rec, 'gate'); const fc = gateField(ctx, b.rec, 'focus'); return `gates/${b.rec.slice(b.rec.lastIndexOf('/') + 1)} (gate ${g}${fc === '' ? '' : ` focus ${fc}`}, the ${gateField(ctx, b.rec, 'role')} role)`; }).join(', ');
+    return `${p} is bound by ${gates} (the report its hashed artifact was made from, or evidence its result cites): it changes only when that gate focus runs again. The way to DONE: ${amend('<what is wrong in the file>', 'the owner role writes the file again in English and the named gate focus runs again')}; ${kind === 'evidence' ? `${evidenceStep()}; ` : ''}${tail}; dispatch the role of each named gate focus again; then CODE_DONE, the completion report and DONE (the other gates keep their records while the tree is unchanged)`;
+  }
+  const end = 'then CODE_DONE, the completion report and DONE (no gate focus is redone: every gate keeps its record while the tree is unchanged; SECRETS runs again as after every amend)';
+  if (kind === 'report') {
+    const role = languageOwner(p);
+    return `${p} is a run report that no gate record binds. The way to DONE without a code change: ${amend('<what is wrong in the report>', `the ${role} role writes the report again in English and submits it`)}; dispatch the ${role} role, which writes the report again and submits it (agent.sh submit ${id} --result DONE --artifact ${rel} --report <file>; an earlier submitted version under reports/snapshots/ is never edited and becomes history); ${tail}; ${end}`;
+  }
+  if (kind === 'snapshot') {
+    // the report it was made from is refused too: the amend of that report makes this copy history
+    if (hitRels.some((r) => r !== rel && amendableRunFile(r) === 'report' && snapshotsOf(r).test(rel))) return '';
+    return `${p} is a submitted version of a report that no current gate record binds: it is never edited. The way to DONE without a code change: ${amend('<what is wrong in the submitted version>', 'no file changes: the submitted version stays as it is and becomes history')}; ${tail}; ${end}`;
+  }
+  if (kind === 'evidence') return `${p} is a worker-evidence record that no gate record binds. The way to DONE without a code change: ${amend('<what is wrong in the record>', `the ${lead ? 'lead' : 'implementer role'} writes the record again in English`)}; ${evidenceStep()}; ${tail}; ${end}`;
+  if (rel === 'COMPLETION_REPORT.md') return `${p} is the lead's completion report: no amend is needed. The lead writes it again in English, publishes it again (agent.sh publish-completion-report ${id}) and runs agent.sh handoff ${id} DONE`;
+  return `${p} is not a run report, a worker-evidence record or a file a gate record binds, so the artifact-only amend does not take it (agent.sh amend ${id} refuses the path). A file of the frozen plan (PLAN.md, QA_PLAN.md, EVIDENCE.md) changes only through agent.sh amend ${id} with plan_change: yes, an amendment file and agent.sh refreeze ${id} <NNN>.md, after which every gate runs again; any other record has no command that writes it again: put the hit to the user with agent.sh ask ${id}`;
 }
 
 /**
@@ -391,13 +436,7 @@ export function verifyRunLanguage(ctx, id) {
 function artifactRecords(ctx, dir, id) {
   /** @type {Map<string, string>} */ const current = new Map(); /** @type {Set<string>} */ const replaced = new Set();
   if (!gatesEnforced(ctx, dir)) return { current, replaced };
-  for (const g of requiredGates(ctx, dir)) {
-    for (const fc of ['-', ...riskGateFocuses(ctx, dir, g)]) {
-      const rec = currentGateRecord(ctx, dir, id, g, fc);
-      const a = rec === '' ? '' : gateField(ctx, rec, 'artifact');
-      if (a !== '') current.set(a, rec);
-    }
-  }
+  for (const b of currentBindings(ctx, dir, id)) if (b.artifact !== '') current.set(b.artifact, b.rec);
   for (const r of amendReopens(ctx, dir)) if (gateField(ctx, r, 'artifact_only') === 'yes') for (const a of gateField(ctx, r, 'redo_artifacts').split(',')) if (a !== '') replaced.add(a);
   return { current, replaced };
 }

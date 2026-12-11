@@ -128,7 +128,7 @@ the task-owned tree outside an attested window FAILS IMPLEMENTED, every gate, CO
 Every scope path needs RED (`fail`, specific `expected_failure`) and GREEN/FIX (`pass`) evidence from
 `agent.sh worker-evidence <ID> <RED|GREEN|REFACTOR|FIX> <pass|fail>` (stdin `command`, `target`,
 `expected_failure`), recorded by the topology's owner and bound to the frozen hashes, or a specific
-`tdd_exemption` in PLAN.md. `handoff IMPLEMENTED` FAILS otherwise.
+`tdd_exemption` in PLAN.md. `command`, `target` and `expected_failure` are checked with the run-artifact language check when the record is written (A451). `handoff IMPLEMENTED` FAILS otherwise.
 
 ## Gates, fix loop, completion
 
@@ -145,7 +145,7 @@ task-owned path to be committed exactly (no difference between HEAD and the work
 evidence is reported. `amend` is the only way to reopen a CODE_DONE/DONE run before delivery. An artifact-only amend (A434: every
 `fix_scope` path is `.agents/runs/<ID>/<file>` and is the hashed artifact of a current gate record, as the DONE language refusal prints it)
 needs no code change: `handoff <ID> IMPLEMENTED` on the same tree, then SECRETS and the named gate focuses run again (the role that wrote
-the artifact writes it anew; nobody edits a hashed artifact) and the other gates keep their records while the task-owned patch is unchanged. When the redone gate fails, the fix round is the usual one: a change of the tree, or `handoff <ID> IMPLEMENTED --re-review` (once per finding) when only the report is rewritten. A FAILED/BLOCKED run is
+the artifact writes it anew; nobody edits a hashed artifact) and the other gates keep their records while the task-owned patch is unchanged. When the redone gate fails, the fix round is the usual one: a change of the tree, or `handoff <ID> IMPLEMENTED --re-review` (once per finding) when only the report is rewritten. The amend also takes a run file no gate record binds (A451): a run report `reports/<NNN>-<role>.md`, a submitted version of one under `reports/snapshots/`, a RED worker-evidence record `worker-evidence/RED-<n>.yaml`; no gate focus runs again, the owner role writes the report again and submits it, or writes the expected failure of the record again (`worker-evidence <ID> RED fail` with `rewrite: RED-<n>` and `expected_failure:`; nothing else of a record changes and the replaced record is kept by its hash), then IMPLEMENTED on the same tree and SECRETS. A file a current gate record binds by hash always takes the gate path; any other run file is refused. The `handoff DONE` language refusal prints the way and the commands for the file it hit. A FAILED/BLOCKED run is
 never delivered; `agent.sh reopen <ID>` (reason on stdin) takes it back to the state it had when it was terminated,
 only with the user's `reopen:<ID>` approval (a mutation-budget decision PLAN `## Tests` needs is asked in the same question, one reply answers both, A154):
 the plan stays frozen and its scope is checked again, gate records whose read-set (A353, derived by the control plane) is unchanged stay, any other gate
