@@ -23,6 +23,7 @@ import { killGuard } from '../../adapters/claude/hooks/guards/kill.mjs';
 import { alwaysProtected, canonCase, nrPathOk, outsideOk, pathOk, relpath, roOperand, targetOk } from '../../adapters/claude/hooks/guards/paths.mjs';
 import { normalizeInputPath } from '../../control-plane/agents/scripts/core/paths.mjs';
 import { createFsCase, useFsCase } from '../../adapters/claude/hooks/lib/fscase.mjs';
+import { SHIFTED } from './case-kit.mjs';
 
 const realPlatform = host.platform;
 const realDrive = host.drive;
@@ -50,7 +51,7 @@ before(() => {
   writeFileSync(F('proj/file.txt'), 'x\n');
   writeFileSync(F('proj/var/data/dev.sqlite'), 'x\n');
   for (const f of ['proj/db.db', 'proj/prod.data', 'proj/var/data/w.sqlite']) writeFileSync(F(f), 'x\n'); // A452: a name that matches by letter case alone is the database file when a file is there
-  mk('proj/src/App.Db'); writeFileSync(F('proj/src/Store.Db'), 'x\n'); // A452: a directory named like a database file in another letter case, and a file
+  mk('proj/src/App.Db'); writeFileSync(F('proj/src/Store.Db'), 'x\n'); mk('proj/Lib.Db'); mk('proj/other'); writeFileSync(F('proj/other/Lib.Db'), 'x\n'); // A452: a directory named like a database file in another letter case, and a file
   writeFileSync(F('x/kill.sh'), `#!/bin/sh\n${['pk', 'ill'].join('')} node\n`);
   writeFileSync(F('x/ok.sh'), '#!/bin/sh\necho hi\n');
   if (!onWindows) writeFileSync(F('w/repo/file.txt'), 'x\n');
@@ -395,18 +396,19 @@ test('dbGuardCmd on a Windows host: a database file named with a drive path in a
 test('A452 on a Windows host: the lower-case second pass keeps the directory exemption of the first (it asked the volume for the name as typed); a file in another letter case stays refused', async () => {
   win(); host.drive = () => 'C:';
   /** @param {any} c @param {string} cmd @returns {Promise<string | null>} */
-  const verdict = async (c, cmd) => { try { await dbGuardCmd(c, scanCommand(cmd)); return null; } catch (e) { if (e instanceof Deny) return e.reason; throw e; } };
+  const verdict = async (c, cmd) => { try { await dbGuardCmd(c, scanCommand(cmd), cmd); return null; } catch (e) { if (e instanceof Deny) return e.reason; throw e; } };
   // the path fields foldCtx folds (dbCtx carries only those the database guard reads)
   const caseCtx = () => Object.assign(dbCtx(), { mainRoot: R('proj'), sroot: R('proj'), sharedLocal: R('proj/.agents/local'), localDir: R('proj/.agents/local'), agentPath: R('proj/.agents/agent.sh') });
   const prevVolume = useFsCase(createFsCase({ probe: () => true }));
   try {
-    for (const cmd of ['cd src/App.Db', "dotnet build 'src\\App.Db'",`ls ${R('proj/src/App.Db')}`]) {
+    for (const cmd of ['cd src/App.Db', "dotnet build 'src\\App.Db'", `ls ${R('proj/src/App.Db')}`, 'cd src/App.Db && dotnet build', 'cat Lib.Db']) {
       const ctx = caseCtx();
       assert.equal(await verdict(ctx, cmd), null, `first pass refused: ${cmd}`);
       // the second pass of bash.mjs: the command folded (NTFS folds ASCII case) against the context folded the same way, the state shared
       assert.equal(await verdict(foldCtx(ctx, cmd), cmd.replace(/[A-Z]/g, (ch) => ch.toLowerCase())), null, `second pass refused: ${cmd}`);
     }
-    for (const cmd of ['cat src/Store.Db', 'cat src/store.db']) {
+    // A452 security review: only a word of the first simple command is read against the hook's working directory
+    for (const cmd of ['cat src/Store.Db', 'cat src/store.db', ...SHIFTED]) {
       const ctx = caseCtx();
       const first = await verdict(ctx, cmd);
       const second = first ?? await verdict(foldCtx(ctx, cmd), cmd.toLowerCase());

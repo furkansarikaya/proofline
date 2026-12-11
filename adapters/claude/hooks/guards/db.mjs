@@ -11,7 +11,7 @@ import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { isDir as isDirectory } from '../lib/fsx.mjs';
 import { cmdSubst, isAbsPath, isWin, pathKey, posix, winSpell } from '../lib/text.mjs';
 import { fold, insensitiveAt } from '../lib/fscase.mjs';
-import { cParts, deny, dn, foldCommands, physDir, ereToJs, globMatch, grepq, hcfgLoad, lines, mcFail, stateOf } from './kit.mjs';
+import { cParts, deny, dn, foldCommands, physDir, ereToJs, globMatch, grepq, hcfgLoad, lines, mcFail, scanFor, stateOf } from './kit.mjs';
 
 const DSQL = new RegExp('(^|[^a-z_])(drop[ \\t\\n\\v\\f\\r]+(table|column|index|view|schema|database|trigger)|alter[ \\t\\n\\v\\f\\r]+table[^;]*[ \\t\\n\\v\\f\\r]drop[ \\t\\n\\v\\f\\r]|truncate[ \\t\\n\\v\\f\\r]+(table[ \\t\\n\\v\\f\\r]+)?[a-z_"`]|delete[ \\t\\n\\v\\f\\r]+from[ \\t\\n\\v\\f\\r])', 'i');
 
@@ -86,6 +86,8 @@ const CASE_DIR_CAP = 64;
  * or in the lower-case second pass) names no database file in one case only: a directory is there (`cd src/App.Db`, `dotnet build src/App.Db`). Anything else is the database file:
  * a file, a pattern (`data/*.DB`), a path nothing exists under (a command may create it), also a bare name given to an option (`-n App.Db`). The answer is one `stat` per distinct token as
  * typed, memoised for the hook call (the lower-case second pass reuses the answer of the typed spelling), and after CASE_DIR_CAP lookups the rest are refused. The spelling the config itself names never comes here.
+ * The stat reads the token against the hook's working directory, so the exemption is asked only for a word of the first simple command (firstCommandWords); a token of any later
+ * command, a file tool's path and every other place keep the rule of main (refused).
  * @param {import('../lib/context.mjs').HookContext} ctx @param {string} tok
  */
 function caseOnlyDirectory(ctx, tok) {
@@ -108,8 +110,37 @@ function caseOnlyDirectory(ctx, tok) {
   return dir;
 }
 
-/** `db_is_path TOKEN`. @param {import('../lib/context.mjs').HookContext} ctx @param {string} tok0 */
-function dbIsPath(ctx, tok0) {
+/** The end of the first simple command in the text: a command separator, a group or subshell, a substitution or expansion, a redirection or a here-document. */
+const FIRST_END = /[;&|()\n\r`{}<>$]/;
+/** An option that changes the directory the arguments of its command are read against (a short `-C`, alone or with its value glued on, in its case; the long forms of the same meaning in any case). */
+const DIR_OPTION = /^-C|^--(directory|cwd|chdir|work-tree|git-dir|prefix|project-directory)(=|$)/i;
+const dirOption = (/** @type {string} */ w) => (w.startsWith('-C') || (w.startsWith('--') && DIR_OPTION.test(w)));
+
+/**
+ * A452 (security review of 0050f874): the words of the FIRST simple command of TEXT, for which alone the letter-case directory exemption is asked, or null. The exemption stats a
+ * relative token against the hook's working directory, and a command can change that directory before the token is used (`cd other && cat App.Db`, `(cd other; ...)`,
+ * `pushd other; ...`, `git -C other show App.Db`, `env -C other cat App.Db`, `sh -c 'cd other; ...'`). So it holds only when nothing stands in front of or around the token:
+ * the first record of the scan is the command, the text up to the first separator, group, substitution, expansion or redirection is that command and nothing more (the scanner
+ * reads that piece alone as the same one record), its first word is its command word (no wrapper, assignment or negation in front), and none of its words is an option that
+ * changes the directory its arguments are read against. Anything else gives null: every token is judged as on main.
+ * @param {import('../lib/context.mjs').HookContext} ctx @param {import('../command-scan.mjs').ScanResult} scan @param {string} text
+ * @returns {Set<string> | null}
+ */
+function firstCommandWords(ctx, scan, text) {
+  const first = scan.records[0];
+  if (!first || first.kind !== 'C') return null;
+  const t = text.replace(/^[ \t]+/, '');
+  const m = FIRST_END.exec(t);
+  const piece = m ? t.slice(0, m.index) : t;
+  const alone = scanFor(ctx, piece).records;
+  if (alone.length !== 1 || alone[0].kind !== 'C' || alone[0].value !== first.value) return null;
+  const words = piece.split(/[ \t]+/).filter((x) => x !== '');
+  if (words[0] !== cParts(first).cw || words.some(dirOption)) return null;
+  return new Set(dbTokens(first.value).filter((x) => x !== ''));
+}
+
+/** `db_is_path TOKEN`. `exempt`: the token is a word of the first simple command (firstCommandWords), the one place the letter-case directory exemption is asked. @param {import('../lib/context.mjs').HookContext} ctx @param {string} tok0 @param {boolean} [exempt] */
+function dbIsPath(ctx, tok0, exempt = false) {
   // A271: on a Windows host the token is read in one spelling (backslashes, `C:\x`, `/c/x`, `\\srv\share\x`, trailing dots) and compared without case
   const w = isWin();
   const low = (/** @type {string} */ x) => x.replace(/[A-Z]/g, (c) => c.toLowerCase());
@@ -137,7 +168,7 @@ function dbIsPath(ctx, tok0) {
       // the first pass got for the name as typed, as elsewhere
       const asTyped = typed === null || typed.includes(tok0);
       const asWritten = asTyped && (!w || [sp, tok0.replace(/\\/g, '/')].some((t) => matches(g, t) || matches(g0.replace(/\\/g, '/'), t)));
-      if (asWritten || !caseOnlyDirectory(ctx, w ? sp : tok0)) return true;
+      if (asWritten || !exempt || !caseOnlyDirectory(ctx, w ? sp : tok0)) return true;
     }
     if (alias && isAliasOf(g, (toks[0] ?? '').slice((toks[0] ?? '').lastIndexOf('/') + 1))) return true;
   }
@@ -145,7 +176,7 @@ function dbIsPath(ctx, tok0) {
   if (!w) {
     const ft = fold(tok0);
     for (const g0 of entries) {
-      if (matches(fold(g0), ft) && insensitiveAt(isAbsPath(tok0) ? tok0 : `${ctx.cwd ?? '.'}/${tok0}`) && !caseOnlyDirectory(ctx, tok0)) return true;
+      if (matches(fold(g0), ft) && insensitiveAt(isAbsPath(tok0) ? tok0 : `${ctx.cwd ?? '.'}/${tok0}`) && (!exempt || !caseOnlyDirectory(ctx, tok0))) return true;
     }
   }
   return false;
@@ -171,9 +202,9 @@ function isAliasOf(g, comp) {
   return stemOk && extOk;
 }
 
-/** `db_check_token TOKEN WHAT`: the caller has run dbLoad. @param {import('../lib/context.mjs').HookContext} ctx @param {string} tok @param {string} what */
-export function dbCheckToken(ctx, tok, what) {
-  if (!dbIsPath(ctx, tok)) return;
+/** `db_check_token TOKEN WHAT`: the caller has run dbLoad. `exempt`: see dbIsPath. @param {import('../lib/context.mjs').HookContext} ctx @param {string} tok @param {string} what @param {boolean} [exempt] */
+export function dbCheckToken(ctx, tok, what, exempt = false) {
+  if (!dbIsPath(ctx, tok, exempt)) return;
   if (scratchPath(ctx, tok)) return;
   deny(`${what} names the database file '${tok}'. No agent reads, copies, queries or writes a database file while a run is open (a test suite's own throwaway database under $TMPDIR is the only exception). Existing rows are evidence only through the project's seed files and the test suite; record what you could not check as an open point in EVIDENCE.md`);
 }
@@ -193,15 +224,16 @@ export function dbTokens(v) {
   return out;
 }
 
-/** `db_guard_cmd`. @param {import('../lib/context.mjs').HookContext} ctx @param {import('../command-scan.mjs').ScanResult} scan */
-export async function dbGuardCmd(ctx, scan) {
+/** `db_guard_cmd`. `text`: the command the scan was made from; without it no token gets the letter-case directory exemption (A452). @param {import('../lib/context.mjs').HookContext} ctx @param {import('../command-scan.mjs').ScanResult} scan @param {string} [text] */
+export async function dbGuardCmd(ctx, scan, text) {
   await dbLoad(ctx);
   const st = stateOf(ctx);
+  const firstWords = typeof text === 'string' ? firstCommandWords(ctx, scan, text) : null;
   // Every word the command passes (command words, arguments, redirection targets), split at separators so --db=x.db, URLs and code strings are caught.
-  for (const rec of scan.records) {
-    if (rec.kind !== 'C' && rec.kind !== 'W') continue;
-    for (const t of dbTokens(rec.value)) if (t !== '') dbCheckToken(ctx, t, 'the command');
-  }
+  scan.records.forEach((rec, i) => {
+    if (rec.kind !== 'C' && rec.kind !== 'W') return;
+    for (const t of dbTokens(rec.value)) if (t !== '') dbCheckToken(ctx, t, 'the command', i === 0 && firstWords !== null && firstWords.has(t));
+  });
   const clients = ` ${st.dbClients} `;
   for (const rec of scan.records) {
     if (rec.kind !== 'C') continue;

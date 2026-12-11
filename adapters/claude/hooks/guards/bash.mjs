@@ -720,7 +720,7 @@ async function checkOne(ctx, cmd, folded = false) {
   await mergeGuard(ctx, cmd, scan);
   await killGuard(ctx, cmd, scan);
   // The database guard is not run-scoped: a task author or an explorer runs before any run exists (A50).
-  await dbGuardCmd(ctx, scan);
+  await dbGuardCmd(ctx, scan, cmd);
   if (folded) return; // the scope allow lists below are judged on the exact text only
   if (act === '') {
     if (role === 'lead' && !ctx.sub) await nrBashGuard(ctx, scan);

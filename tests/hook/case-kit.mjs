@@ -33,6 +33,9 @@ export const WHO = /** @type {Array<[string, Record<string, string>, Record<stri
   ['reviewer', { agent_type: 'proofline-reviewer', agent_id: 'f1' }, { AGENT_ROLE: 'reviewer' }, 'run'],
   ['qa', { agent_type: 'proofline-qa', agent_id: 'f1' }, { AGENT_ROLE: 'qa' }, 'run'],
 ]);
+/** A452 security review: commands whose `Lib.Db` is read against another directory than the hook's, or is no word of the first simple command (db-migrate-commands, win-drive-guards). */
+export const SHIFTED = ['cd other && cat Lib.Db', '(cd other; cat Lib.Db)', 'pushd other; cat Lib.Db', 'cat x | tee Lib.Db', 'git -C other show Lib.Db', 'env -C other cat Lib.Db', "sh -c 'cd other; cat Lib.Db'",
+  'cat $(echo Lib.Db)', '{ cd other; cat Lib.Db; }', 'cd src/App.Db && ls src/App.Db', 'make --directory=other Lib.Db', 'X=1 cat Lib.Db'];
 /** The lead and four other roles, the set of the tables. */
 export const FIVE = [WHO[0], WHO[2], WHO[3], WHO[4], WHO[5]];
 

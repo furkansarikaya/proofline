@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildTemplate, copyProject, rmSync } from './harness.mjs';
-import { FOLDS, KEEPS, onVolume, WHO, pre, aliasFolded, dropAliases, WIN } from './case-kit.mjs';
+import { FOLDS, KEEPS, onVolume, WHO, pre, aliasFolded, dropAliases, WIN, SHIFTED } from './case-kit.mjs';
 import { DB_CLIENTS_DEFAULT, DB_MIGRATE_DEFAULT } from '../../control-plane/agents/scripts/core/commands/data.mjs';
 
 let template = ''; let base = '';
@@ -22,6 +22,7 @@ before(() => {
   const cfg = join(bare, '.agents/config.yaml');
   writeFileSync(cfg, readFileSync(cfg, 'utf8').split('\n').filter((l) => !/^ {2}(clients|migrate_commands):/.test(l)).join('\n'));
   mkdirSync(join(dir, 'src/App.Db'), { recursive: true });
+  mkdirSync(join(dir, 'Lib.Db')); mkdirSync(join(dir, 'other')); writeFileSync(join(dir, 'other/Lib.Db'), 'x'); // a directory at the working directory, a database file under another one
   mkdirSync(join(dir, 'data'), { recursive: true });
   writeFileSync(join(dir, 'data/APP.DB'), 'x');
   writeFileSync(join(dir, 'src/Store.Db'), 'x');
@@ -220,9 +221,12 @@ test('A452 fix G4: on a volume that folds case a word after the subcommand is no
 test('A452: on a volume that folds case a directory, or a name nothing exists under, is no database file; a file in another letter case still is', async () => {
   const NAMES = /names the database file/;
   await onVolume(FOLDS(), async () => {
-    for (const c of ['cd src/App.Db', 'dotnet build src/App.Db', 'ls src/App.Db/']) {
+    for (const c of ['cd src/App.Db', 'dotnet build src/App.Db', 'ls src/App.Db/', 'cd src/App.Db && dotnet build', 'cat Lib.Db']) {
       assert.equal(await pre('Bash', { command: c }, who, env, dir), null, `refused: ${c}`);
     }
+    // A452 security review: the exemption reads the token against the hook's working directory, so it holds only in the first simple command; a token after a directory
+    // change, in a pipe, a group, a subshell, a substitution, a nested shell or behind a directory option is the database file (`other/Lib.Db` is one), as on main
+    for (const c of SHIFTED) assert.match(await pre('Bash', { command: c }, who, env, dir) ?? '(allowed)', NAMES, `not refused: ${c}`);
     // A452 fix G3: a pattern, and a path nothing exists under yet whose folder is there, stay the database file (a command may create it); the name forms are for a bare name only
     for (const c of ['cat data/APP.DB', 'cp data/APP.DB out.txt', 'cat DATA/app.db', 'cat src/Store.Db', 'cat data/app.db', 'echo x > data/App.Db', 'cat src/app.db/x.db', 'cat src/App.Db/x.db',
       'cat data/*.DB', 'cat data/*.Db', 'node -e "require(\'better-sqlite3\')(\'data/New.Db\')"', 'cat data/NEW.DB', 'dotnet new classlib -n App.Db -o src/New.Db', 'tool -n data/New.Db', 'cp -n data/APP.DB out.txt',
@@ -267,7 +271,7 @@ test('A452 round 2 (S9): the case exemption costs one stat per distinct token as
       assert.match(await pre('Bash', { command: `cat ${Array.from({ length: 3000 }, (_, i) => `x${i}/New${i}.Db`).join(' ')}` }, who, env, dir) ?? '(allowed)', /names the database file/);
       assert.ok(calls <= 2, `a name nothing exists under is refused at once: ${calls}`);
       calls = 0;
-      assert.equal(await pre('Bash', { command: 'cd src/App.Db && ls src/App.Db && cd src/App.Db' }, who, env, dir), null);
+      assert.equal(await pre('Bash', { command: 'ls src/App.Db src/App.Db src/App.Db' }, who, env, dir), null);
       assert.equal(calls, 1, `one stat per distinct token, memoised across both passes: ${calls}`);
     });
   } finally { useCaseFs(prev); }
