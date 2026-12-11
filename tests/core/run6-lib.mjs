@@ -47,7 +47,7 @@ export function fakeGh() {
     // a shell script is no program the Windows resolver runs (A252): a real gh.exe that starts this Node script (tests/lib/winfake.mjs)
     const script = path.join(bin, 'gh.mjs');
     writeFileSync(script, GH_SCRIPT.replace('__STATE__', JSON.stringify(state)));
-    fakeExe(toolRoot, bin, 'gh', script);
+    fakeExe(bin, 'gh', script);
   } else {
     writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\necho "$*" >> "${state}/gh.calls"\ncase "$1 $2" in\n  "run list") cat "${state}/gh.runs" ;;\n  "run view") cat "${state}/gh.log" ;;\n  "pr checks") cat "${state}/gh.checks" ;;\n  "pr view") case "$*" in *mergeCommit*) cat "${state}/gh.merge" ;; *) cat "${state}/ghstate" ;; esac ;;\n  *) exit 1 ;;\nesac\n`);
     chmodSync(path.join(bin, 'gh'), 0o755);
@@ -72,7 +72,7 @@ export function fakeTool(name, code = 0) {
   if (process.platform === 'win32') {
     const script = path.join(bin, `${name}.mjs`);
     writeFileSync(script, `process.exit(${code});\n`);
-    fakeExe(toolRoot, bin, name, script);
+    fakeExe(bin, name, script);
   } else {
     writeFileSync(path.join(bin, name), `#!/bin/sh\nexit ${code}\n`);
     chmodSync(path.join(bin, name), 0o755);
@@ -157,7 +157,7 @@ export function nodeFake(bin, name, source) {
   mkdirSync(bin, { recursive: true });
   const script = path.join(toolRoot, `${name}-${process.pid}-${++counter}.mjs`);
   writeFileSync(script, source);
-  return fakeExe(toolRoot, bin, name, script);
+  return fakeExe(bin, name, script);
 }
 
 /** The Windows twin of the shell `gh` of the merge tests (run6b-merge, merge-front): same answers from the files of the state folder ST. @param {string} st */

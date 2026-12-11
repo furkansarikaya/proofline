@@ -283,7 +283,7 @@ if (two === 'issue edit') { for (let i = 0; i < a.length; i++) { if (a[i] === '-
 if (two === 'issue close') { st.state = 'CLOSED'; save(); process.exit(0); }
 process.exit(1);
 `);
-  if (process.platform === 'win32') fakeExe(toolRoot, bin, 'gh', script);
+  if (process.platform === 'win32') fakeExe(bin, 'gh', script);
   else { writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`); chmodSync(path.join(bin, 'gh'), 0o755); }
   return { bin, calls: () => readFileSync(`${state}/calls`, 'utf8').split('\n').filter((l) => l !== ''), issue: () => JSON.parse(readFileSync(`${state}/issue.json`, 'utf8')) };
 }

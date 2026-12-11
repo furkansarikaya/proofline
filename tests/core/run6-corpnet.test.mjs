@@ -49,7 +49,7 @@ else if (a === '--version') say('gh');
 else if (a.startsWith('auth')) process.exit(0);
 else if (a.startsWith('issue')) say('{"title":"t","url":"u","body":"","labels":[]}');`}
 `);
-    fakeExe(toolRoot, bin, 'gh', script);
+    fakeExe(bin, 'gh', script);
     return;
   }
   const extra = state === undefined ? '' : `  *"pr view"*) echo '${state}' ;;\n  --version) echo gh ;;\n  auth*) exit 0 ;;\n  issue*) echo '{"title":"t","url":"u","body":"","labels":[]}' ;;\n`;
@@ -125,7 +125,7 @@ test('gh, glab and az each start with the same coherent set: the proxy and certi
     if (WIN) {   // a real .exe that starts a Node script (the resolver runs no shell script, A252)
       const script = path.join(bin, `${tool}.mjs`);
       wf(script, `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(dump)}, Object.entries(process.env).map(([k, v]) => k + '=' + v).join('\\n') + '\\n');\n`);
-      fakeExe(toolRoot, bin, tool, script);
+      fakeExe(bin, tool, script);
     } else {
       wf(`${bin}/${tool}`, `#!/bin/sh\nenv > "${dump}"\nexit 0\n`);
       chmodSync(`${bin}/${tool}`, 0o755);

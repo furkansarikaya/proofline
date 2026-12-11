@@ -1216,6 +1216,10 @@
       "test_ms": 2000,
       "suite_ms": 10000
     },
+    "tests/lib/winfake.test.mjs": {
+      "test_ms": 2000,
+      "suite_ms": 10000
+    },
     "tests/lib/winpath.test.mjs": {
       "test_ms": 2000,
       "suite_ms": 10000

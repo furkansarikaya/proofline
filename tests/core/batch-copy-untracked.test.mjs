@@ -30,7 +30,7 @@ const a = process.argv.slice(2);
 if (a[0] === 'issue' && a[1] === 'view') { try { process.stdout.write(readFileSync(${JSON.stringify(S)} + '/' + a[2] + '.json')); } catch { process.exit(1); } }
 process.exit(0);
 `);
-  if (process.platform === 'win32') fakeExe(toolRoot, bin, 'gh', script);
+  if (process.platform === 'win32') fakeExe(bin, 'gh', script);
   else { writeFileSync(`${bin}/gh`, `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`); chmodSync(`${bin}/gh`, 0o755); }
   after(() => { rmSync(S, { recursive: true, force: true }); });
   return { bin, issue: (/** @type {number} */ num, /** @type {string} */ title) => writeFileSync(`${S}/${num}.json`, JSON.stringify({ title, url: `https://github.com/o/r/issues/${num}`, body: ISSUE, labels: [] })) };

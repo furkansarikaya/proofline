@@ -106,7 +106,7 @@ function twinOf(aux, w) {
   mkdirSync(dir, { recursive: true }); aux.toolDirs.push(dir);
   const script = path.join(dir, `${m[1]}.fake.mjs`);
   writeFileSync(script, `process.stdout.write(${JSON.stringify(`${body[1] ?? body[2]}\n`)});\n`);
-  fakeExe(rigToolRoot(), dir, m[1], script);
+  fakeExe(dir, m[1], script);
   return dir;
 }
 

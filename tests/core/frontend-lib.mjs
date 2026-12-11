@@ -40,7 +40,7 @@ export function sandbox(opts = {}) {
     mkdirSync(dir, { recursive: true });
     const script = path.join(dir, `${name}.fake.mjs`);
     writeFileSync(script, source);
-    return fakeExe(toolRoot, dir, name, script);
+    return fakeExe(dir, name, script);
   };
   const fake = (/** @type {string} */ name, /** @type {string} */ version) => {
     if (exeTools) { exeNode(fakebin, name, `if (process.argv[2] === '--version') process.stdout.write(${JSON.stringify(`${version}\n`)});\n`); return; }
