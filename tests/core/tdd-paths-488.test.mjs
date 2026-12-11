@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { Context } from '../../control-plane/agents/scripts/core/context.mjs';
@@ -88,7 +89,7 @@ test('C-4: a shape is checked at load (compiles, anchored, no nested quantifier,
   def.ecosystems.find((/** @type {any} */ e) => e.id === 'dotnet').test_output.result_lines.push({ pattern: '/^(?<name>(\\w+\\s?)*) \\[(?<duration>[0-9]{1,9}) ms\\]$/', status: 'passed' });
   assert.ok(validate(def).some((e) => /result_lines .* cannot backtrack/.test(e)), 'the definition check refuses it too');
   // every shipped shape over 200 lines of 2000 characters built to make a backtracking pattern work hard; the child is killed at 10 s (a time bound, not a wait or a clock read)
-  const script = `import { parseRunnerDurations, parseRunnerFailures, runnerShapes } from ${JSON.stringify(path.join(repo, 'control-plane/agents/scripts/core/evidencerepair.mjs'))};
+  const script = `import { parseRunnerDurations, parseRunnerFailures, runnerShapes } from ${JSON.stringify(pathToFileURL(path.join(repo, 'control-plane/agents/scripts/core/evidencerepair.mjs')).href)};
     const m = new Map(); const s = runnerShapes({ once: (k, f) => (m.has(k) ? m.get(k) : (m.set(k, f()), m.get(k))) });
     if (s.length < 6) throw new Error('shapes ' + s.length);
     const lines = [];

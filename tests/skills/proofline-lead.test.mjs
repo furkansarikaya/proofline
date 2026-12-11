@@ -12,7 +12,7 @@ const repoRoot = join(here, "../..");
 const skill = join(repoRoot, "skills/proofline-lead");
 const fixture = join(repoRoot, "fixtures/proofline-lead");
 const script = join(skill, "scripts/check-result.mjs");
-const { check, parseFindings, canonRole } = await import(script);
+const { check, parseFindings, canonRole } = await import(pathToFileURL(script).href);
 const SCHEMA = JSON.parse(readFileSync(join(skill, "schema/result-summary.schema.json"), "utf8"));
 const SKILL = readFileSync(join(skill, "SKILL.md"), "utf8");
 

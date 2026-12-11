@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { cpSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { tmp } from "../lib/harness.mjs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import { classify } from "../../skills/tdd-proof/scripts/classify-red.mjs";
 import { loadEcosystems, unsafePattern } from "../../skills/tdd-proof/scripts/ecosystems.mjs";
@@ -243,7 +243,7 @@ test("T3: the evidence is the matching line, never a blank one; every shipped pa
     for (const f of ["pattern", "unless", "start", "end"]) if (x[f]) { const m = /^\/(.*)\/([a-z]*)$/s.exec(x[f]); assert.equal(unsafePattern(m[1], m[2]), "", `${e.id} ${k} ${f} ${x[f]}`); }
   }
   // the classifier over 20 000 blank lines, spaces and repeated frame starts; the child is killed at 10 s (a bound, not a wait or a clock read)
-  const script = `import { classify } from ${JSON.stringify(CLI)};
+  const script = `import { classify } from ${JSON.stringify(pathToFileURL(CLI).href)};
     for (const t of ["\\n".repeat(20000), " ".repeat(20000), " \\n".repeat(10000), "Failure/Error: x\\n" + " \\n".repeat(9990), "  Error Message:\\n".repeat(1250), "failed x (" + "a".repeat(19990)])
       for (const eco of [undefined, "dotnet", "ruby", "python", "go", "npm"]) classify(t, { ecosystem: eco, exitCode: 1 });`;
   const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 10000 });
@@ -309,7 +309,7 @@ test("B7: CRLF output (a Windows runner) gives the same classes as LF, converted
 });
 
 test("B8: the frame scan is linear: 5 000 frame starts with 2 000-character lines (10 MB) classify within a bound (a child killed at 5 s; the quadratic scan took 10.3 s for one run; no clock read)", () => {
-  const script = `import { classify } from ${JSON.stringify(CLI)};
+  const script = `import { classify } from ${JSON.stringify(pathToFileURL(CLI).href)};
     const t = ("  Error Message:\\n" + "x".repeat(2000) + "\\n").repeat(5000);
     for (const eco of [undefined, "dotnet"]) classify(t, { ecosystem: eco, exitCode: 1 });`;
   const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 5000 });
