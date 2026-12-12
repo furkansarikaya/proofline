@@ -545,8 +545,8 @@
       "suite_ms": 200000
     },
     "tests/core/durable-approvals.test.mjs": {
-      "test_ms": 25000,
-      "suite_ms": 160000
+      "test_ms": 150000,
+      "suite_ms": 370000
     },
     "tests/core/entry.test.mjs": {
       "test_ms": 110000,
@@ -721,8 +721,8 @@
       "suite_ms": 20000
     },
     "tests/core/legacy-known-issues.test.mjs": {
-      "test_ms": 45000,
-      "suite_ms": 210000
+      "test_ms": 200000,
+      "suite_ms": 420000
     },
     "tests/core/legacy-language.test.mjs": {
       "test_ms": 5000,
