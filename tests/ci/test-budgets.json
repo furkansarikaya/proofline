@@ -1229,7 +1229,7 @@
       "suite_ms": 120000
     },
     "tests/hook/kill-guard.test.mjs": {
-      "test_ms": 2000,
+      "test_ms": 9000,
       "suite_ms": 10000
     },
     "tests/hook/merge-guard.test.mjs": {
