@@ -41,10 +41,16 @@ export function needsCQuote(name) { return /[\x00-\x1f\x7f-\xff"\\]/.test(name);
 /**
  * A455 (review round 2): NAME in git's c-quoted form (`core.quotePath`) when it holds a control character (C0, DEL or C1), a double quote or a backslash, else as it is
  * (non-ASCII letters and spaces print raw, fix round 3): `\a \b \t \n \v \f \r \" \\` by name, any other control byte, DEL and a byte of 0x80 or more as three octal
- * digits. A message that names a path prints no raw control character. @param {string} name
+ * digits. A message that names a path prints no raw control character. A464: NAME is a latin1 byte string holding UTF-8, so a byte of 0x80..0x9F is mostly the
+ * continuation byte of a letter (`ş` is C5 9F) and forces no quoting; a C1 control is quoted only as the code point it is (the UTF-8 sequence C2 80..C2 9F). A name
+ * that is not valid UTF-8 (or a string with a character above U+00FF) keeps the byte rule: any 0x80..0x9F quotes it. A line or paragraph separator, a bidi
+ * control or a zero-width character quotes it as well. @param {string} name
  */
 export function cQuote(name) {
-  if (!/[\x00-\x1f\x7f-\x9f"\\]/.test(name)) return name;
+  let txt = name;
+  if (!/[^\x00-\xff]/.test(name) && /[\x80-\xff]/.test(name)) { try { txt = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(name, 'latin1')); } catch { /* not UTF-8: by bytes */ } }
+  // review round 1 (N2): a character that reorders or hides text (line and paragraph separators, bidi controls, zero-width characters, the BOM) quotes it too
+  if (!/[\x00-\x1f\x7f-\x9f"\\\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/.test(txt)) return name;
   const named = /** @type {Record<string, string>} */ ({ '\x07': '\\a', '\b': '\\b', '\t': '\\t', '\n': '\\n', '\v': '\\v', '\f': '\\f', '\r': '\\r', '"': '\\"', '\\': '\\\\' });
   let out = '"';
   for (const c of name) {

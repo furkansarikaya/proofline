@@ -70,7 +70,7 @@ test('scrubber: keys wrapped in quotes, brackets or after a colon are redacted; 
   }
   assert.equal(scrub('which cache? a) yes').replace(/\n$/, ''), 'which cache? a yes', 'the scrubber damaged a plain question');
   const odd = scrub('café $HOME ok').replace(/\n$/, '');
-  assert.equal(odd, 'caf HOME ok', `the scrubber kept a non-ASCII or shell symbol: ${odd}`);
+  assert.equal(odd, 'cafe HOME ok', `the scrubber kept a non-ASCII or shell symbol: ${odd}`);   // A464: an accented letter is its base letter
 });
 
 test('answer / park / unpark: running and parked read differently, one block, reasons scrubbed', opts, () => {

@@ -195,3 +195,40 @@ test('a word of a record is printed only when the control plane writes it; anyth
   assert.ok(!o.includes('ghp_') && !o.includes('abcdefghijkl'), o);
   assert.ok(o.includes('other') && o.includes('user-shell') && o.includes('no-reason'));
 });
+
+test('A465 (issue 480): a denial class the real writer recorded (words joined with -) prints by its words in text and --json; a word outside the hook\'s word list still prints as other', async () => {
+  // the real refusal: the read-only git guard of the hook on a review role, its reason as Claude Code records it in the session log, classed by the writer of tools.jsonl
+  const { readonlyGit } = await import('../../adapters/claude/hooks/guards/readonly-git.mjs');
+  const { Deny } = await import('../../adapters/claude/hooks/guards/kit.mjs');
+  const { scanCommand } = await import('../../adapters/claude/hooks/command-scan.mjs');
+  const { readToolStats } = await import('../../control-plane/agents/scripts/core/toolstats.mjs');
+  const cmd = '$(echo git) status';
+  let reason = '';
+  try { readonlyGit(/** @type {any} */ ({ role: 'reviewer', env: {}, cwd: '/', root: '/' }), cmd, scanCommand(cmd)); } catch (e) { if (e instanceof Deny) reason = e.reason; else throw e; }
+  assert.match(reason, /^a substitution where the command word goes cannot be checked/);
+  const e = sb.mkrepo('denials');
+  put(e, '.agents/config.yaml', 'proofline_version: 0.0.192\n');
+  put(e, '.agents/scripts/agent.sh', '#!/bin/sh\n');
+  put(e, '.agents/runs/DEN-1/LEDGER.log', ledger([[0, 'start', 'x'], [60, 'handoff:DONE', 'x']]));
+  const use = (/** @type {string} */ id) => ({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: cmd } }] } });
+  const res = (/** @type {string} */ id) => ({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `PreToolUse:Bash hook error: [${cmd}]: proofline: ${reason}` }] } });
+  put(e, 'session.jsonl', `${jl([use('t1'), res('t1'), use('t2'), res('t2')])}\n`);
+  const st = readToolStats(path.join(e, 'session.jsonl'));
+  const key = 'a-substitution-where-the-command-word-goes-cannot';
+  assert.deepEqual(st.denials, { [key]: 2 });
+  // beside it: a space-form row of an older writer, a word cut at 64 characters by the writer, a listed word that holds a `-`, a decision number, and keys whose
+  // words are not all the hook's own (a token, a path word, a word in upper case)
+  const cut = 'the-substitution-where-the-command-attestation-certificate-arith';
+  assert.equal(cut.length, 64);
+  put(e, '.agents/local/metrics/tools.jsonl', `${jl([{ schema: 'proofline.tools/1', kind: 'step', task: 'DEN-1', role: 'reviewer', log: 'ok', denied: 2, denials: st.denials },
+    { schema: 'proofline.tools/1', kind: 'step', task: 'DEN-1', role: 'implementer', log: 'ok', denied: 9,
+      denials: { 'outside project folder': 1, [cut]: 1, 'git-cat-file-is-read-only': 1, 'git-hook-bypass-is-never-allowed-A41': 1, 'the-hunter2-secret': 1, 'see-etc-passwd': 1, 'the-Command': 1, 'no-reason': 1, 'other': 1 } }])}\n`);
+  const text = sb.pl(e, ['retro', 'DEN-1', '--full']).out;
+  assert.ok(text.includes('hook denials: 11 (a substitution where the command word goes cannot 2, git cat-file is read-only 1, git hook bypass is never allowed A41 1, no-reason 1, other 4, outside project folder 1, the substitution where the command attestation certificate arith 1)'), text);
+  const j = JSON.parse(sb.pl(e, ['retro', 'DEN-1', '--json']).out);
+  const classes = JSON.stringify(j).match(/"classes":(\{[^}]*\})/)?.[1] ?? '';
+  assert.deepEqual(JSON.parse(classes), { 'a substitution where the command word goes cannot': 2, 'git cat-file is read-only': 1, 'git hook bypass is never allowed A41': 1,
+    'no-reason': 1, other: 4, 'outside project folder': 1,
+    'the substitution where the command attestation certificate arith': 1 });
+  assert.ok(!text.includes('hunter2') && !text.includes('passwd') && !text.includes('Command'), text);
+});

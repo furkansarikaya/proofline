@@ -253,3 +253,22 @@ test('R4 fix round 3: the note prints a path raw unless it holds a control chara
   assert.ok(migrationExemptNote(['db/migrations/003 add menu.sql']).endsWith(': db/migrations/003 add menu.sql\n'), 'a space prints raw');
   assert.ok(migrationExemptNote(['db/migrations/004_\u0085x.sql']).endsWith(': "db/migrations/004_\\205x.sql"\n'), 'a C1 control character is escaped');
 });
+
+test('A464: a path is a latin1 byte string holding UTF-8: a letter whose UTF-8 has a byte of 0x80..0x9F prints raw; a real C1 or C0 control still quotes the path', async () => {
+  const { cQuote } = await import('../../control-plane/agents/scripts/core/git.mjs');
+  const u8 = (/** @type {string} */ t) => Buffer.from(t, 'utf8').toString('latin1');
+  // s-cedilla is C5 9F, g-breve C4 9F, dotted capital I C4 B0, e-acute C3 A9: letters, printed as they are
+  for (const n of ['db/Migrations/001_şema.sql', 'db/Migrations/002_ğ.sql', 'db/Migrations/003_İ.sql', 'db/Migrations/004_é.sql', 'db/Mşğİé/x.sql']) assert.equal(cQuote(u8(n)), u8(n), n);
+  // a real C1 control (U+0085 is C2 85) and an ESC beside the same letters: quoted, every byte of 0x80 or more as octal
+  assert.equal(cQuote(u8('db/ş\u0085.sql')), '"db/\\305\\237\\302\\205.sql"');
+  assert.equal(cQuote(u8('db/ş\x1b.sql')), '"db/\\305\\237\\033.sql"');
+  // review round 1 (N2): a character that can reorder or hide text quotes the path (raw on 34745c5a): line and paragraph separators, bidi controls, zero-width, BOM
+  for (const c of ['\u2028', '\u2029', '\u202a', '\u202e', '\u2066', '\u2069', '\u200b', '\u200d', '\u200f', '\ufeff', '\u061c']) {
+    const q = cQuote(u8(`db/a${c}b.sql`));
+    assert.ok(q.startsWith('"db/a\\') && q.endsWith('b.sql"') && !/[^\x20-\x7e]/.test(q), `U+${c.charCodeAt(0).toString(16)}: ${JSON.stringify(q)}`);
+    assert.ok(cQuote(`db/a${c}b.sql`).startsWith('"'), 'as a string of characters too');
+  }
+  // not UTF-8: the byte rule as before
+  assert.equal(cQuote('db/\x9f.sql'), '"db/\\237.sql"');
+  assert.ok(migrationExemptNote([u8('db/migrations/005_ş.sql')]).endsWith(`: ${u8('db/migrations/005_ş.sql')}\n`));
+});
