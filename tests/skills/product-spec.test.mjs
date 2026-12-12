@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, cpSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const SKILL = fileURLToPath(new URL("../../skills/product-spec/", import.meta.url));
@@ -408,6 +409,12 @@ function staleProject(tasks, prd = PRD) {
   }
   return { root, prd: join(dir, "PRD.md") };
 }
+// A throwaway repository that runs no background maintenance: a `git commit` of the setup may otherwise start `gc --auto` / `maintenance run --auto` detached, which creates and
+// removes `.git/objects/maintenance.lock` (or repacks) while a test compares every byte of `.git` (seen on macOS CI). Set before the first commit.
+function initRepo(root) {
+  hgit(root, ["init", "-q", "-b", "main"]);
+  for (const [k, v] of [["gc.auto", "0"], ["maintenance.auto", "false"], ["gc.autoDetach", "false"]]) hgit(root, ["config", k, v]);
+}
 const runCli = (script, args, root, env = cleanEnv()) => spawnSync(NODE, [join(SKILL, "scripts", script), ...args, "--root", root], { cwd: root, encoding: "utf8", env });
 const notices = (out) => out.split(/\r?\n/).filter((l) => / was split from an older PRD/.test(l));
 // every file under DIR (.git included) with its bytes, so a run that writes anything is seen
@@ -477,11 +484,27 @@ test("A461 AC-2, AC-4: an edited PRD names its open tasks with a recorded hash, 
 test("A461 AC-3: --diff names the requirements whose text changed since the recorded version from the PRD's git history; without git only the change; nothing is written", () => {
   const h = cov.prdSha256(PRD);
   const { root, prd } = staleProject([["todo", "TASK-1", [`prd_sha256: ${h}`]]]);
-  hgit(root, ["init", "-q", "-b", "main"]);
+  initRepo(root);
   writeFileSync(prd, PRD.replace(/\n/g, "\r\n"));   // committed with CRLF: the hash is still found
   hgit(root, ["add", "-A"]); hgit(root, ["commit", "-q", "-m", "prd v1"]);
   writeFileSync(prd, PRD.replace("id, date, total", "id, date, net total").replace("only the header row", "only the header line").replace("- Scheduled", "- Weekly or scheduled"));
   hgit(root, ["commit", "-q", "-am", "prd v2"]);
+  // a state in which automatic maintenance WOULD run (gc.auto=1, in the foreground): git estimates the loose objects from the folder objects/17, so three loose blobs whose
+  // ids start with 17 are written (chosen by computing git's blob id here); a git command of the scripts that started maintenance would change .git
+  const loose = tmp("loose-");
+  const files = [];
+  for (let i = 0; files.length < 3; i++) {
+    const body = `object ${i}\n`;
+    if (createHash("sha1").update(`blob ${Buffer.byteLength(body)}\0${body}`).digest("hex").startsWith("17")) { const f = join(loose, `o${i}`); writeFileSync(f, body); files.push(f); }
+  }
+  spawnSync("git", ["-C", root, "hash-object", "-w", "--stdin-paths"], { input: files.join("\n") + "\n", env: cleanEnv(), encoding: "utf8" });
+  assert.ok(readdirSync(join(root, ".git/objects/17")).length >= 3, "test premise: three loose objects in objects/17");
+  for (const [k, v] of [["gc.auto", "1"], ["maintenance.auto", "true"]]) hgit(root, ["config", k, v]);
+  const copy = tmp("gc-premise-");
+  cpSync(root, copy, { recursive: true });
+  const premise = snapshot(copy);
+  hgit(copy, ["gc", "--auto", "--quiet"]);
+  assert.notDeepEqual(snapshot(copy), premise, "test premise: automatic maintenance would change .git in this state");
   const tree = snapshot(root);
   const c = runCli("check-coverage.mjs", ["orders-export", "--diff"], root);
   assert.deepEqual(notices(c.stdout), ["task TASK-1 was split from an older PRD; changed since: FR-2, US-1 AC-2"], c.stdout + c.stderr);
@@ -519,7 +542,7 @@ test("A461 review: a hostile repository (signed commit, showSignature, gpg, page
   const h = cov.prdSha256(PRD);
   const { root, prd } = staleProject([["todo", "TASK-1", [`prd_sha256: ${h}`]]]);
   const marks = tmp("marks-");
-  hgit(root, ["init", "-q", "-b", "main"]);
+  initRepo(root);
   hgit(root, ["add", "-A"]); hgit(root, ["commit", "-q", "-m", "v1"]);
   const parent = hgit(root, ["rev-parse", "HEAD"]);
   writeFileSync(prd, PRD.replace("id, date, total", "id, date, net total"));
@@ -578,7 +601,7 @@ test("A461 review round 2: a repository that claims to be a partial clone, with 
   const h = cov.prdSha256(PRD);
   const { root, prd } = staleProject([["todo", "TASK-1", [`prd_sha256: ${h}`]]]);
   const marks = tmp("marks-");
-  hgit(root, ["init", "-q", "-b", "main"]);
+  initRepo(root);
   hgit(root, ["add", "-A"]); hgit(root, ["commit", "-q", "-m", "v1"]);
   const old = hgit(root, ["rev-parse", "HEAD:docs/product/orders-export/PRD.md"]);
   writeFileSync(prd, PRD.replace("id, date, total", "id, date, net total"));
