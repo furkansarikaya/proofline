@@ -123,7 +123,7 @@ export const NAMED_IMPORTS = /** @type {Record<string, Record<string, string>>} 
   'guardian.mjs': { runCloser: 'the guardian of a dispatched worker (A226)', runGuardian: 'the guardian of a dispatched worker (A226)', setOwnEnv: 'hands the process environment to proc.mjs; starts nothing (A315)' },
 });
 /** The members of `proc` that start nothing. */
-const PROC_NO_SPAWN = new Set(['spawnLog', 'spawnCounts', 'resetSpawnCounts', 'killTree', 'runScript', 'userShellArgv', 'setOwnEnv']);   // runScript starts `sh <script file>` and userShellArgv only builds an argument vector (A251): neither names git; setOwnEnv hands the process environment to proc.mjs and starts nothing (A315)
+const PROC_NO_SPAWN = new Set(['spawnLog', 'spawnCounts', 'resetSpawnCounts', 'killTree', 'runScript', 'runScriptText', 'userShellArgv', 'setOwnEnv']);   // runScript starts `sh <script file>`, runScriptText `sh -c <the main tree's script text>` (A472: a project task-integration script, never git) and userShellArgv only builds an argument vector (A251): none names git; setOwnEnv hands the process environment to proc.mjs and starts nothing (A315)
 const TABLES = { EXCEPT_VIA, WRAPPERS, EXCEPT_SUBS, EXCEPT_FILES, DYN_SPAWNS, BIN_ALLOW, DYN_BIN, SPAWN_REG, NAMED_IMPORTS };
 
 /** Index of the end of the string, template or comment-free literal that starts at I (a quote), or -1. @param {string} s @param {number} i */
