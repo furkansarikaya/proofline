@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Validates QA_PLAN.md and QA_REPORT.md. No dependencies.
-//   node validate-qa.mjs plan   QA_PLAN.md   [--task TASK.md] [--plan PLAN.md] [--entry-words REGEX]
+//   node validate-qa.mjs plan   QA_PLAN.md   [--task TASK.md] [--plan PLAN.md] [--config config.yaml] [--entry-words REGEX]
 //   node validate-qa.mjs report QA_REPORT.md [--plan QA_PLAN.md]
 //   node validate-qa.mjs hash   QA_PLAN.md   (prints the sha256 the report must cite)
 //   node validate-qa.mjs --help               (prints this header; the file formats are assets/QA_PLAN.template.md and assets/QA_REPORT.template.md)
@@ -109,10 +109,10 @@ const ENTRY_BL = "(^|[^A-Za-z0-9_.-])";
 const ENTRY_BR = "($|[^A-Za-z0-9_.-]|[.]([^A-Za-z0-9_]|$))";
 const entryHas = (words, t) => { if (!words) return false; try { return new RegExp(`${ENTRY_BL}(${words})${ENTRY_BR}`, "i").test(t); } catch { return false; } };
 const entryRemoved = (t) => new RegExp(ENTRY_REMOVED, "i").test(t);
-export function entryConfig(configDirs, wordsOverride) {
+export function entryConfig(configDirs, wordsOverride, asFiles = false) {
   const cfg = { ...ENTRY };
   for (const d of configDirs || []) {
-    const f = join(d, ".agents", "config.yaml");
+    const f = asFiles ? d : join(d, ".agents", "config.yaml");   // A468: asFiles = the entries are config files (--config)
     if (!existsSync(f)) continue;
     let inV = false;
     for (const l of readFileSync(f, "utf8").split("\n")) {
@@ -330,9 +330,11 @@ function main(argv) {
   const [mode, file] = argv;
   const opt = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
   const read = (p) => { try { return readFileSync(p, "utf8"); } catch (e) { console.error(`cannot read ${p}: ${e.message}`); process.exit(2); } };
-  if (!["plan", "report", "hash"].includes(mode) || !file) { console.error("usage: validate-qa.mjs plan|report|hash FILE [--task F] [--plan F] [--entry-words REGEX] [--json] | --help"); return 2; }
+  if (!["plan", "report", "hash"].includes(mode) || !file) { console.error("usage: validate-qa.mjs plan|report|hash FILE [--task F] [--plan F] [--config F] [--entry-words REGEX] [--json] | --help"); return 2; }
   if (mode === "hash") { console.log(sha256(read(file))); return 0; }
-  const r = mode === "plan" ? validatePlan(read(file), opt("--task") ? read(opt("--task")) : undefined, opt("--plan") ? read(opt("--plan")) : undefined, entryConfig(opt("--plan") ? [resolve(dirname(opt("--plan")), "../../.."), process.cwd()] : [process.cwd()], opt("--entry-words"))) : validateReport(read(file), opt("--plan") ? read(opt("--plan")) : undefined);
+  // A468: --config names the project config file to read (the control plane passes the main tree's for a run worktree); without it the project above --plan and the cwd
+  const cfgFiles = opt("--config") ? [resolve(opt("--config"))] : (opt("--plan") ? [resolve(dirname(opt("--plan")), "../../.."), process.cwd()] : [process.cwd()]).map((d) => join(d, ".agents", "config.yaml"));
+  const r = mode === "plan" ? validatePlan(read(file), opt("--task") ? read(opt("--task")) : undefined, opt("--plan") ? read(opt("--plan")) : undefined, entryConfig(cfgFiles, opt("--entry-words"), true)) : validateReport(read(file), opt("--plan") ? read(opt("--plan")) : undefined);
   if (argv.includes("--json")) console.log(JSON.stringify(r, null, 2)); else r.errors.forEach((e) => console.error(`error: ${e}`));
   return r.valid ? 0 : 1;
 }

@@ -137,6 +137,15 @@ judged by the main tree's copies during its own run: its change takes effect aft
 is treated as not installed, exactly as a missing skill is (a refusal stays a refusal, a note stays a note), and the command says so in one
 line that names the main tree and the way out: merge the change, or run `proofline upgrade` in the main tree. Accepted limits: row A458.1.
 
+The project config is the main tree's too (A468): in a run worktree every reader of `.agents/config.yaml` (the core, the hook, and the skill
+scripts the control plane starts, which get it as `--config`) reads the confirmed main tree's file, never the worktree's tracked copy, so a
+task cannot raise its own limits, switch the secret scan off, skip the push approval, add approval words or empty a database guard list. A task
+whose purpose is a config change names `.agents/config.yaml` in its plan scope: the edit is then in its task diff and reviewed like any diff, and it
+takes effect after the merge (an edit the scope does not name is left out of the task diff but still delivered: row A468.1). While the copies
+differ, or the worktree has no copy, `next` and `status` print one `note=CONFIG (A468)` line that names the main tree's file and the keys (never
+a value) and `proofline doctor` a WARN. "Installed" is decided from the main tree too, so deleting the worktree's copy switches no guard off. `proofline config <key> <value>`, `doctor --apply-commands`, `doctor --apply-scale`, `proofline init` and
+`proofline upgrade` started inside a run worktree are refused with the path of the main tree to run them in. Accepted limits: row A468.1.
+
 ## Hook cost (A188)
 
 Every tool call starts the runtime hook (PreToolUse for Edit, Write, Bash, Read, Grep and Glob; PostToolUse for every tool), so the number of

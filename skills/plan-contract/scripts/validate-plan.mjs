@@ -4,7 +4,8 @@
 // scope paths exist (or are `new: true`), no globs, no duplicates, tdd_exemption quality,
 // sections required by class, `## Data` first line, `## Assumptions` register shape, no placeholder sections.
 // No dependencies.
-// Usage: node <skill-dir>/scripts/validate-plan.mjs <PLAN.md> <TASK.md> [--class C] [--repo <dir>] [--entry-words <regex>]
+// Usage: node <skill-dir>/scripts/validate-plan.mjs <PLAN.md> <TASK.md> [--class C] [--repo <dir>] [--config <config.yaml>] [--entry-words <regex>]
+// --config names the project config to read (default <repo>/.agents/config.yaml); the control plane passes the main tree's file for a run worktree (A468).
 // Exit codes: 0 valid, 1 invalid (one message per line), 2 usage or read error.
 
 import { readFileSync, realpathSync, statSync, existsSync } from "node:fs";
@@ -149,10 +150,12 @@ const ENTRY_BL = "(^|[^A-Za-z0-9_.-])";
 const ENTRY_BR = "($|[^A-Za-z0-9_.-]|[.]([^A-Za-z0-9_]|$))";
 const entryHas = (words, t) => { if (!words) return false; try { return new RegExp(`${ENTRY_BL}(${words})${ENTRY_BR}`, "i").test(t); } catch { return false; } };
 const entryRemoved = (t) => new RegExp(ENTRY_REMOVED, "i").test(t);
+// The config file named by --config (A468), else null: then <root>/.agents/config.yaml is read.
+let CONFIG_FILE = null;
+const configFileOf = (root) => CONFIG_FILE ?? resolve(root || process.cwd(), ".agents/config.yaml");
 export function entryConfig(configDirs, wordsOverride) {
   const cfg = { ...ENTRY };
-  for (const d of configDirs || []) {
-    const f = join(d, ".agents", "config.yaml");
+  for (const f of CONFIG_FILE !== null ? [CONFIG_FILE] : (configDirs || []).map((d) => join(d, ".agents", "config.yaml"))) {
     if (!existsSync(f)) continue;
     let inV = false;
     for (const l of readFileSync(f, "utf8").split("\n")) {
@@ -364,7 +367,7 @@ export const MAX_PATHS_DEFAULT = { TRIVIAL: 2, STANDARD: 15, COMPLEX: 15, CRITIC
 const VAGUE = /(^|[^a-z])(better|nicer|improve[sd]?|faster|good|clean(er)?|appropriate(ly)?|as needed|user-friendly|robust|properly|etc|and so on|reasonable|intuitive|nice)([^a-z]|$)/i;
 function cfgValue(root, section, key) {
   try {
-    const f = resolve(root || process.cwd(), ".agents/config.yaml");
+    const f = configFileOf(root);
     if (!existsSync(f)) return "";
     let inS = false;
     for (const l of readFileSync(f, "utf8").split("\n")) {
@@ -424,7 +427,7 @@ export function lint(planMd, taskMd, { root, cls } = {}) {
   // A364 (issue 338 C4): a test or fixture file is not counted by max_scope_paths (the control plane derives the kind; this is the same rule by name, a warning only)
   const code = fm.scope.filter((e) => kinds.get(e.path) === "code" && !testOrFixturePath(e.path));
   const content = fm.scope.filter((e) => kinds.get(e.path) === "content");
-  const max = (() => { try { const f = resolve(root || process.cwd(), ".agents/config.yaml"); if (existsSync(f)) { const m = new RegExp(`^  ${klass}:\\s*$[\\s\\S]*?^    max_scope_paths:\\s*(\\d+)`, "m").exec(readFileSync(f, "utf8")); if (m) return Number(m[1]); } } catch { /* optional */ } return MAX_PATHS_DEFAULT[klass]; })();
+  const max = (() => { try { const f = configFileOf(root); if (existsSync(f)) { const m = new RegExp(`^  ${klass}:\\s*$[\\s\\S]*?^    max_scope_paths:\\s*(\\d+)`, "m").exec(readFileSync(f, "utf8")); if (m) return Number(m[1]); } } catch { /* optional */ } return MAX_PATHS_DEFAULT[klass]; })();
   if (max && klass !== "TRIVIAL" && code.length > max) out.push(`scope: ${code.length} code paths (${content.length} content or document paths are not counted) exceed the ${klass} limit of ${max} (this validator cannot read the ecosystem data and counts a generated file, which the freeze does not, A455); the freeze stops and asks to split. Split the task now, or ask the user for "proceed without splitting" (a batch pre-flight answer covers it)`);
   // A202: the kind column is a claim; the script derives the kind (pathKinds, and agent.sh test_code_path for a test) and a path it does
   // not agree on counts as code, so a mislabelled path neither lowers the bound nor skips a gate.
@@ -551,7 +554,7 @@ export function validate(planMd, taskMd, { root, cls, entryWords } = {}) {
   // in scope when the plan changes what they describe: a Data section with content beyond its first line, a
   // Contracts section that is not "none". Left out of scope they drift (COMPLEX X-10).
   try {
-    const cfg = existsSync(resolve(root, ".agents/config.yaml")) ? readFileSync(resolve(root, ".agents/config.yaml"), "utf8") : "";
+    const cfg = existsSync(configFileOf(root)) ? readFileSync(configFileOf(root), "utf8") : "";
     const doc = (k) => (new RegExp(`^design_docs:[\\s\\S]*?^\\s+${k}:\\s*(\\S+)`, "m").exec(cfg) || [])[1];
     const needs = [];
     const dataLines = (body.get("Data") || []).filter((l) => l.trim() !== "");
@@ -598,7 +601,9 @@ function main(argv) {
   const cls = opt("--class");
   const entryWords = opt("--entry-words");
   const root = opt("--repo") ?? process.cwd();
-  if (args.length !== 2 || cls === "" || root === "" || entryWords === "") { console.error("usage: validate-plan.mjs <PLAN.md> <TASK.md> [--class C] [--repo <dir>] [--entry-words <regex>]"); return 2; }
+  const config = opt("--config");
+  if (args.length !== 2 || cls === "" || root === "" || entryWords === "" || config === "") { console.error("usage: validate-plan.mjs <PLAN.md> <TASK.md> [--class C] [--repo <dir>] [--config <config.yaml>] [--entry-words <regex>]"); return 2; }
+  if (config !== undefined) CONFIG_FILE = resolve(config);
   let plan, task;
   try { plan = readFileSync(args[0], "utf8"); task = readFileSync(args[1], "utf8"); realpathSync(root); } catch (e) { console.error(`error: ${e.message}`); return 2; }
   const errors = validate(plan, task, { root, cls, entryWords });

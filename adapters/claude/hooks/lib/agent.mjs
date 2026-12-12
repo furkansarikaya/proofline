@@ -87,7 +87,8 @@ export class Agents {
       const core = await this.core();
       if (core && core.commandTable().some((/** @type {{ name: string, moved: boolean }} */ e) => e.name === command && e.moved)) {
         // budgetMs (issue 448): the core's approval step tries a step that met a busy lock again only while this budget leaves room for another lock wait
-        const io = { env, cwd, scriptPath: agentPath, stdinText: opt.input === undefined ? undefined : opt.input.toString(), promptCapture: opt.promptCapture, budgetMs: opt.budgetMs };
+        // mainRoot (A468): the main tree this hook took from the path (A454), so the in-process core reads the config there without a `git worktree list` per tool call
+        const io = { env, cwd, scriptPath: agentPath, stdinText: opt.input === undefined ? undefined : opt.input.toString(), promptCapture: opt.promptCapture, budgetMs: opt.budgetMs, mainRoot: this.s.mainRoot };
         if (opt.budgetMs === undefined) return inProcess(core, argv, io);
         return this.onWorker(argv, io, opt.budgetMs);
       }

@@ -14,6 +14,7 @@ import { tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 import { git } from './git.mjs';
 import { isAbsoluteInput, isLocalAbsolute, posixForm } from './pathin.mjs';
+import { configPath } from './paths.mjs';
 import { asciiLower } from './shellglob.mjs';
 import * as proc from './proc.mjs';
 import { makeRefusedDir, resolveWindowsTool, shimMessage } from './wintool.mjs';
@@ -319,7 +320,7 @@ export function detectPlatform(ctx, opt = {}) {
   let top = '';
   if (opt.dir === undefined) top = ctx.root;
   else { const topR = g(['rev-parse', '--show-toplevel']); top = topR.status === 0 ? topR.stdout.toString('latin1').replace(/\n+$/, '') : ''; }
-  const cfg = top !== '' ? readPlatformConfig(`${top}/.agents/config.yaml`) : { platform: '', host: '' };
+  const cfg = top !== '' ? readPlatformConfig(top === ctx.root ? ctx.configFile : configPath(top, ctx.env)) : { platform: '', host: '' };   // A468
   const KNOWN = ['github', 'gitlab', 'azure', 'bitbucket', 'other'];
   const envPlatform = ctx.env.PROOFLINE_PLATFORM ?? '';
   if (KNOWN.includes(envPlatform)) { platform = envPlatform; src = 'env'; }

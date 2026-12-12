@@ -6,6 +6,7 @@ import path from 'node:path';
 import { Config, bytes } from './config.mjs';
 import { ProoflineError } from './errors.mjs';
 import { projectRoot, sharedRoot } from './paths.mjs';
+import { realpathPosix, runWorktreeOf, samePath } from './pathin.mjs';
 
 /**
  * @typedef {object} Io
@@ -20,6 +21,8 @@ import { projectRoot, sharedRoot } from './paths.mjs';
  * @property {(req: { url: string, body: string, timeoutMs: number, maxBytes: number }) => ({ status: number, body: Buffer | string } | { error: 'timeout' | 'redirect' | 'network' | 'too_large' | 'scheme' | 'unsupported' })} [http] the one HTTP POST of `advisory-check` (A373), synchronous; absent = the real request by a child process. Only code that builds the Io sets it (tests); never a command line, file or variable
  * @property {string} [scriptPath] the file whose folder is <root>/.agents/scripts (agent.sh or proofline-core.mjs); default: this core
  * @property {string} [stdinText] the text on stdin of a command run in process: the Node hook hands over the stdin of the command it runs in its own process (adapters/claude/hooks/lib/agent.mjs), tests hand over theirs; absent = descriptor 0. Read by answer, questions, the hook commands, tools and (A395) lifeutil.readStdin(ctx). Only code that builds the Io sets it, never a command line, file or variable
+ * @property {string} [mainRoot] A468: the main tree the runtime hook took from the root's PATH (A454, no process): a command the hook runs in process reads the config of THAT main tree when the
+ *   root is that main tree's run worktree folder, so a tool call pays no `git worktree list` for the config path. Only code that builds the Io sets it (the hook), never a command line, file or variable
  * @property {TrackerTools} [tools] A395: the tracker and platform tools of a call made in process (tests): `gh` and `glab` answer in place of the programs (the task adapters and the
  *   pull request view of the delivery), `net` answers a Jira or Linear adapter operation in place of its child process. Only code that builds the Io sets it (tests), like `http`
  */
@@ -56,7 +59,7 @@ export class Context {
     this.scriptDir = path.dirname(scriptPath);
     this.root = projectRoot(scriptPath, this.env, this.cwd);
     this.agents = `${this.root}/.agents`;
-    this.configFile = `${this.agents}/config.yaml`;
+    /** an explicit config file (`bin/proofline` names the project it acts on); null = the resolver's (A468) @type {string | null} */ this._configFile = null;
     this.scripts = `${this.agents}/scripts`;
     this.rawRole = this.env.AGENT_ROLE ?? '';
     this.role = canonRole(this.rawRole === '' ? 'lead' : this.rawRole);
@@ -93,6 +96,23 @@ export class Context {
   forget(prefix) {
     for (const k of [...this.memo.keys()]) if (k.startsWith(prefix)) this.memo.delete(k);
   }
+
+  /**
+   * The project config file this command reads (A468, paths.configPath): the confirmed main tree's in a run worktree, the root's own anywhere else (no process). The
+   * worktree's own copy is read only where the difference itself is the answer (the `next` note and `proofline doctor`, worktreeConfigNote of configmain.mjs).
+   */
+  get configFile() {
+    if (this._configFile !== null) return this._configFile;
+    const given = this.io.mainRoot;
+    if (given !== undefined && given !== '' && this._shared === null) {
+      // the hook's main tree, by the same path rule (pathin.runWorktreeOf): taken only for the root that IS its run worktree folder; anything else confirms with git as before
+      let real = ''; try { real = realpathPosix(this.root); } catch { /* unresolvable: confirm below */ }
+      const wt = real === '' ? null : runWorktreeOf(real);
+      if (wt !== null && samePath(real, wt.dir) && samePath(wt.main, given)) return `${wt.main}/.agents/config.yaml`;
+    }
+    return `${this.sharedMain()}/.agents/config.yaml`;
+  }
+  set configFile(f) { this._configFile = f; }
 
   /** The config, read once. */
   config() {

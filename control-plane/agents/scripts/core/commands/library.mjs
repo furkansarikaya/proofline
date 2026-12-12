@@ -2,6 +2,7 @@
 // Stage 2, shared-library package: status, open-runs, effective, fingerprint, patch-fingerprint, verify-seal, verify-gates, pipeline,
 // entry-tier. Each keeps its arguments, stdout, stderr, exit code and files exactly as in agent.sh 0.0.41. An argument shape whose shell
 // error text the core does not copy (`${2:?usage}`) throws BridgeToShell before any output; the entry then runs the shell code.
+import { worktreeConfigNote } from '../configmain.mjs';
 import { bytes } from '../config.mjs';
 import { fail, unsupported } from '../errors.mjs';
 import { inflightDispatch, inflightParts } from '../dispatch.mjs';
@@ -33,6 +34,7 @@ function status(ctx) {
   const id = activeRun(ctx);
   ctx.out(`active_task=${id === '' ? 'none' : id}\n`);
   ctx.out(effective(ctx, id));
+  ctx.out(worktreeConfigNote(ctx));   // A468: started in a run worktree whose own config differs from the main tree's
   return 0;
 }
 

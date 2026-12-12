@@ -97,7 +97,7 @@ const COMMAND_CAP = 256 * 1024;
  * @param {import('../lib/context.mjs').HookContext} ctx
  */
 function guardBudget(ctx) {
-  return Math.max(5, cfgNum(readText(`${ctx.root}/.agents/config.yaml`), 'pretool_timeout_seconds', 30, 10, 600) - 10);
+  return Math.max(5, cfgNum(readText(`${ctx.mainRoot}/.agents/config.yaml`), 'pretool_timeout_seconds', 30, 10, 600) - 10);
 }
 
 /** @param {import('../lib/context.mjs').HookContext} ctx @param {number} secs */

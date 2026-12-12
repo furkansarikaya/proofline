@@ -12,6 +12,8 @@ import { ProoflineError } from './errors.mjs';
 import { sha256File } from './hash.mjs';
 import * as proc from './proc.mjs';
 import { hookTimeouts } from './timeouts.mjs';
+import { refuseConfigWrite } from './configmain.mjs';
+import { configPath } from './paths.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -72,7 +74,7 @@ export function measureMachine(ctx, o = {}) {
 /** `ts_propose`: measure, write the proposal and ask the one question. `measure` replaces the real measurement (tests). @param {Context} ctx @param {{ measure?: (ctx: Context) => [number, number] }} [o] @returns {number} */
 export function proposeScale(ctx, o = {}) {
   const [a, s] = (o.measure ?? measureMachine)(ctx);
-  const cur = Config.load(`${ctx.root}/.agents/config.yaml`).get('timeouts.scale', '1.0');
+  const cur = Config.load(ctx.configFile).get('timeouts.scale', '1.0');
   const v = suggestScale(a, s);
   const dir = dirOf(ctx);
   say(ctx, `timing: approval path ${a} ms (reference ${REF_APPROVAL_MS}), agent.sh start ${s} ms (reference ${REF_START_MS}); timeouts.scale is ${cur} now`);
@@ -110,7 +112,7 @@ export function applyHookTimeouts(root, rel) {
   if (!existsSync(file)) return { state: 'absent', text: '' };
   if (!existsSync(`${root}/.agents/scripts/agent.sh`)) return { state: 'absent', text: '' };
   /** @type {Record<string, number>} */ const t = {};
-  for (const row of hookTimeouts(Config.load(`${root}/.agents/config.yaml`))) {
+  for (const row of hookTimeouts(Config.load(configPath(root, process.env)))) {
     const [name, value] = row.split('=');
     const ev = /** @type {Record<string, string>} */ (EVENT_NAMES)[name];
     if (ev !== undefined && /^[0-9]+$/.test(value ?? '')) t[ev] = Number(value);
@@ -132,6 +134,7 @@ export function applyHookTimeouts(root, rel) {
 
 /** `ts_apply`: write the proposal when `scale-check` says the user agreed, then put the new hook limits into the settings files. @param {Context} ctx @returns {number} */
 export function applyScale(ctx) {
+  refuseConfigWrite(ctx, 'doctor --apply-scale');
   const f = `${dirOf(ctx)}/PROPOSAL.tsv`;
   let ok = false;
   try { ok = statSync(f).size > 0; } catch { ok = false; }
@@ -144,7 +147,7 @@ export function applyScale(ctx) {
   if (v === '' || /[^0-9.]/.test(v)) throw die('doctor --apply-scale: the proposal holds no valid scale');
   // the approval is used up before anything is written: the same proposal cannot be applied twice from one reply
   if (agentCall(ctx, ['approval-consume', '-', 'scale']).status !== 0) throw die('doctor --apply-scale: the scale approval could not be consumed, so nothing was written');
-  if (!cfgSet(`${ctx.root}/.agents/config.yaml`, 'timeouts.scale', v)) throw die('config key not set: timeouts.scale');
+  if (!cfgSet(ctx.configFile, 'timeouts.scale', v)) throw die('config key not set: timeouts.scale');
   say(ctx, `wrote timeouts.scale: ${v}`);
   renameSync(f, `${dirOf(ctx)}/applied-${Math.floor(Date.now() / 1000)}.tsv`);
   const cc = agentCall(ctx, ['config-check']);

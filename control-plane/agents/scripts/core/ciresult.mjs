@@ -12,7 +12,7 @@ import path from 'node:path';
 import { userScript, runTaskAdapter } from './adapters/index.mjs';
 import { Config } from './config.mjs';
 import { ledgerAppend } from './lock.mjs';
-import { isFile } from './paths.mjs';
+import { configPath, isFile } from './paths.mjs';
 import { ledgerRows } from './records.mjs';
 import { recordedIssue, recordedSource } from './adapters/lib.mjs';
 import { asciiLower } from './shellglob.mjs';
@@ -87,7 +87,7 @@ export function postCiResult(ctx, top, pr, sha, v, repo = '') {
   try {
     const d = deliveryOf(top, pr);
     if (d === null) return '';
-    const cfg = Config.load(`${d.root}/.agents/config.yaml`);
+    const cfg = Config.load(d.root === ctx.root ? ctx.configFile : configPath(d.root, ctx.env));   // A468
     const adapter = cfg.get('tasks.adapter', 'markdown');
     if (!['github', 'gitlab', 'jira', 'linear'].includes(adapter) || userScript(d.root, adapter) !== '') return '';
     const dir = `${d.root}/.agents/runs/${d.id}`;

@@ -14,6 +14,15 @@ const names = readdirSync(traceDir).filter((f) => f.endsWith('.json.gz')).map((f
 /** The text with the volatile parts of the project spelled the same on both sides. @param {string} s @param {string} base */
 const mask = (s, base) => (base === '' ? s : s.split(base).join('<BASE>'));
 
+/**
+ * Calls whose recorded answer a later decision changed on purpose, with the answer now required. A468 (issue 500): the replay restores a run worktree folder as plain files (no
+ * `git worktree` behind it), and a command served there reads the project config from the confirmed main tree, so it stops with the A454 message instead of answering.
+ * @type {Record<string, RegExp>}
+ */
+const CHANGED = {
+  'batch-test__sc_park_skip_continue call 4': /^proofline: <ROOT>\/\.agents\/local\/worktrees\/T-1 lies in a run worktree folder .*its main tree could not be confirmed: git in <ROOT> does not list/,
+};
+
 // No describe concurrency: a test body is synchronous (spawnSync), so concurrency 4 only queued the stamped starts of 4 tests behind each other and a reported duration was up to 4 tests long (A304, A311, A345).
 describe('T3 legacy scenarios, texts and navigation', () => {
   for (const name of names) {
@@ -32,6 +41,8 @@ describe('T3 legacy scenarios, texts and navigation', () => {
         // each call sees the project as it was before it; a call that changed the project (freshness, next) must not leak into the next one
         root = rp.state(c.state); roots.set(c.state, root);
         const got = node(root, c.args, { env: c.role ? { AGENT_ROLE: c.role } : {} });
+        const changed = CHANGED[`${name} call ${i}`];
+        if (changed !== undefined) { assert.equal(got.code, 1, label); assert.match(got.err.split(root).join('<ROOT>'), changed, label); continue; }
         assert.deepEqual({ out: mask(got.out, rp.shaOf(c.state)), err: mask(got.err, rp.shaOf(c.state)), code: got.code },
           { out: mask(c.out, baseSha), err: mask(c.err, baseSha), code: c.code }, label);
       }

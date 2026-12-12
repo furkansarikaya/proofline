@@ -6,6 +6,8 @@
 //
 // Text is a byte string like the rest of the core (one char per byte); the arguments are turned into byte strings at the start and written back as bytes, so a UTF-8 task
 // text or path is printed as it was typed. The project's own `agent.sh` is started for the run state (the plugin and the project may be of different versions, A194).
+import { refuseInRunWorktree } from './configmain.mjs';
+import { configPath } from './paths.mjs';
 import { withFull } from './outputshape.mjs';
 import './node-check.mjs';
 import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
@@ -30,7 +32,7 @@ import { run as coreRun } from '../proofline-core.mjs';
 import { USAGE_LINES } from './cliusage.mjs';
 import { configCli } from './configcmd.mjs';
 
-export const PROOFLINE_VERSION = '0.0.285';
+export const PROOFLINE_VERSION = '0.0.286';
 
 /** @typedef {{ write(chunk: Buffer): unknown }} Sink */
 /** @typedef {{ stdout?: Sink, stderr?: Sink, env?: NodeJS.ProcessEnv, cwd?: string, plHome?: string, interactive?: boolean, tty?: boolean }} Over */
@@ -57,10 +59,13 @@ class Cli {
     const top = proc.run('git', ['rev-parse', '--show-toplevel'], { cwd: this.cwd, env: this.env, stdio: ['ignore', 'pipe', 'ignore'] });
     const t = chomp(top.stdout.toString('utf8'));
     this.root = top.status === 0 && t !== '' ? t : this.cwd;
-    this.cfgFile = `${this.root}/.agents/config.yaml`;
+    /** @type {string | null} */ this._cfgFile = null;
     this.agentSh = `${this.root}/.agents/scripts/agent.sh`;
     this.cmd = ''; this.id = '';
   }
+
+  /** The project config file (A468, paths.configPath): the confirmed main tree's when the command is started in a run worktree; read once. */
+  get cfgFile() { if (this._cfgFile === null) this._cfgFile = configPath(this.root, this.env); return this._cfgFile; }
 
   /** @param {string} s a byte string */
   say(s) { this.out.write(Buffer.from(`${s}\n`, 'latin1')); }
@@ -76,7 +81,7 @@ class Cli {
     const io = { env: this.env, cwd: this.cwd, stdout: toErr ? this.errw : this.out, stderr: this.errw, stdin: null, isProcess: true };
     const c = new Context(io, `${this.root}/.agents/scripts/proofline-core.mjs`);
     c.runner = coreRun;
-    c.root = this.root; c.agents = `${this.root}/.agents`; c.configFile = this.cfgFile; c.scripts = `${this.root}/.agents/scripts`;
+    c.root = this.root; c.agents = `${this.root}/.agents`; c.scripts = `${this.root}/.agents/scripts`;
     return c;
   }
 
@@ -96,7 +101,16 @@ class Cli {
   /** @param {string} key @param {string} def */
   cfgVal(key, def) { return this.cfg().get(key, def); }
 
-  installed() { return existsSync(this.cfgFile) && existsSync(this.agentSh) && statSync(this.cfgFile).isFile() && statSync(this.agentSh).isFile(); }
+  /**
+   * Is proofline installed for this root? Its config and launcher, through the resolver (A468): in a run worktree the main tree's, so a worktree without its own copy (a
+   * git-ignored config) is installed. For a run worktree whose main tree cannot be confirmed the root's own files are looked at, so that `doctor` can report the stop (A454).
+   */
+  installed() {
+    let cfg;
+    try { cfg = this.cfgFile; } catch (e) { if (!(e instanceof ProoflineError && e.code === 'UNCONFIRMED_MAIN')) throw e; cfg = `${this.root}/.agents/config.yaml`; }
+    const sh = `${path.dirname(path.dirname(cfg))}/.agents/scripts/agent.sh`;
+    return existsSync(cfg) && existsSync(sh) && statSync(cfg).isFile() && statSync(sh).isFile();
+  }
   requireInstalled() {
     if (!this.installed()) throw this.die(`proofline is not installed in ${u(this.root)} (.agents/config.yaml missing); run: proofline init`);
   }
@@ -444,9 +458,10 @@ class Cli {
   }
 
   /** @param {string[]} args */
-  initCmd(args) { cmdInit(this.installCtx(), args); return 0; }
+  initCmd(args) { refuseInRunWorktree(this.root, this.env, 'proofline init'); cmdInit(this.installCtx(), args); return 0; }
   /** @param {string[]} args */
   upgradeCmd(args) {
+    refuseInRunWorktree(this.root, this.env, 'proofline upgrade');   // A468: the run reads the main tree's config and code
     cmdUpgrade(this.installCtx(), args);
     // A371: a real upgrade ends with the cheap self-checks (a FAIL does not undo it: the lines say what to fix)
     if (!args.some((a) => a === '--dry-run' || a === '--check' || a === '--rollback')) this.core(quickCheck, [], true);

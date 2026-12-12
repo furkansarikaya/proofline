@@ -135,7 +135,7 @@ export function preCommit(ctx) {
   const H = 'pre-commit';
   return guarded(ctx, () => {
     const root = ctx.root;
-    const config = readBytes(`${root}/.agents/config.yaml`) ?? '';
+    const config = readBytes(ctx.configFile) ?? '';   // A468: the main tree's in a run worktree
     if (forbidden(ctx, config, emailOf(ctx, 'GIT_AUTHOR_IDENT'))) block(H, 'the author email matches git.forbidden_identities in .agents/config.yaml; set a repository-local identity (git config user.email ...)');
     if (forbidden(ctx, config, emailOf(ctx, 'GIT_COMMITTER_IDENT'))) block(H, 'the committer email matches git.forbidden_identities in .agents/config.yaml; set a repository-local identity');
     const branch = git(ctx, ['symbolic-ref', '--short', '-q', 'HEAD']).out.replace(/\n+$/, '');
@@ -180,7 +180,7 @@ export function prePush(ctx, stdin) {
   return guarded(ctx, () => {
     // A293: no approval, no open run and no PROOFLINE_NO_TTY makes a push of a review role pass; it reports, it never pushes
     if (NO_PUSH_ROLES.includes(ctx.role)) block(H, `the ${ctx.role} role only reads and reports: it never pushes and never creates a branch (A293)`);
-    const config = readBytes(`${ctx.root}/.agents/config.yaml`) ?? '';
+    const config = readBytes(ctx.configFile) ?? '';   // A468: the main tree's in a run worktree
     const protectedList = protectedBranches(config);
     const runs = openRuns(ctx, H);
     let refs = 0; let id = '-'; let rrefs = '';

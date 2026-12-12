@@ -3,6 +3,7 @@
 // repository (the project's own installed hooks and scripts are copied there). Prints PASS / WARN / FAIL lines and exits non-zero on any FAIL. It runs from the plugin's core
 // (bin/proofline calls it in process, A233) for the project it was started in: a project whose own engine is broken or missing is still diagnosed. PL_HOME names the
 // plugin checkout and PROOFLINE_VERSION its version. Text here is JavaScript text; the byte strings of the core (config values, command outputs) are decoded with `u`.
+import { configStateText, worktreeConfigState } from './configmain.mjs';
 import { accessSync, closeSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { loadavg, availableParallelism, tmpdir } from 'node:os';
 import path from 'node:path';
@@ -264,7 +265,6 @@ class Doctor {
   constructor(ctx) {
     this.ctx = ctx;
     this.root = ctx.root;
-    this.cfgFile = `${ctx.root}/.agents/config.yaml`;
     this.agent = `${ctx.root}/.agents/scripts/agent.sh`;
     this.plHome = ctx.env.PL_HOME ?? '';
     this.version = ctx.env.PROOFLINE_VERSION ?? '';
@@ -274,7 +274,7 @@ class Doctor {
     /** @type {boolean} */ this.hooksSame = false; this.skipNoted = false;
     /** @type {Set<string> | undefined} */ this.hookSaid = undefined;
     /** @type {{ problems: import('./codetrust.mjs').CodeProblem[], unreadable: boolean } | undefined} */ this.code = undefined;
-    /** @type {Config} */ this.cfg = ctx.config();
+    /** @type {Config} */ this.cfg = Config.load(this.cfgFile);   // A468: the resolver's file (for an unconfirmed worktree its own, for the report only)
   }
 
   /** @param {string} line */
@@ -308,6 +308,18 @@ class Doctor {
    * A396: with tasks.adapter github (built in), the six `proofline:<state>` labels the repository lacks are a warning with the commands that make them (the adapter also
    * makes them at its first label write, when gh may). Nothing is said when gh cannot tell (not installed, not logged in, offline): the platform line covers the tool.
    */
+  /**
+   * The config file doctor reads (A468): the resolver's; for a run worktree whose main tree cannot be confirmed (A454) the root's own, only so that the report can say what
+   * is installed beside its FAIL line (doctor decides nothing).
+   */
+  get cfgFile() { try { return this.ctx.configFile; } catch (e) { if (unconfirmed(e)) return `${this.root}/.agents/config.yaml`; throw e; } }
+
+  /** A468: a run worktree whose own config is missing or differs from the main tree's (the one its run reads) is a WARN that names the keys (printable names only), never a value. */
+  doctorWorktreeConfig() {
+    const t = configStateText(worktreeConfigState(this.ctx));
+    if (t !== '') this.warn(`config: ${t}`);
+  }
+
   doctorLabels() {
     const l = labelsLine(this.ctx);
     if (l !== null) { if (l.ok) this.pass(l.text); else this.warn(l.text); }
@@ -958,7 +970,7 @@ class Doctor {
     // A454: a run worktree whose main tree cannot be confirmed is ONE FAIL line that names the stop and the way out; the checks that need the shared root are skipped, the others run
     let stopped = false;
     try { this.ctx.sharedMain(); } catch (e) { if (!unconfirmed(e)) throw e; stopped = true; this.fail(`shared root: ${e.message.replace(/^proofline: /, '')}`); }
-    for (const check of [this.doctorNode, this.doctorEngine, this.doctorManifest, this.doctorGitHooks, this.doctorCode, this.doctorConfigAndApproval, this.doctorTimeouts, this.doctorEcosystems, this.doctorCommandEnv, this.doctorLeadModel, this.doctorRuntimes, this.doctorHooks, this.doctorCommands, this.doctorPlatform, this.doctorNetenv, this.doctorCi, this.doctorLabels, this.doctorWorktrees, this.doctorStrayRuns, this.doctorContext, this.doctorRules, this.doctorVersion, this.doctorLoad, this.doctorTools, this.doctorToolchain, this.doctorForeign, this.doctorIdentity, this.doctorProbes]) {
+    for (const check of [this.doctorNode, this.doctorEngine, this.doctorManifest, this.doctorGitHooks, this.doctorCode, this.doctorConfigAndApproval, this.doctorWorktreeConfig, this.doctorTimeouts, this.doctorEcosystems, this.doctorCommandEnv, this.doctorLeadModel, this.doctorRuntimes, this.doctorHooks, this.doctorCommands, this.doctorPlatform, this.doctorNetenv, this.doctorCi, this.doctorLabels, this.doctorWorktrees, this.doctorStrayRuns, this.doctorContext, this.doctorRules, this.doctorVersion, this.doctorLoad, this.doctorTools, this.doctorToolchain, this.doctorForeign, this.doctorIdentity, this.doctorProbes]) {
       try { check.call(this); } catch (e) { if (!(stopped && unconfirmed(e))) throw e; }
     }
     this.write(`doctor: ${this.fails} FAIL, ${this.warns} WARN`);

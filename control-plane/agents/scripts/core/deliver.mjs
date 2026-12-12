@@ -424,7 +424,7 @@ export function deliverPlan(ctx, id, rest) {
   if (/[\x00-\x1f\x7f]/.test(msg)) fail('the commit message must not hold a control character (a carriage return, tab or NUL included): it is one line of plain text');
   // A224 (user decision of 2026-11-07): the trailer is added HERE and nowhere else; a refused configuration stops before any file is written
   // read from the MAIN working tree's config, not from the task branch's own copy: a task can carry a changed .agents/config.yaml, and it must not steer this text
-  const mainConfig = ctx.sharedMain() === ctx.root ? ctx.config() : Config.load(`${ctx.sharedMain()}/.agents/config.yaml`);
+  const mainConfig = ctx.config();   // A468: the main tree's in a run worktree, as for every key
   const trailer = trailerFromConfig(mainConfig);
   if (trailer.problems.length > 0) fail(`delivery refused: the commit trailer of the config is not accepted (${trailer.problems.join('; ')}). Fix git.commit_trailer in .agents/config.yaml (a "Key: value" line, up to ${MAX_TRAILER_LINES}, or off), then plan the delivery again. The commit message stays the approved line plus these lines, nothing else`);
   const fullMessage = composeCommitMessage(msg, trailer.lines);

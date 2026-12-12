@@ -72,7 +72,8 @@ function configGet(ctx, args) {
 function configCheck(ctx, args) {
   const config = bytes(ctx.configFile);
   const file = bytes(args[0] ?? '') || config;
-  const rel = file.startsWith(`${bytes(ctx.root)}/`) ? file.slice(bytes(ctx.root).length + 1) : file;
+  const top = file === config ? bytes(ctx.sharedMain()) : bytes(ctx.root);   // A468: the resolver's file is named relative to its own tree (the main tree's in a run worktree)
+  const rel = file.startsWith(`${top}/`) ? file.slice(top.length + 1) : file;
   const disk = path.resolve(ctx.cwd, Buffer.from(file, 'latin1').toString('utf8'));
   if (!isFile(disk)) fail(`config missing: ${file}`);
   let text;

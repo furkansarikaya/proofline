@@ -24,7 +24,10 @@ execution_policy.repeat_model_cap execution_policy.max_context_bytes execution_p
 batch.mutation_budget_cap batch.ci_wait_minutes batch.ci_appear_minutes timeouts timeouts.scale timeouts.warn_percent hook hook.approve_budget_seconds hook.next_budget_seconds
 hook.lock_wait_seconds fingerprint fingerprint.cache_min_bytes dispatch dispatch.timeout_seconds dispatch.network_retries dispatch.network_backoff_seconds
 dispatch.claude_permission_mode dispatch.command_template rules rules.budget_bytes rules.unused_after_reviews
-contract contract.paths contract.ignore batch.task_timeout batch.runtimes`.split(/\s+/));
+contract contract.paths contract.ignore batch.task_timeout batch.runtimes review.executable_code review.defect_words approval.max_per_message tasks.status_block`.split(/\s+/));
+
+/** A468 (issue 500): keys the core reads with a built-in default that the shipped config does not name; known, so config-check does not call them ignored. */
+export const READ_NOT_SHIPPED = Object.freeze(['review.executable_code', 'review.defect_words', 'approval.max_per_message', 'tasks.status_block']);
 
 /** The open maps: keys whose names the project chooses (a role, a runtime, a model, a class, a risk signal, a design surface). */
 const OPEN = Object.freeze([

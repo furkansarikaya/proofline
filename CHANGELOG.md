@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.286 — 2026-12-12
+
+- Security (A468, issue 500): in a run worktree the whole `.agents/config.yaml` is read from the confirmed main tree, by the core, the hook and the skill scripts the control plane starts (`--config`): a task can no longer switch the secret scan off, skip the push approval, add approval words, empty a database guard list or raise its own limits and test budgets by editing its worktree's copy; a task's config change takes effect after its merge. `next`, `status` and `proofline doctor` name the keys in which the worktree's copy differs; `proofline config <key> <value>`, `init`, `upgrade` and the doctor apply steps refuse inside a run worktree; a run frozen on a changed worktree copy of the risk block stops at verify-freeze and says to refreeze. `config-check` knows `review.executable_code`, `review.defect_words`, `approval.max_per_message` and `tasks.status_block`.
+
 ## 0.0.285 — 2026-12-12
 
 - Fix (A467, issue 491): a gate record no longer counts once the result file it was recorded from was edited, deleted, replaced by a link, swapped or names a path outside the run's `results/` folder: the gate is stale, binds no evidence, and `next`, CODE_DONE and DONE name the record, the file and the way (`record the gate again`); a record without a result file is judged as before. A result file that changes after CODE_DONE is left through the artifact-only amend `next` names, which sends those gates back to be recorded again.
