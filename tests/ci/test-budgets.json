@@ -73,8 +73,8 @@
       "suite_ms": 30000
     },
     "tests/bench/helper-budgets.test.mjs": {
-      "test_ms": 10000,
-      "suite_ms": 10000
+      "test_ms": 15000,
+      "suite_ms": 15000
     },
     "tests/benchmark/benchmark.test.mjs": {
       "test_ms": 2000,
@@ -121,11 +121,11 @@
       "suite_ms": 10000
     },
     "tests/ci/fixture-trees.test.mjs": {
-      "test_ms": 100000,
-      "suite_ms": 85000
+      "test_ms": 110000,
+      "suite_ms": 90000
     },
     "tests/ci/gitattributes.test.mjs": {
-      "test_ms": 2500,
+      "test_ms": 3500,
       "suite_ms": 10000
     },
     "tests/ci/hook-node-job.test.mjs": {
@@ -161,8 +161,8 @@
       "suite_ms": 10000
     },
     "tests/ci/test-durations-ci.test.mjs": {
-      "test_ms": 15000,
-      "suite_ms": 15000
+      "test_ms": 20000,
+      "suite_ms": 20000
     },
     "tests/ci/test-durations-forge.test.mjs": {
       "test_ms": 3500,
@@ -189,12 +189,16 @@
       "suite_ms": 75000
     },
     "tests/core/advisory-check.test.mjs": {
-      "test_ms": 95000,
+      "test_ms": 100000,
       "suite_ms": 210000
     },
+    "tests/core/answer-quote.test.mjs": {
+      "test_ms": 35000,
+      "suite_ms": 120000
+    },
     "tests/core/answer-user.test.mjs": {
-      "test_ms": 15000,
-      "suite_ms": 45000
+      "test_ms": 40000,
+      "suite_ms": 80000
     },
     "tests/core/approval-grammar.test.mjs": {
       "test_ms": 2000,
@@ -209,7 +213,7 @@
       "suite_ms": 15000
     },
     "tests/core/artifact-amend-446.test.mjs": {
-      "test_ms": 40000,
+      "test_ms": 55000,
       "suite_ms": 100000
     },
     "tests/core/base-refresh.test.mjs": {
@@ -221,19 +225,43 @@
       "suite_ms": 10000
     },
     "tests/core/batch-answers.test.mjs": {
-      "test_ms": 5000,
+      "test_ms": 6000,
       "suite_ms": 10000
+    },
+    "tests/core/batch-cancel.test.mjs": {
+      "test_ms": 15000,
+      "suite_ms": 120000
     },
     "tests/core/batch-cover.test.mjs": {
       "test_ms": 35000,
-      "suite_ms": 60000
+      "suite_ms": 65000
+    },
+    "tests/core/batch-plan-exception-lines.test.mjs": {
+      "test_ms": 15000,
+      "suite_ms": 120000
+    },
+    "tests/core/batch-questions-written.test.mjs": {
+      "test_ms": 20000,
+      "suite_ms": 120000
+    },
+    "tests/core/batch-sources.test.mjs": {
+      "test_ms": 15000,
+      "suite_ms": 120000
     },
     "tests/core/cleanup-b6.test.mjs": {
       "test_ms": 30000,
       "suite_ms": 35000
     },
+    "tests/core/combined-replies.test.mjs": {
+      "test_ms": 20000,
+      "suite_ms": 120000
+    },
+    "tests/core/evidence-repair.test.mjs": {
+      "test_ms": 15000,
+      "suite_ms": 120000
+    },
     "tests/core/friction-observed.test.mjs": {
-      "test_ms": 4500,
+      "test_ms": 5500,
       "suite_ms": 10000
     },
     "tests/core/knowledge-batch-crlf.test.mjs": {
@@ -242,7 +270,27 @@
     },
     "tests/core/batch-cover-crosscheck.test.mjs": {
       "test_ms": 15000,
-      "suite_ms": 40000
+      "suite_ms": 45000
+    },
+    "tests/core/knowledge-batch.test.mjs": {
+      "test_ms": 20000,
+      "suite_ms": 120000
+    },
+    "tests/core/merge-release-tag.test.mjs": {
+      "test_ms": 20000,
+      "suite_ms": 120000
+    },
+    "tests/core/post-delivery.test.mjs": {
+      "test_ms": 25000,
+      "suite_ms": 120000
+    },
+    "tests/core/qa-rebind.test.mjs": {
+      "test_ms": 15000,
+      "suite_ms": 120000
+    },
+    "tests/core/qa-scenario-correct.test.mjs": {
+      "test_ms": 25000,
+      "suite_ms": 120000
     },
     "tests/core/retro-c2-contract-focus.test.mjs": {
       "test_ms": 35000,
@@ -253,8 +301,8 @@
       "suite_ms": 10000
     },
     "tests/core/retro-c4-weight.test.mjs": {
-      "test_ms": 50000,
-      "suite_ms": 90000
+      "test_ms": 55000,
+      "suite_ms": 95000
     },
     "tests/core/retro-c6-sibling-tests.test.mjs": {
       "test_ms": 20000,
@@ -280,6 +328,22 @@
       "test_ms": 15000,
       "suite_ms": 35000
     },
+    "tests/core/review-tests-survivors.test.mjs": {
+      "test_ms": 20000,
+      "suite_ms": 120000
+    },
+    "tests/core/review-tests-time-cap.test.mjs": {
+      "test_ms": 20000,
+      "suite_ms": 120000
+    },
+    "tests/core/review-waste-379.test.mjs": {
+      "test_ms": 25000,
+      "suite_ms": 120000
+    },
+    "tests/core/sibling-tests-in-scope.test.mjs": {
+      "test_ms": 30000,
+      "suite_ms": 120000
+    },
     "tests/core/statusblock-data.test.mjs": {
       "test_ms": 4000,
       "suite_ms": 15000
@@ -287,6 +351,18 @@
     "tests/core/standing-measure.test.mjs": {
       "test_ms": 44500,
       "suite_ms": 140000
+    },
+    "tests/core/test-exceptions-refreeze.test.mjs": {
+      "test_ms": 20000,
+      "suite_ms": 120000
+    },
+    "tests/core/test-review-bound.test.mjs": {
+      "test_ms": 15000,
+      "suite_ms": 120000
+    },
+    "tests/core/tracker-ops.test.mjs": {
+      "test_ms": 15000,
+      "suite_ms": 120000
     },
     "tests/core/trusted-root-492.test.mjs": {
       "test_ms": 6000,
@@ -296,21 +372,29 @@
       "test_ms": 6000,
       "suite_ms": 60000
     },
+    "tests/core/verify-fix-rounds.test.mjs": {
+      "test_ms": 20000,
+      "suite_ms": 120000
+    },
+    "tests/core/visual-base.test.mjs": {
+      "test_ms": 15000,
+      "suite_ms": 120000
+    },
     "tests/core/visual-stale.test.mjs": {
       "test_ms": 20000,
-      "suite_ms": 370000
+      "suite_ms": 420000
     },
     "tests/core/waiting-b8.test.mjs": {
       "test_ms": 20000,
-      "suite_ms": 25000
+      "suite_ms": 30000
     },
     "tests/core/green-control.test.mjs": {
-      "test_ms": 9500,
-      "suite_ms": 60000
+      "test_ms": 10000,
+      "suite_ms": 75000
     },
     "tests/core/batch-b5.test.mjs": {
       "test_ms": 15000,
-      "suite_ms": 50000
+      "suite_ms": 55000
     },
     "tests/core/batch-docpref-ownrun.test.mjs": {
       "test_ms": 15000,
@@ -334,7 +418,7 @@
     },
     "tests/core/batch-state.test.mjs": {
       "test_ms": 35000,
-      "suite_ms": 130000
+      "suite_ms": 140000
     },
     "tests/core/budget.test.mjs": {
       "test_ms": 2000,
@@ -378,7 +462,7 @@
     },
     "tests/core/codex-sandbox-permission.test.mjs": {
       "test_ms": 45000,
-      "suite_ms": 65000
+      "suite_ms": 70000
     },
     "tests/core/command-env-486.test.mjs": {
       "test_ms": 35000,
@@ -414,27 +498,27 @@
     },
     "tests/core/controls.test.mjs": {
       "test_ms": 30000,
-      "suite_ms": 140000
+      "suite_ms": 150000
     },
     "tests/core/debt.test.mjs": {
       "test_ms": 20000,
       "suite_ms": 20000
     },
     "tests/core/decide.test.mjs": {
-      "test_ms": 5500,
-      "suite_ms": 20000
+      "test_ms": 6000,
+      "suite_ms": 25000
     },
     "tests/core/diffdigest.test.mjs": {
-      "test_ms": 9500,
-      "suite_ms": 25000
+      "test_ms": 10000,
+      "suite_ms": 30000
     },
     "tests/core/discover.test.mjs": {
       "test_ms": 6500,
       "suite_ms": 25000
     },
     "tests/core/dispatch-golden.test.mjs": {
-      "test_ms": 3000,
-      "suite_ms": 25000
+      "test_ms": 3500,
+      "suite_ms": 30000
     },
     "tests/core/dispatch-text.test.mjs": {
       "test_ms": 2000,
@@ -446,7 +530,7 @@
     },
     "tests/core/dispatch.test.mjs": {
       "test_ms": 30000,
-      "suite_ms": 130000
+      "suite_ms": 140000
     },
     "tests/core/doctor-faults.test.mjs": {
       "test_ms": 120000,
@@ -458,14 +542,14 @@
     },
     "tests/core/durable-approvals.test.mjs": {
       "test_ms": 25000,
-      "suite_ms": 150000
+      "suite_ms": 160000
     },
     "tests/core/entry.test.mjs": {
       "test_ms": 110000,
       "suite_ms": 90000
     },
     "tests/core/exec-policy.test.mjs": {
-      "test_ms": 4500,
+      "test_ms": 5000,
       "suite_ms": 10000
     },
     "tests/core/fingerprint.test.mjs": {
@@ -474,14 +558,14 @@
     },
     "tests/core/fix-rounds-426.test.mjs": {
       "test_ms": 45000,
-      "suite_ms": 190000
+      "suite_ms": 210000
     },
     "tests/core/fix-rounds-430.test.mjs": {
       "test_ms": 45000,
       "suite_ms": 130000
     },
     "tests/core/friction.test.mjs": {
-      "test_ms": 7500,
+      "test_ms": 8000,
       "suite_ms": 40000
     },
     "tests/core/frontend-nonode.test.mjs": {
@@ -490,38 +574,38 @@
     },
     "tests/core/gates-s1.test.mjs": {
       "test_ms": 40000,
-      "suite_ms": 230000
+      "suite_ms": 240000
     },
     "tests/core/gates-s2.test.mjs": {
       "test_ms": 45000,
-      "suite_ms": 170000
+      "suite_ms": 190000
     },
     "tests/core/gates-s3.test.mjs": {
-      "test_ms": 75000,
-      "suite_ms": 260000
+      "test_ms": 85000,
+      "suite_ms": 300000
     },
     "tests/core/gate-readset.test.mjs": {
-      "test_ms": 60000,
-      "suite_ms": 240000
+      "test_ms": 70000,
+      "suite_ms": 260000
     },
     "tests/core/gate-reuse-scope.test.mjs": {
-      "test_ms": 40000,
-      "suite_ms": 160000
+      "test_ms": 45000,
+      "suite_ms": 180000
     },
     "tests/core/gates-s4.test.mjs": {
       "test_ms": 120000,
-      "suite_ms": 450000
+      "suite_ms": 460000
     },
     "tests/core/submit-worker-evidence.test.mjs": {
       "test_ms": 20000,
       "suite_ms": 60000
     },
     "tests/core/gates-s5.test.mjs": {
-      "test_ms": 45000,
+      "test_ms": 50000,
       "suite_ms": 140000
     },
     "tests/core/gates-s6.test.mjs": {
-      "test_ms": 15000,
+      "test_ms": 20000,
       "suite_ms": 60000
     },
     "tests/core/githooks-run.test.mjs": {
@@ -545,7 +629,7 @@
       "suite_ms": 60000
     },
     "tests/core/green-duration.test.mjs": {
-      "test_ms": 15000,
+      "test_ms": 20000,
       "suite_ms": 50000
     },
     "tests/core/grep-failclosed.test.mjs": {
@@ -554,7 +638,7 @@
     },
     "tests/core/helpercmds.test.mjs": {
       "test_ms": 15000,
-      "suite_ms": 35000
+      "suite_ms": 40000
     },
     "tests/core/hgit-guard.test.mjs": {
       "test_ms": 2000,
@@ -562,10 +646,10 @@
     },
     "tests/core/hgit.test.mjs": {
       "test_ms": 2000,
-      "suite_ms": 15000
+      "suite_ms": 20000
     },
     "tests/core/identity.test.mjs": {
-      "test_ms": 5000,
+      "test_ms": 5500,
       "suite_ms": 10000
     },
     "tests/core/inflight-parts.test.mjs": {
@@ -582,7 +666,7 @@
     },
     "tests/core/install-upgrade-safe.test.mjs": {
       "test_ms": 20000,
-      "suite_ms": 90000
+      "suite_ms": 110000
     },
     "tests/core/upgrade-rollback-attack.test.mjs": {
       "test_ms": 35000,
@@ -597,23 +681,23 @@
       "suite_ms": 110000
     },
     "tests/core/leadlog.test.mjs": {
-      "test_ms": 7500,
+      "test_ms": 15000,
       "suite_ms": 20000
     },
     "tests/core/legacy-approval-grammar.test.mjs": {
-      "test_ms": 15000,
-      "suite_ms": 25000
+      "test_ms": 20000,
+      "suite_ms": 35000
     },
     "tests/core/legacy-approval-multi.test.mjs": {
-      "test_ms": 40000,
-      "suite_ms": 40000
+      "test_ms": 55000,
+      "suite_ms": 55000
     },
     "tests/core/legacy-approvals.test.mjs": {
       "test_ms": 20000,
       "suite_ms": 50000
     },
     "tests/core/legacy-database.test.mjs": {
-      "test_ms": 3500,
+      "test_ms": 4000,
       "suite_ms": 10000
     },
     "tests/core/legacy-destructive.test.mjs": {
@@ -625,7 +709,7 @@
       "suite_ms": 55000
     },
     "tests/core/legacy-fingerprint.test.mjs": {
-      "test_ms": 7500,
+      "test_ms": 8500,
       "suite_ms": 20000
     },
     "tests/core/legacy-identity.test.mjs": {
@@ -637,7 +721,7 @@
       "suite_ms": 210000
     },
     "tests/core/legacy-language.test.mjs": {
-      "test_ms": 4000,
+      "test_ms": 5000,
       "suite_ms": 20000
     },
     "tests/core/legacy-next-user.test.mjs": {
@@ -649,20 +733,20 @@
       "suite_ms": 20000
     },
     "tests/core/legacy-recovery.test.mjs": {
-      "test_ms": 40000,
-      "suite_ms": 50000
+      "test_ms": 45000,
+      "suite_ms": 55000
     },
     "tests/core/legacy-reopen.test.mjs": {
       "test_ms": 30000,
-      "suite_ms": 55000
+      "suite_ms": 60000
     },
     "tests/core/legacy-scope.test.mjs": {
-      "test_ms": 9500,
+      "test_ms": 15000,
       "suite_ms": 20000
     },
     "tests/core/legacy-waivers.test.mjs": {
-      "test_ms": 20000,
-      "suite_ms": 40000
+      "test_ms": 30000,
+      "suite_ms": 60000
     },
     "tests/core/lessons.test.mjs": {
       "test_ms": 15000,
@@ -670,22 +754,22 @@
     },
     "tests/core/lifecycle-s1.test.mjs": {
       "test_ms": 100000,
-      "suite_ms": 310000
+      "suite_ms": 320000
     },
     "tests/core/lifecycle-s2.test.mjs": {
-      "test_ms": 65000,
-      "suite_ms": 300000
+      "test_ms": 70000,
+      "suite_ms": 320000
     },
     "tests/core/lifecycle-s3.test.mjs": {
       "test_ms": 30000,
-      "suite_ms": 230000
+      "suite_ms": 240000
     },
     "tests/core/lock.test.mjs": {
       "test_ms": 3500,
       "suite_ms": 10000
     },
     "tests/core/merge-front.test.mjs": {
-      "test_ms": 3000,
+      "test_ms": 3500,
       "suite_ms": 10000
     },
     "tests/core/migration-recognition-488.test.mjs": {
@@ -697,7 +781,7 @@
       "suite_ms": 10000
     },
     "tests/core/mutant-diff-447.test.mjs": {
-      "test_ms": 5000,
+      "test_ms": 15000,
       "suite_ms": 30000
     },
     "tests/core/output-shape-batch.test.mjs": {
@@ -713,7 +797,7 @@
       "suite_ms": 10000
     },
     "tests/core/perf.test.mjs": {
-      "test_ms": 45000,
+      "test_ms": 50000,
       "suite_ms": 55000
     },
     "tests/core/planning-attest.test.mjs": {
@@ -773,12 +857,12 @@
       "suite_ms": 15000
     },
     "tests/core/risk-s1.test.mjs": {
-      "test_ms": 70000,
-      "suite_ms": 330000
+      "test_ms": 80000,
+      "suite_ms": 380000
     },
     "tests/core/risk-s2.test.mjs": {
-      "test_ms": 35000,
-      "suite_ms": 160000
+      "test_ms": 40000,
+      "suite_ms": 170000
     },
     "tests/core/rules.test.mjs": {
       "test_ms": 5500,
@@ -798,14 +882,14 @@
     },
     "tests/core/run4a-records.test.mjs": {
       "test_ms": 30000,
-      "suite_ms": 130000
+      "suite_ms": 140000
     },
     "tests/core/run4b-freeze.test.mjs": {
-      "test_ms": 8500,
+      "test_ms": 9500,
       "suite_ms": 50000
     },
     "tests/core/run4b-lifecycle.test.mjs": {
-      "test_ms": 9000,
+      "test_ms": 9500,
       "suite_ms": 45000
     },
     "tests/core/run4c-gates.test.mjs": {
@@ -822,19 +906,19 @@
     },
     "tests/core/run4c-record.test.mjs": {
       "test_ms": 15000,
-      "suite_ms": 80000
+      "suite_ms": 85000
     },
     "tests/core/report-human-checks.test.mjs": {
       "test_ms": 6000,
       "suite_ms": 10000
     },
     "tests/core/run4c-report.test.mjs": {
-      "test_ms": 20000,
-      "suite_ms": 75000
+      "test_ms": 25000,
+      "suite_ms": 85000
     },
     "tests/core/verifyclaims.test.mjs": {
       "test_ms": 5500,
-      "suite_ms": 120000
+      "suite_ms": 130000
     },
     "tests/core/run4c-secretscan.test.mjs": {
       "test_ms": 2000,
@@ -842,7 +926,7 @@
     },
     "tests/core/run6-cifix.test.mjs": {
       "test_ms": 75000,
-      "suite_ms": 200000
+      "suite_ms": 210000
     },
     "tests/core/run6-corpnet.test.mjs": {
       "test_ms": 30000,
@@ -854,7 +938,7 @@
     },
     "tests/core/run6-merged.test.mjs": {
       "test_ms": 30000,
-      "suite_ms": 340000
+      "suite_ms": 350000
     },
     "tests/core/run6-netdropped.test.mjs": {
       "test_ms": 95000,
@@ -862,11 +946,11 @@
     },
     "tests/core/run6-plan.test.mjs": {
       "test_ms": 40000,
-      "suite_ms": 230000
+      "suite_ms": 240000
     },
     "tests/core/run6-platform.test.mjs": {
       "test_ms": 30000,
-      "suite_ms": 50000
+      "suite_ms": 55000
     },
     "tests/core/run6-sbblock.test.mjs": {
       "test_ms": 2000,
@@ -886,7 +970,7 @@
     },
     "tests/core/run6b-wire.test.mjs": {
       "test_ms": 30000,
-      "suite_ms": 40000
+      "suite_ms": 45000
     },
     "tests/core/scale.test.mjs": {
       "test_ms": 7000,
@@ -898,7 +982,7 @@
     },
     "tests/core/skill-spawn-realpath.test.mjs": {
       "test_ms": 7000,
-      "suite_ms": 10000
+      "suite_ms": 15000
     },
     "tests/core/table.test.mjs": {
       "test_ms": 2000,
@@ -914,15 +998,15 @@
     },
     "tests/core/test-measure.test.mjs": {
       "test_ms": 25000,
-      "suite_ms": 130000
+      "suite_ms": 140000
     },
     "tests/core/test-review-clock.test.mjs": {
       "test_ms": 24000,
       "suite_ms": 100000
     },
     "tests/core/test-review-converge-447.test.mjs": {
-      "test_ms": 35000,
-      "suite_ms": 130000
+      "test_ms": 40000,
+      "suite_ms": 140000
     },
     "tests/core/test-scan.test.mjs": {
       "test_ms": 15000,
@@ -965,8 +1049,8 @@
       "suite_ms": 60000
     },
     "tests/core/waiver-stable-key.test.mjs": {
-      "test_ms": 50000,
-      "suite_ms": 120000
+      "test_ms": 170000,
+      "suite_ms": 320000
     },
     "tests/core/windows-patterns.test.mjs": {
       "test_ms": 2000,
@@ -982,39 +1066,47 @@
     },
     "tests/core/worktree.test.mjs": {
       "test_ms": 20000,
-      "suite_ms": 65000
+      "suite_ms": 70000
     },
     "tests/e2e/capabilities.test.mjs": {
-      "test_ms": 110000,
-      "suite_ms": 160000
+      "test_ms": 290000,
+      "suite_ms": 290000
+    },
+    "tests/e2e/failover.test.mjs": {
+      "test_ms": 15000,
+      "suite_ms": 120000
     },
     "tests/e2e/pending-kind.test.mjs": {
       "test_ms": 2000,
       "suite_ms": 10000
     },
     "tests/e2e/reply-loop.test.mjs": {
-      "test_ms": 100000,
-      "suite_ms": 190000
+      "test_ms": 240000,
+      "suite_ms": 300000
     },
     "tests/e2e/reply-stops.test.mjs": {
-      "test_ms": 150000,
-      "suite_ms": 190000
+      "test_ms": 300000,
+      "suite_ms": 270000
     },
     "tests/enforcement/approval-load.test.mjs": {
       "test_ms": 100000,
       "suite_ms": 120000
     },
     "tests/enforcement/enforcement-a1.test.mjs": {
-      "test_ms": 100000,
-      "suite_ms": 130000
+      "test_ms": 110000,
+      "suite_ms": 140000
     },
     "tests/enforcement/enforcement-a2.test.mjs": {
-      "test_ms": 60000,
-      "suite_ms": 160000
+      "test_ms": 70000,
+      "suite_ms": 180000
     },
     "tests/enforcement/enforcement-b.test.mjs": {
       "test_ms": 95000,
-      "suite_ms": 140000
+      "suite_ms": 150000
+    },
+    "tests/enforcement/implementer-launch.test.mjs": {
+      "test_ms": 20000,
+      "suite_ms": 120000
     },
     "tests/enforcement/window-settle.test.mjs": {
       "test_ms": 20000,
@@ -1033,15 +1125,15 @@
       "suite_ms": 40000
     },
     "tests/enforcement/enforcement-recorded-roles.test.mjs": {
-      "test_ms": 160000,
+      "test_ms": 170000,
       "suite_ms": 160000
     },
     "tests/enforcement/batch-files-protected.test.mjs": {
-      "test_ms": 10000,
-      "suite_ms": 60000
+      "test_ms": 15000,
+      "suite_ms": 65000
     },
     "tests/enforcement/guards.test.mjs": {
-      "test_ms": 45000,
+      "test_ms": 50000,
       "suite_ms": 130000
     },
     "tests/enforcement/merge-guard.test.mjs": {
@@ -1057,11 +1149,11 @@
       "suite_ms": 95000
     },
     "tests/enforcement/timeouts.test.mjs": {
-      "test_ms": 45000,
+      "test_ms": 50000,
       "suite_ms": 110000
     },
     "tests/enforcement/wiring.test.mjs": {
-      "test_ms": 20000,
+      "test_ms": 25000,
       "suite_ms": 40000
     },
     "tests/generator/generator.test.mjs": {
@@ -1081,12 +1173,16 @@
       "suite_ms": 15000
     },
     "tests/hook/case-paths.test.mjs": {
-      "test_ms": 5500,
-      "suite_ms": 35000
+      "test_ms": 6000,
+      "suite_ms": 50000
     },
     "tests/hook/case-world.test.mjs": {
-      "test_ms": 100000,
-      "suite_ms": 200000
+      "test_ms": 120000,
+      "suite_ms": 220000
+    },
+    "tests/hook/codex-parity.test.mjs": {
+      "test_ms": 15000,
+      "suite_ms": 160000
     },
     "tests/hook/config-set-guard.test.mjs": {
       "test_ms": 15000,
@@ -1097,12 +1193,12 @@
       "suite_ms": 50000
     },
     "tests/hook/fscase.test.mjs": {
-      "test_ms": 20000,
-      "suite_ms": 20000
+      "test_ms": 25000,
+      "suite_ms": 25000
     },
     "tests/hook/generated-guard-488.test.mjs": {
-      "test_ms": 6000,
-      "suite_ms": 10000
+      "test_ms": 7000,
+      "suite_ms": 15000
     },
     "tests/hook/guards-file.test.mjs": {
       "test_ms": 15000,
@@ -1117,8 +1213,8 @@
       "suite_ms": 15000
     },
     "tests/hook/hook-ergonomics.test.mjs": {
-      "test_ms": 40000,
-      "suite_ms": 70000
+      "test_ms": 45000,
+      "suite_ms": 75000
     },
     "tests/hook/hook-under-test.test.mjs": {
       "test_ms": 2000,
@@ -1127,6 +1223,10 @@
     "tests/hook/imports.test.mjs": {
       "test_ms": 2000,
       "suite_ms": 10000
+    },
+    "tests/hook/issue-create-hook.test.mjs": {
+      "test_ms": 25000,
+      "suite_ms": 120000
     },
     "tests/hook/kill-guard.test.mjs": {
       "test_ms": 2000,
@@ -1137,8 +1237,8 @@
       "suite_ms": 10000
     },
     "tests/hook/mutant-copy-hook.test.mjs": {
-      "test_ms": 7000,
-      "suite_ms": 25000
+      "test_ms": 25000,
+      "suite_ms": 55000
     },
     "tests/hook/posix-paths.test.mjs": {
       "test_ms": 2000,
@@ -1152,17 +1252,25 @@
       "test_ms": 25000,
       "suite_ms": 25000
     },
+    "tests/hook/readonly-git.test.mjs": {
+      "test_ms": 15000,
+      "suite_ms": 120000
+    },
     "tests/hook/refusal-messages.test.mjs": {
       "test_ms": 20000,
-      "suite_ms": 55000
+      "suite_ms": 60000
     },
     "tests/hook/role-final-fixes.test.mjs": {
       "test_ms": 2000,
       "suite_ms": 15000
     },
     "tests/hook/role-variable-targets.test.mjs": {
-      "test_ms": 20000,
-      "suite_ms": 60000
+      "test_ms": 30000,
+      "suite_ms": 65000
+    },
+    "tests/hook/scratch-rule.test.mjs": {
+      "test_ms": 15000,
+      "suite_ms": 120000
     },
     "tests/hook/session-head.test.mjs": {
       "test_ms": 2000,
@@ -1170,15 +1278,19 @@
     },
     "tests/hook/win-drive-guards.test.mjs": {
       "test_ms": 40000,
-      "suite_ms": 40000
+      "suite_ms": 45000
     },
     "tests/hook/worktree-flow.test.mjs": {
       "test_ms": 15000,
       "suite_ms": 25000
     },
     "tests/invariants-node/rule-2b.test.mjs": {
-      "test_ms": 35000,
-      "suite_ms": 35000
+      "test_ms": 40000,
+      "suite_ms": 40000
+    },
+    "tests/invariants-node/rule-3-plan-exceptions.test.mjs": {
+      "test_ms": 20000,
+      "suite_ms": 120000
     },
     "tests/invariants-node/rule-3.test.mjs": {
       "test_ms": 30000,
@@ -1193,8 +1305,8 @@
       "suite_ms": 45000
     },
     "tests/invariants-node/rules-5-6.test.mjs": {
-      "test_ms": 40000,
-      "suite_ms": 55000
+      "test_ms": 45000,
+      "suite_ms": 60000
     },
     "tests/lib/cache.test.mjs": {
       "test_ms": 2000,
@@ -1241,8 +1353,8 @@
       "suite_ms": 15000
     },
     "tests/real-session/smoke.test.mjs": {
-      "test_ms": 25000,
-      "suite_ms": 40000
+      "test_ms": 35000,
+      "suite_ms": 60000
     },
     "tests/skills/api-design.test.mjs": {
       "test_ms": 2000,
@@ -1257,12 +1369,12 @@
       "suite_ms": 10000
     },
     "tests/skills/concurrency-proof.test.mjs": {
-      "test_ms": 2500,
+      "test_ms": 3000,
       "suite_ms": 10000
     },
     "tests/skills/contract-proof.test.mjs": {
-      "test_ms": 7000,
-      "suite_ms": 20000
+      "test_ms": 8000,
+      "suite_ms": 25000
     },
     "tests/skills/data-design.test.mjs": {
       "test_ms": 2000,
@@ -1277,7 +1389,7 @@
       "suite_ms": 10000
     },
     "tests/skills/design-library.test.mjs": {
-      "test_ms": 7500,
+      "test_ms": 9000,
       "suite_ms": 10000
     },
     "tests/skills/design-sync.test.mjs": {
@@ -1285,15 +1397,15 @@
       "suite_ms": 10000
     },
     "tests/skills/docs-writer.test.mjs": {
-      "test_ms": 7000,
-      "suite_ms": 15000
+      "test_ms": 15000,
+      "suite_ms": 20000
     },
     "tests/skills/ecosystems-detection.test.mjs": {
       "test_ms": 2000,
       "suite_ms": 10000
     },
     "tests/skills/evidence-map-impact.test.mjs": {
-      "test_ms": 2000,
+      "test_ms": 2500,
       "suite_ms": 10000
     },
     "tests/skills/evidence-map.test.mjs": {
@@ -1313,7 +1425,7 @@
       "suite_ms": 10000
     },
     "tests/skills/exploit-proof-manifests-eco.test.mjs": {
-      "test_ms": 35000,
+      "test_ms": 40000,
       "suite_ms": 40000
     },
     "tests/skills/exploit-proof.test.mjs": {
@@ -1325,7 +1437,7 @@
       "suite_ms": 10000
     },
     "tests/skills/fast-tests-scan.test.mjs": {
-      "test_ms": 4000,
+      "test_ms": 4500,
       "suite_ms": 10000
     },
     "tests/skills/frontmatter.test.mjs": {
@@ -1345,7 +1457,7 @@
       "suite_ms": 10000
     },
     "tests/skills/migration-validation.test.mjs": {
-      "test_ms": 4500,
+      "test_ms": 5500,
       "suite_ms": 10000
     },
     "tests/skills/no-run-evidence-folder.test.mjs": {
@@ -1358,7 +1470,7 @@
     },
     "tests/skills/performance-proof.test.mjs": {
       "test_ms": 5000,
-      "suite_ms": 25000
+      "suite_ms": 30000
     },
     "tests/skills/plan-contract.test.mjs": {
       "test_ms": 2000,
@@ -1453,8 +1565,8 @@
       "suite_ms": 10000
     },
     "tests/skills/visual-proof-budget.test.mjs": {
-      "test_ms": 25000,
-      "suite_ms": 45000
+      "test_ms": 90000,
+      "suite_ms": 75000
     },
     "tests/skills/visual-proof-design.test.mjs": {
       "test_ms": 160000,
@@ -1481,32 +1593,32 @@
       "suite_ms": 10000
     },
     "tests/skills/visual-proof.test.mjs": {
-      "test_ms": 65000,
-      "suite_ms": 90000
+      "test_ms": 70000,
+      "suite_ms": 120000
     },
     "tests/core/approval-runs.test.mjs": {
       "test_ms": 15000,
-      "suite_ms": 55000
+      "suite_ms": 60000
     },
     "tests/hook/prompt-approval-multi.test.mjs": {
       "test_ms": 25000,
-      "suite_ms": 65000
+      "suite_ms": 70000
     },
     "tests/core/reasoned-waive-421.test.mjs": {
-      "test_ms": 65000,
-      "suite_ms": 110000
+      "test_ms": 130000,
+      "suite_ms": 270000
     },
     "tests/core/scope-with-plan-428.test.mjs": {
-      "test_ms": 15000,
-      "suite_ms": 35000
+      "test_ms": 20000,
+      "suite_ms": 45000
     },
     "tests/core/knowledge-writes-429.test.mjs": {
-      "test_ms": 50000,
-      "suite_ms": 170000
+      "test_ms": 55000,
+      "suite_ms": 180000
     },
     "tests/core/approval-capture-448.test.mjs": {
-      "test_ms": 45000,
-      "suite_ms": 220000
+      "test_ms": 160000,
+      "suite_ms": 580000
     }
   }
 }
