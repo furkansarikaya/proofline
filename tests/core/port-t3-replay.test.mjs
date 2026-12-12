@@ -4,15 +4,28 @@
 // (tests/fixtures/port-t2/trace/<suite>__<scenario>.json.gz). Here the Node core answers the same call on the same project and must give the recorded
 // stdout, stderr and exit status. Nothing runs or compares with the shell at test time. The recorded text is the expected value.
 import assert from 'node:assert/strict';
-import { readdirSync } from 'node:fs';
+import { readdirSync, realpathSync } from 'node:fs';
 import { describe, test } from 'node:test';
 import { T3_TRACES, loadTrace, node, replayer, traceDir } from './port-t2-lib.mjs';
+import { posix } from '../lib/winpath.mjs';
 
 const only = process.env.PORT_T2_ONLY;
 const names = readdirSync(traceDir).filter((f) => f.endsWith('.json.gz')).map((f) => f.slice(0, -8)).filter((n) => T3_TRACES.includes(n) && (!only || n.includes(only))).sort();
 
 /** The text with the volatile parts of the project spelled the same on both sides. @param {string} s @param {string} base */
 const mask = (s, base) => (base === '' ? s : s.split(base).join('<BASE>'));
+
+/**
+ * S with every spelling of the project folder ROOT the product can print replaced by `<ROOT>`, and a path under it in native form (`<ROOT>\\.agents\\...`) given forward slashes. A470: on
+ * Windows the A454 stop names the worktree as the core's root (`path` form, backslashes) and the main tree as `realpathPosix` gives it (forward slashes, the long name that
+ * `realpathSync.native` expands from a short 8.3 one such as `RUNNER~1`), while ROOT is the JS `realpathSync` form: so the root as given, its real native form, and both in posix form.
+ * Off Windows all four are ROOT itself and no native separator follows it. @param {string} s @param {string} root
+ */
+const maskRoot = (s, root) => {
+  const native = realpathSync.native(root);
+  for (const r of [...new Set([root, native, posix(root), posix(native)])].sort((a, b) => b.length - a.length)) s = s.split(r).join('<ROOT>');
+  return s.replace(/<ROOT>((?:\\[^\\\s()]+)+)/g, (_m, rest) => `<ROOT>${rest.split('\\').join('/')}`);
+};
 
 /**
  * Calls whose recorded answer a later decision changed on purpose, with the answer now required. A468 (issue 500): the replay restores a run worktree folder as plain files (no
@@ -42,7 +55,7 @@ describe('T3 legacy scenarios, texts and navigation', () => {
         root = rp.state(c.state); roots.set(c.state, root);
         const got = node(root, c.args, { env: c.role ? { AGENT_ROLE: c.role } : {} });
         const changed = CHANGED[`${name} call ${i}`];
-        if (changed !== undefined) { assert.equal(got.code, 1, label); assert.match(got.err.split(root).join('<ROOT>'), changed, label); continue; }
+        if (changed !== undefined) { assert.equal(got.code, 1, label); assert.match(maskRoot(got.err, root), changed, label); continue; }
         assert.deepEqual({ out: mask(got.out, rp.shaOf(c.state)), err: mask(got.err, rp.shaOf(c.state)), code: got.code },
           { out: mask(c.out, baseSha), err: mask(c.err, baseSha), code: c.code }, label);
       }
