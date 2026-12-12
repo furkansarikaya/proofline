@@ -274,8 +274,8 @@ export function freshness(ctx, id) {
 
 // ---- verify-handoff --------------------------------------------------------------------------------------------------------------
 
-/** @param {Context} ctx @param {string} id @param {boolean} allow */
-export function verifyHandoff(ctx, id, allow) {
+/** @param {Context} ctx @param {string} id @param {boolean} allow @param {boolean} [ignoreResultFile] A467: the amend only (`verifyLifecycleGates`) */
+export function verifyHandoff(ctx, id, allow, ignoreResultFile = false) {
   ctx.fpMode = 'refresh';
   requireRun(ctx, id);
   const dir = runDir(ctx, id);
@@ -289,7 +289,7 @@ export function verifyHandoff(ctx, id, allow) {
     if (recorded !== patch) fail(`${gate} stale: task-owned patch changed; rerun affected gate`);
   }
   if (state === '') fail('handoff state missing');
-  verifyLifecycleGates(ctx, id);
+  verifyLifecycleGates(ctx, id, ignoreResultFile);
   ctx.out(`handoff integrity verified: ${id}\n`);
   return 0;
 }

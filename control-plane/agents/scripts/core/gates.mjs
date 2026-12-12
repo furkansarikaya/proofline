@@ -5,7 +5,7 @@
 // A finding is waived by a listed known issue, an accepted batch finding or a ledger-bound waiver (the persistent key included), all decided here (4B).
 import { asciiLower } from './shellglob.mjs';
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { fail, unsupported } from './errors.mjs';
 import { baselineFingerprint, gateFingerprint, knowledgeGated, pathFingerprint } from './fingerprint.mjs';
 import { catFile, git, objectExists, sortUnique, trackedPaths, untrackedPaths } from './git.mjs';
@@ -124,8 +124,94 @@ function gateBoundAfterRefreeze(ctx, dir, rec) {
 /** `hash_file` through the context's memo (a record is hashed once). @param {Context} ctx @param {string} file */
 function hashOnce(ctx, file) { return ctx.once(`hash:${file}`, () => { const t = fileText(ctx, file); return t === null ? '' : sha256(t); }); }
 
+/**
+ * A467 (issue 491): why the result file a gate record was recorded from (`result_file`, hashed as `result_sha256` by `writeGate`) no longer holds; '' when it holds or the record names
+ * none (a SECRETS record, a `gate` record: judged as before). Fail closed: a path that is not a plain name directly under the run's `results/` folder, a `results/` folder or a file that is
+ * a link (never followed), a file that cannot be read, a record with no hash, or other bytes. The bytes are read once per command (`fileText`, the read `currentBindings` takes the cites
+ * from) and hashed as read, the bytes `writeGate` hashed. Part of `validGateFile`, so every reader that judges a record judges this too.
+ * @param {Context} ctx @param {string} dir @param {string} rec @returns {'' | 'outside results/' | 'a link' | 'missing' | 'changed'}
+ */
+export function resultFileProblem(ctx, dir, rec) {
+  const rf = gateField(ctx, rec, 'result_file');
+  if (rf === '') return '';
+  return ctx.once(`result-file:${dir}:${rec}`, () => {
+    const name = rf.startsWith('results/') ? rf.slice('results/'.length) : '';
+    if (!/^[A-Za-z0-9_.-]+$/.test(name) || name === '.' || name === '..') return 'outside results/';
+    /** @param {string} f @returns {import('node:fs').Stats | null} */
+    const ls = (f) => { try { return lstatSync(f); } catch { return null; } };
+    const folder = ls(`${dir}/results`); const file = ls(`${dir}/${rf}`);
+    if (folder === null || file === null) return 'missing';
+    if (folder.isSymbolicLink() || file.isSymbolicLink()) return 'a link';
+    if (!folder.isDirectory() || !file.isFile()) return 'missing';
+    const want = gateField(ctx, rec, 'result_sha256');
+    const text = fileText(ctx, `${dir}/${rf}`);
+    if (text === null) return 'missing';
+    return want !== '' && sha256(text) === want ? '' : 'changed';
+  });
+}
+
+/**
+ * A467: the line that says why a record does not count because of its result file, '' when it does. @param {Context} ctx @param {string} dir @param {string} rec @param {string} way the command that records the gate again
+ */
+export function resultFileNote(ctx, dir, rec, way) {
+  if (rec === '' || !resultFileDisqualifies(ctx, dir, rec)) return '';
+  const why = resultFileProblem(ctx, dir, rec);
+  return `the record gates/${rec.slice(rec.lastIndexOf('/') + 1)} does not count: its result file ${gateField(ctx, rec, 'result_file')} changed or missing since it was recorded (${why}); record the gate again: ${way}`;
+}
+
+/**
+ * A467 (security verification): the result-file check takes away only a record that would count toward passing (a pass, a low-confidence pass, an UNSUPPORTED, a fully waived FAIL); a
+ * FAIL that blocks is judged as without the check, so a role that removes or edits a FAIL's result file gets the fix round, never a fresh review. @param {Context} ctx @param {string} dir @param {string} rec
+ */
+export function resultFileDisqualifies(ctx, dir, rec) {
+  if (resultFileProblem(ctx, dir, rec) === '') return false;
+  return gateField(ctx, rec, 'result') !== 'fail' || failFullyWaived(ctx, dir, rec);
+}
+
+/** The command that records a gate focus again ('-' for the gate's own focus; never SECRETS, which `agent.sh secret-scan` records). @param {string} id @param {string} g @param {string} fc */
+export function gateRecordWay(id, g, fc) {
+  if (fc !== '-') return `dispatch.sh ${id} ${gateOwner(g)} --focus ${fc}`;
+  return g.startsWith('REVIEW_') ? `dispatch.sh ${id} reviewer --focus ${gateFocus(g)}` : `dispatch.sh ${id} ${gateOwner(g)}`;
+}
+
+/**
+ * A467: the `resultFileNote` of each focus of a gate whose current record stopped counting because of its result file. At CODE_DONE and DONE no gate result can be recorded, so the way
+ * named is the amend (`resultFileAmendWay`). @param {Context} ctx @param {string} dir @param {string} id @param {string} g
+ */
+export function gateResultFileNotes(ctx, dir, id, g) {
+  const hs = sectionValue(ctx, dir, 'handoff', 'state');
+  const done = hs === 'CODE_DONE' || hs === 'DONE';
+  return ['-', ...riskGateFocuses(ctx, dir, g)].map((fc) => resultFileNote(ctx, dir, currentGateRecord(ctx, dir, id, g, fc), done ? resultFileAmendWay(ctx, dir, id) : gateRecordWay(id, g, fc))).filter((x) => x !== '');
+}
+
+/**
+ * A467 (review): the current records of the required gate focuses whose result file changed or is missing, with the `GATE:FOCUS` key an amend's `redo:` list uses.
+ * @param {Context} ctx @param {string} dir @param {string} id @returns {Array<{ key: string, rec: string, file: string }>}
+ */
+export function brokenResultRecords(ctx, dir, id) {
+  /** @type {Array<{ key: string, rec: string, file: string }>} */ const out = [];
+  if (!gatesEnforced(ctx, dir)) return out;
+  for (const g of requiredGates(ctx, dir)) {
+    for (const fc of ['-', ...riskGateFocuses(ctx, dir, g)]) {
+      const rec = currentGateRecord(ctx, dir, id, g, fc);
+      if (rec === '' || !resultFileDisqualifies(ctx, dir, rec)) continue;
+      out.push({ key: `${g}:${fc === '-' ? gateFocus(g) : fc}`, rec, file: gateField(ctx, rec, 'result_file') });
+    }
+  }
+  return out;
+}
+
+/**
+ * A467 (review): the one way out of CODE_DONE or DONE when required gates stopped counting only because their result files changed or are missing: the artifact-only amend (A434) that
+ * names those result files. It sends their gate focuses back to be recorded again from new result files; every other check of the amend holds. @param {Context} ctx @param {string} dir @param {string} id
+ */
+export function resultFileAmendWay(ctx, dir, id) {
+  const files = brokenResultRecords(ctx, dir, id).map((b) => `.agents/runs/${id}/${b.file}`).join(',');
+  return `ask the user to authorize an artifact-only amend, then printf 'reason: the result file of a gate record changed or is missing since it was recorded\\nfix_scope: ${files}\\nfix_instruction: no file changes: the named gates are recorded again from new result files\\nauthorized_by: <the user's words>\\n' | agent.sh amend ${id}; agent.sh handoff ${id} IMPLEMENTED; agent.sh secret-scan ${id}; dispatch the role of each named gate again (agent.sh next ${id})`;
+}
+
 /** `valid_gate_file ID RECORD`: task, frozen contract, policy and pipeline, manifest, author role and the bound artifact. @param {Context} ctx @param {string} dir @param {string} id @param {string} rec */
-export function validGateFile(ctx, dir, id, rec) {
+export function validGateFile(ctx, dir, id, rec, ignoreResultFile = false) {
   if (gateField(ctx, rec, 'task_id') !== id) return false;
   if (!gateBoundToContract(ctx, dir, rec) && !gateBoundAfterRefreeze(ctx, dir, rec)) return false;
   if (gateField(ctx, rec, 'policy_sha256') !== sectionValue(ctx, dir, 'freeze', 'policy_sha256')) return false;
@@ -138,6 +224,7 @@ export function validGateFile(ctx, dir, id, rec) {
   if (art !== '' && !(isFile(`${dir}/${art}`) && gateField(ctx, rec, 'artifact_sha256') === hashOnce(ctx, `${dir}/${art}`))) return false;
   const ue = gateField(ctx, rec, 'unsupported_evidence').replace(/@[^@]*$/, '');
   if (ue !== '' && !(isFile(`${dir}/${ue}`) && gateField(ctx, rec, 'unsupported_evidence_sha256') === hashOnce(ctx, `${dir}/${ue}`))) return false;
+  if (!ignoreResultFile && gateField(ctx, rec, 'result') !== 'fail' && resultFileProblem(ctx, dir, rec) !== '') return false;   // a FAIL: see resultFileDisqualifies
   if (!recordedReadSetHolds(ctx, rec)) return false;
   return true;
 }
@@ -929,7 +1016,8 @@ export function currentBindings(ctx, dir, id) {
   for (const g of requiredGates(ctx, dir)) {
     for (const fc of ['-', ...riskGateFocuses(ctx, dir, g)]) {
       const rec = currentGateRecord(ctx, dir, id, g, fc);
-      if (rec === '') continue;
+      // A467: a record whose result file changed or is missing is not current: it binds nothing and its gate focus runs again (gateFocusStatus judges it stale)
+      if (rec === '' || resultFileDisqualifies(ctx, dir, rec)) continue;
       /** @type {string[]} */ const cited = [];
       const ue = gateField(ctx, rec, 'unsupported_evidence').replace(/@[^@]*$/, '');
       if (ue !== '') cited.push(runRelPath(ue, id));
@@ -1009,7 +1097,7 @@ export function statusRank(s) { return s === 'pass' || s === 'unsupported' ? 0 :
  * `gate_focus_status ID GATE FOCUS MODE NOW`: the latest record of that gate and focus ('-' = the gate's own).
  * @param {Context} ctx @param {string} dir @param {string} id @param {string} gate @param {string} focus @param {string} mode0 @param {string} now0
  */
-export function gateFocusStatus(ctx, dir, id, gate, focus, mode0, now0) {
+export function gateFocusStatus(ctx, dir, id, gate, focus, mode0, now0, ignoreResultFile = false) {
   let mode = mode0; let now = now0;
   let last = gateLatestFile(ctx, dir, gate, focus);
   if (last === '') {
@@ -1021,7 +1109,7 @@ export function gateFocusStatus(ctx, dir, id, gate, focus, mode0, now0) {
   const key = mode === 'patch' ? 'patch_sha256' : 'fingerprint';
   if (last === '' && focus === '-' && mode !== 'strict') last = gateAmendCarry(ctx, dir, id, gate, mode, now);
   if (last === '') return 'missing';
-  if (!validGateFile(ctx, dir, id, last)) return 'stale';
+  if (!validGateFile(ctx, dir, id, last, ignoreResultFile)) return 'stale';
   if (gateField(ctx, last, key) !== now) {
     const carried = mode !== 'strict' && ((gateField(ctx, last, 'result') === 'pass'
       && (focusUntouched(ctx, dir, last, focus, mode, now) || (focus === '-' && gateInputsUnchanged(ctx, dir, last, gate, mode, now))))
@@ -1033,7 +1121,8 @@ export function gateFocusStatus(ctx, dir, id, gate, focus, mode0, now0) {
     case 'pass_low': return 'pass_low';
     case 'unsupported': return 'unsupported';
     case 'fail':
-      if (failFullyWaived(ctx, dir, last)) return 'waived';
+      // A467: a fully waived FAIL counts toward passing, so its result file must hold; a blocking FAIL is judged as without the check
+      if (failFullyWaived(ctx, dir, last)) return !ignoreResultFile && resultFileProblem(ctx, dir, last) !== '' ? 'stale' : 'waived';
       if (Number(gateField(ctx, last, 'seq')) <= lastReopenSeq(ctx, dir, 'terminal')) return 'stale';
       // A325: an evidence-only repair of exactly this finding, followed by a handoff IMPLEMENTED, makes the gate run again on the same content (the reviewer judges the new evidence; the repair is no pass)
       if (evidenceRepairSupersedes(ctx, dir, last)) return 'stale';
@@ -1046,11 +1135,11 @@ export function gateFocusStatus(ctx, dir, id, gate, focus, mode0, now0) {
 export function nowFor(ctx, dir, mode) { return mode === 'patch' ? taskPatchFingerprint(ctx, dir) : gateFingerprint(ctx); }
 
 /** `gate_status ID GATE [MODE] [NOW]`: the worst status over the gate's own focus and every risk focus it carries. @param {Context} ctx @param {string} dir @param {string} id @param {string} gate @param {string} [mode] @param {string} [now] */
-export function gateStatus(ctx, dir, id, gate, mode = 'strict', now = '') {
+export function gateStatus(ctx, dir, id, gate, mode = 'strict', now = '', ignoreResultFile = false) {
   const n = now !== '' ? now : nowFor(ctx, dir, mode);
   let worst = 'pass';
   for (const fc of ['-', ...riskGateFocuses(ctx, dir, gate)]) {
-    const s = gateFocusStatus(ctx, dir, id, gate, fc, mode, n);
+    const s = gateFocusStatus(ctx, dir, id, gate, fc, mode, n, ignoreResultFile);
     if (statusRank(s) > statusRank(worst)) worst = s;
   }
   return worst;
@@ -1554,17 +1643,20 @@ export function gateFailHint(ctx, dir, id, g, s) {
   }
   if (s === 'stale' || s === 'missing') {
     if (g === 'SECRETS') return `run: agent.sh secret-scan ${id}`;
-    if (g.startsWith('REVIEW_')) return `run: dispatch.sh ${id} reviewer --focus ${gateFocus(g)}`;
-    return `run: dispatch.sh ${id} ${gateOwner(g)}`;
+    // A467: a record that stopped counting because of its result file says so; at CODE_DONE and DONE its way is the amend, and no dispatch is named
+    const notes = gateResultFileNotes(ctx, dir, id, g);
+    const hs = sectionValue(ctx, dir, 'handoff', 'state');
+    if (notes.length > 0 && (hs === 'CODE_DONE' || hs === 'DONE')) return notes.join('. ');
+    return `${notes.map((x) => `${x}. `).join('')}run: ${gateRecordWay(id, g, '-')}`;
   }
   return '';
 }
 
 /** `verify_required_gates ID strict|patch MESSAGE` @param {Context} ctx @param {string} dir @param {string} id @param {string} mode @param {string} message */
-export function verifyRequiredGates(ctx, dir, id, mode, message) {
+export function verifyRequiredGates(ctx, dir, id, mode, message, ignoreResultFile = false) {
   const now = mode === 'patch' ? '' : gateFingerprint(ctx);
   for (const g of requiredGates(ctx, dir)) {
-    const s = gateStatus(ctx, dir, id, g, mode, now);
+    const s = gateStatus(ctx, dir, id, g, mode, now, ignoreResultFile);
     if (!gateSatisfied(s)) fail(`${message}: required gate ${g} of ${id} is ${s} for the current content. ${gateFailHint(ctx, dir, id, g, s)} (all gates: 'agent.sh pipeline ${id}')`);
   }
 }
@@ -1616,12 +1708,15 @@ export function verifyMutationOwnership(ctx, dir, id, force = false) {
   }
 }
 
-/** `verify_lifecycle_gates ID` @param {Context} ctx @param {string} id */
-export function verifyLifecycleGates(ctx, id) {
+/**
+ * `verify_lifecycle_gates ID`. IGNORE_RESULT_FILE (A467, the amend only): a record is judged without its result-file check, so an amend may reopen a run whose gates stopped counting only
+ * because a result file changed or is missing; the amend sends those gates back (`brokenResultRecords`). @param {Context} ctx @param {string} id @param {boolean} [ignoreResultFile]
+ */
+export function verifyLifecycleGates(ctx, id, ignoreResultFile = false) {
   const dir = runDir(ctx, id);
   if (!gatesEnforced(ctx, dir)) return;
   const hs = sectionValue(ctx, dir, 'handoff', 'state');
   verifySeal(ctx, id, dir);
   verifyMutationOwnership(ctx, dir, id);
-  if (hs === 'CODE_DONE' || hs === 'DONE') verifyRequiredGates(ctx, dir, id, 'patch', 'gate evidence missing or stale');
+  if (hs === 'CODE_DONE' || hs === 'DONE') verifyRequiredGates(ctx, dir, id, 'patch', 'gate evidence missing or stale', ignoreResultFile);
 }

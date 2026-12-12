@@ -3,7 +3,8 @@
 // real control plane (the Node core) in a throwaway project. A change to these files needs an `Invariant-test-change:` statement (CONTRIBUTING.md).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { A, IMPLEMENTED, accepted, gateStatus, project, refused, say, verbs, writeFileSync } from '../core/legacy-lib.mjs';
+import { symlinkSync, unlinkSync } from 'node:fs';
+import { A, IMPLEMENTED, accepted, copyOf, gateStatus, implementedOn, passAll, project, readFileSync, readdirSync, refused, say, stage, verbs, writeFileSync } from '../core/legacy-lib.mjs';
 
 const CRITICAL = `scaffold orchestrated no CRITICAL; ${IMPLEMENTED}`;
 
@@ -21,6 +22,35 @@ test('inv1: CODE_DONE needs every required gate passed for the current content',
   writeFileSync(`${d}/impl.txt`, 'late edit\n', { flag: 'a' });
   refused(A(d, ['handoff', 'LC', 'CODE_DONE']), 'inv1 CODE_DONE after the tree changed since the passes');
 });
+
+// Rule 1 (A467, issue 491): a gate passed for the content as it was recorded. A record whose result file was edited, deleted, replaced by a link or swapped with another gate's
+// result file no longer counts, so CODE_DONE is refused. The link case is also refused at CODE_DONE as an unexpected run artifact (A119); the gate status shows the record itself fails.
+test('inv1c: a gate record stops counting once its result file is edited, deleted, linked or swapped', () => {
+  const passed = stage(implementedOn('scaffold orchestrated no CRITICAL'), 'pass_all', passAllStep);
+  const run = (/** @type {string} */ d) => `${d}/.agents/runs/LC`;
+  const resultOf = (/** @type {string} */ d, /** @type {string} */ g) => {
+    const n = readdirSync(`${run(d)}/gates`).filter((x) => x.endsWith(`-${g}.yaml`)).sort().pop();
+    return /^result_file: "([^"]*)"$/m.exec(readFileSync(`${run(d)}/gates/${n}`, 'utf8'))?.[1] ?? '';
+  };
+  accepted(A(copyOf(passed), ['handoff', 'LC', 'CODE_DONE']), 'control: CODE_DONE with every result file as it was recorded');
+  const sec = resultOf(passed, 'SECURITY'); const qa = resultOf(passed, 'QA');
+  assert.ok(sec !== '' && qa !== '', 'the SECURITY and QA records name no result file');
+  /** @type {Array<[string, (d: string) => void]>} */
+  const attacks = [
+    ['edited', (d) => writeFileSync(`${run(d)}/${sec}`, readFileSync(`${run(d)}/${sec}`, 'utf8').split('\n').filter((l) => !l.startsWith('ARTIFACT:')).join('\n'))],
+    ['deleted', (d) => unlinkSync(`${run(d)}/${sec}`)],
+    ['swapped', (d) => { const a = readFileSync(`${run(d)}/${sec}`); writeFileSync(`${run(d)}/${sec}`, readFileSync(`${run(d)}/${qa}`)); writeFileSync(`${run(d)}/${qa}`, a); }],
+    ['linked', (d) => { writeFileSync(`${run(d)}/../kept.result.md`, readFileSync(`${run(d)}/${sec}`)); unlinkSync(`${run(d)}/${sec}`); symlinkSync(`${run(d)}/../kept.result.md`, `${run(d)}/${sec}`); }],
+  ];
+  for (const [what, attack] of attacks) {
+    const d = copyOf(passed);
+    try { attack(d); } catch (e) { if (what === 'linked') continue; throw e; }   // no symbolic links here (Windows without the privilege)
+    assert.equal(gateStatus(d, 'SECURITY'), 'stale', `${what}: the SECURITY record still counts`);
+    refused(A(d, ['handoff', 'LC', 'CODE_DONE']), `inv1c CODE_DONE with the SECURITY result file ${what}`, what === 'linked' ? undefined : 'required gate SECURITY of LC is stale');
+  }
+});
+/** @param {string} d */
+function passAllStep(d) { passAll(d); }
 
 // Rule 2a: SECRETS and SECURITY findings cannot be waived, not even with the user's approval sentence.
 test('inv2a: a SECRETS or SECURITY finding is never waived, whoever asks', () => {
