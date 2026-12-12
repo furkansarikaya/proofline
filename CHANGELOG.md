@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.285 — 2026-12-12
+
 - Fix (A467, issue 491): a gate record no longer counts once the result file it was recorded from was edited, deleted, replaced by a link, swapped or names a path outside the run's `results/` folder: the gate is stale, binds no evidence, and `next`, CODE_DONE and DONE name the record, the file and the way (`record the gate again`); a record without a result file is judged as before. A result file that changes after CODE_DONE is left through the artifact-only amend `next` names, which sends those gates back to be recorded again.
 
 ## 0.0.284 — 2026-12-12
