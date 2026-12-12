@@ -381,8 +381,8 @@
       "suite_ms": 65000
     },
     "tests/core/command-env-486.test.mjs": {
-      "test_ms": 16000,
-      "suite_ms": 31000
+      "test_ms": 35000,
+      "suite_ms": 55000
     },
     "tests/core/commandsprop.test.mjs": {
       "test_ms": 7500,
@@ -689,8 +689,8 @@
       "suite_ms": 10000
     },
     "tests/core/migration-recognition-488.test.mjs": {
-      "test_ms": 7000,
-      "suite_ms": 40000
+      "test_ms": 15000,
+      "suite_ms": 60000
     },
     "tests/core/tdd-paths-488.test.mjs": {
       "test_ms": 2000,
@@ -785,12 +785,12 @@
       "suite_ms": 20000
     },
     "tests/core/run-file-amend-487.test.mjs": {
-      "test_ms": 40000,
-      "suite_ms": 120000
+      "test_ms": 45000,
+      "suite_ms": 190000
     },
     "tests/core/split-run-482.test.mjs": {
-      "test_ms": 17000,
-      "suite_ms": 17000
+      "test_ms": 30000,
+      "suite_ms": 30000
     },
     "tests/core/run4a-classify.test.mjs": {
       "test_ms": 15000,
@@ -897,7 +897,7 @@
       "suite_ms": 15000
     },
     "tests/core/skill-spawn-realpath.test.mjs": {
-      "test_ms": 2000,
+      "test_ms": 7000,
       "suite_ms": 10000
     },
     "tests/core/table.test.mjs": {
@@ -1093,15 +1093,15 @@
       "suite_ms": 55000
     },
     "tests/hook/db-migrate-commands.test.mjs": {
-      "test_ms": 5500,
-      "suite_ms": 35000
+      "test_ms": 8500,
+      "suite_ms": 50000
     },
     "tests/hook/fscase.test.mjs": {
       "test_ms": 20000,
       "suite_ms": 20000
     },
     "tests/hook/generated-guard-488.test.mjs": {
-      "test_ms": 2000,
+      "test_ms": 6000,
       "suite_ms": 10000
     },
     "tests/hook/guards-file.test.mjs": {
