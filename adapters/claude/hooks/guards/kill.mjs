@@ -29,6 +29,57 @@ const KG_LIT_KILL = /(^|[^A-Za-z0-9_.$-])(kill|pkill|killall5?|skill|slay|fuser)
 // A404: `skill` written in lower case as a word. The case fold (foldCommands, the folded second pass of bash.mjs) makes `skill` of `Skill catalogue`; a literal
 // is judged as the command `skill` only when its text as typed says `skill` in lower case.
 const KG_SKILL_TYPED = /(^|[^A-Za-z0-9_.$-])skill([^A-Za-z0-9_-]|$)/;
+// A466 (issue 480): in the text of a script file or a here-document that interpreter code is read from, `skill` is PROSE only when the first word of its segment
+// is an ordinary word; anywhere else it is a command as before (A161, A404). A segment starts at a line start, at every double quote and at every single quote that is not an English
+// apostrophe (kgApostrophe: `skill's`, `don't`, `agents' skill`), and after `;` `&` `|` `(` `{` `!` or a
+// backtick; its first word is found after blanks, assignments (`X=1`) and the words `then` `do` `else` `if` `elif` `while` `until`, with a path in front taken away
+// (`/usr/bin/skill`). The segment is a command line when that word is `skill` itself, a kill word or a wrapper (KG_WRAP); `skill` anywhere later in a command line is
+// a kill. So `the skill script`, `agents' skill scripts` are prose; `'skill script'`, `" skill node"`, `sudo -u root skill node`, `X=1 skill`, `(skill node)` are
+// not. The text is read with its backslashes removed (`s\kill`). The other kill words keep every rule.
+const KG_KILLW = new Set(['kill', 'pkill', 'killall', 'killall5', 'skill', 'slay', 'fuser']);
+const KG_WRAP = new Set(['sudo', 'doas', 'su', 'runuser', 'exec', 'eval', 'env', 'command', 'builtin', 'nohup', 'nice', 'ionice', 'time', 'timeout', 'setsid', 'stdbuf',
+  'taskset', 'chrt', 'watch', 'xargs', 'parallel', 'ssh', 'busybox', 'find', 'fd', 'fdfind', 'caffeinate', 'unbuffer', 'flock', 'nsenter', 'strace', 'ltrace',
+  'systemd-run', 'script', 'sh', 'bash', 'dash', 'zsh', 'ksh', 'ash', 'mksh', 'posh', 'yash', 'source', '.', 'which', 'type', 'whereis']);
+const KG_KEYW = new Set(['then', 'do', 'else', 'if', 'elif', 'while', 'until']);
+// Words after which a quote opens a string that a language may run (Python, Ruby, Perl keywords, call names): a quote after one is never an apostrophe.
+const KG_QKEYW = new Set(['or', 'and', 'not', 'in', 'is', 'if', 'else', 'elif', 'return', 'yield', 'lambda', 'await', 'then', 'unless', 'when', 'do', 'q', 'qq', 'qx',
+  'qw', 'system', 'exec', 'eval', 'print', 'printf', 'puts', 'p', 'say', 'echo', 'popen', 'run', 'call', 'spawn', 'typeof', 'void', 'case', 'while', 'until']);
+/**
+ * A466 review round 2: is the single quote at I of T an apostrophe of English prose, part of its word? Only in two shapes, after a word that is not in KG_QKEYW:
+ * a contraction or possessive (letters, `'`, then `s` `t` `d` `m` `re` `ve` or `ll` and no further letter: `skill's`, `don't`, `it's`), or a plural possessive (a
+ * word of four or more letters ending in `s`, `'`, then a blank: `agents' skill`). Every other single quote, and every double quote, opens or closes a string.
+ * @param {string} t @param {number} i
+ */
+function kgApostrophe(t, i) {
+  const run = /[A-Za-z]*$/.exec(t.slice(Math.max(0, i - 40), i))?.[0] ?? '';
+  if (run === '' || KG_QKEYW.has(run)) return false;
+  if (/^(s|t|d|m|re|ve|ll)(?![A-Za-z])/.test(t.slice(i + 1, i + 4))) return true;
+  return run.length >= 4 && run.endsWith('s') && /^[ \t]/.test(t[i + 1] ?? '');
+}
+/** Is every `skill` of TEXT prose (A466)? false when TEXT has none. @param {string} t */
+function skillProse(t) {
+  let any = false;
+  for (const m of t.matchAll(/(^|[^A-Za-z0-9_.$-])skill(?=[^A-Za-z0-9_-]|$)/g)) {
+    any = true;
+    const at = /** @type {number} */ (m.index) + (m[1] ?? '').length;
+    let s0 = at;
+    while (s0 > 0) {
+      const c = t[s0 - 1] ?? '';
+      if ('\n;&|({!`'.includes(c)) break;
+      if (c === '"') break;
+      if (c === "'" && !kgApostrophe(t, s0 - 1)) break;
+      s0--;
+    }
+    // the words up to the end of this `skill` (a path glued in front is part of its word)
+    const words = t.slice(s0, at + 5).split(/[ \t\r\v\f]+/).filter((w) => w !== '');
+    let k = 0;
+    while (k < words.length - 1 && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[k] ?? '') || KG_KEYW.has(words[k] ?? ''))) k++;
+    if (k === words.length - 1) return false;
+    const w0 = (words[k] ?? '').replace(/^.*\//, '');
+    if (KG_KILLW.has(w0) || KG_WRAP.has(w0)) return false;
+  }
+  return any;
+}
 
 class KgNo extends Error { /** @param {string} m */ constructor(m) { super(m); this.msg = m; } }
 class KgPass extends Error {}
@@ -151,6 +202,8 @@ class Kill {
     this.t0 = Math.floor(ctx.t0 / 1000);
     /** true while a code literal that never says `skill` in lower case is read: a `skill` command word there is only the fold of `Skill` (A404) */
     this.foldedSkill = false;
+    /** true while interpreter code from a file or a here-document is read whose every `skill` is prose (A466, skillProse) */
+    this.proseSkill = false;
   }
 
   /** `kg_check_time`: after the budget the guard decides itself: a kill word is denied, anything else passes (this subshell). @param {string} text */
@@ -220,7 +273,14 @@ class Kill {
       else if (spath.endsWith('.rb')) l = 'ruby';
       else l = 'sh';
     }
-    if (l === 'sh') this.sub(text, depth); else this.chkCode(l, text, searched, depth);
+    // A466: the shell's own text is parsed exactly (a script it runs is judged afresh, never under the prose of the code that started it); interpreter code is read
+    // by segments (skillProse). On the folded pass a `skill` may be the fold of `Skill` (A404): there the command as typed decides too (the exact pass judges the
+    // text as written).
+    const was = this.proseSkill;
+    if (l === 'sh') { this.proseSkill = false; try { this.sub(text, depth); } finally { this.proseSkill = was; } return; }
+    const typed = this.ctx.lower && typeof this.ctx.unfolded === 'string' ? this.ctx.unfolded.replace(/\\/g, '') : '';
+    this.proseSkill = skillProse(text.replace(/\\/g, '')) || (typed !== '' && skillProse(typed));
+    try { this.chkCode(l, text, searched, depth); } finally { this.proseSkill = was; }
   }
 
   /** `kg_chk_code` @param {string} lang @param {string} text @param {boolean} searched @param {number} depth */
@@ -382,7 +442,7 @@ class Kill {
       }
       switch (/^python[0-9]/.test(cw) ? 'python' : cw) {
         case 'pkill': case 'killall': case 'killall5': case 'skill': case 'slay': {
-          if (cw === 'skill' && this.foldedSkill) break;
+          if (cw === 'skill' && (this.foldedSkill || this.proseSkill)) break;
           const f = al[0] ?? '';
           if (f === '') { if (vx) kgNo(`${cw} under xargs kills by the patterns that arrive on stdin`); } else if (!['--help', '-h', '--version', '-V'].includes(f)) kgNo(`${cw} kills by name or pattern`);
           break;

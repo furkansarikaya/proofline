@@ -530,9 +530,164 @@ test('scrub: known answers (addresses, paths, key prefixes, credential words, le
   assert.equal(scrub('a1b2c3d4e5f6a1b2c3d4e5f6'), '[redacted]');
   assert.equal(scrub(`${'x'.repeat(41)} ok`), '[redacted] ok');
   assert.equal(scrub('line one\nline "two" (three); {four}'), 'line one line two three four');
-  assert.equal(scrub('non-ascii \u00e7a va \u2713 ok'), 'non-ascii a va ok');
+  assert.equal(scrub('non-ascii \u00e7a va \u2713 ok'), 'non-ascii ca va ok');   // A464: was 'non-ascii a va ok'
   assert.ok(scrub('word '.repeat(60)).length <= 160);
   assert.equal(scrub(''), '');
+});
+
+/** A464: the core hands the scrub a latin1 byte string holding UTF-8 (records are read as latin1). @param {string} t */
+const u8 = (t) => Buffer.from(t, 'utf8').toString('latin1');
+
+test('A464 (issue 481) AC-1: a question in Turkish (or another Latin language) shows its accented letters as base letters, word by word, precomposed or decomposed', () => {
+  const q = 'Plan 16 kapsam yolu i\u00e7eriyor; COMPLEX hatt\u0131 en fazla 15 yola izin verir. G\u00f6rev b\u00f6l\u00fcns\u00fcn m\u00fc? \u00d6nerim: her biri en fazla 15 yol i\u00e7eren en az 2 g\u00f6reve b\u00f6lmek';
+  const o = scrub(u8(q));
+  assert.equal(o, 'Plan 16 kapsam yolu iceriyor COMPLEX hatti en fazla 15 yola izin verir. Gorev bolunsun mu? Onerim her biri en fazla 15 yol iceren en az 2 goreve bolmek');
+  assert.ok(o.includes('Gorev bolunsun mu?'), o);
+  // the Turkish letters both ways, German, French, Polish, Czech, Nordic, Romanian, Hungarian, Vietnamese; the same text decomposed (base letter + combining mark)
+  const latin = '\u00e7\u011f\u0131\u0130\u00f6\u015f\u00fc\u00c7\u011e\u00d6\u015e\u00dc \u00e4\u00f6\u00fc\u00df\u00c4\u00d6\u00dc\u1e9e \u00e9\u00e8\u00ea\u00eb\u00e0\u00e2\u00ee\u00ef\u00f4\u00fb\u00f9\u0153\u00e6\u00ff \u0105\u0107\u0119\u0142\u0144\u00f3\u015b\u017a\u017c \u010d\u010f\u011b\u0148\u0159\u0161\u0165\u016f\u017e \u00e5\u00f8\u00c5\u00d8 \u0103\u0219\u021b\u015f\u0163 \u0151\u0171 Vi\u1ec7t \u01a1\u01b0\u0111 \u00f1';
+  assert.equal(scrub(u8(latin)), 'cgiIosuCGOSU aoussAOUSS eeeeaaiiouuoeaey acelnoszz cdenrstuz aoAO astst ou Viet oud n');
+  assert.equal(scrub(u8('G\u006f\u0308rev bo\u0308lu\u0308nsu\u0308n mu\u0308? s\u0327 c\u030c')), 'Gorev bolunsun mu? s c');
+  // a string of characters (not UTF-8 bytes) is folded the same way; typographic quotes, dashes and the ellipsis read as their ASCII
+  assert.equal(scrub('caf\u00e9 \u2014 l\u2019\u00e9quipe \u00abbien\u00bb \u2026 ok'), 'cafe - l equipe bien ... ok');
+  // AC-3: a credential word beside accented text still redacts its value, and the folded credential word does too
+  assert.equal(scrub(u8('G\u00f6rev i\u00e7in password: hunter2 kullan\u0131ld\u0131')), 'Gorev icin password [redacted] kullanildi');
+  assert.equal(scrub(u8('p\u00e4ssword hunter2 und t\u00f6ken: abc')), 'password [redacted] und token [redacted]');
+  assert.equal(scrub(u8('\u00e7\u00f6z\u00fcm /home/\u00fcser/a.txt ve 10.0.0.1 ve ghp_\u00e7abc')), 'cozum [path] ve [redacted] ve [redacted]');
+  assert.ok(scrub(u8('\u00e7'.repeat(400))).length <= 160);
+});
+
+test('A464 AC-2: words in a script with no mapping become one marker word; consecutive ones collapse; no empty or broken word', () => {
+  assert.equal(scrub(u8('\u0645\u0631\u062d\u0628\u0627 \u0628\u0643')), '[text]');
+  assert.equal(scrub(u8('\u041f\u0440\u0438\u0432\u0435\u0442 \u043c\u0438\u0440 \u65e5\u672c\u8a9e \u03b1\u03b2\u03b3 \ud83d\ude00')), '[text]');
+  assert.equal(scrub(u8('Plan \u65e5\u672c\u8a9e \u30c6\u30b9\u30c8 ok fine')), 'Plan [text] [redacted] fine');
+  assert.equal(scrub(u8('a \u0444\u0430\u0439\u043b b \u0444\u0430\u0439\u043b c d')), 'a [text] [redacted] [text] [redacted] d');
+  for (const w of scrub(u8('x \u65e5 y\u65e5z \u2713 \u00e7 ok')).split(' ')) assert.match(w, /^(\[text\]|\[redacted\]|[A-Za-z0-9._%+!?&#-]+)$/);
+});
+
+test('A464 AC-3 (security boundary): a credential, path or token written with look-alikes, invisible or bidi characters never shows what its ASCII form would redact', () => {
+  // [attack, the text], the secret that must not appear; map first, then redact; a look-alike is no mapping (it is the marker and the word after it is redacted)
+  /** @type {Array<[string, string, RegExp]>} */
+  const rows = [
+    ['fullwidth credential word', '\uff50\uff41\uff53\uff53\uff57\uff4f\uff52\uff44: hunter2', /hunter2/],
+    ['fullwidth token', '\uff47\uff48\uff50\uff3fabcdef ok', /abcdef|ghp/],
+    ['Cyrillic er in password', '\u0440assword hunter2', /hunter2/],
+    ['Cyrillic a and o in token', 't\u043eken \u0430 hunter2', /hunter2/],
+    ['Greek omicron in secret', 'secr\u03bft hunter2', /hunter2/],
+    ['mathematical bold password', '\ud835\udc29\ud835\udc1a\ud835\udc2c\ud835\udc2c\ud835\udc30\ud835\udc28\ud835\udc2b\ud835\udc1d hunter2', /hunter2/],
+    ['circled letters', '\u24df\u24d0\u24e2\u24e2\u24e6\u24de\u24e1\u24d3 hunter2', /hunter2/],
+    ['division slash path', '\u2215etc\u2215passwd here', /etc|passwd/],
+    ['fullwidth solidus path', 'C\uff1a\uff0fUsers\uff0fbob x', /Users|bob/],
+    ['fullwidth at in an address', 'bob\uff20example.com ok', /bob|example/],
+    ['fullwidth digits address', '\uff11\uff10.\uff10.\uff10.\uff11 ok', /10|\uff11/],
+    ['zero-width space in a token', 'ghp_\u200babcdef0123 ok', /abcdef/],
+    ['zero-width joiner in a credential word', 'pass\u200dword: hunter2', /hunter2/],
+    ['word joiner in a key prefix', 'sk\u2060-live123456 ok', /live123456/],
+    ['soft hyphen in a credential word', 'tok\u00aden hunter2', /hunter2/],
+    ['byte order mark in a token', '\ufeffAKIAABCDEFGHIJKLMNOP ok', /AKIA/],
+    ['right-to-left override', '\u202epassword hunter2', /hunter2/], ['right-to-left override inside a token', 'ghp_\u202eabcdef0123 ok', /abcdef/],
+    ['left-to-right isolate', 'password\u2066 hunter2', /hunter2/],
+    ['combining mark on a credential word', 'pas\u0338sword: hunter2', /hunter2/],
+    ['accented credential word', 'p\u00e1ssw\u00f6rd: hunter2', /hunter2/],
+    ['accented path', '/h\u00f6me/\u00fcser/x ok', /home|user/],
+  ];
+  for (const [what, text, secret] of rows) {
+    for (const input of [u8(text), text]) {
+      const o = scrub(input);
+      assert.doesNotMatch(o, secret, `${what}: ${o}`);
+      assert.match(o, /^[A-Za-z0-9._%+!?&# [\]-]*$/, `${what}: only the allowlist and the fixed words: ${o}`);
+    }
+  }
+});
+
+test('A464 review round 1 (A1-A3): a marker or an accented letter beside a credential word or a key never lets the value through; symbols separate words', () => {
+  // A1: a credential word right after a marker is still a credential word, and its value is redacted (34745c5a printed `hunter2`, `abc123`)
+  for (const t of ['\u041f\u0430\u0440\u043e\u043b\u044c password hunter2', '\u65e5\u672c token abc123', 'Plan \u2713 password: hunter2 ok', 'ok \u2713 Authorization: Bearer abc123',
+    '\u0421\u0435\u0440\u0432\u0435\u0440 password: hunter2']) assert.doesNotMatch(scrub(u8(t)), /hunter2|abc123/, t);
+  // A2: an accented letter or a combining mark glued to a key prefix or a credential word (34745c5a folded it into the word and missed the rule)
+  for (const t of ['\u00e9AKIAIOSFODNN7EXAMPLE', '\u00e9sk-proj-abc123', '\u00c9sk_live_x9', '\u00e1password hunter2', 'password\u00e9 hunter2', '\u00e7token abc123', 'x\u0301AKIAIOSFODNN7EXAMPLE',
+    'AKIA\u0301IOSFODNN7EXAMPLE', '\u0131 token abc123', '\u00abpassword\u00bb hunter2']) assert.doesNotMatch(scrub(u8(t)), /AKIA|IOSFODNN|proj|abc123|hunter2|live/, t);
+  // A3: symbols, punctuation and emoji are separators: no marker, nothing redacted after them
+  assert.equal(scrub(u8('\u2022 Madde bir \u2022 Madde iki')), 'Madde bir Madde iki');
+  assert.equal(scrub(u8('Done \ud83c\udf89 great work')), 'Done great work');
+  assert.equal(scrub(u8('\u00e7a va \u2713 ok')), 'ca va ok');
+  assert.equal(scrub(u8('a\u2022b c\u00b7d e\u00a9f g\u00b0h i\u00d7j \u2764\ufe0f k \u2028 l')), 'a b c d e f g h i j k l');
+  assert.equal(scrub(u8('G\u00f6rev b\u00f6l\u00fcns\u00fcn m\u00fc? \ud83d\ude00 token: ghx1 ok')), 'Gorev bolunsun mu? token [redacted] ok');
+  // a letter or digit of another script is still the marker, and the word after it is redacted
+  assert.equal(scrub(u8('\u0440assword hunter2')), '[text] [redacted]');
+});
+
+/** The frozen scrub before A464 (tests/core/fixtures/scrub-a202-parent.mjs) and a line through both: what it redacted, read back from its output. */
+const SB_PARENT = await import('./fixtures/scrub-a202-parent.mjs');
+/**
+ * The standing rule over one input: every ASCII run of 4 or more characters of a word the parent scrub did not print (it redacted it or printed a path) is absent from
+ * the live output, unless the parent printed that run itself; the live output is allowlist characters and the fixed words only, at most 160 characters.
+ * @param {string} input @returns {string} '' or what broke the rule
+ */
+function standing(input) {
+  const was = SB_PARENT.scrub(input); const now = scrub(input);
+  if (now.length > 160 || !/^(\[text\]|\[path\]|\[redacted\]|[A-Za-z0-9._%+!?&#-]+)?( (\[text\]|\[path\]|\[redacted\]|[A-Za-z0-9._%+!?&#-]+))*( ?\[[a-z]*)?$/.test(now)) return `shape: ${now}`;
+  const strip = (/** @type {string} */ s) => s.replace(/\[(text|path|redacted)\]/g, ' ');
+  const shown = new Set(was.split(' ')); const wasText = strip(was); const nowText = strip(now);
+  const words = input.replace(/[^\x20-\x7e]/g, ' ').replace(/[<>`|()[\]{}"',;:]/g, ' ').split(/[ \t\n\v\f\r]+/).filter((w) => w !== '');
+  for (const w of words) {
+    if (shown.has(w.replace(/[^A-Za-z0-9._%+!?&#-]/g, ''))) continue;
+    for (let i = 0; i + 4 <= w.length; i++) { const g = w.slice(i, i + 4); if (!wasText.includes(g) && nowText.includes(g)) return `${JSON.stringify(g)} of ${JSON.stringify(w)}: ${now}`; }
+  }
+  return '';
+}
+
+test('A464 review round 1 (A4): nothing the scrub before A464 redacted appears in the live output (reviewers\' inputs, real lines, 5000 generated lines)', (t) => {
+  const review = ['p\u00e4ssw\u00f6rd=hunter2', 'p\u00e4ssw\u00f6rd hunter2', 't\u00f6k\u00e9n: abc123', 'Bear\u00e9r xyz789', 'AKI\u00c1IOSFODNN7EXAMPLE', '/\u00dcsers/x/.ssh/id_rsa', 'C:\\\u00dcsers\\x',
+    'j\u00f6hn@ex\u00e1mple.com', 'https://\u00fcser:p\u00e0ss@host', 'hunter2 \uff50\uff41\uff53\uff53\uff57\uff4f\uff52\uff44', '\uff50\uff41\uff53\uff53\uff57\uff4f\uff52\uff44 hunter2', 'p\u0430ssword hunter2',
+    'abc\u200bdef1234567890abcdef1234', 'abcdefghijkl1234\u00e9mnopqrstuvw5678', 'abcdefghijkl1234\u0416mnopqrstuvw5678', 'da39a3ee5e6b4b0d3255bfef9\uff15601890afd80709',
+    'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIx\u041cjM0In0.abc', '192\uff0e168\uff0e1\uff0e1', 'usr\u2215home\u2215secret', 'C:\uff3cUsers\uff3cx', 'tok\u2011en1234abcd', '\u202epassword hunter2', 'password\u200b hunter2',
+    '\u00e9AKIAIOSFODNN7EXAMPLE', 'x\u00e9 AKIAIOSFODNN7EXAMPLE', '\u00e9sk-proj-abc123', '\u00c9sk_live_x', '\u00e1password hunter2', 'password\u00e9 hunter2', '\u00e7token abc123', '\u0131 token abc',
+    '\u00abpassword\u00bb hunter2', 'x\u0301AKIAIOSFODNN7EXAMPLE', 'AKIA\u0301IOSFODNN7EXAMPLE', '\u041f\u0430\u0440\u043e\u043b\u044c password hunter2', '\u65e5\u672c token abc123', '\uff58 secret s3cr3t',
+    '\ufeffpassword hunter2', 't\u00f6kens are fine', 'S\u00e9cret plan', 'p\u00e4sse ok', '[x](http://evil)', '[redacted] [path] [text]'];
+  const real = ['Plan 16 kapsam yolu i\u00e7eriyor; COMPLEX hatt\u0131 en fazla 15 yola izin verir. G\u00f6rev b\u00f6l\u00fcns\u00fcn m\u00fc? \u00d6nerim: ...', '\u00e7\u011f\u0131\u0130\u00f6\u015f\u00fc\u00c7\u011e\u00d6\u015e\u00dc \u0130stanbul ISPARTA \u0131l\u0131k I\u015eIK i\u011fne',
+    'Stra\u00dfe \u1e9eTRASSE Gr\u00f6\u00dfe \u00c4pfel \u00d6l \u00dcbung: m\u00fcssen wir das \u00e4ndern?', 'L\u2019\u00e9quipe a dit \u00ab peut-\u00eatre \u00bb ; \u0153uvre, \u00c6sop, \u00e7a, gar\u00e7on, \u00e9l\u00e8ve, o\u00f9?',
+    '\u00bfQuieres dividir la tarea? \u00a1S\u00ed! El a\u00f1o pasado, ni\u00f1o.', 'Czy zadanie ma by\u0107 podzielone? \u0141\u00f3d\u017a, \u017c\u00f3\u0142w, \u017ale, \u0105\u0119.',
+    'M\u00e1 b\u00fdt \u00fakol rozd\u011blen? P\u0159\u00edli\u0161 \u017elu\u0165ou\u010dk\u00fd k\u016f\u0148 \u00fap\u011bl \u010f\u00e1belsk\u00e9 \u00f3dy.', 'C\u00f3 n\u00ean chia nhi\u1ec7m v\u1ee5 kh\u00f4ng? Ti\u1ebfng Vi\u1ec7t \u0111\u1eb9p l\u1eafm.',
+    'Skal oppgaven deles? Bl\u00e5b\u00e6r, \u00f8rret, \u00c6r\u00f8, sm\u00f8rrebr\u00f8d.', 'Coverage at 87% on AC-3, AC-12 failed; see docs/x.md and ~/notes.txt',
+    'Mail me at j\u00f6hn.doe@example.com or visit https://ex\u00e4mple.com/a?b=c', 'token ghp_abcdefABCDEF0123456789abcdef0123 and sk-live_\u011fabc', 'G\u00f6rev \u2713 tamam \u2192 sonraki ad\u0131m',
+    '\u2022 Madde bir \u2022 Madde iki', 'G\u00f6rev\u00a0b\u00f6l\u00fcns\u00fcn m\u00fc?', '\u201cG\u00f6rev\u201d b\u00f6l\u00fcns\u00fcn m\u00fc \u2013 evet', 'Plan uses \u0421\u0435\u0440\u0432\u0435\u0440 for deploy and then continues normally ok',
+    'Plan uses \u03bb calculus and then continues normally', 'Plan uses \u6771\u4eac server then continues normally', 'Done \ud83c\udf89 great work everyone', 'G\u00f6rev b\u00f6l\u00fcns\u00fcn m\u00fc? \ud83d\ude00 Evet b\u00f6lelim',
+    'password: h\u00fcnter2 ok', '\u015eifre: gizli123 secret: \u00e7ok_gizli', 'path C:\\Users\\\u015eule\\x.txt and /home/\u00e7a\u011fr\u0131/a', 'IP 192.168.1.1 ve fe80::1 ok', 'Release 2.5.1 \u2014 30% faster\u2026',
+    '\u0130\u015f 3/5 bitti; %40 kald\u0131', '\u00dcn\u00efc\u00f6d\u00e9: \u00c5lborg, \u00d8resund, \u00c6ble', `${'x'.repeat(30)} G\u00f6rev b\u00f6l\u00fcns\u00fcn m\u00fc? ${'\u011f'.repeat(200)}`, 'AKIAIOSFODNN7EXAMPLE \u00f6l\u00e7\u00fcm eyJhbGciOi',
+    '\u00c7a va? \u00ab Oui \u00bb \u2013 100 %', 'a\u2022b c\u00b7d e\u2026f g\u00a9h i\u00b0j k\u00d7l'];
+  assert.equal(real.length, 32);
+  // generated lines: credential words, key prefixes, paths, addresses, URLs, long tokens and ordinary words, each decorated before, inside or after with an accented
+  // letter, a combining mark, a letter of another script, a symbol, a zero-width or a bidi character (a seeded generator, no clock)
+  let seed = 481;
+  const rnd = () => { seed = (seed + 0x6d2b79f5) >>> 0; let x = seed; x = Math.imul(x ^ (x >>> 15), x | 1); x ^= x + Math.imul(x ^ (x >>> 7), x | 61); return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+  const pick = (/** @type {string[]} */ a) => /** @type {string} */ (a[Math.floor(rnd() * a.length)]);
+  const sec = (/** @type {number} */ n) => Array.from({ length: n }, () => pick([...'ABCDEFGHJKMNPQRSTVWXYZabcdefghjkmnpqrstvwxyz0123456789'])).join('');
+  const deco = ['\u00e9', '\u015f', '\u0131', '\u00fc', '\u00c7', '\u0301', '\u0338', '\u0416', '\u65e5', '\u03b1', '\uff58', '\uff15', '\u2713', '\u2022', '\ud83c\udf89', '\u2192', '\u00a9', '\u200b', '\u200d', '\u202e', '\u2066', '\ufeff', '\u00a0', '\u2215', '\uff20', '\uff1a'];
+  const item = () => {
+    const k = rnd();
+    if (k < 0.15) return `${pick(['password', 'passwd', 'token', 'secret', 'apikey', 'bearer', 'authorization', 'credentials'])}${pick(['', ':', ''])} ${sec(8)}`;
+    if (k < 0.3) return `${pick(['ghp_', 'gho_', 'github_pat_', 'sk-', 'sk_live_', 'pk_test_', 'AKIA', 'xoxb-', 'AIza', 'eyJ'])}${sec(16)}`;
+    if (k < 0.4) return pick([`/home/${sec(5)}/${sec(4)}`, `~/${sec(6)}`, `C:\\${sec(5)}\\${sec(3)}`, `./${sec(4)}/${sec(5)}`]);
+    if (k < 0.48) return `${sec(5)}@${sec(6)}.com`;
+    if (k < 0.54) return `https://${sec(4)}:${sec(6)}@${sec(5)}.org/${sec(4)}`;
+    if (k < 0.6) return pick([`10.${Math.floor(rnd() * 250)}.${Math.floor(rnd() * 250)}.7`, `fe80::${sec(2)}`, '2001:db8:0:0:0:0:0:1']);
+    if (k < 0.66) return sec(30);
+    return pick(['plan', 'gorev', 'madde', 'review', 'olur', 'evet', 'hayir', 'bitti', 'calisiyor', 'yarin', 'merge', 'open', 'issue', 'nicht', 'oui', 'merci']);
+  };
+  const decorate = (/** @type {string} */ w) => {
+    if (rnd() < 0.5) return w;
+    const d = pick(deco); const where = rnd();
+    if (where < 0.33) return d + w;
+    if (where < 0.66) { const i = 1 + Math.floor(rnd() * Math.max(1, w.length - 1)); return w.slice(0, i) + d + w.slice(i); }
+    return w + d;
+  };
+  /** @type {string[]} */ const gen = [];
+  for (let i = 0; i < 5000; i++) gen.push(Array.from({ length: 1 + Math.floor(rnd() * 7) }, () => decorate(item())).join(pick([' ', ' ', ', ', '; ', ' \u2014 '])));
+  /** @type {string[]} */ const wrong = [];
+  let n = 0;
+  for (const line of [...review, ...real, ...gen]) for (const input of [u8(line), line]) { n++; const w = standing(input); if (w !== '') wrong.push(`${JSON.stringify(line)}: ${w}`); }
+  t.diagnostic(`A464 differential: ${n} inputs (${review.length} review, ${real.length} real, ${gen.length} generated, each as bytes and as characters), ${wrong.length} broke the rule`);
+  assert.deepEqual(wrong.slice(0, 10), [], `${wrong.length} inputs broke the rule`);
 });
 
 test('scrub: gives what the sb_scrub of agent.sh gave on a corpus (answers recorded from the shell function in tests/golden/shell-equivalence.json, A244)', () => {

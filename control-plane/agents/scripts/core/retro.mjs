@@ -14,6 +14,7 @@ import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { requireInstalled } from './doctor.mjs';
 import { ProoflineError } from './errors.mjs';
+import { DENIAL_WORDS } from './denialwords.mjs';
 import { parseLedgerLine } from './records.mjs';
 import { asciiLower } from './shellglob.mjs';
 import { RETRO_WANT, TAR_LIMITS, readTarGz } from './tarlite.mjs';
@@ -54,8 +55,45 @@ function isoEpoch(s) {
 }
 /** @param {Set<string>} set @param {string} v */
 const only = (set, v) => (set.has(v) ? v : 'other');
-/** A denial class is fixed lower-case prose (A363): plain words, an optional number, or `no-reason`. */
-const denialClass = (/** @type {string} */ k) => (/^([a-z]+( [a-z]+){0,7}( [0-9]+)?|no-reason|other)$/.test(k) && k.length <= 64 ? k : 'other');
+/** @type {Set<string> | null} */ let prefixes = null;
+/** Every non-empty start of a word of DENIAL_WORDS, built once (a key cut at 64 characters may end in one). */
+function denialPrefixes() {
+  if (prefixes === null) { prefixes = new Set(); for (const d of DENIAL_WORDS) for (let i = 1; i <= d.length; i++) prefixes.add(d.slice(0, i)); }
+  return prefixes;
+}
+/**
+ * A denial class is the hook's own prose (A363): `no-reason`, `other`, or at most 8 words, each a word of DENIAL_WORDS or a decision number (`A136`), as
+ * core/toolstats.mjs writes them (joined with `-`; older rows with a space). A465 (issue 480): the reader took only the space form, so every class the writer recorded
+ * printed as `other`. The words are found again in the fixed list (a word may hold a `-` itself: `cat-file`) and printed with spaces; a key the writer cut at 64
+ * characters may end in the start of a listed word. Any other key prints as `other`, so nothing but the hook's own words reaches the report.
+ * @param {string} k @returns {string}
+ */
+function denialClass(k) {
+  if (k === 'no-reason' || k === 'other') return k;
+  if (k.length > 64 || !/^[A-Za-z0-9 -]+$/.test(k)) return 'other';
+  const parts = k.split(/[ -]/);
+  const cut = k.length === 64;
+  if (cut && parts[parts.length - 1] === '') parts.pop();
+  const listed = (/** @type {string} */ w) => DENIAL_WORDS.has(w) || /^A[0-9]{1,4}$/.test(w);
+  const prefix = (/** @type {string} */ w) => denialPrefixes().has(w);
+  /** @type {Map<number, string[] | null>} */ const memo = new Map();
+  /** @param {number} i @returns {string[] | null} the words from part i on, the longest listed word first */
+  const from = (i) => {
+    if (i === parts.length) return [];
+    if (memo.has(i)) return /** @type {string[] | null} */ (memo.get(i));
+    /** @type {string[] | null} */ let got = null;
+    for (let j = parts.length; j > i && got === null; j--) {
+      const w = parts.slice(i, j).join('-');
+      if (!(listed(w) || (cut && j === parts.length && prefix(w)))) continue;
+      const rest = from(j);
+      if (rest !== null) got = [w, ...rest];
+    }
+    memo.set(i, got);
+    return got;
+  };
+  const words = parts.length === 0 || parts.length > 8 * 4 ? null : from(0);
+  return words === null || words.length === 0 || words.length > 8 ? 'other' : words.join(' ');
+}
 /** The file name of an archive as `cleanup` writes it (`<ID>-<stamp>.tar.gz`); another name is not repeated. @param {string} a */
 const archiveName = (a) => (/^[A-Za-z0-9_-]+-[0-9]{8}T[0-9]{6}Z\.tar\.gz$/.test(a) ? a : 'with an unexpected name');
 const cmp = (/** @type {string} */ a, /** @type {string} */ b) => (a < b ? -1 : a > b ? 1 : 0);

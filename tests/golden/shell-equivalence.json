@@ -1292,7 +1292,7 @@
   },
   {
    "in": "non-ascii ça va ✓ ok",
-   "out": "non-ascii a va ok"
+   "out": "non-ascii ca va ok"
   },
   {
    "in": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word ",

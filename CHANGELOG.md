@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix (A464, A465, A466, issues 481 and 480): the status block shows a question in Turkish or another Latin language with its accented letters as base letters (a word in another script is one `[text]` marker, and a look-alike can no longer hide a credential word), the `note:` line of exempted migration files prints a path with `ş` or `ğ` raw, `proofline retro` prints the hook denial classes the writer records instead of `other`, and the kill guard no longer reads the word `skill` in the prose of a script or here-document as the `skill` command.
+
 ## 0.0.283 — 2026-12-12
 
 - Feature (A462, issue 485): a product answer or decision that changes an approved earlier document of the slug is shown to the user as a table (`document:line | what it says now | what the answer says`) before anything is written, and an `RP-n` or `DEC-n` line may end with `touches: <FILE>#<ID>, ...`; `check-research.mjs` and `check-decision.mjs` fail `touches-unresolved` and list `touches-unchanged` as a notice that does not change the exit code (git, per entry; a note when git cannot tell), the quality bar reads consistency against the slug's approved documents too, and the git calls of product-discovery and product-assess go through the one `safegit.mjs` of the four skills that start git (the core's read-only settings, no lazy fetch, hooks off per platform).

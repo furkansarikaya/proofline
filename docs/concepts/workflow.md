@@ -166,7 +166,7 @@ prints it. COMPLEX and CRITICAL plans carry a `rollback:` line in `## Risk`.
 Every task has one status block (a `## Proofline Status` section in markdown, one marker comment on GitHub, Jira and Linear) that the control plane updates
 in place at run start, a question or park, CODE_DONE, the pull request, the merge and FAILED/BLOCKED: run, type, class, stage, branch, the pending question and how
 to answer it, park or failure reason, then PR, CI result and delivered commit, and the estimated size against actual time and tokens. It comes from recorded state only,
-passes a scrubber (no paths, keys, e-mails, IPs), is best effort and does not change the task contract hash. A parked task shows PARKED with its reason in
+passes a scrubber (no paths, keys, e-mails, IPs; an accented Latin letter shows as its base letter, a word in another script as `[text]`), is best effort and does not change the task contract hash. A parked task shows PARKED with its reason in
 `batch status`. Off: `tasks.status_block: off`. Details: [task integrations](../../control-plane/agents/task-integrations/README.md). Time limits for every step:
 [timeouts](timeouts.md).
 
