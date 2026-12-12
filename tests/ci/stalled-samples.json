@@ -1,0 +1,77 @@
+{
+  "_comment": "Test and file samples of CI duration reports that were taken during a runner stall inside one job, written before the wrapper recorded its own stall samples (A471, issue 511). tests/ci/derive-budgets.mjs leaves them out of a row's maximum. One entry per stalled file of a leg: run id, leg (the `leg` of the report), file, optionally `test` (one test only), `ms` (the file's suite total, or the test's ms), reason, decision. An entry without `test` leaves out the suite and every test of that file in that report. Validated: no unknown key, no duplicate, and an entry whose run is among the samples must match a sample of it. A report of the wrapper since A471 lists its stalled samples itself (`stall.samples`); this list only grows by hand for a report older than that.",
+  "samples": [
+    {
+      "run": "48938388587",
+      "leg": "node-tests 22.13.0 enforcement-timeouts",
+      "file": "tests/enforcement/timeouts.test.mjs",
+      "ms": 127876.84,
+      "reason": "push run of main: the suite took 127.9 s against 29 to 43 s in every other run, five of its tests 2 to 16 times their median, calibration 326 before and 283 after",
+      "decision": "A471"
+    },
+    {
+      "run": "48942973969",
+      "leg": "node-tests lts/* run4b-lifecycle",
+      "file": "tests/core/base-refresh.test.mjs",
+      "ms": 52354.67,
+      "reason": "pull request run: the first tests of the three files of the leg, running at the same time, took about 50 s against 0.6 to 0.7 s, calibration normal",
+      "decision": "A471"
+    },
+    {
+      "run": "48942973969",
+      "leg": "node-tests lts/* run4b-lifecycle",
+      "file": "tests/core/cleanup-b6.test.mjs",
+      "ms": 74341.77,
+      "reason": "pull request run: the first tests of the three files of the leg, running at the same time, took about 50 s against 0.6 to 0.7 s, calibration normal",
+      "decision": "A471"
+    },
+    {
+      "run": "48942973969",
+      "leg": "node-tests lts/* run4b-lifecycle",
+      "file": "tests/core/run4b-lifecycle.test.mjs",
+      "ms": 80410.44,
+      "reason": "pull request run: the first tests of the three files of the leg, running at the same time, took about 50 s against 0.6 to 0.7 s, calibration normal",
+      "decision": "A471"
+    },
+    {
+      "run": "48951355610",
+      "leg": "node-tests 22.13.0 legacy-known-issues",
+      "file": "tests/core/durable-approvals.test.mjs",
+      "ms": 144676.41,
+      "reason": "pull request run: a test took 48.1 s against a median of 3.0 s, three more 5 to 12 times their median, in the same minute as the legacy-known-issues stall of this leg, calibration 352",
+      "decision": "A471"
+    },
+    {
+      "run": "48951355610",
+      "leg": "node-tests 22.13.0 legacy-known-issues",
+      "file": "tests/core/legacy-known-issues.test.mjs",
+      "ms": 167875.51,
+      "reason": "pull request run: a test took 63.6 s against a median of 6.3 s and another 40.5 s against 10.7 s, in the same stall as durable-approvals of this leg, calibration 352",
+      "decision": "A471"
+    },
+    {
+      "run": "48954183519",
+      "leg": "node-tests 22.13.0 port-rig-c",
+      "file": "tests/core/port-t3-rig.mjs",
+      "ms": 138436.23,
+      "reason": "manual run: four tests took 7.4 to 10.1 s against medians of 0.1 to 0.2 s, calibration 289",
+      "decision": "A471"
+    },
+    {
+      "run": "48959981800",
+      "leg": "hook-node 22.13.0 wiring",
+      "file": "tests/enforcement/wiring.test.mjs",
+      "ms": 38199.61,
+      "reason": "push run of main: one test took 26.1 s against 0.4 to 2.3 s in 28 earlier results, calibration 301 (A469)",
+      "decision": "A471"
+    },
+    {
+      "run": "48964350476",
+      "leg": "node-tests lts/* cli-commands",
+      "file": "tests/core/cli-cmdlists.test.mjs",
+      "ms": 16727.41,
+      "reason": "manual run of main: one test took 11.7 s against a median of 0.5 s, calibration 357",
+      "decision": "A471"
+    }
+  ]
+}

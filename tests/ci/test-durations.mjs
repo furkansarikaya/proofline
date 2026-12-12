@@ -15,8 +15,10 @@ import { DEFAULTS, withinTolerance } from '../../control-plane/agents/scripts/co
 const reporter = path.join(import.meta.dirname, 'test-durations-reporter.mjs');
 const USAGE = 'usage: test-durations.mjs [--twice] [--top N] [--json] [--ratio R] [--floor MS] [--out FILE] [--load] -- <node --test arguments>';
 
-/** @typedef {{ file: string, name: string, nesting: number, ms: number, outcome: string, suite: boolean }} Event */
-/** @typedef {{ file: string, name: string, ms: number, outcome: string }} Entry */
+/** `seq` and `from` (A471, set only by tests/ci/test-durations-ci.mjs): how many stall samples of the wrapper had started when the event's line arrived over the pipe,
+ * and when the start line of the test file it ran in arrived (the reporter's file start line; files run one at a time). */
+/** @typedef {{ file: string, name: string, nesting: number, ms: number, outcome: string, suite: boolean, seq?: number, from?: number }} Event */
+/** @typedef {{ file: string, name: string, ms: number, outcome: string, seq?: number, from?: number }} Entry */
 /** @typedef {{ status: number, stdout: string, stderr?: string }} RunOut */
 /** @typedef {{ run?: (args: string[]) => RunOut, write?: (s: string) => void, load?: () => number[] }} IO */
 
@@ -37,8 +39,9 @@ export function parseEvents(text) {
 /**
  * Full names and totals of one run. A child is reported before its parent, so the parent of an event is the next later event of its file one level up: a test inside
  * `describe('S')` is named `S > test`. The tests are the events that are not suites; the total of a file is the sum of its top level events (they contain the rest).
- * Names that repeat inside a file get ` #2`, ` #3`. @param {Event[]} events
- * @returns {{ tests: Entry[], files: Array<{ file: string, ms: number, tests: number }>, total_ms: number }}
+ * Names that repeat inside a file get ` #2`, ` #3`. An event's `seq` and `from` are kept on its test, and a file gets the largest `seq` and the smallest `from` of its
+ * events (A471). @param {Event[]} events
+ * @returns {{ tests: Entry[], files: Array<{ file: string, ms: number, tests: number, seq?: number, from?: number }>, total_ms: number }}
  */
 export function summarize(events) {
   /** @type {Map<string, number[]>} */ const byFile = new Map();
@@ -55,19 +58,21 @@ export function summarize(events) {
   }
   /** @type {Map<string, number>} */ const seen = new Map();
   /** @type {Entry[]} */ const tests = [];
-  /** @type {Map<string, { ms: number, tests: number }>} */ const files = new Map();
+  /** @type {Map<string, { ms: number, tests: number, seq?: number, from?: number }>} */ const files = new Map();
   events.forEach((e, i) => {
     const f = files.get(e.file) ?? { ms: 0, tests: 0 };
     if (e.nesting === 0) f.ms += e.ms;
     if (!e.suite) f.tests++;
+    if (e.seq !== undefined) f.seq = Math.max(f.seq ?? 0, e.seq);
+    if (e.from !== undefined) f.from = Math.min(f.from ?? e.from, e.from);
     files.set(e.file, f);
     if (e.suite) return;
     const key = `${e.file}\0${full[i]}`;
     const n = (seen.get(key) ?? 0) + 1;
     seen.set(key, n);
-    tests.push({ file: e.file, name: n === 1 ? full[i] : `${full[i]} #${n}`, ms: e.ms, outcome: e.outcome });
+    tests.push({ file: e.file, name: n === 1 ? full[i] : `${full[i]} #${n}`, ms: e.ms, outcome: e.outcome, ...(e.seq === undefined ? {} : { seq: e.seq }), ...(e.from === undefined ? {} : { from: e.from }) });
   });
-  const fl = [...files].map(([file, v]) => ({ file, ms: v.ms, tests: v.tests })).sort((a, b) => b.ms - a.ms || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+  const fl = [...files].map(([file, v]) => ({ file, ms: v.ms, tests: v.tests, ...(v.seq === undefined ? {} : { seq: v.seq }), ...(v.from === undefined ? {} : { from: v.from }) })).sort((a, b) => b.ms - a.ms || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
   tests.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   return { tests, files: fl, total_ms: fl.reduce((s, f) => s + f.ms, 0) };
 }
