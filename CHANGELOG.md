@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix (A470, issue 500): the T3 replay masks every spelling of the project folder the A454 stop prints on Windows (native backslashes, the long real name, forward slashes), so its changed call passes there as on Linux and macOS.
+
 ## 0.0.287 — 2026-12-12
 
 - Chore (A469): the time budget row of the hook wiring tests is derived again from CI artifacts after a stalled CI job, raise only.
