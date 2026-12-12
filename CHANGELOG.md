@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.283 — 2026-12-12
+
 - Feature (A462, issue 485): a product answer or decision that changes an approved earlier document of the slug is shown to the user as a table (`document:line | what it says now | what the answer says`) before anything is written, and an `RP-n` or `DEC-n` line may end with `touches: <FILE>#<ID>, ...`; `check-research.mjs` and `check-decision.mjs` fail `touches-unresolved` and list `touches-unchanged` as a notice that does not change the exit code (git, per entry; a note when git cannot tell), the quality bar reads consistency against the slug's approved documents too, and the git calls of product-discovery and product-assess go through the one `safegit.mjs` of the four skills that start git (the core's read-only settings, no lazy fetch, hooks off per platform).
 - Feature (A463, issue 484): an absence claim (an absence construction such as `has no X`, `No site shows`, `does not show`, a clause ending in `yok`; a word alone is not enough) that rests on a script's output names a positive control (`control: <what the script found there>`), or `check-research.mjs` and `check-competitors.mjs` report `absence-without-control`; the evidence model and the red-team page say the hash checked is that of the script's output, never of the script file.
 
