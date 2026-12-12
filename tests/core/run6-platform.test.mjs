@@ -18,7 +18,7 @@ import { repo } from './helpers.mjs';
 /** A context as far as the platform module reads one. @param {string} cwd @param {Record<string, string>} [env] */
 function ctxOf(cwd, env = {}) {
   const e = { PATH: '/usr/bin:/bin', ...env };
-  return /** @type {any} */ ({ env: e, cwd, root: cwd, childEnv: () => ({ ...e, LC_ALL: 'C' }), sharedMain: () => cwd });
+  return /** @type {any} */ ({ env: e, cwd, root: cwd, childEnv: () => ({ ...e, LC_ALL: 'C' }), sharedMain: () => cwd, configFile: `${cwd}/.agents/config.yaml` });   // configFile: what Context names for a root that is no run worktree (A468)
 }
 const stubs = tempDir('pf-stubs-');
 for (const t of ['glab', 'az']) { wf(path.join(stubs, t), '#!/bin/sh\nexit 0\n'); chmodSync(path.join(stubs, t), 0o755); }

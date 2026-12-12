@@ -4,7 +4,7 @@
 // (tests/lib/harness.mjs newRepo), the worktree's copy is changed the way a role with shell access could, the main tree's is not, and the control plane's own readers (and the
 // real PreToolUse handler of the hook) are asked with the worktree as the root. Before A468 each of them took the worktree's value.
 import assert from 'node:assert/strict';
-import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { after, before, describe, test } from 'node:test';
@@ -24,6 +24,7 @@ import { KNOWN_KEYS, knownKey } from '../../control-plane/agents/scripts/core/co
 import { run as coreRun } from '../../control-plane/agents/scripts/proofline-core.mjs';
 import { hashFile } from '../../control-plane/agents/scripts/core/fingerprint.mjs';
 import { cleanEnv, commitAll, git, newRepo, repo } from '../lib/harness.mjs';
+import { tempDir } from '../lib/tempdir.mjs';
 import { pre } from '../hook/case-kit.mjs';
 
 let main = ''; let wt = '';
@@ -240,7 +241,7 @@ describe('A468 review round 2: "installed" in a worktree-shaped hook root (decis
   /** A role-built parent folder F with the project's worktree at F/.agents/local/worktrees/t (the worktree holds the proofline files); FILL prepares F. @param {(f: string, m: string) => void} fill */
   const parentF = async (fill) => {
     const m = realpathSync(newRepo()); commitAll(m, 'base');
-    const F = realpathSync(mkdtempSync(path.join(m, 'F-')));
+    const F = realpathSync(tempDir('a468-parent-'));
     const t = path.join(F, '.agents', 'local', 'worktrees', 't');
     mkdirSync(path.dirname(t), { recursive: true });
     git(m, ['worktree', 'add', '-q', '-b', 'run/t', t]);
@@ -259,7 +260,7 @@ describe('A468 review round 2: "installed" in a worktree-shaped hook root (decis
     assert.equal(ls, null); assert.equal(mig, null); assert.notEqual(w, null);
   });
   test('(vi) neither side holds the proofline files (a project that does not use proofline under a path of that shape): the hook stays out of the way', async () => {
-    const base = realpathSync(mkdtempSync(path.join(main, 'plainshape-')));
+    const base = realpathSync(tempDir('a468-plainshape-'));
     const p = path.join(base, '.agents', 'local', 'worktrees', 'proj');
     mkdirSync(p, { recursive: true }); git(p, ['init', '-q']); writeFileSync(path.join(p, 'a.txt'), 'a');
     try { assert.deepEqual(await three(p), [null, null, null]); } finally { rmSync(base, { recursive: true, force: true }); }

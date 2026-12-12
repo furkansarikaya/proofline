@@ -252,7 +252,7 @@ test('SECURITY (A215 round 4): hermeticFetch reads the pinned url with no reposi
   gOk(w, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'delivered');
   gOk(base, 'clone', '-q', '--bare', w, fake);
   const realGit = hostGit(w);
-  const ctx = /** @type {any} */ ({ env: { PATH: BASE_PATH }, cwd: w, root: w, childEnv: () => ({ PATH: BASE_PATH }), sharedMain: () => w });
+  const ctx = /** @type {any} */ ({ env: { PATH: BASE_PATH }, cwd: w, root: w, childEnv: () => ({ PATH: BASE_PATH }), sharedMain: () => w, configFile: `${w}/.agents/config.yaml` });
   // a local url: with the project config nothing changes, the real repository is read
   const ok = hermeticFetch(ctx, realGit, real, 'main');
   assert.ok(ok !== null && ok.tip === g(w, '--git-dir', real, 'rev-parse', 'main'), 'the pinned url is read');
@@ -274,7 +274,7 @@ test('SECURITY (A215 round 5): the hermetic repository fails closed when anythin
   gOk(w, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base');
   gOk(base, 'clone', '-q', '--bare', w, real);
   const realGit = hostGit(w);
-  const ctx = /** @type {any} */ ({ env: { PATH: BASE_PATH }, cwd: w, root: w, childEnv: () => ({ PATH: BASE_PATH }), sharedMain: () => w });
+  const ctx = /** @type {any} */ ({ env: { PATH: BASE_PATH }, cwd: w, root: w, childEnv: () => ({ PATH: BASE_PATH }), sharedMain: () => w, configFile: `${w}/.agents/config.yaml` });
   const hf = hermeticFetch(ctx, realGit, real, 'main');
   assert.ok(hf !== null);
   assert.ok(hf.intact(), 'untouched');
@@ -312,7 +312,7 @@ test('SECURITY (A215 round 5): a loose object of the project store rewritten in 
   const tree = g(w, 'rev-parse', `${c0}^{tree}`);
   const d = gOk(w, 'commit-tree', tree, '-p', c0, '-m', 'delivered, never merged');
   const realGit = hostGit(w);
-  const ctx = /** @type {any} */ ({ env: { PATH: BASE_PATH }, cwd: w, root: w, childEnv: () => ({ PATH: BASE_PATH }), sharedMain: () => w });
+  const ctx = /** @type {any} */ ({ env: { PATH: BASE_PATH }, cwd: w, root: w, childEnv: () => ({ PATH: BASE_PATH }), sharedMain: () => w, configFile: `${w}/.agents/config.yaml` });
   const honest = hermeticFetch(ctx, realGit, real, 'main');
   assert.ok(honest !== null);
   assert.equal(honest.reaches(d, c0), false, 'the delivered commit is not on origin');

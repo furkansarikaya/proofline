@@ -16,7 +16,7 @@ import { launch } from '../lib/winpath.mjs';
 /** A context as far as the platform module reads one. @param {string} cwd @param {Record<string, string>} [env] */
 function ctxOf(cwd, env = {}) {
   const e = { PATH: '/usr/bin:/bin', ...env };
-  return /** @type {any} */ ({ env: e, cwd, root: cwd, childEnv: () => ({ ...e, LC_ALL: 'C' }), sharedMain: () => cwd });
+  return /** @type {any} */ ({ env: e, cwd, root: cwd, childEnv: () => ({ ...e, LC_ALL: 'C' }), sharedMain: () => cwd, configFile: `${cwd}/.agents/config.yaml` });   // configFile: what Context names for a root that is no run worktree (A468)
 }
 const work = tempDir('pf-netdrop-');
 const WIN = process.platform === 'win32';

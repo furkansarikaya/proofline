@@ -20,7 +20,7 @@ import { fakeExe } from '../lib/winfake.mjs';
 /** A context as far as the platform module reads one. @param {string} cwd @param {Record<string, string>} [env] */
 function ctxOf(cwd, env = {}) {
   const e = { PATH: WIN ? (process.env.PATH ?? '') : '/usr/bin:/bin', ...env };   // Windows finds git and the tools through the real PATH (a POSIX folder list names no program there)
-  return /** @type {any} */ ({ env: e, cwd, root: cwd, childEnv: () => ({ ...e, LC_ALL: 'C' }), sharedMain: () => cwd });
+  return /** @type {any} */ ({ env: e, cwd, root: cwd, childEnv: () => ({ ...e, LC_ALL: 'C' }), sharedMain: () => cwd, configFile: `${cwd}/.agents/config.yaml` });   // configFile: what Context names for a root that is no run worktree (A468)
 }
 const work = tempDir('pf-corp-');
 const WIN = process.platform === 'win32';
