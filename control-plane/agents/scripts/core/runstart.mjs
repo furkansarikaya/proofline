@@ -197,7 +197,7 @@ export function startRun(ctx, argv) {
       if (keep === '' && copied === null && Object.hasOwn(TRACKER_KEY, adapter) && TRACKER_KEY[adapter].test(id)) ctx.err(`note: ${id} was started without the recorded ${adapter} source (the first line under ## Context of the text on stdin is not the import's "Source: ${adapter} <url>" line), so the issue state is never changed for this run (no in-progress, done, close or reopen); to link it, clean the run up and start it again from the text of: node .agents/scripts/proofline-core.mjs cli task-adapter ${adapter} import ${id} <file>\n`);
       // A437 (issue 449): a local task (not the key form of the tracker) started from free text while tasks.adapter is a built-in tracker has no issue behind it: the run
       // records markdown as its task source, so its status blocks and its completion report go to its task file instead of being refused for an issue it never had
-      if (keep === '' && copied === null && TRACKERS.includes(adapter) && userScript(ctx.root, adapter) === '' && !TRACKER_KEY[adapter].test(id)) source = 'markdown';
+      if (keep === '' && copied === null && TRACKERS.includes(adapter) && userScript(ctx.controlRoot, adapter) === '' && !TRACKER_KEY[adapter].test(id)) source = 'markdown';
       const cr = adapterRun(ctx, ['create', id, toArg(title), tmp], true, keep);
       if (cr.status !== 0) { ctx.out(`${cr.out}\n`); return cr.status; }
       taskPath = cr.out;

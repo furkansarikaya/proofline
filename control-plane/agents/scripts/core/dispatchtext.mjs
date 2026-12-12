@@ -185,6 +185,16 @@ export function agentsJson(name, instructions, role, toolsRow) {
   return `{"${name}":{"description":${jsonStr(`proofline ${role}`)},"prompt":${jsonStr(instructions)},"tools":[${kept.join(',')}]}}`;
 }
 
+/**
+ * A472 (issue 507): the --agents JSON of a generated agent file (`.claude/agents/proofline-<role>.md` of the main tree, handed over in a run worktree): its body after the
+ * front matter as the prompt and its `tools:` list (already checked to hold no agent-spawning tool) as the tools.
+ * @param {string} name @param {string} text the agent file's text @param {string} role @param {string} tools the value of its `tools:` line
+ */
+export function agentFileJson(name, text, role, tools) {
+  const m = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(text);
+  return agentsJson(name, m === null ? text : text.slice(m[0].length), role, ` ${tools}`);
+}
+
 /** The tools.conf row of a role: what follows the role's name, fields joined by one blank with a leading one (`$1 = ""; print`). @param {string} conf @param {string} role */
 export function toolsRow(conf, role) {
   for (const l of conf.split('\n')) {

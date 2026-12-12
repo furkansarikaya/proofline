@@ -122,7 +122,8 @@ export async function inputPath(ctx, p) {
   if (isWin()) return winSpell(p).p; // A271: one standalone rule for the drive, UNC, MSYS and backslash spellings (the same on every guard)
   if (!p.includes('\\') && !/^[A-Za-z]:/.test(p) && !p.startsWith('/c/') && !p.startsWith('/cygdrive/')) return p;
   normFn ??= (async () => {
-    for (const d of [`${ctx.root}/.agents/scripts/core`, path.resolve(import.meta.dirname, '../../../../control-plane/agents/scripts/core')]) {
+    // A472: the main tree's core (mainRoot, A454), never a run worktree's own copy of the code
+    for (const d of [`${ctx.mainRoot}/.agents/scripts/core`, path.resolve(import.meta.dirname, '../../../../control-plane/agents/scripts/core')]) {
       if (!isFile(`${d}/paths.mjs`)) continue;
       try { const m = await import(pathToFileURL(`${d}/paths.mjs`).href); return (/** @type {string} */ x) => m.normalizeInputPath(x); } catch { /* next */ }
     }
@@ -399,7 +400,8 @@ export async function pathOk(ctx, po) {
     return `the lead writes only run artifacts (TASK.md PLAN.md EVIDENCE.md COMPLETION_REPORT.md amendments/), task files and .agents/local/assignments/ while run ${ctx.act} is active, plus knowledge scope and design_docs paths (docs/design/ docs/adr/ docs/wiki/ docs/product/) in the knowledge step after CODE_DONE (A159); product changes go through the implementer (D2)`;
   }
   // Specialists: the role's owned paths from .agents/owns.conf
-  let own = ownsLine(`${ctx.sroot}/.agents/owns.conf`, role);
+  // A472 (issue 507): the main tree's owns.conf (mainRoot, from the path, no process): a copy the run worktree's task rewrote grants nothing until its merge
+  let own = ownsLine(`${ctx.mainRoot}/.agents/owns.conf`, role);
   if (own === '') {
     own = role === 'implementer' ? 'PRODUCT_SCOPE' : role === 'task_author' ? `@run /${td}/` : '@run';
   }

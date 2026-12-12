@@ -3,6 +3,7 @@
 // verify-worker-evidence and validate. Each keeps arguments, stdout, stderr and exit status of agent.sh 0.0.41. An argument shape whose shell
 // text is shell-specific (`${2:?usage}`, a word that the shell would split or expand in a way the core does not copy, an unreadable file
 // whose error text is awk's) throws BridgeToShell before anything is written; the entry then runs the shell code.
+import { COPIED } from '../ctlcheck.mjs';
 import { keysShown, worktreeConfigState } from '../configmain.mjs';
 import { statSync } from 'node:fs';
 import * as proc from '../proc.mjs';
@@ -57,7 +58,7 @@ function checkFreeze(ctx, id) {
   if (!isFile(`${dir}/RUN.yaml`)) fail('RUN.yaml missing');
   let mode = sectionValue(ctx, dir, 'execution', 'mode');
   if (mode === '' || mode === 'PENDING') mode = ctx.config().get('default_mode', 'deterministic');
-  const policy = `${ctx.agents}/modes/${mode}.yaml`;
+  const policy = ctx.controlFile(`.agents/modes/${mode}.yaml`);   // A472: the main tree's in a run worktree
   if (!isFile(policy)) fail('mode policy missing');
   for (const [k, file, req] of /** @type {Array<[string, string, string]>} */ ([
     ['task', 'TASK.md', 'yes'], ['evidence', 'EVIDENCE.md', pipelineNeeds(ctx, dir, 'evidence')], ['plan', 'PLAN.md', 'yes'], ['qa_plan', 'QA_PLAN.md', pipelineNeeds(ctx, dir, 'qa')],
@@ -87,7 +88,11 @@ function checkFreeze(ctx, id) {
   if (!riskFreezeOk(ctx, sectionValue(ctx, dir, 'freeze', 'risk_sha256'))) fail('freeze mismatch: risk (the risk:, performance:, security: or contract: block of .agents/config.yaml changed after freeze; restore it, or record an amendment and refreeze)');
   const stored = sectionValue(ctx, dir, 'freeze', 'policy_sha256');
   const actual = hashRequired(policy);
-  if (stored === '' || stored !== actual) fail('freeze mismatch: policy');
+  if (stored === '' || stored !== actual) {
+    // A472: in a run worktree the bound mode policy is the main tree's file; say which file and the way on (the main-tree message is unchanged)
+    if (ctx.controlRoot !== ctx.root && stored !== '') fail(`freeze mismatch: policy (this run reads the main tree's mode policy ${policy} (A472), and it is not the file bound at the freeze: it changed since (an edit of that file, a branch switch or a merge in the main tree, proofline upgrade); restore it, or record an amendment and refreeze to bind it)`);
+    fail('freeze mismatch: policy');
+  }
 }
 
 /** `[ -e PATH ]` @param {string} p */
@@ -141,6 +146,7 @@ export function classifyChanges(ctx, id, dir, maps, allow) {
       if (authorizedPath(maps, changed)) cls = 'scope';
       else if (changed.startsWith('.agents/')) cls = 'control-plane';
       else if (controlPlaneOnly(ctx, changed)) cls = 'installed';
+      else if (type === 'untracked' && COPIED.includes(changed) && ctx.controlRoot !== ctx.root) cls = 'installed';   // A472 fix round 2: the control plane's own copy in a run worktree
       out.push({ path: changed, type, cls, fp: current });
     }
   }

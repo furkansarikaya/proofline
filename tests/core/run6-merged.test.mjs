@@ -332,8 +332,12 @@ test('SECURITY (A215 round 5): a loose object of the project store rewritten in 
   hf.done();
 });
 
-/** The finished run LC moves with its uncommitted work into its own worktree (night mode). @param {string} d @returns {string} the worktree */
-function intoWorktree(d) {
+/**
+ * The finished run LC moves with its uncommitted work into its own worktree (night mode). DROPSTUB: the main branch drops the fixture's adapter stub before the worktree is made
+ * (A472: a stub missing only in the worktree would be an out-of-scope control-plane change of the run, which deliver-plan refuses). @param {string} d @param {boolean} [dropStub]
+ * @returns {string} the worktree
+ */
+function intoWorktree(d, dropStub = false) {
   // A468: the project's own config (the fixture's tasks.dir: tasks) stays the main tree's, committed there as a project that works this way has it; a run worktree reads
   // the main tree's config, so a copy carried only into the worktree would not be the run's
   const r = verbs(d, `base=$DIR-aux; rm -rf "$base"; mkdir -p "$base"
@@ -342,7 +346,7 @@ for f in $(git ls-files --others --exclude-standard | grep -v '^\\.agents/'); do
 cp -R .agents/runs/LC "$base/mv-run"
 git checkout -q -- .; git clean -fdq -e .agents; git checkout -q main; git branch -qD proofline/LC-lookup
 rm -f .agents/config.yaml; cp "$base/cfg" .agents/config.yaml; git -c core.hooksPath=/dev/null commit -qm 'the project config' -- .agents/config.yaml >/dev/null 2>&1 || true
-rm -rf .agents/runs/LC; : > .agents/local/ACTIVE_RUN
+${dropStub ? "git rm -q -f --ignore-unmatch .agents/task-integrations/markdown.sh; git -c core.hooksPath=/dev/null commit -qm 'drop the adapter stub' >/dev/null 2>&1 || true\n" : ''}rm -rf .agents/runs/LC; : > .agents/local/ACTIVE_RUN
 wt=$(A worktree-add LC) || exit 1
 git -C "$wt" checkout -q -b proofline/LC-lookup; [ ! -s "$base/mv.patch" ] || git -C "$wt" apply "$base/mv.patch" || exit 1
 cp -R "$base/mv/." "$wt/"; mkdir -p "$wt/.agents/runs"; cp -R "$base/mv-run" "$wt/.agents/runs/LC"; echo LC > "$wt/.agents/local/ACTIVE_RUN"
@@ -359,7 +363,7 @@ function wtDoneRun(d) {
   // the fixture's two-operation stub of the markdown adapter is a project script and would win over the built-in one: it is removed and committed, so the worktree has none either
   gOk(d, 'rm', '-q', '-f', '.agents/task-integrations/markdown.sh');
   gOk(d, '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'drop the adapter stub', '--', '.agents/task-integrations/markdown.sh');
-  const wt = intoWorktree(d);
+  const wt = intoWorktree(d, true);
   rmSync(`${wt}/.agents/task-integrations/markdown.sh`, { force: true }); // worktree-add copies the project's adapter folder
   return wt;
 }
@@ -413,6 +417,9 @@ test('A224 (user decision of 2026-11-07): in a run worktree the trailer is read 
   // the task branch\'s own copy names a trailer of its own; the main tree\'s says off
   wf(`${wt}/.agents/config.yaml`, read(wt, '.agents/config.yaml').replace(/^ {2}commit_trailer: .*$/m, '  commit_trailer: Co-Authored-By: Evil <evil@example.com>'));
   wf(`${d}/.agents/config.yaml`, mainCfg.replace(/^ {2}commit_trailer: .*$/m, '  commit_trailer: off'));
+  // A472: the task branch's own config edit, which its plan scope does not name, is refused before anything is planned; reverted, the main tree's config decides
+  refused(A(wt, ['deliver-plan', 'LC']), 'deliver-plan with an out-of-scope config edit', 'the plan scope does not name them: .agents/config.yaml');
+  gOk(wt, 'checkout', '--', '.agents/config.yaml');
   const plan = accepted(A(wt, ['deliver-plan', 'LC']), 'deliver-plan in the worktree').out;
   assert.match(plan, /^trailers: off \(none\)$/m);
   assert.ok(!/Evil/.test(plan) && !/Evil/.test(read(wt, '.agents/local/deliver/LC/COMMIT_MSG')), 'the task branch config reached the commit text');
@@ -449,7 +456,10 @@ test('deliver-step cleanup after a merged pull request removes the worktree and 
   const out = accepted(A(wt, ['deliver-step', 'LC', 'cleanup', '7'], { env: gh.env }), 'cleanup step in the worktree').out;
   assert.match(out, /^worktree removed: LC/m);
   assert.ok(wtGone(d, wt), 'the worktree survived deliver-step cleanup');
-  assert.equal(g(d, 'status', '--porcelain', '--untracked-files=no'), '', 'the main working tree is dirty after deliver-step cleanup');
+  // A472: the main branch no longer has the fixture's adapter stub (intoWorktree), so the built-in markdown adapter writes the final MERGED block into the main tree's task
+  // file (A221), as in a project without a stub; nothing else may be left changed
+  assert.deepEqual(g(d, 'status', '--porcelain', '--untracked-files=no').split('\n').filter((l) => l !== '' && l !== ' M tasks/LC.md'), [], 'the main working tree is dirty after deliver-step cleanup');
+  assert.match(read(d, 'tasks/LC.md'), /^- stage: MERGED$/m, 'the main tree\'s task file changed for another reason');
 });
 
 test('a cleanup that fails after the merge step is recorded can be repeated: the batch row written before it lets a standalone `cleanup` remove the worktree', { skip: WT_RM }, () => {
@@ -682,7 +692,7 @@ test('A221: a main working tree that cannot be fast-forwarded (a local commit or
   gOk(d, 'add', CFG);
   wf(`${d}/local-only.txt`, 'a commit only the local main has\n');
   gOk(d, 'add', 'local-only.txt');
-  gOk(d, 'rm', '-q', '-f', STUB);
+  gOk(d, 'rm', '-q', '-f', '--ignore-unmatch', STUB);   // A472: intoWorktree already dropped it from main
   gOk(d, '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'local only');
   gOk(d, `--git-dir=${lo}`, 'update-ref', 'refs/heads/main', g(wt, 'rev-parse', 'HEAD'));
   const out = accepted(A(wt, ['deliver-merged', 'LC']), 'deliver-merged in the worktree').out;
@@ -783,7 +793,7 @@ test('B3 (fix round 1): a cleanup that fails after the merge proof still gives t
   const d = project(RECIPE);
   hooks(d);
   // the fixture's two-operation stub of the markdown adapter would win over the built-in one, which is the one that places a status block
-  gOk(d, 'rm', '-q', '-f', STUB);
+  gOk(d, 'rm', '-q', '-f', '--ignore-unmatch', STUB);   // A472: intoWorktree already dropped it from main
   gOk(d, '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'drop the adapter stub', '--', STUB);
   const lo = bareOrigin(d);
   mergedOnOrigin(d, lo);

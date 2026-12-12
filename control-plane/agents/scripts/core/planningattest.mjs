@@ -31,7 +31,7 @@ function windowNames(ev) {
 /** The designer's exact project files of owns.conf (a token `/path` without a trailing slash). @param {Context} ctx */
 function designerFiles(ctx) {
   let text = '';
-  try { text = readFileSync(`${ctx.root}/.agents/owns.conf`, 'latin1'); } catch { return []; }
+  try { text = readFileSync(ctx.controlFile('.agents/owns.conf'), 'latin1'); } catch { return []; }
   for (const l of text.split('\n')) {
     const f = l.split(/[ \t]+/).filter((x) => x !== '');
     if (f[0] === 'designer') return f.slice(1).filter((t) => t.startsWith('/') && !t.endsWith('/') && t.length > 1).map((t) => t.slice(1));

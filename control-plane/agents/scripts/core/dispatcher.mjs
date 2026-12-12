@@ -41,6 +41,7 @@ import { bytes } from './config.mjs';
 import { Context } from './context.mjs';
 import { dispatcherIo } from './decide.mjs';
 import * as dt from './dispatchtext.mjs';
+import { controlChangeMessage, controlChanges, controlLinkMessage, refreshCopies } from './ctlcheck.mjs';
 import { gitState } from './gitstate.mjs';
 import { cksum } from './hash.mjs';
 import { hgit } from './hgit.mjs';
@@ -133,6 +134,42 @@ export function workerEnv(env, o) {
   return w;
 }
 
+/**
+ * The role's instructions file (`.agents/roles/<role>.md`, else the generated `.claude/agents/proofline-<role>.md` or `.codex/agents/proofline-<role>.toml`) of the control tree CTL:
+ * the one place that knows where they live. A472 (issue 507): CTL is the confirmed main tree in a run worktree (Context.controlRoot), so a copy the task rewrote is never the prompt.
+ * @param {string} ctl @param {string} role @returns {string} '' when none
+ */
+export function roleInstructionsFile(ctl, role) {
+  const an = `proofline-${role.replace(/_/g, '-')}`;
+  for (const f of [`${ctl}/.agents/roles/${role}.md`, `${ctl}/.claude/agents/${an}.md`, `${ctl}/.codex/agents/${an}.toml`]) if (isFile(f)) return f;
+  return '';
+}
+
+/**
+ * The argument vector of a Claude worker without a command template: the generated agent of the control tree CTL when it has one (its `tools:` list applies), else `--agents` JSON
+ * built from the role file and the `tools.conf` row of CTL. A472 (issue 507): in a run worktree (CTL is the main tree, not ROOT) the generated agent is handed over with
+ * `--agents` too: `--agent NAME` alone makes the runtime load `.claude/agents/NAME.md` of the folder it runs in, the task's own copy, while a session-defined agent of that
+ * name wins over the project's file. @param {{ bin: string, an: string, role: string, ctl: string, root: string, ins: string }} o
+ * @returns {{ argv: string[] } | { blocked: string }}
+ */
+export function claudeAgentArgv(o) {
+  const af = `${o.ctl}/.claude/agents/${o.an}.md`;
+  if (isFile(af)) {
+    // the generated agent runs, so its tools: list applies
+    const text = readLatin1(af);
+    const line = text.split('\n').find((l) => /^tools:/.test(l));
+    const at = line === undefined ? '' : line.replace(/^tools:[ \t\n\v\f\r]*/, '');
+    if (at === '') return { blocked: `${af} has no tools: list (it would inherit every tool, Agent included)` };
+    if (dt.spawnTool(at)) return { blocked: `${af} grants an agent-spawning tool (Agent/Task)` };
+    return { argv: o.ctl === o.root ? [o.bin, '-p', '--agent', o.an] : [o.bin, '-p', '--agents', asArg(dt.agentFileJson(o.an, text, o.role, at)), '--agent', o.an] };
+  }
+  let src = `${o.ctl}/.agents/roles/${o.role}.md`;
+  if (!isFile(src)) src = o.ins;
+  let conf = '';
+  for (const c of [`${o.ctl}/.agents/tools.conf`, `${o.ctl}/.agents/roles/tools.conf`]) if (isFile(c)) { conf = readLatin1(c); break; }
+  return { argv: [o.bin, '-p', '--agents', asArg(dt.agentsJson(o.an, readLatin1(src), o.role, dt.toolsRow(conf, o.role))), '--agent', o.an] };
+}
+
 class Dispatcher {
   /** @param {Io} io @param {string[]} argv @param {DispatchOptions} options */
   constructor(io, argv, options) {
@@ -160,6 +197,7 @@ class Dispatcher {
     this.writesCode = false;
     /** the fingerprint window-open printed (the implementer's bracket) */ this.before = '';
     /** this dispatcher opened a write window and has not closed it yet */ this.windowOpen = false;
+    /** the context of the control-tree questions (A472, ctlCtx()); undefined until asked @type {Context | undefined} */ this._ctlCtx = undefined;
   }
 
   // ---- output and the commands of the core ------------------------------------------------------------------------------------------------------
@@ -182,6 +220,15 @@ class Dispatcher {
 
   /** A fresh context: RUN.yaml, the config and the files are read as they are now. */
   ctx() { return new Context(this.io, this.scriptPath); }
+
+  /**
+   * A472 (issue 507): the tree whose role files, generated agent files and tools.conf build a role's prompt and tool list: the confirmed main tree in a run worktree (a copy
+   * the task rewrote takes effect after its merge), the root anywhere else. Asked once per dispatch. @returns {string}
+   */
+  ctl() { return this.ctlCtx().controlRoot; }
+
+  /** One context for the control-tree questions of this dispatch (its main tree is confirmed once). @returns {Context} */
+  ctlCtx() { if (this._ctlCtx === undefined) this._ctlCtx = this.ctx(); return this._ctlCtx; }
 
   /** @param {string} text @returns {Exit} */
   die(text) { this.stderr(`dispatch: ${text}\n`); return new Exit(2); }
@@ -500,11 +547,7 @@ class Dispatcher {
   }
 
   /** The text of the role's instructions file and its path: the one place that knows where they live. @param {string} role @returns {string} '' when none */
-  roleInstructions(role) {
-    const an = `proofline-${role.replace(/_/g, '-')}`;
-    for (const f of [`${this.root}/.agents/roles/${role}.md`, `${this.root}/.claude/agents/${an}.md`, `${this.root}/.codex/agents/${an}.toml`]) if (isFile(f)) return f;
-    return '';
-  }
+  roleInstructions(role) { return roleInstructionsFile(this.ctl(), role); }   // A472: the main tree's in a run worktree
 
   /** The proofline PreToolUse hook is the confinement of a bypassPermissions worker (A114): the script must be present, non-empty and parse, and .claude/settings.json must wire it. */
   preToolHookWired() {
@@ -558,6 +601,16 @@ class Dispatcher {
     this.token = `d${pad3(this.seqN)}-${role}-${rt}`;
     const ins = this.roleInstructions(role);
     if (ins === '') throw this.die(`no instructions for role ${role} (.agents/roles/${role}.md, .claude/agents/proofline-${role}.md or .codex/agents/proofline-${role}.toml)`);
+    {
+      // A472 (issue 507): in a run worktree no role is started while a control-plane file of the worktree differs from the main tree's on disk outside the plan scope, and no role
+      // but the implementer while a file the RUNTIME loads (hook, settings, agents, rules, skills, memory files) differs at all: the session would run under the task's copy
+      const strict = role !== 'implementer';
+      // fix round 2: the control plane's copies of the untracked runtime settings get the main tree's bytes again; fix round 3: never through a link (refused, nothing written)
+      const linked = refreshCopies(this.ctlCtx());
+      if (linked.length > 0) throw this.blocked(controlLinkMessage(`${role} not started`, linked));
+      const changed = controlChanges(this.ctlCtx(), this.run, { strict });
+      if (changed.length > 0) throw this.blocked(controlChangeMessage(`${role} not started`, changed, strict));
+    }
 
     let suffix = `TASK: ${id}\nROLE: ${role}\n`;
     if (this.focus !== '') suffix += `FOCUS: ${this.focus}\n`;
@@ -616,22 +669,9 @@ class Dispatcher {
       argv.push(...workerSandboxArgs(), '-');
     } else if (rt === 'claude') {
       const an = `proofline-${role.replace(/_/g, '-')}`;
-      const af = `${this.root}/.claude/agents/${an}.md`;
-      const bin = this.env.PROOFLINE_CLAUDE_BIN || 'claude';
-      if (isFile(af)) {
-        // the generated agent runs, so its tools: list applies
-        const line = readLatin1(af).split('\n').find((l) => /^tools:/.test(l));
-        const at = line === undefined ? '' : line.replace(/^tools:[ \t\n\v\f\r]*/, '');
-        if (at === '') throw this.blocked(`${af} has no tools: list (it would inherit every tool, Agent included)`);
-        if (dt.spawnTool(at)) throw this.blocked(`${af} grants an agent-spawning tool (Agent/Task)`);
-        argv = [bin, '-p', '--agent', an];
-      } else {
-        let src = `${this.root}/.agents/roles/${role}.md`;
-        if (!isFile(src)) src = ins;
-        let conf = '';
-        for (const c of [`${this.root}/.agents/tools.conf`, `${this.root}/.agents/roles/tools.conf`]) if (isFile(c)) { conf = readLatin1(c); break; }
-        argv = [bin, '-p', '--agents', asArg(dt.agentsJson(an, readLatin1(src), role, dt.toolsRow(conf, role))), '--agent', an];
-      }
+      const built = claudeAgentArgv({ bin: this.env.PROOFLINE_CLAUDE_BIN || 'claude', an, role, ctl: this.ctl(), root: this.root, ins });
+      if ('blocked' in built) throw this.blocked(built.blocked);
+      argv = built.argv;
       // A headless worker cannot be prompted, so the permission mode is explicit (A114). bypassPermissions is only used while the PreToolUse hook (the real
       // confinement) is installed and wired for this project.
       this.pm = this.cfg('dispatch.claude_permission_mode');

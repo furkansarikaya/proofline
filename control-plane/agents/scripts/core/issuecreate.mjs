@@ -84,7 +84,7 @@ export function issueCreate(ctx, args, opt = {}) {
   if (args.length !== 2 && args.length !== 3) throw new ProoflineError(USAGE, 2, 'USAGE');
   if (ctx.role !== 'lead') throw new ProoflineError(`issue-create is the lead's (role ${ctx.role} is denied)`, 1);
   const adapter = ctx.config().get('tasks.adapter', 'markdown');
-  if (!TRACKERS.includes(adapter) || userScript(ctx.root, adapter) !== '') {
+  if (!TRACKERS.includes(adapter) || userScript(ctx.controlRoot, adapter) !== '') {
     throw new ProoflineError(`issue-create needs tasks.adapter github, gitlab, jira, linear or mcp (built in); this project's adapter is ${adapter}: write a task file instead (/proofline task); nothing was created`, 1);
   }
   const [title, bodyFile, labels] = args;

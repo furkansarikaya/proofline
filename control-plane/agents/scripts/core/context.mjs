@@ -103,16 +103,32 @@ export class Context {
    */
   get configFile() {
     if (this._configFile !== null) return this._configFile;
+    return this.controlFile('.agents/config.yaml');
+  }
+  set configFile(f) { this._configFile = f; }
+
+  /**
+   * A472 (issue 507): the tree whose control files decide this command (paths.sharedRoot, as configFile): the confirmed main tree in a run worktree, the root anywhere else (no process).
+   * The hook's main tree (`io.mainRoot`, from the path, A454) is taken for the root that IS its run worktree folder, so a tool call pays no `git worktree list`; anything
+   * else confirms with git (sharedMain), and an unconfirmed worktree stops at the first read (UNCONFIRMED_MAIN).
+   */
+  get controlRoot() {
     const given = this.io.mainRoot;
     if (given !== undefined && given !== '' && this._shared === null) {
       // the hook's main tree, by the same path rule (pathin.runWorktreeOf): taken only for the root that IS its run worktree folder; anything else confirms with git as before
       let real = ''; try { real = realpathPosix(this.root); } catch { /* unresolvable: confirm below */ }
       const wt = real === '' ? null : runWorktreeOf(real);
-      if (wt !== null && samePath(real, wt.dir) && samePath(wt.main, given)) return `${wt.main}/.agents/config.yaml`;
+      if (wt !== null && samePath(real, wt.dir) && samePath(wt.main, given)) return wt.main;
     }
-    return `${this.sharedMain()}/.agents/config.yaml`;
+    return this.sharedMain();
   }
-  set configFile(f) { this._configFile = f; }
+
+  /**
+   * A472 (issue 507): the control file REL (`.agents/roles/<role>.md`, `.agents/tools.conf`, `.agents/roles.conf`, `.agents/owns.conf`, `.agents/modes/<mode>.yaml`,
+   * `.agents/.proofline-manifest`, `.claude/agents/proofline-<role>.md`, ...) of `controlRoot`: in a run worktree the main tree's, so a copy its task rewrote decides
+   * nothing until its merge. @param {string} rel a path relative to the project root, in POSIX form
+   */
+  controlFile(rel) { return `${this.controlRoot}/${rel}`; }
 
   /** The config, read once. */
   config() {

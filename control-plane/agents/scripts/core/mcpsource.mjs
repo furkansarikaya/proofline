@@ -36,7 +36,7 @@ const USAGE = 'usage: agent.sh mcp-result <read|update|create|edit|comments|canc
 const usageFail = () => { throw new ProoflineError(USAGE, 2, 'USAGE'); };
 
 /** Is the project's task source the built-in mcp one? @param {Context} ctx */
-export function isMcp(ctx) { return ctx.config().get('tasks.adapter', 'markdown') === 'mcp' && userScript(ctx.root, 'mcp') === ''; }
+export function isMcp(ctx) { return ctx.config().get('tasks.adapter', 'markdown') === 'mcp' && userScript(ctx.controlRoot, 'mcp') === ''; }
 
 /** One line of text, bounded. @param {string} s */
 const line = (s) => s.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 300);

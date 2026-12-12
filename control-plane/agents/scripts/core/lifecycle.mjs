@@ -14,6 +14,7 @@ import { notRunRelative } from './pathin.mjs';
 import { ciChainOk, knownControlArtifact, lifecycleFolderStatus, runDir } from './runs.mjs';
 import { blockOnlyText, inKnowledgeScope, installedControlPath, isBlockFile, stripProoflineBlock } from './scope.mjs';
 import { latin1Buf } from './wirebytes.mjs';
+import { controlChanges } from './ctlcheck.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -261,7 +262,10 @@ export function handDeliveryOffenders(ctx, dir, base) {
   const id = dir.slice(dir.lastIndexOf('/') + 1);
   // the task file (moved to done/ or not) and the published report beside it (A369: <tasks.dir>/<ID>/COMPLETION_REPORT.md)
   const own = (/** @type {string} */ p) => p === `${tasks}/${id}/COMPLETION_REPORT.md` || (src !== '' && p.startsWith(`${tasks}/`) && p.split('/').pop() === src.split('/').pop());
-  return list.filter((p) => !authorizedPath(maps, p) && !own(p) && !controlPlaneRangeOnly(ctx, dir, base, p, maps, true)).slice(0, 5);
+  // A472 (issue 507): in a run worktree a control-plane file whose bytes differ from the main tree's (its disk, its canonical branch or the merge base with it) and that the
+  // plan scope does not name is an offender, whatever the commits say (the same answer as the handoffs and the delivery: ctlcheck.mjs)
+  const hidden = new Set(controlChanges(ctx, dir));
+  return [...new Set([...list.filter((p) => !authorizedPath(maps, p) && !own(p) && !controlPlaneRangeOnly(ctx, dir, base, p, maps, true)), ...hidden])].slice(0, 5);
 }
 
 /** `base_moved_lines ID` anchored to the line structure ledger_append writes. @param {Context} ctx @param {string} dir */

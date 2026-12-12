@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { hooksOff } from './hooksoff.mjs';
+import { nullDevice } from './pathin.mjs';
 import * as proc from './proc.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -128,6 +129,9 @@ export function hermeticEnv(base, names, hooks = '/dev/null') {
   // an EMPTY command does not disable a driver that is `required` (git-lfs sets it): git then fails the whole call. `required=false` makes the blanked driver a no-op
   for (const name of names) { for (const v of ['clean', 'smudge', 'process']) put(`filter.${name}.${v}`, ''); put(`filter.${name}.required`, 'false'); }
   out['GIT_CONFIG_COUNT'] = String(n);
+  // A472 fix round 3: a replace ref (`git replace`, `refs/replace/*` in the ref store a run worktree shares) or a graft makes git read another commit, tree or blob than the one
+  // a name points at, so `refs/heads/main:CLAUDE.md` could read an older file; every hardened call reads the objects themselves (as hermeticFetch of deliver does)
+  out['GIT_NO_REPLACE_OBJECTS'] = '1'; out['GIT_GRAFT_FILE'] = nullDevice(); delete out['GIT_REPLACE_REF_BASE'];
   return out;
 }
 

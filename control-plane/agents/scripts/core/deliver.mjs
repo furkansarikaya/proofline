@@ -22,6 +22,7 @@ import { deliveryCheck } from './commands/runcmds.mjs';
 import { freshness, knowledgeOwnedPaths, verifyHandoff } from './commands/verify.mjs';
 import { fullFingerprint, hashFile } from './fingerprint.mjs';
 import { git, headSha, isAncestor } from './git.mjs';
+import { controlChangeMessage, controlChanges } from './ctlcheck.mjs';
 import { asciiUpper } from './shellglob.mjs';
 import { verifySeal } from './ledger.mjs';
 import { completionAudit } from './complreport.mjs';
@@ -417,6 +418,8 @@ export function deliverPlan(ctx, id, rest) {
       return 0;
     }
     quietly(ctx, () => must(deliveryCheck(ctx, [id])));
+    const changed = controlChanges(ctx, dir);   // A472 (issue 507): a control-plane change outside the plan scope is never committed unseen
+    if (changed.length > 0) fail(controlChangeMessage(`delivery refused: ${id}`, changed));
     if (msg === '') msg = `feat: ${title} (${id})`;
   } else fail(`delivery blocked: ${id} is ${state}, not CODE_DONE; next step: agent.sh next ${id}`);
   if (/["`$\\]/.test(msg)) fail('the commit message must not hold " ` $ or \\');
@@ -1288,6 +1291,11 @@ export function deliverStep(ctx, id, step, prArg) {
   /** @returns {never} */
   const stop = (/** @type {string} */ why) => fail(`delivery of ${id} stopped before ${step}: ${why}. Nothing was run. Prepare it again (agent.sh deliver-plan ${id}), relay the new summary and wait for the user's reply`);
   if (['ci-fix', 'ci-commit', 'ci-push', 'ci-merge'].includes(step)) return ciFixStep(ctx, id, step, prArg, sumFile);
+  if (step === 'commit' || step === 'push') {
+    // A472 (issue 507): the commit step prints `git add -A`; a control-plane change the plan scope does not name, made after the summary, is refused here too
+    const changed = controlChanges(ctx, runDir(ctx, id));
+    if (changed.length > 0) fail(controlChangeMessage(`delivery of ${id} stopped before ${step}`, changed));
+  }
   if (!(` ${v('steps')} `).includes(` ${step} `)) stop(`${step} is not a step of this delivery (steps: ${v('steps')})`);
   const h = hashFile(sumFile);
   const br = v('branch');

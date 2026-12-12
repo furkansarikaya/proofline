@@ -1631,6 +1631,10 @@
     "tests/core/approval-capture-448.test.mjs": {
       "test_ms": 160000,
       "suite_ms": 580000
+    },
+    "tests/core/worktree-control-files-507.test.mjs": {
+      "test_ms": 45000,
+      "suite_ms": 90000
     }
   }
 }

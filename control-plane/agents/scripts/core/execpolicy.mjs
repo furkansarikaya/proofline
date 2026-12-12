@@ -511,7 +511,7 @@ export function policyCommand(ctx, argv, stdin = '') {
     }
   }
   const configFile = config || ctx.configFile;
-  const rolesFile = roles || (config ? path.join(path.dirname(config), 'roles.conf') : `${ctx.root}/.agents/roles.conf`);
+  const rolesFile = roles || (config ? path.join(path.dirname(config), 'roles.conf') : ctx.controlFile('.agents/roles.conf'));   // A472: the main tree's in a run worktree
   const pol = new Policy(configFile, rolesFile);
   const op = args[0] ?? '';
   try {

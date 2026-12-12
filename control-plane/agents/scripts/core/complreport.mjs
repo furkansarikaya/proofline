@@ -73,7 +73,7 @@ function sectionBody(lines, heading) {
 
 /** `adapter_script ADAPTER`: the adapter must exist (a project script or a built-in one). The name is one file name (a slash or a control character never leaves the folder). @param {Context} ctx @param {string} adapter */
 function adapterScript(ctx, adapter) {
-  if (!adapterExists(ctx.root, adapter)) fail(`unknown task-integration adapter: ${adapter}`);
+  if (!adapterExists(ctx.controlRoot, adapter)) fail(`unknown task-integration adapter: ${adapter}`);
   return adapter;
 }
 

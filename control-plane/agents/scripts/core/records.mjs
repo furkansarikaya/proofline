@@ -166,7 +166,7 @@ export function parseTsv(text) { return textLines(text).map((l) => l.split('\t')
 export function installedManifest(ctx) {
   return ctx.once('installed-manifest', () => {
     const rows = [];
-    for (const l of fileLines(ctx, `${ctx.agents}/.proofline-manifest`)) {
+    for (const l of fileLines(ctx, ctx.controlFile('.agents/.proofline-manifest'))) {
       if (l.startsWith('#')) continue;
       const f = l.split(new RegExp(`${WS}+`)).filter((x) => x !== '');
       rows.push(f);
