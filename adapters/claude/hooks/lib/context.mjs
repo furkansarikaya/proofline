@@ -43,6 +43,8 @@ export class HookContext {
     this.mainRoot = '';
     /** A454: why the main tree of this run worktree cannot be confirmed, as far as the hook sees it without a process ('' = nothing seen) */
     this.unconfirmed = '';
+    /** A468: the main tree whose proofline files (config, launcher) are missing while the run worktree holds its own ('' = none): a stop of its own, with its own way out */
+    this.mainMissing = '';
     this.sharedLocal = '';
     this.sroot = '';
     this.localDir = '';
@@ -81,6 +83,7 @@ export class HookContext {
    * reported. Every guard that fails closed names it in place of its usual reason.
    */
   get mainStop() {
+    if (this.mainMissing !== '') return mainMissingText(this.mainMissing);
     const why = this.unconfirmed !== '' ? this.unconfirmed : (this.agents?.stop ?? '');
     return why === '' ? '' : unconfirmedText(why);
   }
@@ -257,6 +260,14 @@ export async function buildContext(ev, rt, raw, env) {
     if (c.root.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32)) !== wt.dir.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32))) c.unconfirmed = `the project root ${c.root} is not the run worktree folder ${wt.dir} itself but a folder inside it`;
     else if (!isFile(`${wt.main}/.agents/scripts/proofline-core.mjs`) || !isDir(`${wt.main}/.agents/scripts/core`)) c.unconfirmed = `${wt.main} holds no control-plane core`;
   }
+  // A468: in a run worktree the project is installed when EITHER the main tree or the worktree holds the proofline files (each side is writable by a role, so neither
+  // alone may switch the guards off); the decisions read only the main tree's config, so when the main tree lacks its config or launcher the hook fails closed with that
+  // reason (the stop of A454), never with the worktree's copy. Neither side: a project that does not use proofline, whose path merely has the shape.
+  if (wt !== null) {
+    const mainHas = isFile(`${c.mainRoot}/.agents/config.yaml`) && isFile(`${c.mainRoot}/.agents/scripts/agent.sh`);
+    c.installed = mainHas || c.installed;
+    if (c.installed && !mainHas && c.unconfirmed === '') c.mainMissing = c.mainRoot;
+  }
   c.agents = new Agents({ root: c.root, mainRoot: c.mainRoot, agentPath: c.agentPath, env, lockWait: c.lockWait, cwd: process.cwd() });
   c.sharedLocal = `${c.mainRoot}/.agents/local`;
   c.sroot = c.root;
@@ -264,7 +275,7 @@ export async function buildContext(ev, rt, raw, env) {
   c.localDir = `${c.sroot}/.agents/local`;
   c.agents.s.agentPath = c.agentPath;
   // the time knobs (config values; the environment variables of A200 remain an override)
-  const cfg = readText(`${c.root}/.agents/config.yaml`);
+  const cfg = readText(`${c.mainRoot}/.agents/config.yaml`);   // A468: the main tree's config in a run worktree (mainRoot from the path, no process)
   c.lockWait = knob(env.PROOFLINE_HOOK_LOCK_WAIT, cfgNum(cfg, 'lock_wait_seconds', 8, 1, 20));
   c.approveBudget = knob(env.PROOFLINE_HOOK_APPROVE_BUDGET, cfgNum(cfg, 'approve_budget_seconds', 20, 5, 25));
   c.nextBudget = knob(env.PROOFLINE_HOOK_NEXT_BUDGET, cfgNum(cfg, 'next_budget_seconds', 10, 2, 20));
@@ -299,6 +310,13 @@ export function runWorktreeMain(p) {
   if (i < 0) return null;
   const name = p.slice(i + mark.length).split('/')[0];
   return name === '' ? null : { main: p.slice(0, i), dir: p.slice(0, i + mark.length + name.length) };
+}
+
+/**
+ * A468: the sentence of a run worktree whose main tree lacks its proofline files (the worktree's copy is never used in their place). @param {string} main
+ */
+export function mainMissingText(main) {
+  return `the proofline files of the main tree are missing (${main}/.agents/config.yaml or ${main}/.agents/scripts/agent.sh), so proofline fails closed in this run worktree. Restore them in ${main} from a terminal or a session started in the main tree (for example git -C ${main} checkout -- .agents/config.yaml), or work from the main tree (tell the user; a model command in this worktree cannot fix it)`;
 }
 
 /**

@@ -3,6 +3,7 @@
 // verify-worker-evidence and validate. Each keeps arguments, stdout, stderr and exit status of agent.sh 0.0.41. An argument shape whose shell
 // text is shell-specific (`${2:?usage}`, a word that the shell would split or expand in a way the core does not copy, an unreadable file
 // whose error text is awk's) throws BridgeToShell before anything is written; the entry then runs the shell code.
+import { keysShown, worktreeConfigState } from '../configmain.mjs';
 import { statSync } from 'node:fs';
 import * as proc from '../proc.mjs';
 import { bytes } from '../config.mjs';
@@ -75,6 +76,14 @@ function checkFreeze(ctx, id) {
     if (sectionValue(ctx, dir, 'freeze', 'pipeline') !== pipelineSignature(ctx, dir)) fail('freeze mismatch: pipeline (the classification changed or was removed after freeze; an amendment and refreeze are required)');
   }
   if (!sectionKeyPresent(ctx, dir, 'freeze', 'risk_sha256')) fail('freeze mismatch: risk (RUN.yaml has no freeze.risk_sha256, so the risk mapping is unbound; record an amendment and refreeze to bind it)');
+  if (!riskFreezeOk(ctx, sectionValue(ctx, dir, 'freeze', 'risk_sha256'))) {
+    // A468: in a run worktree the block is read from the main tree's config; say which file is read and what can have changed it since the freeze
+    const st = worktreeConfigState(ctx);
+    if (st.kind !== 'none') {
+      const wk = st.keys.filter((k) => /^(risk|performance|security|contract)\./.test(k));
+      fail(`freeze mismatch: risk (this run reads the main tree's config ${st.file} (A468), and its risk:, performance:, security: or contract: block is not the one bound at the freeze: it changed since (an edit of that file, a branch switch or a merge in the main tree, proofline upgrade)${wk.length > 0 ? `; the worktree's copy differs in ${keysShown(wk)}` : ''}; restore the block, or record an amendment and refreeze to bind it)`);
+    }
+  }
   if (!riskFreezeOk(ctx, sectionValue(ctx, dir, 'freeze', 'risk_sha256'))) fail('freeze mismatch: risk (the risk:, performance:, security: or contract: block of .agents/config.yaml changed after freeze; restore it, or record an amendment and refreeze)');
   const stored = sectionValue(ctx, dir, 'freeze', 'policy_sha256');
   const actual = hashRequired(policy);

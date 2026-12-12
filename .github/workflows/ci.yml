@@ -421,7 +421,7 @@ jobs:
           - name: cli-front
             mode: files
             pattern: 'none'
-            files: tests/core/doctor-fresh.test.mjs tests/core/doctor-faults.test.mjs tests/core/insights-front.test.mjs tests/core/retro.test.mjs tests/core/retro-logs.test.mjs tests/core/retro-tar.test.mjs tests/core/retro-limits.test.mjs tests/core/cfgcli.test.mjs tests/core/merge-front.test.mjs tests/core/cli-agent-path.test.mjs tests/core/frontend-nonode.test.mjs tests/core/command-env-486.test.mjs tests/core/trusted-root-492.test.mjs tests/core/trusted-scripts-data-495.test.mjs
+            files: tests/core/doctor-fresh.test.mjs tests/core/doctor-faults.test.mjs tests/core/insights-front.test.mjs tests/core/retro.test.mjs tests/core/retro-logs.test.mjs tests/core/retro-tar.test.mjs tests/core/retro-limits.test.mjs tests/core/cfgcli.test.mjs tests/core/merge-front.test.mjs tests/core/cli-agent-path.test.mjs tests/core/frontend-nonode.test.mjs tests/core/command-env-486.test.mjs tests/core/trusted-root-492.test.mjs tests/core/trusted-scripts-data-495.test.mjs tests/core/config-main-500.test.mjs
           - name: cli-install
             mode: files
             pattern: 'none'
@@ -465,7 +465,7 @@ jobs:
           - name: invariants-node-2b
             mode: files
             pattern: 'none'
-            files: tests/invariants-node/rule-2b.test.mjs
+            files: tests/invariants-node/rule-2b.test.mjs tests/invariants-node/rule-2c-worktree-config.test.mjs
           - name: invariants-node-2
             mode: files
             pattern: 'none'
@@ -611,6 +611,9 @@ jobs:
           - scenario: sc_inv2_run_on_change
             file: tests/invariants-node/rule-2b.test.mjs
             pattern: '^inv2b:'
+          - scenario: sc_inv2_worktree_config
+            file: tests/invariants-node/rule-2c-worktree-config.test.mjs
+            pattern: '^inv2c:'
           - scenario: sc_inv3_user_message_only
             file: tests/invariants-node/rule-3.test.mjs
             pattern: '^inv3:'

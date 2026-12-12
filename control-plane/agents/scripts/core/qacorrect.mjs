@@ -111,7 +111,7 @@ export function correctQaScenario(ctx, id, scenario, text, reason) {
     const home = skillsHome(ctx);   // A458: the main tree's copy in a run worktree
     const note = skillMissingNote(home, 'qa-plan', 'validate-qa.mjs'); if (note !== '') ctx.err(`${note}\n`);
     if (existsSync(skillFile(home, 'qa-plan', 'validate-qa.mjs'))) {
-      const r = proc.run(process.execPath, [skillScript(home, 'qa-plan', 'validate-qa.mjs'), 'plan', qaFile, '--task', `${dir}/TASK.md`, '--plan', `${dir}/PLAN.md`], { cwd: ctx.root, env: ctx.childEnv(), input: '', stdio: ['pipe', 'pipe', 'pipe'] });
+      const r = proc.run(process.execPath, [skillScript(home, 'qa-plan', 'validate-qa.mjs'), 'plan', qaFile, '--task', `${dir}/TASK.md`, '--plan', `${dir}/PLAN.md`, '--config', ctx.configFile], { cwd: ctx.root, env: ctx.childEnv(), input: '', stdio: ['pipe', 'pipe', 'pipe'] });
       if (r.status !== 0) fail(`validate-qa.mjs rejects the corrected QA plan: ${(r.stdout.toString('latin1') + r.stderr.toString('latin1')).replace(/\n+/g, ' ').trim()}`);
     }
   } catch (e) { write(original); throw e; }

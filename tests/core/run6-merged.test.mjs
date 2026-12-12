@@ -334,11 +334,14 @@ test('SECURITY (A215 round 5): a loose object of the project store rewritten in 
 
 /** The finished run LC moves with its uncommitted work into its own worktree (night mode). @param {string} d @returns {string} the worktree */
 function intoWorktree(d) {
+  // A468: the project's own config (the fixture's tasks.dir: tasks) stays the main tree's, committed there as a project that works this way has it; a run worktree reads
+  // the main tree's config, so a copy carried only into the worktree would not be the run's
   const r = verbs(d, `base=$DIR-aux; rm -rf "$base"; mkdir -p "$base"
-git diff HEAD > "$base/mv.patch"; mkdir -p "$base/mv"
+git diff HEAD -- . ':(exclude).agents/config.yaml' > "$base/mv.patch"; mkdir -p "$base/mv"; cp .agents/config.yaml "$base/cfg"
 for f in $(git ls-files --others --exclude-standard | grep -v '^\\.agents/'); do mkdir -p "$base/mv/$(dirname "$f")"; cp "$f" "$base/mv/$f"; done
 cp -R .agents/runs/LC "$base/mv-run"
 git checkout -q -- .; git clean -fdq -e .agents; git checkout -q main; git branch -qD proofline/LC-lookup
+rm -f .agents/config.yaml; cp "$base/cfg" .agents/config.yaml; git -c core.hooksPath=/dev/null commit -qm 'the project config' -- .agents/config.yaml >/dev/null 2>&1 || true
 rm -rf .agents/runs/LC; : > .agents/local/ACTIVE_RUN
 wt=$(A worktree-add LC) || exit 1
 git -C "$wt" checkout -q -b proofline/LC-lookup; [ ! -s "$base/mv.patch" ] || git -C "$wt" apply "$base/mv.patch" || exit 1
@@ -673,7 +676,7 @@ test('A221: a main working tree that cannot be fast-forwarded (a local commit or
   const d = project(RECIPE);
   const wt = wtDoneRun(d);
   const { lo } = wtDeliver(d, wt, 'local');
-  // the fixture keeps its task files in tasks/ (a config edit the run carried into its worktree) and has an adapter stub that would win over the built-in
+  // the fixture keeps its task files in tasks/ (the project config intoWorktree committed in the main tree, A468) and has an adapter stub that would win over the built-in
   // adapter: the local commit gives the main tree the first and drops the second, as a project that works this way has them
   wf(`${d}/${CFG}`, tasksInTasks(read(d, CFG)));
   gOk(d, 'add', CFG);

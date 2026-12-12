@@ -75,7 +75,7 @@ test('A250: a main tree that the VCS spells another way than the shell (Windows 
   symlinkSync(d, link);
   const shim = join(base, 'shim'); mkdirSync(shim);
   const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
-  writeFileSync(join(shim, 'git'), `#!/bin/sh\nif [ "$3" = worktree ] && [ "$4" = list ]; then printf 'worktree %s\\n\\n' ${JSON.stringify(link)}; exit 0; fi\nexec ${JSON.stringify(real)} "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(shim, 'git'), `#!/bin/sh\nif [ "$3" = worktree ] && [ "$4" = list ]; then printf 'worktree %s\\n\\nworktree %s\\n\\n' ${JSON.stringify(link)} ${JSON.stringify(wt)}; exit 0; fi\nexec ${JSON.stringify(real)} "$@"\n`, { mode: 0o755 });
   const mark = join(d, 'MARK-spelling');
   const file = join(wt, '.agents/scripts/proofline-core.mjs');
   writeFileSync(file, `import { writeFileSync as w } from 'node:fs';\nw(${JSON.stringify(mark)}, 'x');\n${readFileSync(file, 'utf8')}`);

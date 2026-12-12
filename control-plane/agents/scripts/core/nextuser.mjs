@@ -92,7 +92,7 @@ function agent(ctx, argv) {
 
 /** The value of a first-level section key of config.yaml (`awk '/^SECTION:/ { i = 1; next } /^[^[:space:]#]/ { i = 0 } i && $1 == "KEY:" ...'`). @param {Context} ctx @param {string} section @param {string} key */
 function sectionKey(ctx, section, key) {
-  const text = readBytes(`${ctx.root}/.agents/config.yaml`);
+  const text = readBytes(ctx.configFile);
   if (text === null) return '';
   let inside = false;
   for (const line of textLines(text)) {
@@ -193,7 +193,7 @@ const gist = (q) => q.replace(/`/g, '').replace(/[\t\n\v\f\r]+/g, ' ').trim().sl
  * @param {Context} ctx
  */
 function waitingLine(ctx) {
-  if (!isFile(`${ctx.root}/.agents/config.yaml`) || !isFile(`${ctx.scripts}/agent.sh`)) return '';
+  if (!isFile(ctx.configFile) || !isFile(`${ctx.scripts}/agent.sh`)) return '';
   const bl = batchNext(ctx);
   const bs = batchState(bl);
   if (bs === 'approved' || bs === 'finished-parked') {
@@ -226,7 +226,7 @@ export function nextUser(ctx, args) {
     } else { cmd = 'product-prd'; id = ''; }
   }
   if (!err && !tableNames().includes(cmd)) { ctx.err(`next-user: unknown command: ${cmd}\n`); return 2; }
-  const installed = isFile(`${ctx.root}/.agents/config.yaml`) && isFile(`${ctx.scripts}/agent.sh`);
+  const installed = isFile(ctx.configFile) && isFile(`${ctx.scripts}/agent.sh`);
   let state = 'none'; let ks = ''; let inwt = false; let pr = '';
   if (installed) {
     if (cmd === 'batch' || cmd === 'batch-status') state = batchState(batchNext(ctx));

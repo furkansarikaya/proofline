@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { Config } from '../config.mjs';
 import { posixForm } from '../pathin.mjs';
+import { configPath } from '../paths.mjs';
 import { cleanToolEnv, detectPlatform, platformEnv, resolveTool } from '../platform.mjs';
 import * as proc from '../proc.mjs';
 import { monoMs } from '../clock.mjs';
@@ -88,7 +89,7 @@ export function runTaskAdapter(ctx, name, args, opt = {}) {
     return { status: r.status, stdout: r.stdout, stderr: r.stderr };
   }
   /** @type {Buffer[]} */ const out = []; /** @type {Buffer[]} */ const err = [];
-  const cfg = Config.load(`${root}/.agents/config.yaml`);
+  const cfg = Config.load(root === ctx.root ? ctx.configFile : configPath(root, ctx.env));   // A468: the main tree's in a run worktree
   // A393 (review SEC-3): `timeoutMs` bounds the whole operation, not each of its gh or glab calls; a call that would start after the end is a failure (124)
   const end = opt.timeoutMs !== undefined ? monoMs() + opt.timeoutMs : Infinity;
   const left = () => Math.min(120000, Math.floor(end - monoMs()));

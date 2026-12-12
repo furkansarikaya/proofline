@@ -653,7 +653,7 @@ export function knowledgeDrift(ctx, id) {
   const home = skillsHome(ctx);   // A458: the main tree's copy in a run worktree
   if (!isFile(sync)) return [];
   if (!isFile(skillFile(home, 'design-sync', 'design-sync.mjs'))) { const n = skillMissingNote(home, 'design-sync', 'design-sync.mjs'); if (n !== '') ctx.err(`${n}\n`); return []; }
-  const r = proc.run(process.execPath, [skillScript(home, 'design-sync', 'design-sync.mjs'), '--root', '.'], { cwd: ctx.root, env: ctx.childEnv(), stdio: ['ignore', 'pipe', 'ignore'] });
+  const r = proc.run(process.execPath, [skillScript(home, 'design-sync', 'design-sync.mjs'), '--root', '.', '--config', ctx.configFile], { cwd: ctx.root, env: ctx.childEnv(), stdio: ['ignore', 'pipe', 'ignore'] });
   let j;
   try { j = JSON.parse(r.stdout.toString('utf8')); } catch { return []; }
   let drift = '';

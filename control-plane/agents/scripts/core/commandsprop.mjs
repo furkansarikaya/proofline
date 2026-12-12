@@ -5,6 +5,7 @@
 //   proofline doctor --commands          discover, prove, record the proposal (.agents/local/commands/PROPOSAL.tsv) and ask
 //   proofline doctor --apply-commands    write the proposal after the user's yes (`commands-check` decides, from the user's own message or from a batch approval whose
 //                                        summary names this proposal)
+import { refuseConfigWrite } from './configmain.mjs';
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { agentCall } from './batch.mjs';
 import { cfgCmds, cfgSet, lintState } from './configset.mjs';
@@ -18,7 +19,7 @@ import { projectCommandVars, trustedDefinition } from './commandenv.mjs';
 /** The folder of the proposal. @param {Context} ctx */
 const dirOf = (ctx) => `${ctx.root}/.agents/local/commands`;
 /** @param {Context} ctx */
-const configOf = (ctx) => `${ctx.root}/.agents/config.yaml`;
+const configOf = (ctx) => ctx.configFile;   // A468: the main tree's in a run worktree
 /** `proofline: MSG`, status 1 (the front end appends the user's next step). @param {string} msg */
 const die = (msg) => new ProoflineError(`proofline: ${msg}`, 1);
 
@@ -81,6 +82,7 @@ export function proposeCommands(ctx) {
 
 /** `cm_apply`: write the proposal when `commands-check` says the user agreed. @param {Context} ctx @returns {number} */
 export function applyCommands(ctx) {
+  refuseConfigWrite(ctx, 'doctor --apply-commands');   // A468
   const proposal = `${dirOf(ctx)}/PROPOSAL.tsv`;
   let ok = false;
   try { ok = statSync(proposal).size > 0; } catch { ok = false; }

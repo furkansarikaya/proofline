@@ -488,6 +488,10 @@
       "test_ms": 15000,
       "suite_ms": 30000
     },
+    "tests/core/config-main-500.test.mjs": {
+      "test_ms": 5000,
+      "suite_ms": 10000
+    },
     "tests/core/config.test.mjs": {
       "test_ms": 2000,
       "suite_ms": 10000
@@ -1291,6 +1295,10 @@
     "tests/invariants-node/rule-2b.test.mjs": {
       "test_ms": 40000,
       "suite_ms": 40000
+    },
+    "tests/invariants-node/rule-2c-worktree-config.test.mjs": {
+      "test_ms": 20000,
+      "suite_ms": 20000
     },
     "tests/invariants-node/rule-3-plan-exceptions.test.mjs": {
       "test_ms": 20000,

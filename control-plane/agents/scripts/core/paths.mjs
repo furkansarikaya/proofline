@@ -67,6 +67,16 @@ export function sharedRoot(root, env) {
   return main;
 }
 
+/**
+ * A468 (issue 500): THE project config file a command reads, `<shared root>/.agents/config.yaml`. In a confirmed run worktree it is the MAIN tree's file (the worktree's own
+ * copy is tracked content its task can rewrite: a relaxed limit, guard or approval word would decide the run that wrote it), so a task's change to the config takes effect
+ * after its merge, as the skill scripts and the ecosystem data of A458; a worktree that cannot be confirmed stops the command (UNCONFIRMED_MAIN, A454). Any other root reads
+ * its own file and starts no process. `Context.configFile` is this path for the command's root; every reader of the core, the hook (its `mainRoot`) and the skill scripts the
+ * control plane starts (their `--config` argument) goes through it (tests/core/config-main-500.test.mjs lists the few that must read another file).
+ * @param {string} root @param {NodeJS.ProcessEnv} env
+ */
+export function configPath(root, env) { return `${sharedRoot(root, env)}/.agents/config.yaml`; }
+
 /** The way out the stop of an unconfirmed run worktree names (docs/concepts/enforcement-layers.md, "Paths inside a run worktree"). */
 export const UNCONFIRMED_WAY_OUT = 'Nothing of the worktree is used in its place: repair the worktree (git -C <main> worktree repair <worktree>), remove it from the main tree (sh .agents/scripts/agent.sh worktree-remove <ID>), or run the command from the main tree';
 

@@ -8,6 +8,7 @@
 // command). From an agent session (an agent marker in the environment, the `human` test of the git hooks) every other key is refused with "edit .agents/config.yaml
 // yourself", and a specialist (AGENT_ROLE other than lead) sets nothing. This is a tripwire like the PreToolUse rule that refuses the same command text
 // (adapters/claude/hooks/guards/bash.mjs, configSetDenial): an environment can be cleared, so the boundary is the user's review of the config change (A372).
+import { refuseConfigWrite } from './configmain.mjs';
 import { chmodSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { configGetFrom, configLines } from './config.mjs';
@@ -183,6 +184,7 @@ function writeAtomic(file, text) {
 export function configCli(ctx, args, opt = {}) {
   const tty = opt.tty === true;
   if (args.length > 2 || args.some((a) => a.startsWith('-'))) { ctx.err('usage: proofline config | proofline config <key> | proofline config <key> <value>\n'); return 2; }
+  if (args.length === 2) refuseConfigWrite(ctx, 'proofline config <key> <value>');   // A468: a run worktree's run reads the main tree's file
   const file = ctx.configFile;
   const raw = readFileSync(file, 'latin1');
   const crlf = raw.includes('\r\n');

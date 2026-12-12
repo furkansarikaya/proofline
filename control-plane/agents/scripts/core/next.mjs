@@ -2,6 +2,7 @@
 // `next`: the deterministic next step of a run (agent.sh 6878-7062). The state machine reads the records once (RUN.yaml, the gate records,
 // the ledger, the plan), asks the shared library for the gate states and prints the `task=`, `state=`, `handoff=`, `next=`, `reason=`,
 // `note=`, `missing_step=`, `finding=` and `fix_path=` lines the lead and the hooks parse. It removes stale dispatch markers like the shell.
+import { worktreeConfigNote } from './configmain.mjs';
 import { advisoryDue } from './advisory.mjs';
 import { buildRecord } from './buildrecord.mjs';
 import { asciiLower } from './shellglob.mjs';
@@ -348,6 +349,7 @@ function nextStepLines(ctx, id, emit) {
   }
   // the markers are removed only when the command finishes here (a hand-over to the shell finds them still there)
   if (stale.length) emit(`note=stale dispatch marker removed: ${stale.join(' ')}\n`);
+  emit(worktreeConfigNote(ctx));   // A468
   states(ctx, id, d, st, hs, emit, o, r);
   removeMarkers(d, stale);
 }

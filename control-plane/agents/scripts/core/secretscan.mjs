@@ -5,7 +5,7 @@
 // While the project has `.agents/scripts/secret-scan.sh` (only a fixture that writes one), the core runs it as the shell always did (D14: no
 // environment seam; the installer does not ship the file any more).
 import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { isFile } from './paths.mjs';
+import { configPath, isFile } from './paths.mjs';
 import * as proc from './proc.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -91,9 +91,12 @@ function walk(root, rel, out, errors) {
   for (const n of names) walk(root, `${pre}${n}`, out, errors);
 }
 
-/** The project's `commands.secret_scan` of `.agents/config.yaml` under the root (the awk step of secret-scan.sh). @param {string} root */
-function configuredCommand(root) {
-  const file = `${root}/.agents/config.yaml`;
+/**
+ * The project's `commands.secret_scan` (the awk step of secret-scan.sh), from the config file of the root through the resolver (A468): in a run worktree the main tree's, so a
+ * worktree copy that names `true` as its scanner never switches SECRETS off for the run that wrote it (Core invariant 2). @param {Context} ctx @param {string} root
+ */
+function configuredCommand(ctx, root) {
+  const file = root === ctx.root ? ctx.configFile : configPath(root, ctx.env);
   if (!isFile(file)) return '';
   let inCommands = false;
   for (const l of readFileSync(file, 'latin1').split('\n')) {
@@ -112,7 +115,7 @@ export function builtinScan(ctx, root, paths) {
   let rootOk = false;
   try { rootOk = statSync(root).isDirectory(); } catch { /* none */ }
   if (!rootOk) return { status: 2, stdout: '', stderr: `secret-scan: no such directory: ${root}\n` };
-  const cmd = configuredCommand(root);
+  const cmd = configuredCommand(ctx, root);
   if (cmd !== '') {
     // the configured command is the user's own string (runUserCommand); the paths follow it as quoted words, what `"$@"` expanded to
     const r = proc.runUserCommand(`${cmd}${paths.map((p) => ` '${p.replace(/'/g, "'\\''")}'`).join('')}`, { cwd: root, env: ctx.childEnv(), stdio: ['ignore', 'pipe', 'pipe'] });

@@ -10,7 +10,7 @@ import { tempDir } from '../lib/tempdir.mjs';
 import { configGetFrom, configLines } from '../../control-plane/agents/scripts/core/config.mjs';
 import { Context } from '../../control-plane/agents/scripts/core/context.mjs';
 import { AGENT_KEYS, caller, configCli, setInText, settable, whyUserOnly } from '../../control-plane/agents/scripts/core/configcmd.mjs';
-import { KNOWN_KEYS, baseKey, closestKey, knownKey, unknownKeyWarnings } from '../../control-plane/agents/scripts/core/configkeys.mjs';
+import { KNOWN_KEYS, READ_NOT_SHIPPED, baseKey, closestKey, knownKey, unknownKeyWarnings } from '../../control-plane/agents/scripts/core/configkeys.mjs';
 import { run as coreRun } from '../../control-plane/agents/scripts/proofline-core.mjs';
 import { USAGE_LINES } from '../../control-plane/agents/scripts/core/cliusage.mjs';
 import { sandbox } from './frontend-lib.mjs';
@@ -212,7 +212,7 @@ test('the known keys equal the keys of the shipped config; every shipped key is 
   const have = new Set(DEF.map((l) => baseKey(l.slice(0, l.indexOf('=')))));
   for (const k of have) assert.ok(knownKey(k), `${k} is shipped but not known`);
   const legacy = ['contract', 'contract.paths', 'contract.ignore', 'batch.task_timeout', 'batch.runtimes', 'codex.sandbox.network', 'codex.sandbox.local_server'];
-  for (const k of KNOWN_KEYS) assert.ok(have.has(k) || legacy.includes(k), `${k} is known but not shipped`);
+  for (const k of KNOWN_KEYS) assert.ok(have.has(k) || legacy.includes(k) || READ_NOT_SHIPPED.includes(k), `${k} is known but not shipped`);
   assert.equal(closestKey('review.max_fix_round'), 'review.max_fix_rounds');
   assert.equal(closestKey('comands.test'), 'commands.test');
 });

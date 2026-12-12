@@ -33,7 +33,7 @@ export async function handle(ctx) {
   if (plugin !== '' && isFile(`${plugin}/.claude-plugin/plugin.json`)) {
     const sp = /"version"[ \t\r\n]*:[ \t\r\n]*"([^"]*)"/.exec(readText(`${plugin}/.claude-plugin/plugin.json`).split('\n').find((l) => /"version"[ \t]*:[ \t]*"[^"]*"/.test(l)) ?? '')?.[1] ?? '';
     let si = '';
-    for (const l of readText(`${ctx.root}/.agents/config.yaml`).split('\n')) {
+    for (const l of readText(`${ctx.mainRoot}/.agents/config.yaml`).split('\n')) {   // A468: the main tree's config
       const m = /^proofline_version:[ \t\r\n]*"?([0-9][0-9.]*)/.exec(l);
       if (m) { si = m[1]; break; }
     }
