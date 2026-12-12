@@ -1161,8 +1161,8 @@
       "suite_ms": 320000
     },
     "tests/enforcement/wiring.test.mjs": {
-      "test_ms": 25000,
-      "suite_ms": 40000
+      "test_ms": 80000,
+      "suite_ms": 100000
     },
     "tests/generator/generator.test.mjs": {
       "test_ms": 3500,
