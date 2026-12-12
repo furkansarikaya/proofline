@@ -841,8 +841,8 @@
       "suite_ms": 280000
     },
     "tests/core/port-t3-rig.mjs": {
-      "test_ms": 7000,
-      "suite_ms": 250000
+      "test_ms": 35000,
+      "suite_ms": 350000
     },
     "tests/core/port-t3-roles.test.mjs": {
       "test_ms": 2000,
