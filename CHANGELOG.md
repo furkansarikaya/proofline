@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.281 — 2026-12-12
+
 - Feature (A460, issue 479): task-author's split estimates, from the design documents, the code paths the freeze will count for each draft task (`scripts/scope-estimate.mjs`, the freeze's rule, kept in step with the core by a table test) and shows them in a `## Scope estimate` table beside the class limit; a task over its limit is proposed already split in the list you approve, a repeated pattern or the same file stays one task with an `Assumption:` line, and with no path list nothing is guessed.
 
 ## 0.0.280 — 2026-12-12
