@@ -25,6 +25,7 @@ import { run as coreRun } from '../../control-plane/agents/scripts/proofline-cor
 import { hashFile } from '../../control-plane/agents/scripts/core/fingerprint.mjs';
 import { cleanEnv, commitAll, git, newRepo, repo } from '../lib/harness.mjs';
 import { tempDir } from '../lib/tempdir.mjs';
+import { posix } from '../lib/winpath.mjs';
 import { pre } from '../hook/case-kit.mjs';
 
 let main = ''; let wt = '';
@@ -229,7 +230,8 @@ describe('A468 review round 2: "installed" in a worktree-shaped hook root (decis
   const three = async (proj) => [await pre('Bash', { command: 'ls' }, {}, {}, proj), await pre('Bash', { command: MIG }, {}, {}, proj),
     await pre('Write', { file_path: path.join(proj, '.agents', 'hooks', 'x.mjs'), content: 'x' }, {}, {}, proj)].map((r) => (r === null ? null : String(r)));
   /** The stop of a main tree without its proofline files, in full (no worktree repair or removal is offered: neither restores them). */
-  const missing = () => `proofline: the proofline files of the main tree are missing (${main}/.agents/config.yaml or ${main}/.agents/scripts/agent.sh), so proofline fails closed in this run worktree. Restore them in ${main} from a terminal or a session started in the main tree (for example git -C ${main} checkout -- .agents/config.yaml), or work from the main tree (tell the user; a model command in this worktree cannot fix it)`;
+  /** The main tree in the form the hook prints it (forward slashes: lib/winpath posix). */
+  const missing = () => `proofline: the proofline files of the main tree are missing (${posix(main)}/.agents/config.yaml or ${posix(main)}/.agents/scripts/agent.sh), so proofline fails closed in this run worktree. Restore them in ${posix(main)} from a terminal or a session started in the main tree (for example git -C ${posix(main)} checkout -- .agents/config.yaml), or work from the main tree (tell the user; a model command in this worktree cannot fix it)`;
   test('(i) both trees hold the files: the guards run on the main tree\'s config; (ii) the worktree\'s copy removed: the same', async () => {
     const [ls, mig, w] = await three(wt);
     assert.equal(ls, null); assert.match(String(mig), /migration, seed or schema command/); assert.notEqual(w, null);
