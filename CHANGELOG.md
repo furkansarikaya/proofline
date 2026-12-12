@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.287 — 2026-12-12
+
 - Chore (A469): the time budget row of the hook wiring tests is derived again from CI artifacts after a stalled CI job, raise only.
 
 ## 0.0.286 — 2026-12-12
