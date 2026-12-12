@@ -441,8 +441,8 @@
       "suite_ms": 10000
     },
     "tests/core/cli-cmdlists.test.mjs": {
-      "test_ms": 40000,
-      "suite_ms": 55000
+      "test_ms": 7500,
+      "suite_ms": 25000
     },
     "tests/core/cli-help.test.mjs": {
       "test_ms": 3000,
@@ -545,8 +545,8 @@
       "suite_ms": 200000
     },
     "tests/core/durable-approvals.test.mjs": {
-      "test_ms": 150000,
-      "suite_ms": 370000
+      "test_ms": 30000,
+      "suite_ms": 160000
     },
     "tests/core/entry.test.mjs": {
       "test_ms": 110000,
@@ -721,8 +721,8 @@
       "suite_ms": 20000
     },
     "tests/core/legacy-known-issues.test.mjs": {
-      "test_ms": 200000,
-      "suite_ms": 420000
+      "test_ms": 45000,
+      "suite_ms": 220000
     },
     "tests/core/legacy-language.test.mjs": {
       "test_ms": 5000,
@@ -841,8 +841,8 @@
       "suite_ms": 280000
     },
     "tests/core/port-t3-rig.mjs": {
-      "test_ms": 35000,
-      "suite_ms": 350000
+      "test_ms": 6500,
+      "suite_ms": 260000
     },
     "tests/core/port-t3-roles.test.mjs": {
       "test_ms": 2000,
@@ -1157,12 +1157,12 @@
       "suite_ms": 95000
     },
     "tests/enforcement/timeouts.test.mjs": {
-      "test_ms": 95000,
-      "suite_ms": 320000
+      "test_ms": 50000,
+      "suite_ms": 110000
     },
     "tests/enforcement/wiring.test.mjs": {
-      "test_ms": 80000,
-      "suite_ms": 100000
+      "test_ms": 25000,
+      "suite_ms": 35000
     },
     "tests/generator/generator.test.mjs": {
       "test_ms": 3500,

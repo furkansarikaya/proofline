@@ -9,8 +9,9 @@ import { test } from 'node:test';
 import { DEFAULTS } from '../../control-plane/agents/scripts/core/testmeasure.mjs';
 import { tmp } from '../lib/harness.mjs';
 import { FLOOR } from './derive-budgets.mjs';
+import { lineOf } from './test-durations-reporter.mjs';
 import { analyse, parseEvents } from './test-durations.mjs';
-import { budgetOf, budgetProblems, main, overBudget, overLines, parseStrict, referenceWorkload, renderSummary, requestedFiles, scaleMilli, speedFactor } from './test-durations-ci.mjs';
+import { budgetOf, budgetProblems, main, overBudget, overLines, parseStrict, referenceWorkload, renderSummary, requestedFiles, busyShare, cpuBusy, markedEvents, sampleUntil, scaleMilli, speedFactor, STALL, stallWork, watchReader } from './test-durations-ci.mjs';
 
 const repo = path.resolve(import.meta.dirname, '../..');
 const fx = (/** @type {string} */ n) => readFileSync(path.join(repo, 'tests', 'fixtures', 'test-durations', n), 'utf8');
@@ -311,6 +312,7 @@ test('smoke, real node --test: the exit status of a passing file is 0 and of a f
     assert.equal(j.node_status, want); assert.equal(j.tests, 1);
     assert.ok(Number.isFinite(j.calibration_ms) && j.calibration_ms > 0, 'the real reference workload ran before node');
     assert.ok(j.speed_factor >= 1 && j.speed_factor <= 5);
+    assert.ok(j.stall.runs[0].baseline_ms > 0 && Array.isArray(j.stall.samples) && j.stall.runs[0].samples !== null, 'A471: the stall sampler took its baseline before node and its samples did not fail');
     assert.match(readFileSync(sum, 'utf8'), /### Test durations: smoke/);
   }
 });
@@ -417,4 +419,161 @@ test('C11 (A360): above the cap the budget verdict is inconclusive (exit 0) on p
   assert.equal(go({ events: one(1500) }).json.budget_verdict, 'judged', 'nothing over budget: judged, no line');
   const wf = readFileSync(path.join(import.meta.dirname, '..', '..', '.github', 'workflows', 'ci.yml'), 'utf8');
   assert.match(wf, /^env:\n(?:  #.*\n)?  BUDGET_STRICT: \$\{\{ \(github\.event_name == 'schedule' \|\| github\.event_name == 'workflow_dispatch'\) && '1' \|\| '0' \}\}$/m, 'the nightly and manual runs are strict, pull requests and pushes are not');
+});
+
+// A471 (issue 511): the stall samples. The runner is injected: it returns the reporter lines (a `{"start":...}` line opens a file), the sample count each line
+// arrived after (`stamps`), the samples ({ ms, wait, busy }) and their baseline, so no test waits or reads a clock. File x starts before any sample; `early`
+// arrives after sample 1 has started, `late` after sample 3.
+const START = (/** @type {string} */ f) => `{"start":"${f}"}`;
+/** @param {number} earlyMs @param {number} lateMs */
+const two = (earlyMs, lateMs) => [START('tests/ci/x.test.mjs'), `{"file":"tests/ci/x.test.mjs","name":"early","nesting":0,"ms":${earlyMs},"outcome":"pass","suite":false}`, `{"file":"tests/ci/x.test.mjs","name":"late","nesting":0,"ms":${lateMs},"outcome":"pass","suite":false}`].join('\n');
+const quiet = (/** @type {number} */ ms) => ({ ms, busy: 0.2, wait: 2000, wait_busy: 0.2 });
+const stalled = [quiet(30), quiet(30), quiet(300)];
+const stallBudgets = { enforce: true, calibration: { nominal_ms: 300 }, kinds: { unit: { test_ms: 2000, suite_ms: 100000 } } };
+/** @param {{ runs: Array<{ events: string, samples?: Array<any> | null, baseline?: number | null, stamps?: number[], starts?: number[] }>, strict?: boolean, args?: string[] }} o */
+const stallGo = (o) => {
+  let out = ''; /** @type {any} */ let json = null; let summary = '';
+  const queue = [...o.runs];
+  const st = main(['leg', '--', ...(o.args ?? ['--test-name-pattern=.'])], { budgets: stallBudgets, env: { TEST_DURATIONS_DIR: 'out', GITHUB_STEP_SUMMARY: 's.md', ...(o.strict ? { BUDGET_STRICT: '1' } : {}), ...(o.runs.length > 1 ? { TEST_DURATIONS_TWICE: 'true' } : {}) },
+    write: (s) => { out += s; }, writeFile: (_p, t) => { json = JSON.parse(t); }, append: (_p, t) => { summary += t; }, calibrate: () => 300,
+    run: () => { const r = /** @type {(typeof o.runs)[number]} */ (queue.shift()); return { status: 0, events: r.events, stamps: r.stamps ?? [0, 1, 3], starts: 'starts' in r ? r.starts : [0, 2, 4], samples: r.samples === undefined ? stalled : r.samples, baseline: r.baseline === undefined ? 30 : r.baseline }; } });
+  return { st, out, json, summary };
+};
+const OVER_LATE = /OVER BUDGET: tests\/ci\/x\.test\.mjs :: late took 5000\.0 ms over 2000\n/;
+
+test('A471 AC-1, AC-4: a test over budget with a stall measured inside its own file (slow sample, processors not busy) is INCONCLUSIVE on a pull request or push, and judged against the stall-scaled budget when strict (capped at 5, above it runner too slow)', () => {
+  const pr = stallGo({ runs: [{ events: two(100, 5000) }] });
+  assert.equal(pr.st, 0, 'sample 3 took 10 x the baseline at a busy share of 0.2 before `late` arrived: not judged on a pull request');
+  assert.match(pr.out, /BUDGET INCONCLUSIVE: runner stall measured \(a sample took 10\.00 x its baseline, stall from 4\): tests\/ci\/x\.test\.mjs :: late took 5000\.0 ms over 2000; the nightly run judges again\n/);
+  assert.match(pr.out, /::warning title=BUDGET INCONCLUSIVE::BUDGET INCONCLUSIVE: runner stall measured/);
+  assert.doesNotMatch(pr.out, /OVER BUDGET/);
+  assert.equal(pr.json.budget_verdict, 'inconclusive');
+  assert.deepEqual(pr.json.unjudged_over_budget.tests.map((/** @type {any} */ x) => [x.name, x.stall]), [['late', 10]]);
+  assert.deepEqual(pr.json.stall.samples.map((/** @type {any} */ x) => [x.name, x.ms]), [['late', 5000], [null, 5100]], 'the JSON names every sample taken in a stall window (derive-budgets leaves them out)');
+  assert.deepEqual(pr.json.stall.runs, [{ baseline_ms: 30, effective_baseline_ms: 30, samples: [{ ratio: 1, busy: 0.2 }, { ratio: 1, busy: 0.2 }, { ratio: 10, busy: 0.2 }], worst: { ratio: 10, busy: 0.2 } }], 'every sample with its ratio and busy share');
+  assert.match(pr.summary, /slowest 10\.00 x at a busy share of 0\.20/);
+  const medianBase = stallGo({ runs: [{ events: two(100, 100), samples: [quiet(40), quiet(40), quiet(300)] }] });
+  assert.match(medianBase.summary, /3 every 2000 ms against a baseline of 40 ms \(30 ms before node, raised to the run's median sample\), slowest 7\.50 x/, 'the summary prints the baseline the ratios use');
+  const lateWaitBusy = stallGo({ runs: [{ events: two(100, 5000), samples: [quiet(30), quiet(30), { ms: 30, busy: 0.1, wait: 12000, wait_busy: 0.9 }] }] });
+  assert.equal(lateWaitBusy.st, 1, 'a late wait while the processors were busy is load: each part is judged with its own busy share');
+  const freeze = stallGo({ runs: [{ events: two(100, 5000), samples: [quiet(30), quiet(30), { ms: 30, busy: 0.6, wait: 12000, wait_busy: 0.1 }] }] });
+  assert.equal(freeze.st, 0, 'a freeze: the wait before sample 3 woke 6 x late while nothing was busy');
+  assert.match(freeze.out, /a sample took 6\.00 x its baseline/);
+  // strict: the budget is scaled by the local factor, capped at 5
+  const within = stallGo({ runs: [{ events: two(100, 5000), samples: [quiet(30), quiet(30), quiet(135)] }], strict: true });
+  assert.equal(within.st, 0, 'a stall of 4.5 x: the 2000 ms budget is 9000 in that window, 5000 ms passes');
+  assert.match(within.out, /BUDGET STALL: tests\/ci\/x\.test\.mjs :: late took 5000\.0 ms; a stall of 4\.50 x was measured in its window; within the stall-scaled budget 9000 \(factor 4\.50, cap 5\)/);
+  assert.equal(within.json.budget_verdict, 'judged');
+  const over = stallGo({ runs: [{ events: two(100, 12000), samples: [quiet(30), quiet(30), quiet(135)] }], strict: true });
+  assert.equal(over.st, 1, 'over even the stall-scaled budget: fails');
+  assert.match(over.out, /OVER BUDGET: tests\/ci\/x\.test\.mjs :: late took 12000\.0 ms over 9000\n/);
+  const cap = stallGo({ runs: [{ events: two(100, 12000) }], strict: true });
+  assert.equal(cap.st, 1, 'a stall of 10 x is capped at 5 (10000 ms): over it the strict run fails');
+  assert.match(cap.out, /runner too slow to judge budgets \(a stall above 5 times the nominal/);
+  assert.equal(stallGo({ runs: [{ events: two(100, 9000) }], strict: true }).st, 0, 'within the capped budget the strict run is green without a retry');
+});
+
+test('A471 AC-3: a real regression still fails: samples normal in its own file, a stall in an EARLIER file of the leg, a slow sample while the processors were busy (load from the tests), slow before the stall began, or slow in a run without a stall', () => {
+  const normal = stallGo({ runs: [{ events: two(100, 5000), samples: [quiet(30), quiet(31), quiet(33)] }] });
+  assert.equal(normal.st, 1, 'samples normal throughout: OVER BUDGET as before');
+  assert.match(normal.out, OVER_LATE);
+  assert.doesNotMatch(normal.out, /INCONCLUSIVE/);
+  assert.equal(normal.json.budget_verdict, 'judged');
+  // review round 1: a stall while file A ran must not excuse a regression of file B, a later file whose own samples are normal
+  const ab = [START('tests/ci/a.test.mjs'), '{"file":"tests/ci/a.test.mjs","name":"a1","nesting":0,"ms":100,"outcome":"pass","suite":false}', START('tests/ci/b.test.mjs'), '{"file":"tests/ci/b.test.mjs","name":"regressed","nesting":0,"ms":9000,"outcome":"pass","suite":false}'].join('\n');
+  for (const strict of [false, true]) {
+    const g = stallGo({ runs: [{ events: ab, stamps: [0, 2, 2, 60], starts: [0, 2, 3, 61], samples: [quiet(300), ...Array.from({ length: 59 }, () => quiet(30))] }], strict });
+    assert.equal(g.st, 1, `the stall was in file A's span, not B's (strict ${strict})`);
+    assert.match(g.out, /OVER BUDGET: tests\/ci\/b\.test\.mjs :: regressed took 9000\.0 ms over 2000\n/);
+  }
+  // review round 2: only a sample that STARTED after the file's start line and COMPLETED before the test's own line counts
+  const straddleEnd = stallGo({ runs: [{ events: two(100, 5000), stamps: [0, 1, 2], starts: [0, 2, 3] }] });
+  assert.equal(straddleEnd.st, 1, 'the stall (sample 3) had started but not completed when `late` arrived: it may have ended in the next file');
+  assert.match(straddleEnd.out, OVER_LATE);
+  const straddleStart = stallGo({ runs: [{ events: two(100, 5000), stamps: [0, 1, 3], starts: [3, 3, 4], samples: [quiet(30), quiet(30), quiet(300), quiet(30)] }] });
+  assert.equal(straddleStart.st, 1, 'the stall (sample 3) had started before the file started: it may belong to the file before');
+  assert.match(straddleStart.out, OVER_LATE);
+  const short = stallGo({ runs: [{ events: two(100, 5000), stamps: [0, 0, 0], starts: [0, 1, 1] }] });
+  assert.equal(short.st, 1, 'a file that holds no complete sample gets no excuse');
+  const noStart = stallGo({ runs: [{ events: two(100, 5000).split('\n').slice(1).join('\n'), stamps: [1, 3], starts: [2, 4] }] });
+  assert.equal(noStart.st, 1, 'no file start line: no span, nothing excused');
+  const noStarts = stallGo({ runs: [{ events: two(100, 5000), starts: /** @type {any} */ (null) }] });
+  assert.equal(noStarts.st, 1, 'no start counts from the reader: no span, nothing excused');
+  const slowRun = stallGo({ runs: [{ events: two(100, 5000), samples: [quiet(300), quiet(300), quiet(300)] }] });
+  assert.equal(slowRun.st, 1, 'every sample of the run as slow: the run median is the baseline (a slower processor for this thread, not a stall)');
+  for (const busy of [0.95, 0.5]) {
+    const load = stallGo({ runs: [{ events: two(100, 5000), samples: [quiet(30), quiet(30), { ms: 300, busy, wait: 2000, wait_busy: 0.1 }] }] });
+    assert.equal(load.st, 1, `a slow sample at a busy share of ${busy} is load, not a stall`);
+    assert.match(load.out, OVER_LATE);
+  }
+  const unread = stallGo({ runs: [{ events: two(100, 5000), samples: [30, 30, 300] }] });
+  assert.equal(unread.st, 1, 'a sample without a busy reading counts as busy');
+  const before = stallGo({ runs: [{ events: two(5000, 100) }] });
+  assert.equal(before.st, 1, '`early` arrived after sample 1; the stall was sample 3: outside its window, judged');
+  assert.match(before.out, /OVER BUDGET: tests\/ci\/x\.test\.mjs :: early took 5000\.0 ms over 2000\n/);
+  const every = stallGo({ runs: [{ events: two(100, 5000) }, { events: two(100, 4800), samples: [quiet(30), quiet(30), quiet(30)] }] });
+  assert.equal(every.st, 1, 'slow in both runs, stalled in one: the run without a stall judges it');
+  assert.match(every.out, OVER_LATE);
+  assert.equal(stallGo({ runs: [{ events: two(100, 5000) }], strict: true }).st, 0, 'the stalled run alone, strict: 5000 within the capped 10000');
+});
+
+test('A471: the sampler fails closed (no samples, a failed sampler, no baseline, unreadable processor times excuse nothing); sampleUntil marks each sample before its wait; a silent pipe reader ends the wait', () => {
+  for (const r of [{ samples: null }, { samples: [] }, { baseline: null }, { baseline: 0 }, { stamps: [] }]) {
+    const g = stallGo({ runs: [{ events: two(100, 5000), ...r }] });
+    assert.equal(g.st, 1, JSON.stringify(r));
+    assert.match(g.out, OVER_LATE);
+    assert.doesNotMatch(g.out, /INCONCLUSIVE/);
+  }
+  /** @type {string[]} */ const log = [];
+  let left = 3;
+  const done = (/** @type {number} */ ms) => { log.push(`wait ${ms}`); return left-- <= 0; };
+  const one = { ms: 40, busy: 0.4, wait: 2000, wait_busy: 0.3 };
+  assert.deepEqual(sampleUntil(done, () => { log.push('sample'); return one; }, (a, c) => log.push(`mark ${a} ${c}`), 2000), [one, one, one]);
+  assert.deepEqual(log, ['mark 1 0', 'wait 2000', 'sample', 'mark 1 1', 'mark 2 1', 'wait 2000', 'sample', 'mark 2 2', 'mark 3 2', 'wait 2000', 'sample', 'mark 3 3', 'mark 4 3', 'wait 2000'], 'started before its wait, completed after its workload');
+  left = 1;
+  assert.deepEqual(sampleUntil(() => left-- <= 0, () => ({ ms: 40, busy: Number.NaN, wait: 2000 }), () => {}), [{ ms: 40, busy: 1, wait: 2000, wait_busy: 1 }], 'a busy share that is not a number, or none, counts as busy');
+  let waits = 0; left = 4;
+  assert.equal(sampleUntil((_ms) => { waits++; return left-- <= 0; }, () => { throw new Error('spawn failed'); }, () => {}), null, 'a throwing sampler gives no samples');
+  assert.equal(waits, 5, 'and the wait for node goes on until it exits');
+  left = 2;
+  assert.equal(sampleUntil(() => left-- <= 0, () => ({ ms: Number.NaN, busy: 0 }), () => {}), null, 'a duration that is not a number is a failure');
+  // the busy share: busy processor time over wall time x processors; unreadable, zero or inconsistent readings are 1
+  const cpu = (/** @type {number} */ user, /** @type {number} */ idle) => ({ times: { user, nice: 0, sys: 0, idle, irq: 0 } });
+  const a = cpuBusy([cpu(1000, 5000), cpu(1000, 5000)]);
+  assert.deepEqual(a, { busy: 2000, n: 2 });
+  assert.equal(busyShare(a, cpuBusy([cpu(1100, 5900), cpu(1100, 5900)]), 1000), 0.1, '200 ms busy of 2 x 1000 ms');
+  assert.equal(busyShare(a, cpuBusy([cpu(3000, 5000), cpu(3000, 5000)]), 1000), 1, 'never above 1');
+  for (const [x, y] of /** @type {Array<[any, any]>} */ ([[null, a], [a, null], [a, a], [a, cpuBusy([cpu(1500, 5000)])], [a, cpuBusy([cpu(900, 5000), cpu(900, 5000)])]])) assert.equal(busyShare(x, y, 1000), 1);
+  assert.equal(cpuBusy([]), null);
+  assert.equal(cpuBusy([{ times: { user: Number.NaN, sys: 0, idle: 0 } }]), null);
+  assert.equal(cpuBusy('x'), null);
+  // the watch on the pipe reader: a moving heartbeat keeps waiting, a still one for the limit ends it
+  let beat = 0; let calls = 0;
+  const w = watchReader(() => false, () => (calls++ < 5 ? ++beat : beat), 6000);
+  const seen = [];
+  for (let i = 0; i < 10 && !w.done(2000); i++) seen.push(i);
+  assert.equal(w.stopped(), true, 'no beat for 6000 ms of waiting: stopped');
+  assert.equal(seen.length, 6, 'it kept waiting while the beat moved and for 4000 ms after');
+  const ok = watchReader(() => true, () => 0, 1);
+  assert.equal(ok.done(2000), true);
+  assert.equal(ok.stopped(), false, 'node exited: not a stopped reader');
+  assert.equal(STALL.threshold, 4);
+  assert.equal(STALL.busy_max, 0.5);
+  assert.equal(stallWork(2).length, 64, 'the stall workload is computation only');
+});
+
+test('A471: the files run one at a time: --test-concurrency is refused in the arguments; a start line opens the span of the events after it', () => {
+  const g = stallGo({ runs: [{ events: two(1, 1) }], args: ['--test-concurrency=4', 'a.test.mjs'] });
+  assert.equal(g.st, 2);
+  assert.match(g.out, /--test-concurrency is set by the wrapper/);
+  const ev = markedEvents([START('a.test.mjs'), '{"file":"a.test.mjs","name":"x","nesting":0,"ms":1,"outcome":"pass","suite":false}', START('b.test.mjs'), '{"file":"b.test.mjs","name":"y","nesting":0,"ms":1,"outcome":"pass","suite":false}'].join('\n'), [0, 4, 4, 9], [0, 5, 5, 10]);
+  assert.deepEqual(ev.map((e) => [e.name, e.from, e.seq]), [['x', 0, 4], ['y', 5, 9]], 'from: the samples started at the file start line; seq: the samples completed at the event');
+  assert.deepEqual(markedEvents('{"file":"a","name":"x","nesting":0,"ms":1,"outcome":"pass","suite":false}', null).map((e) => e.from), [undefined], 'no stamps: no marks');
+  // the reporter's start line: the runner dequeues the file itself (named by its path) when its process starts; a test's own dequeue is no start line
+  const cwd = path.resolve('/work/repo');
+  const abs = path.join(cwd, 'tests', 'a.test.mjs');
+  assert.equal(lineOf({ type: 'test:dequeue', data: { name: 'tests/a.test.mjs', nesting: 0, file: abs } }, cwd), '{"start":"tests/a.test.mjs"}\n');
+  assert.equal(lineOf({ type: 'test:dequeue', data: { name: abs, nesting: 0, file: abs } }, cwd), '{"start":"tests/a.test.mjs"}\n', 'a file given by its absolute path');
+  assert.equal(lineOf({ type: 'test:dequeue', data: { name: 'a test', nesting: 0, file: abs } }, cwd), null);
+  assert.equal(lineOf({ type: 'test:dequeue', data: { name: 'tests/a.test.mjs', nesting: 1, file: abs } }, cwd), null);
 });

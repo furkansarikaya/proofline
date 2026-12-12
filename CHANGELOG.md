@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix (A471, issue 511): a runner stall in the middle of a CI job no longer fails a pull request on time budgets: the duration wrapper runs a leg's files one at a time and samples the runner while they run with a short computation and a timed wait; an over-budget test is inconclusive on a pull request or push only when a sample taken wholly inside its own file was slow while the processors were not busy (the tests' own disk, memory and processor load cannot produce that), and the nightly and manual runs judge it against a stall-scaled budget (capped at 5); a disk stall of the runner is not seen and stays over budget; stalled samples are left out of the budget derivation, and six rows raised by stalls are derived again without them.
+
 ## 0.0.288 — 2026-12-12
 
 - Fix (A470, issue 500): the T3 replay masks every spelling of the project folder the A454 stop prints on Windows (native backslashes, the long real name, forward slashes), so its changed call passes there as on Linux and macOS.

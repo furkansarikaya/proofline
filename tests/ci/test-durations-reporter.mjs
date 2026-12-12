@@ -8,6 +8,13 @@ import path from 'node:path';
  * @returns {string | null}
  */
 export function lineOf(event, cwd) {
+  // A471: the start of a test FILE (the runner dequeues the file itself, named by its path, when its process starts) is one line `{"start":<file>}`; the duration
+  // wrapper runs the files one at a time and takes it as the start of the file's window for its stall samples
+  if (event.type === 'test:dequeue') {
+    const d = event.data ?? {};
+    if (Number(d.nesting ?? 0) !== 0 || typeof d.file !== 'string' || typeof d.name !== 'string' || path.resolve(cwd, d.name) !== path.resolve(cwd, d.file)) return null;
+    return `${JSON.stringify({ start: (path.isAbsolute(d.file) ? path.relative(cwd, d.file) : d.file).split(path.sep).join('/') })}\n`;
+  }
   if (event.type !== 'test:pass' && event.type !== 'test:fail') return null;
   const d = event.data ?? {};
   const det = d.details ?? {};

@@ -1,10 +1,11 @@
 // @ts-check
 // Issue 266 package 3b (A277): the budget derivation, on recorded reports (tests/fixtures/budget-samples/: two runs, a twice report whose slower run counts). No network, no clock.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { cleanUp, derive, jsonFiles, main, maxima, median } from './derive-budgets.mjs';
+import { tmp } from '../lib/harness.mjs';
+import { cleanUp, derive, jsonFiles, main, maxima, median, stalledProblems } from './derive-budgets.mjs';
 
 const repo = path.resolve(import.meta.dirname, '../..');
 const samples = path.join(repo, 'tests', 'fixtures', 'budget-samples');
@@ -56,4 +57,49 @@ test('main: the same samples give the same bytes, a bad report or no report or a
   assert.equal(main(['--base', base1, 'x'], { write: (s) => { msg += s; }, list: () => ['bad.json'], read: (p) => (p === base1 ? '{}' : 'not json') }), 2);
   assert.match(msg, /not a JSON report/);
   assert.equal(main(['--base', base1, 'x'], { write: () => {}, list: () => [], read: () => '{}' }), 2);
+});
+
+// A471 (issue 511): a sample taken during a measured runner stall is not a row's maximum.
+test('A471 AC-2: maxima leave out the samples a report lists in stall.samples (a test, the slower run of a twice report, a suite)', () => {
+  const r = { tests_detail: [{ file: 'tests/s.test.mjs', name: 'a', ms: 9000.123 }, { file: 'tests/s.test.mjs', name: 'b', ms: 700 }], slowest: [{ file: 'tests/s.test.mjs', name: 'a', max_ms: 9000.12 }, { file: 'tests/s.test.mjs', name: 'b', max_ms: 800 }],
+    files: [{ file: 'tests/s.test.mjs', max_ms: 9800 }] };
+  assert.deepEqual(maxima([r]).get('tests/s.test.mjs'), { test: 9000.123, suite: 9800, testName: 'a' }, 'without a stall list every sample counts');
+  const stalled = { ...r, stall: { samples: [{ file: 'tests/s.test.mjs', name: 'a', ms: 9000.12, stall: 12 }, { file: 'tests/s.test.mjs', name: null, ms: 9800, stall: 12 }] } };
+  assert.deepEqual(maxima([stalled]).get('tests/s.test.mjs'), { test: 800, suite: 0, testName: 'b' });
+});
+
+test('A471 AC-2: --stalled leaves out a listed sample of an older report; a stale entry, an unknown key, a duplicate or a bad field fails with 2; the real list is valid', () => {
+  const dir = tmp('derive-stalled-');
+  const runDir = path.join(dir, '4711', 'test-durations-node-tests-1-leg');
+  mkdirSync(runDir, { recursive: true });
+  const report = { leg: 'node-tests 22.13.0 leg', tests_detail: [{ file: 'tests/core/s.test.mjs', name: 'slow', ms: 40000 }, { file: 'tests/core/s.test.mjs', name: 'fast', ms: 1000 }, { file: 'tests/core/t.test.mjs', name: 't', ms: 900 }],
+    files: [{ file: 'tests/core/s.test.mjs', max_ms: 41000 }, { file: 'tests/core/t.test.mjs', max_ms: 900 }] };
+  writeFileSync(path.join(runDir, 'r.json'), JSON.stringify(report));
+  const other = path.join(dir, '4712', 'a');
+  mkdirSync(other, { recursive: true });
+  writeFileSync(path.join(other, 'r.json'), JSON.stringify({ ...report, tests_detail: [{ file: 'tests/core/s.test.mjs', name: 'slow', ms: 3000 }], files: [{ file: 'tests/core/s.test.mjs', max_ms: 4000 }] }));
+  const entry = { run: '4711', leg: 'node-tests 22.13.0 leg', file: 'tests/core/s.test.mjs', ms: 41000, reason: 'a stall', decision: 'A471' };
+  let n = 0;
+  const go = (/** @type {unknown} */ list) => { const f = path.join(dir, `list-${n++}.json`); writeFileSync(f, typeof list === 'string' ? list : JSON.stringify(list)); let out = ''; const st = main(['--base', path.join(repo, 'tests', 'fixtures', 'budget-samples-base.json'), '--stalled', f, path.join(dir, '4711'), path.join(dir, '4712')], { write: (s) => { out += s; } }); return { st, out }; };
+  const none = go({ samples: [] });
+  assert.equal(none.st, 0);
+  assert.deepEqual(JSON.parse(none.out).files['tests/core/s.test.mjs'], { test_ms: 120000, suite_ms: 110000 }, 'the stalled sample is the maximum without the list');
+  const listed = go({ samples: [entry] });
+  assert.equal(listed.st, 0, listed.out);
+  assert.deepEqual(JSON.parse(listed.out).files['tests/core/s.test.mjs'], { test_ms: 9000, suite_ms: 15000 }, 'with it, the other run gives the row (3000 x 3, 4000 x 3 rounded up to 15000)');
+  assert.deepEqual(JSON.parse(listed.out).files['tests/core/t.test.mjs'], { test_ms: 3000, suite_ms: 10000 }, 'another file of the same report still counts');
+  const stale = go({ samples: [{ ...entry, ms: 41001 }] });
+  assert.equal(stale.st, 2, 'the run is among the samples but no sample has that ms: stale');
+  assert.match(stale.out, /stale entries of the stalled-samples list .*4711 node-tests 22\.13\.0 leg tests\/core\/s\.test\.mjs 41001 ms/);
+  assert.equal(go({ samples: [{ ...entry, leg: 'node-tests lts/* leg' }] }).st, 2, 'a wrong leg matches nothing');
+  assert.equal(go({ samples: [{ ...entry, run: '999' }] }).st, 0, 'a run that is not among the samples does not apply');
+  assert.equal(go({ samples: [{ ...entry, test: 'slow', ms: 40000 }] }).st, 0, 'one test by name and ms');
+  assert.match(go({ samples: [{ ...entry, extra: 1 }] }).out, /unknown key "extra"/);
+  assert.match(go({ samples: [entry, { ...entry }] }).out, /samples\[1\] is a duplicate/);
+  assert.match(go({ samples: [entry], more: [] }).out, /unknown key "more"/);
+  assert.match(go('{"samples": [], "samples": []}').out, /duplicate key/);
+  assert.deepEqual(stalledProblems({ samples: [{ run: 'x', leg: '', file: 'f', ms: -1, reason: 'r', decision: '471' }] }), ['samples[0].run is not a run id', 'samples[0].leg is missing', 'samples[0].ms is not a positive number', 'samples[0].decision is not a decision number']);
+  const real = JSON.parse(readFileSync(path.join(import.meta.dirname, 'stalled-samples.json'), 'utf8'));
+  assert.deepEqual(stalledProblems(real), []);
+  assert.ok(real.samples.length >= 6);
 });
