@@ -63,7 +63,11 @@ before(() => {
   wt = path.join(main, '.agents', 'local', 'worktrees', 'T-1');
   git(main, ['worktree', 'add', '-q', '-b', 'run/T-1', wt]);
 });
-after(() => { if (main) rmSync(main, { recursive: true, force: true }); });
+after(() => {
+  // nothing of this file leaves the runner's working directory in the project (Windows cannot remove a folder that is a process's working directory)
+  assert.ok(!path.resolve(process.cwd()).startsWith(main), `the working directory was left in the project: ${process.cwd()}`);
+  if (main) rmSync(main, { recursive: true, force: true });
+});
 
 describe('AC-1: a value changed only in the worktree\'s config does not decide a gate, a limit or a guard of its run; the main tree\'s does', () => {
   test('Core invariant 2: commands.secret_scan: true in the worktree does not switch the secret scan off: a real secret in the worktree is still found', async () => {
@@ -165,7 +169,11 @@ describe('A468 review round 1', () => {
   const cli = (args) => {
     /** @type {Buffer[]} */ const out = [];
     const sink = { write: (/** @type {Buffer} */ b) => { out.push(Buffer.from(b)); return true; } };
-    const code = proofline(args, { cwd: wt, env: { ...env(), PL_HOME: repo, HOME: path.join(main, 'home') }, stdout: sink, stderr: sink, interactive: false, tty: false, plHome: repo });
+    // bin/proofline runs `doctor` (and the other in-root commands) with process.chdir into the project (core/proflinecli.mjs core()): harmless in its own short process,
+    // but here it is the test runner's process, and a working directory left in the worktree keeps that folder busy on Windows (EBUSY when the project is removed)
+    const here = process.cwd();
+    let code;
+    try { code = proofline(args, { cwd: wt, env: { ...env(), PL_HOME: repo, HOME: path.join(main, 'home') }, stdout: sink, stderr: sink, interactive: false, tty: false, plHome: repo }); } finally { process.chdir(here); }
     return /** @type {[number, string]} */ ([code, Buffer.concat(out).toString('latin1')]);
   };
   test('AC-6: a tool call of the hook in a run worktree starts no `git worktree list` for the config and no more git processes than the same call in the main tree', { skip: process.platform === 'win32' ? 'the git shim is a shell script' : false }, async () => {
