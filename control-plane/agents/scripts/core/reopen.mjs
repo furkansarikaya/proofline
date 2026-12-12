@@ -8,7 +8,7 @@ import { fail, ProoflineError } from './errors.mjs';
 import { findApproval, kindSlug, pendingRequest, approvalExample, approvalsDirOf } from './approvals.mjs';
 import { approvalTarget, mutantNeedFor, mutationBudget, requestApproval, runLanguage, nextNum, consumeApproval, requireLead, requireOpenRun } from './approve.mjs';
 import { gateFingerprint, hashFile } from './fingerprint.mjs';
-import { bindingHolds, bindsRunFile, currentBindings, gatesDir, patchManifest, snapshotsOf, taskPatchFingerprint } from './gates.mjs';
+import { bindingHolds, bindsRunFile, brokenResultRecords, currentBindings, resultFileProblem, gatesDir, patchManifest, snapshotsOf, taskPatchFingerprint } from './gates.mjs';
 import { verifySeal } from './ledger.mjs';
 import { enforceTaskBranch, setRunValue } from './lifecycle.mjs';
 import { fieldFromText, justificationOk, led, must, oneLine, quietly, readStdin } from './lifeutil.mjs';
@@ -53,17 +53,36 @@ function manifestFor(ctx, id, dir) {
   return { seq, name, gd };
 }
 
-/** `amend_run ID` @param {Context} ctx @param {string} id */
-export function amendRun(ctx, id, input) {
-  requireRun(ctx, id);
+/**
+ * The checks `amend` makes of the run before it reads its input (a `fail` on the first that refuses). `next` asks the same to decide whether it names the result-file amend (A467).
+ * @param {Context} ctx @param {string} id
+ */
+export function amendAccepts(ctx, id) {
   const dir = runDir(ctx, id);
-  requireLead(ctx);
   if (!gatesEnforced(ctx, dir)) fail(`amend requires the lifecycle_gates policy: run ${id} has none, so it cannot be reopened; open a new task`);
   requireOpenRun(ctx, id);
   const state = sectionValue(ctx, dir, 'execution', 'state');
   if (state !== 'CODE_DONE') fail(`amend reopens a CODE_DONE/DONE run only (execution.state is '${state}'); before CODE_DONE, findings go through the gates and the fix loop`);
   enforceTaskBranch(ctx, id); verifySeal(ctx, id, dir);
-  quietly(ctx, () => { must(freshness(ctx, id)); must(verifyHandoff(ctx, id, true)); });
+  // A467 (review): a required gate that stopped counting only because its result file changed or is missing does not refuse the amend; the amend sends it back (artifactRedoOf)
+  const mode = ctx.fpMode;
+  try { quietly(ctx, () => { must(freshness(ctx, id)); must(verifyHandoff(ctx, id, true, true)); }); } finally { ctx.fpMode = mode; }
+}
+
+/** A467: the reason the amend's own record gives for the gate focuses it sends back because their result file changed or is missing ('' when none). @param {Context} ctx @param {string} dir @param {string} id */
+function lostResults(ctx, dir, id) {
+  const b = brokenResultRecords(ctx, dir, id);
+  if (b.length === 0) return '';
+  return ` (A467: ${b.map((x) => `${x.key} runs again: the result file ${x.file} of gates/${x.rec.slice(x.rec.lastIndexOf('/') + 1)} is ${resultFileProblem(ctx, dir, x.rec)} since it was recorded`).join('; ')})`;
+}
+
+/** `amend_run ID` @param {Context} ctx @param {string} id */
+export function amendRun(ctx, id, input) {
+  requireRun(ctx, id);
+  const dir = runDir(ctx, id);
+  requireLead(ctx);
+  amendAccepts(ctx, id);
+  const state = sectionValue(ctx, dir, 'execution', 'state');
   const text = input ?? readStdin(ctx);
   const reason = fieldFromText(text, 'reason'); const fscope0 = fieldFromText(text, 'fix_scope'); const finstr = fieldFromText(text, 'fix_instruction');
   const auth = fieldFromText(text, 'authorized_by'); const pchange = fieldFromText(text, 'plan_change');
@@ -99,7 +118,7 @@ export function amendRun(ctx, id, input) {
   const rec = `task_id: "${id}"\nseq: ${seq}\ngate: "REOPEN"\nresult: "reopen"\nrole: "${ctx.role}"\n`
     + `fingerprint: "${gateFingerprint(ctx)}"\npatch_sha256: "${patch}"\nmanifest_sha256: "${hashFile(`${gd}/${name}.manifest`)}"\n`
     + `task_sha256: "${fz('task_sha256')}"\nevidence_sha256: "${fz('evidence_sha256')}"\nplan_sha256: "${fz('plan_sha256')}"\nqa_plan_sha256: "${fz('qa_plan_sha256')}"\n`
-    + `reason: ${oneLine(reason)}\nauthorized_by: ${oneLine(auth)}\nfix_scope: ${fscope}\nfix_instruction: ${oneLine(finstr)}\nplan_change: ${pchange === '' ? 'no' : pchange}\n`
+    + `reason: ${oneLine(reason)}${lostResults(ctx, dir, id)}\nauthorized_by: ${oneLine(auth)}\nfix_scope: ${fscope}\nfix_instruction: ${oneLine(finstr)}\nplan_change: ${pchange === '' ? 'no' : pchange}\n`
     + `previous_execution_state: "${state}"\nprevious_handoff_state: "${prevHs}"\nprevious_knowledge_state: "${sectionValue(ctx, dir, 'execution', 'knowledge_state')}"\n`
     + `previous_implemented_patch_sha256: "${sectionValue(ctx, dir, 'handoff', 'implemented_patch_sha256')}"\nprevious_code_done_patch_sha256: "${sectionValue(ctx, dir, 'handoff', 'code_done_patch_sha256')}"\n`
     + `previous_completion_published: "${sectionValue(ctx, dir, 'completion_report', 'published')}"\nprevious_completion_receipt: "${sectionValue(ctx, dir, 'completion_report', 'receipt')}"\n`
@@ -152,11 +171,14 @@ function onDiskSpelling(dir, rel) {
  */
 function artifactRedoOf(ctx, id, dir, rels) {
   const current = currentBindings(ctx, dir, id);
-  /** @type {Set<string>} */ const redo = new Set(); /** @type {Set<string>} */ const artifacts = new Set(); /** @type {Set<string>} */ const rewrite = new Set();
+  // A467 (review): every gate focus whose current record lost its result file runs again; the amend may name that result file
+  const broken = brokenResultRecords(ctx, dir, id);
+  /** @type {Set<string>} */ const redo = new Set(broken.map((b) => b.key)); /** @type {Set<string>} */ const artifacts = new Set(); /** @type {Set<string>} */ const rewrite = new Set();
   for (const rel of rels) {
     if (rel.includes('..') || rel === '') fail(`fix_scope names an invalid run path: .agents/runs/${id}/${rel}`);
     const spelled = onDiskSpelling(dir, rel);
     if (spelled !== '') fail(`fix_scope names a run path whose spelling differs from the file in the run: .agents/runs/${id}/${rel} (the run holds ${spelled}); name the file as the run holds it`);
+    if (broken.some((b) => b.file === rel)) continue;
     const snap = snapshotsOf(rel);
     const same = (/** @type {string} */ p) => bindsRunFile(dir, p, rel);
     const hits = current.filter((c) => bindingHolds(dir, c, rel));

@@ -5,6 +5,7 @@ This page explains how a change is judged: which gates a run needs, who records 
 Gates decide whether a change holds. Each gate record binds the content fingerprint (a git tree id), the
 task-owned patch and the frozen hashes. If one byte changes, earlier passes go stale. Verdicts are computed from
 the reviewer's recorded result by script; the lead cannot write or waive one.
+A record also binds the result file it was recorded from (`results/<n>-<role>.result.md`, by its sha256): if that file is changed, missing or a link, the record no longer counts and the gate is recorded again; at CODE_DONE `agent.sh next` names the artifact-only amend that sends it back (A467).
 
 ## Class and tier
 

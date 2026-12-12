@@ -49,7 +49,7 @@ test('the split legs use the node test-name flags and the other legs name files 
 test('invariants is a matrix of its scenarios; the non-scenario checks run in the first leg; the stable job name feeds checks', () => {
   const inv = jobText('invariants');
   // the former shell scenarios (A239): each leg runs one test of tests/invariants-node/ by name, under the old leg name
-  const want = [['sc_inv1_code_done_needs_gates', 'inv1'], ['sc_inv2_never_waivable', 'inv2a'], ['sc_inv2_run_on_change', 'inv2b'], ['sc_inv3_user_message_only', 'inv3'],
+  const want = [['sc_inv1_code_done_needs_gates', 'inv1'], ['sc_inv1_result_file_intact', 'inv1c'], ['sc_inv2_never_waivable', 'inv2a'], ['sc_inv2_run_on_change', 'inv2b'], ['sc_inv3_user_message_only', 'inv3'],
     ['sc_inv4_evidence_reproduced', 'inv4'], ['sc_inv4_green_needs_change', 'inv4b'], ['sc_inv5_no_self_review', 'inv5'], ['sc_inv6_safe_side', 'inv6']];
   const legs = [...inv.matchAll(/^ {10}- scenario: (sc_\S+)\n {12}file: (\S+)\n {12}pattern: '\^(\w+):'$/gm)].map((m) => ({ scenario: m[1], file: m[2], test: m[3] }));
   assert.deepEqual(legs.map((l) => [l.scenario, l.test]), want, 'one leg per core-invariant test, in order, under the old scenario name');

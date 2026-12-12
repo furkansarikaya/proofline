@@ -11,10 +11,12 @@ import { ciProgress } from './deliver.mjs';
 import { knowledgeDrift } from './commands/runcmds.mjs';
 import { workerEvidenceHowTo, workerEvidenceMissing } from './commands/verify.mjs';
 import { approvalWaitO } from './approve.mjs';
+import { amendAccepts } from './reopen.mjs';
+import { ProoflineError } from './errors.mjs';
 import { gateFingerprint, hashFile } from './fingerprint.mjs';
 import {
   findingWaived, fixRoundsSpent, fixRoundsUsed, gateBlockingRows, gateDeps, gateFocus, gateFocusStatus, gateLatestFile, gateNames, gateOwner, gateSatisfied, gateStatus, gatesDirOf, maxSecretsFixRounds, reReviewRows, reopenedFindings, secretsFixRoundsUsed,
-  perfMeasurementCarried, requiredGates, reviewBudgetAboveDefaults, riskNotRerun, riskUnsupported, taskPatchFingerprint, unsupportedLabel, gateBoundToContract, validGateFile,
+  perfMeasurementCarried, requiredGates, currentGateRecord, brokenResultRecords, gateRecordWay, gateResultFileNotes, resultFileAmendWay, resultFileNote, reviewBudgetAboveDefaults, riskNotRerun, riskUnsupported, taskPatchFingerprint, unsupportedLabel, gateBoundToContract, validGateFile,
 } from './gates.mjs';
 import { inRanges, readSetDelta, recordCellLines, visualRerunScope } from './rerunscope.mjs';
 import { followupNext, survivorsNext } from './edgecases.mjs';
@@ -624,6 +626,9 @@ function gatesTodo(ctx, id, d, todo, fp, emit, o, r) {
     if (g === 'SECRETS') { o(`agent.sh secret-scan ${id}`); continue; }
     for (const fc of ['-', ...riskGateFocuses(ctx, d, g)]) {
       if (gateSatisfied(gateFocusStatus(ctx, d, id, g, fc, 'reuse', fp))) continue;
+      // A467 (issue 491): a record that stopped counting because its result file changed or is missing is named, with the way
+      const rn = resultFileNote(ctx, d, currentGateRecord(ctx, d, id, g, fc), gateRecordWay(id, g, fc));
+      if (rn !== '') emit(`note=${rn}\n`);
       emit(rerunLines(ctx, id, d, g, fc, fp));
       if (fc === '-') o(g.startsWith('REVIEW_') ? `dispatch.sh ${id} reviewer --focus ${gateFocus(g)}` : `dispatch.sh ${id} ${gateOwner(g)}`);
       else {
@@ -664,6 +669,11 @@ function rerunLines(ctx, id, d, g, fc, fp) {
   return t;
 }
 
+/** Whether `amend` would accept the run now (A467): its own checks, a refusal caught. @param {Context} ctx @param {string} id */
+function amendWouldAccept(ctx, id) {
+  try { amendAccepts(ctx, id); return true; } catch (e) { if (e instanceof ProoflineError) return false; throw e; }
+}
+
 /** @param {Context} ctx @param {string} id @param {string} d @param {(t: string) => void} emit @param {(m: string) => void} o @param {(m: string) => void} r */
 function codeDone(ctx, id, d, emit, o, r) {
   emit(batchContinueNote(ctx, id));
@@ -673,6 +683,14 @@ function codeDone(ctx, id, d, emit, o, r) {
   const tier = tierEffective(ctx, d);
   for (const g of requiredGates(ctx, d, tier)) if (!gateSatisfied(gateStatus(ctx, d, id, g, 'patch', tp))) miss += ` ${g}`;
   if (miss !== '') {
+    // A467 (review): gates that stopped counting only because a result file changed or is missing have one way out, the amend that names those files, named only when the amend
+    // accepts the run (its own checks, amendAccepts); otherwise the lines as before
+    if (brokenResultRecords(ctx, d, id).length > 0 && amendWouldAccept(ctx, id)) {
+      for (const g of miss.trim().split(' ')) for (const l of gateResultFileNotes(ctx, d, id, g)) emit(`note=${l}\n`);
+      o(resultFileAmendWay(ctx, d, id));
+      r(`these gates do not count at CODE_DONE because a result file changed or is missing since it was recorded:${miss}`);
+      return;
+    }
     o(`agent.sh amend ${id} (reopens the run only when every required gate passes) or a new task for the extra work; do NOT dispatch reviewers: a gate result cannot be recorded in CODE_DONE`);
     r(`the effective tier is ${tierEffective(ctx, d)} at CODE_DONE and these gates do not pass for the task-owned patch:${miss} (what raised it: agent.sh report-facts ${id})`);
     return;

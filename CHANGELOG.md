@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.285 — 2026-12-12
+
+- Fix (A467, issue 491): a gate record no longer counts once the result file it was recorded from was edited, deleted, replaced by a link, swapped or names a path outside the run's `results/` folder: the gate is stale, binds no evidence, and `next`, CODE_DONE and DONE name the record, the file and the way (`record the gate again`); a record without a result file is judged as before. A result file that changes after CODE_DONE is left through the artifact-only amend `next` names, which sends those gates back to be recorded again.
+
 ## 0.0.284 — 2026-12-12
 
 - Fix (A464, A465, A466, issues 481 and 480): the status block shows a question in Turkish or another Latin language with its accented letters as base letters (a word in another script is one `[text]` marker, and a look-alike can no longer hide a credential word), the `note:` line of exempted migration files prints a path with `ş` or `ğ` raw, `proofline retro` prints the hook denial classes the writer records instead of `other`, and the kill guard no longer reads the word `skill` in the prose of a script or here-document as the `skill` command.

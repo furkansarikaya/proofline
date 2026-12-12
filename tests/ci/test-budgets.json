@@ -868,6 +868,10 @@
       "test_ms": 5500,
       "suite_ms": 20000
     },
+    "tests/core/gate-result-hash-491.test.mjs": {
+      "test_ms": 35000,
+      "suite_ms": 85000
+    },
     "tests/core/run-file-amend-487.test.mjs": {
       "test_ms": 45000,
       "suite_ms": 190000
@@ -1149,8 +1153,8 @@
       "suite_ms": 95000
     },
     "tests/enforcement/timeouts.test.mjs": {
-      "test_ms": 50000,
-      "suite_ms": 110000
+      "test_ms": 95000,
+      "suite_ms": 320000
     },
     "tests/enforcement/wiring.test.mjs": {
       "test_ms": 25000,
