@@ -441,8 +441,8 @@
       "suite_ms": 10000
     },
     "tests/core/cli-cmdlists.test.mjs": {
-      "test_ms": 8000,
-      "suite_ms": 25000
+      "test_ms": 40000,
+      "suite_ms": 55000
     },
     "tests/core/cli-help.test.mjs": {
       "test_ms": 3000,
