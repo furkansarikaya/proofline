@@ -3,6 +3,7 @@
 // check (A129), the pipeline artifact contract with the split question (A171), the scope-existence rule, the mutation budget, the approvals the freeze
 // consumes and the hashes it records. Messages and the order of the checks and of the writes are those of agent.sh 0.0.47: the freeze consumes
 // approvals, so nothing is consumed before the last check has passed.
+import { runtimeScope } from './ctlcheck.mjs';
 import { appendFileSync, existsSync, lstatSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { SPLIT_PREF_RULE, docPreference, docPreferenceCovers, splitPreferenceBound } from './standing.mjs';
 import { fail } from './errors.mjs';
@@ -519,7 +520,7 @@ function replaceHashes(ctx, id) {
   const dir = runDir(ctx, id);
   let mode = sectionValue(ctx, dir, 'execution', 'mode');
   if (mode === '' || mode === 'PENDING') mode = ctx.config().get('default_mode', 'deterministic');
-  const a = hashFile(`${dir}/TASK.md`); const c = hashFile(`${dir}/PLAN.md`); const d = hashFile(`${ctx.agents}/modes/${mode}.yaml`);
+  const a = hashFile(`${dir}/TASK.md`); const c = hashFile(`${dir}/PLAN.md`); const d = hashFile(ctx.controlFile(`.agents/modes/${mode}.yaml`));
   const b = pipelineNeeds(ctx, dir, 'evidence') === 'yes' ? hashFile(`${dir}/EVIDENCE.md`) : 'not_required';
   const e = pipelineNeeds(ctx, dir, 'qa') === 'yes' ? hashFile(`${dir}/QA_PLAN.md`) : 'not_required';
   const f = pipelineSignature(ctx, dir);
@@ -622,6 +623,11 @@ function freezeBody(ctx, id, word, amendment, rebindQa, st) {
   verifySeal(ctx, id, dir);
   verifyTaskSourceStatus(ctx, id);
   requireScopeMapping(ctx, id);
+  {
+    // A472 fix round 2: in a run worktree no reviewer is started while a file the runtime loads differs from the main tree's, so a plan that names one stops here, before any work
+    const rt = runtimeScope(ctx, scopePaths(planScope(ctx, dir).rows));
+    if (rt.length > 0) fail(`${word === '' ? 'freeze' : word} refused: this plan's scope names files the runtime loads from the folder it runs in (${rt.slice(0, 5).join(' ')}): in a run worktree no reviewer, QA or verifier is started while such a file differs from the main tree's, because the session would run under the task's own copy (A472). Run this task in the main tree, or take those paths out of its scope`);
+  }
   const taskText = fileText(ctx, `${dir}/TASK.md`) ?? '';
   if (taskType(taskText) === 'invalid') fail(`the task type in ${dir}/TASK.md cannot be read (front matter \`type:\` must be one of feature, bug, refactor, content, docs, chore, optionally followed by a # comment); an unreadable type gets no exemption and no lighter path, so the user corrects it (A202)`);
   if (!freezeHashPresent(ctx, dir)) requireTaskCopyMatchesSource(ctx, id);

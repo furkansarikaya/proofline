@@ -66,6 +66,7 @@ const SKILL_PATH_ALLOWED = {
   'doctor.mjs': 'reports which skills are installed and which files are gone (starts nothing from a project)',
   'contextsize.mjs': 'measures the size of the installed skill texts',
   'proflinecli.mjs': 'a message that names the lead skill file',
+  'ctlcheck.mjs': 'A472: the list of folders a runtime loads from the worktree, compared byte for byte with the main tree\'s; starts and reads no skill',
 };
 
 test('the list of spawn sites is complete, and every site starts its script through skillScript', () => {

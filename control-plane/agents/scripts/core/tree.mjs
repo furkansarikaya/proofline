@@ -45,8 +45,11 @@ export function worktreeScriptOf(file, platform = process.platform) {
   const win = platform === 'win32';
   const f = win ? posixForm(file, platform) : file;
   const probe = win ? asciiLower(f) : f;
-  const m = /^(.*)\/\.agents\/local\/worktrees\/[^/]+\/\.agents\/scripts\//.exec(probe);
-  return m ? { tree: f.slice(0, probe.indexOf('/.agents/scripts/') + '/.agents/scripts'.length), main: `${f.slice(0, m[1].length)}/.agents/scripts` } : null;
+  // A472: the task-integration scripts too (`.agents/task-integrations/`), the other folder of scripts the core starts
+  const m = /^(.*)\/\.agents\/local\/worktrees\/[^/]+\/\.agents\/(scripts|task-integrations)\//.exec(probe);
+  if (!m) return null;
+  const seg = `/.agents/${m[2]}`;
+  return { tree: f.slice(0, probe.indexOf(`${seg}/`) + seg.length), main: `${f.slice(0, m[1].length)}${seg}` };
 }
 
 /**

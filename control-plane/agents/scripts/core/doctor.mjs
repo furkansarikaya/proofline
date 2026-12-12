@@ -253,7 +253,7 @@ export function probeEnv(env, home) {
  * @returns {{ ok: boolean, text: string } | null}
  */
 export function labelsLine(ctx) {
-  if (ctx.config().get('tasks.adapter', 'markdown') !== 'github' || userScript(ctx.root, 'github') !== '') return null;
+  if (ctx.config().get('tasks.adapter', 'markdown') !== 'github' || userScript(ctx.controlRoot, 'github') !== '') return null;
   const missing = githubLabelsMissing(ctx, 10000);
   if (missing === null) return null;
   if (missing.length === 0) return { ok: true, text: 'labels: the repository has the six proofline:<state> labels the GitHub task adapter sets' };

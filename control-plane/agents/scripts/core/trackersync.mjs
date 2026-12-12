@@ -73,7 +73,7 @@ function callSeconds(ctx) {
  * @param {Context} ctx @param {string} adapter @param {string} id @param {string} task
  */
 export function unrecordedIssue(ctx, adapter, id, task) {
-  if (!TRACKERS.includes(adapter) || userScript(ctx.root, adapter) !== '') return '';
+  if (!TRACKERS.includes(adapter) || userScript(ctx.controlRoot, adapter) !== '') return '';
   if (recordedRef(adapter, task) === id) return '';
   return `the ${adapter} issue ${id} is not the recorded source of the run (no Source line for it under ## Context of its TASK.md), so nothing was posted to it`;
 }
@@ -81,7 +81,7 @@ export function unrecordedIssue(ctx, adapter, id, task) {
 /** The built-in tracker adapter of the project, or '' (markdown, a project's own script). @param {Context} ctx */
 function trackerAdapter(ctx) {
   const adapter = ctx.config().get('tasks.adapter', 'markdown');
-  return TRACKERS.includes(adapter) && userScript(ctx.root, adapter) === '' ? adapter : '';
+  return TRACKERS.includes(adapter) && userScript(ctx.controlRoot, adapter) === '' ? adapter : '';
 }
 
 /**

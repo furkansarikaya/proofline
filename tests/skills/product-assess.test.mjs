@@ -269,6 +269,7 @@ test("A461, A462: the four skills' safegit.mjs is one file pinned to the core's 
   const env = sg.gitEnv({ PATH: "p", GIT_DIR: "x", git_work_tree: "x", GIT_CONFIG_PARAMETERS: "'a.b=c'", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "gpg.program", GIT_CONFIG_VALUE_0: "evil", GIT_EXTERNAL_DIFF: "e", GIT_PAGER: "e", PAGER: "e", GIT_CONFIG_GLOBAL: "g" });
   assert.deepEqual(kv(env), kv(core), "the same keys and values as the core's read-only git on this platform, core.hooksPath and protocol.allow included");
   assert.equal(env.GIT_NO_LAZY_FETCH, core.GIT_NO_LAZY_FETCH);
+  for (const k of ["GIT_NO_REPLACE_OBJECTS", "GIT_GRAFT_FILE"]) assert.equal(env[k], core[k], k);
   for (const k of ["GIT_DIR", "git_work_tree", "GIT_CONFIG_PARAMETERS", "GIT_EXTERNAL_DIFF", "GIT_PAGER", "PAGER"]) assert.equal(env[k], undefined, k);
   assert.equal(env.GIT_CONFIG_GLOBAL, "g"); assert.equal(env.PATH, "p");
   if (process.platform !== "win32") assert.throws(() => sg.hooksOff("win32", htmp("home-")), /not on a local drive/, "Windows: a home off a drive is refused, never a relative NUL");

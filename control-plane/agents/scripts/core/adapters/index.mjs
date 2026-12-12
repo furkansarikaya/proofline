@@ -3,7 +3,7 @@
 // (and the stub a test fixture writes) runs as a child through proc.mjs, exactly as before; otherwise the built-in adapters markdown, github and gitlab run in
 // this process and jira and linear (which use `fetch`) run in one Node child; mcp (A394, adapters/mcp.mjs) calls nothing and runs in this process. An unknown name is null. The adapter name is one file name: a slash,
 // a backslash, a control character or a leading dot never leaves the folder.
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { Config } from '../config.mjs';
@@ -22,6 +22,35 @@ import { mcpToolsOf, runMcp } from './mcp.mjs';
 /** @typedef {{ status: number, stdout: Buffer, stderr: Buffer }} AdapterResult */
 
 export const BUILTIN = ['markdown', 'github', 'gitlab', 'jira', 'linear', 'mcp'];
+
+/** The files an operating system writes into a folder it shows (fix round 3 of A472): ignored by `sameFolder`. */
+const OS_DROPPINGS = ['.DS_Store', 'Thumbs.db'];
+
+/**
+ * Do folders A and B hold the same names and the same bytes, recursively (a link or other non-regular entry on either side: no; both absent: yes)? @param {string} a @param {string} b
+ * @returns {boolean}
+ */
+function sameFolder(a, b) {
+  /** @param {string} d @returns {Map<string, Buffer | null> | null} */
+  const list = (d) => {
+    /** @type {Map<string, Buffer | null>} */ const out = new Map();
+    /** @param {string} rel @returns {boolean} */
+    const walk = (rel) => {
+      let st; try { st = lstatSync(rel === '' ? d : `${d}/${rel}`); } catch { return rel === ''; }
+      // fix round 3: the folder files the operating system drops by itself (Finder's `.DS_Store`, Explorer's `Thumbs.db`), as plain files, are not part of the folder; every other entry is
+      if (st.isDirectory()) { for (const n of readdirSync(rel === '' ? d : `${d}/${rel}`).sort()) if (!walk(rel === '' ? n : `${rel}/${n}`)) return false; return true; }
+      if (st.isFile() && OS_DROPPINGS.includes(rel.slice(rel.lastIndexOf('/') + 1))) return true;
+      if (!st.isFile()) return false;
+      out.set(rel, readFileSync(`${d}/${rel}`));
+      return true;
+    };
+    return walk('') ? out : null;
+  };
+  const x = list(a); const y = list(b);
+  if (x === null || y === null || x.size !== y.size) return false;
+  for (const [k, v] of x) { const w = y.get(k); if (w === undefined || v === null || w === null || !v.equals(w)) return false; }
+  return true;
+}
 
 /** Is this a name the adapter folder can hold? @param {string} name */
 export function adapterNameOk(name) { return name !== '' && !/[/\\\x00-\x1f\x7f]/.test(name) && !name.startsWith('.'); }
@@ -76,7 +105,24 @@ export function runTaskAdapter(ctx, name, args, opt = {}) {
   const root = opt.root ?? ctx.root;
   const cwd = opt.cwd ?? ctx.cwd;
   if (!adapterNameOk(name)) return null;
-  const script = userScript(root, name);
+  // A472 (issue 507): in a run worktree the project's adapter script is the MAIN tree's (the worktree's copy is content its task can rewrite, and the core never runs it); a
+  // script only the worktree has is not run, and the operation fails with the reason rather than falling back to a built-in adapter
+  const home = root === ctx.root ? ctx.controlRoot : root;
+  const script = userScript(home, name);
+  if (script === '' && home !== root && userScript(root, name) !== '') {
+    return { status: 126, stdout: Buffer.alloc(0), stderr: Buffer.from(`proofline: ${root}/.agents/task-integrations/${name}.sh exists only in this run worktree, so it is not run (a run worktree's scripts are content its task can rewrite; the main tree's own adapter serves its runs, A472): remove it, or add it to the main tree\n`) };
+  }
+  if (script !== '' && home !== root && !sameFolder(`${home}/.agents/task-integrations`, `${root}/.agents/task-integrations`)) {
+    // fix round 2: a script may source a sibling of its folder; the main tree's script runs only while the worktree's folder holds exactly the main tree's files
+    return { status: 126, stdout: Buffer.alloc(0), stderr: Buffer.from(`proofline: ${root}/.agents/task-integrations differs from the main tree's folder, so ${name}.sh is not run in this run worktree (a script there may source a sibling the task changed; a change to that folder takes effect after its merge, A472)\n`) };
+  }
+  if (script !== '' && home !== root) {
+    // A472: the main tree's script, run as the worktree's file (its `$0` is the worktree's path, so a script that finds the project from its own folder acts on the run's tree)
+    /** @type {string} */ let text;
+    try { text = readFileSync(script, 'latin1'); } catch { return { status: 126, stdout: Buffer.alloc(0), stderr: Buffer.from(`proofline: ${script} cannot be read\n`) }; }
+    const r = proc.runScriptText(Buffer.from(text, 'latin1').toString('utf8'), `${root}/.agents/task-integrations/${name}.sh`, scriptAdapterArgs(args), { cwd, env: ctx.childEnv(), input: '', stdio: ['pipe', 'pipe', 'pipe'], timeoutMs: opt.timeoutMs });
+    return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+  }
   if (script !== '') {
     const r = proc.runScript([script, ...scriptAdapterArgs(args)], { cwd, env: ctx.childEnv(), input: '', stdio: ['pipe', 'pipe', 'pipe'], timeoutMs: opt.timeoutMs });
     return { status: r.status, stdout: r.stdout, stderr: r.stderr };

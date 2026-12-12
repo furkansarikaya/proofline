@@ -96,13 +96,13 @@ export function inKnowledgeScope(ctx, p) {
 export function installedControlPath(ctx, p) {
   if (p.startsWith('.claude/agents/proofline-') && p.endsWith('.md') && p.length >= '.claude/agents/proofline-.md'.length) return true;
   if (p.startsWith('.codex/agents/proofline-') && p.endsWith('.toml') && p.length >= '.codex/agents/proofline-.toml'.length) return true;
-  if (!isFile(`${ctx.agents}/.proofline-manifest`)) return false;
+  if (!isFile(ctx.controlFile('.agents/.proofline-manifest'))) return false;
   return installedManifest(ctx).some((f) => f[1] === p);
 }
 
 /** `installed_control_paths`: the manifest-listed files outside .agents/. @param {Context} ctx @returns {string[]} */
 export function installedControlPaths(ctx) {
-  if (!isFile(`${ctx.agents}/.proofline-manifest`)) return [];
+  if (!isFile(ctx.controlFile('.agents/.proofline-manifest'))) return [];
   return installedManifest(ctx).filter((f) => f.length >= 2 && !f[1].startsWith('.agents/')).map((f) => f[1]);
 }
 

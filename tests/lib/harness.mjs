@@ -509,7 +509,7 @@ export function tcStatus(file, status) { writeFileSync(file, readFileSync(file, 
 // ---- a scaffolded run -----------------------------------------------------------------------------------------------------------------------
 /**
  * @typedef {{ topology?: string, layout?: 'yes' | 'no', cls?: string, autonomy?: string, branch?: boolean, taskFm?: string, taskExtra?: string, testCrit?: string,
- *   scopeOther?: string, scopeExtra?: string, scopeAgents?: boolean, scopeNamed?: string, exempt?: boolean, qaExtra?: string, planExtra?: string, kindClaim?: string, agentsMd?: 1 | 2, template?: string, fresh?: boolean }} ScaffoldOptions
+ *   scopeOther?: string, scopeExtra?: string, scopeAgents?: boolean, scopeNamed?: string, exempt?: boolean, qaExtra?: string, planExtra?: string, kindClaim?: string, agentsMd?: 1 | 2, template?: string, fresh?: boolean, dir?: string }} ScaffoldOptions
  */
 const EXEMPT = '    tdd_exemption: fixture file without executable behaviour to test here';
 
@@ -520,7 +520,7 @@ const EXEMPT = '    tdd_exemption: fixture file without executable behaviour to 
  */
 export function scaffold(o = {}) {
   const topo = o.topology ?? 'orchestrated'; const layout = o.layout ?? 'no'; const cls = o.cls ?? 'COMPLEX'; const auto = o.autonomy ?? 'autonomous';
-  const dir = o.template ? copyOf(o.template) : newRepo();
+  const dir = o.dir ?? (o.template ? copyOf(o.template) : newRepo());   // dir: an existing checkout (a run worktree, A472)
   const w = (/** @type {string} */ f, /** @type {string} */ t) => { mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); writeFileSync(path.join(dir, f), t); };
   const ap = (/** @type {string} */ f, /** @type {string} */ t) => appendFileSync(path.join(dir, f), t);
   const d = '.agents/runs/LC';
@@ -559,7 +559,7 @@ export function scaffold(o = {}) {
   if (layout === 'yes') w('tasks/todo/LC.md', '# LC task\n\n**Status:** todo\n\n## Requirements\n\n- lookup returns the documented default for an empty key\n'); else w('tasks/LC.md', '# LC task\n');
   if (o.agentsMd) w('AGENTS.md', '# Project\n\n## Project rules\n\nkeep it small\n\n<!-- proofline:begin -->\nblock v1\n<!-- proofline:end -->\n');
   if (o.agentsMd === 2) ap('AGENTS.md', '\n## Notes\n\n<!-- proofline:begin -->\nsecond pair\n<!-- proofline:end -->\n');   // a second marker pair is product text (A155)
-  if (o.scopeNamed) w(o.scopeNamed, '');
+  if (o.scopeNamed && !existsSync(path.join(dir, o.scopeNamed))) w(o.scopeNamed, '');   // a named file the project already has (.agents/config.yaml, A472) is kept
   commitAll(dir, 'baseline');
   if (layout === 'yes') { mkdirSync(path.join(dir, 'tasks/in-progress'), { recursive: true }); git(dir, ['mv', 'tasks/todo/LC.md', 'tasks/in-progress/LC.md']); tcStatus(path.join(dir, 'tasks/in-progress/LC.md'), 'in-progress'); }
   if (o.fresh) return dir;   // A258: the run as `start` leaves it (not classified, no branch, no baseline, not frozen), for tests that drive these steps themselves

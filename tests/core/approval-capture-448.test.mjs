@@ -109,10 +109,14 @@ test('448 AC-1: a busy lock is tried again within the budget; still busy, the us
   const pid = holdLock(d, 30);
   let out;
   try { out = hookStep(d, 3000, '2'); } finally { stop(pid); }
-  assert.match(out, /^resend: LC waive:QA-1: the project was busy \(lock timeout after 1s, tried (1 time|[2-3] times)\): your approval was not recorded, send it again$/m, out);
+  const said = /^resend: LC waive:QA-1: the project was busy \(lock timeout after 1s, tried ([1-3]) times?\): your approval was not recorded, send it again$/m.exec(out);
+  assert.ok(said !== null && (said[1] === '1') === / tried 1 time\)/.test(said[0]), out);
   assert.doesNotMatch(out, /^not recorded: /m, out);
   assert.deepEqual(approvals(d), []);
-  assert.match(log(d), / target=LC kinds=waive:QA-1 rc=[0-9]+ output: \(tried (1 time|[2-3] times)\) lock timeout after 1s: /);
+  // the log notes the count of a retried step only (`(tried K times) `, K > 1); a single attempt logs the bare refusal, as a command line does (issue 515: the log never says
+  // "tried 1 time", so the log's form follows the count the resend line gave)
+  const n = Number(said[1]);
+  assert.match(log(d), new RegExp(` target=LC kinds=waive:QA-1 rc=[0-9]+ output: ${n > 1 ? `\\(tried ${n} times\\) ` : ''}lock timeout after 1s: `), log(d));
   // freed during the retry: the holder ends after 1.5 s, the second attempt takes the lock and the approval is recorded once
   const e = copyOf(base);
   say(e, 'approve qa-1');
@@ -133,6 +137,7 @@ test('448 AC-1: a busy lock is tried again within the budget; still busy, the us
   const p4 = holdLock(g, 30);
   try { out = hookStep(g, /** @type {any} */ (undefined), '1'); } finally { stop(p4); }
   assert.match(out, /^resend: LC waive:QA-1: the project was busy \(lock timeout after 1s, tried 1 time\)/m, out);
+  assert.match(log(g), / target=LC kinds=waive:QA-1 rc=[0-9]+ output: lock timeout after 1s: /, log(g));
 });
 
 test('448 AC-1 (the real prompt hook): the busy lock ends in one line that says the approval was not recorded and asks for it again', () => {

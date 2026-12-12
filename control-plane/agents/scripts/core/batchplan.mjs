@@ -488,7 +488,7 @@ function copyIdOf(bd, ref) {
 function plan(ctx, argv, stage) {
   const adapter = ctx.config().get('tasks.adapter', 'markdown');
   const remote = adapter !== 'markdown';
-  if (remote && !adapterExists(ctx.root, adapter)) die(`tasks.adapter is ${adapter}, and there is no adapter of that name (built-in: ${BUILTIN.join(', ')}; or .agents/task-integrations/${adapter}.sh)`);
+  if (remote && !adapterExists(ctx.controlRoot, adapter)) die(`tasks.adapter is ${adapter}, and there is no adapter of that name (built-in: ${BUILTIN.join(', ')}; or .agents/task-integrations/${adapter}.sh)`);
   let repl = false;
   /** @type {string[]} */ const args = [];
   for (const a of argv) {

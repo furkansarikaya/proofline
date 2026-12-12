@@ -159,9 +159,9 @@ export function effective(ctx, given) {
   if (task !== '' && isFile(`${runDir(ctx, task)}/RUN.yaml`)) mode = sectionValue(ctx, runDir(ctx, task), 'execution', 'mode');
   if (mode === '' || mode === 'PENDING') mode = ctx.config().get('default_mode', 'deterministic');
   const profile = runProfile(ctx, task);
-  const policy = `${ctx.agents}/modes/${mode}.yaml`;
+  const policy = ctx.controlFile(`.agents/modes/${mode}.yaml`);   // A472: the main tree's in a run worktree
   if (!isFile(policy)) fail(`invalid mode: ${mode}`);
-  let out = `mode=${mode}\nprofile=${profile}\ntask=${task === '' ? 'none' : task}\nimplementation_allowed=${task !== '' ? 'true' : 'false'}\npolicy=${policy.slice(ctx.root.length + 1)}\n`;
+  let out = `mode=${mode}\nprofile=${profile}\ntask=${task === '' ? 'none' : task}\nimplementation_allowed=${task !== '' ? 'true' : 'false'}\npolicy=.agents/modes/${mode}.yaml\n`;
   let section = '';
   for (const line of textLines(fileText(ctx, policy) ?? '')) {
     if (/^[a-z_]+:$/.test(line)) { section = line.slice(0, -1); continue; }

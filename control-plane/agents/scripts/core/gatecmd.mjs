@@ -538,7 +538,7 @@ export function waiveCommand(ctx, args) {
       const rows = fileLines(ctx, rec).filter((l) => l.startsWith(`finding: ${f}|`)).map((l) => `${l.slice('finding: '.length)}\n`).join('');
       writeFileSync(fu, latin1Buf(`# Follow-up: waived finding ${f} of ${id}\n\n## Goal\n\nResolve the waived finding.\n\n## Context\n\nOrigin: ${id} (waived finding ${f})\n\n${rows}\nWaiver reason: ${reason}\n`));
       const adapter = ctx.config().get('tasks.adapter', 'markdown');
-      if (adapterExists(ctx.root, adapter)) {
+      if (adapterExists(ctx.controlRoot, adapter)) {
         const r = runTaskAdapter(ctx, adapter, ['followup', id, fu]);
         if (r !== null && r.stderr.length > 0) ctx.err(r.stderr.toString('latin1'));
         if (r === null || r.status !== 0) fail(`follow-up task creation failed via ${ctx.agents}/task-integrations/${adapter}.sh`);

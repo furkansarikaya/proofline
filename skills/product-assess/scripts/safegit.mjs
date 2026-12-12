@@ -25,7 +25,7 @@ export const GIT_SETTINGS = [
 ];
 
 /** The environment variables that are removed (case-insensitive: Windows). */
-export const GIT_DROP = /^(?:GIT_(?:DIR|COMMON_DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|CONFIG|CONFIG_COUNT|CONFIG_PARAMETERS|CONFIG_KEY_\d+|CONFIG_VALUE_\d+|EXTERNAL_DIFF|PAGER|EXEC_PATH|SSH|SSH_COMMAND|ASKPASS|EDITOR|SEQUENCE_EDITOR)|PAGER)$/i;
+export const GIT_DROP = /^(?:GIT_(?:DIR|COMMON_DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|REPLACE_REF_BASE|CONFIG|CONFIG_COUNT|CONFIG_PARAMETERS|CONFIG_KEY_\d+|CONFIG_VALUE_\d+|EXTERNAL_DIFF|PAGER|EXEC_PATH|SSH|SSH_COMMAND|ASKPASS|EDITOR|SEQUENCE_EDITOR)|PAGER)$/i;
 
 const lowerAscii = (s) => s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
 const winForm = (p) => p.replace(/^\\\\[?.]\\(?=[A-Za-z]:[\\/])/, "").replace(/^([a-z]):/, (_m, d) => `${d.toUpperCase()}:`).split("\\").join("/");
@@ -53,6 +53,8 @@ export function gitEnv(base = process.env) {
   GIT_SETTINGS.forEach(([k, v], i) => { out[`GIT_CONFIG_KEY_${i}`] = k; out[`GIT_CONFIG_VALUE_${i}`] = k === "core.hooksPath" ? hooksOff() : v; });
   out.GIT_CONFIG_COUNT = String(GIT_SETTINGS.length);
   out.GIT_NO_LAZY_FETCH = "1";
+  // as the core (A472): replace refs and grafts are not read, so a name reads the object it points at
+  out.GIT_NO_REPLACE_OBJECTS = "1"; out.GIT_GRAFT_FILE = process.platform === "win32" ? "NUL" : "/dev/null";
   return out;
 }
 

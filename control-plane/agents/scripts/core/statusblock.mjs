@@ -341,7 +341,7 @@ function readJsonl(f) { try { return readFileSync(f, 'latin1'); } catch { return
 function run(ctx, id, event, pr, seconds) {
   if (!validTaskId(id)) return 'invalid task id';
   const adapter = runSourceAdapter(ctx, runDir(ctx, id));
-  if (!adapterExists(ctx.root, adapter)) return `unknown task-integration adapter: ${adapter}`;
+  if (!adapterExists(ctx.controlRoot, adapter)) return `unknown task-integration adapter: ${adapter}`;
   // A396: a tracker's issue gets the block only when the run records it as its source (the same check as every tracker sync)
   const unrecorded = unrecordedIssue(ctx, adapter, id, fileText(ctx, `${runDir(ctx, id)}/TASK.md`) ?? '');
   if (unrecorded !== '') return unrecorded;

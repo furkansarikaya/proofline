@@ -18,6 +18,7 @@ import { sha256 } from './hash.mjs';
 import { asciiLower } from './shellglob.mjs';
 import { isFile } from './paths.mjs';
 import * as proc from './proc.mjs';
+import { COPIED } from './ctlcheck.mjs';
 import { WS, authorizedPath, fileText, gatesEnforced, planDestructive, planScope, planSectionPresent, scopePaths, sectionKeyPresent, sectionValue, textLines } from './records.mjs';
 import { blockOnlyText, designSurfaceNames, firstGlob, inKnowledgeScope, installedControlPath, isBlockFile, pathMatches, stripProoflineBlock, words } from './scope.mjs';
 
@@ -208,10 +209,13 @@ export function changedInfo(ctx, dir) {
     const ks = hs === 'CODE_DONE' || hs === 'DONE';
     const diffList = diffNames(ctx, base);
     const list = sortUnique([...diffList, ...untrackedPaths(ctx)]);
+    const tracked = new Set(diffList);
     /** @type {string[]} */ const out = [];
     for (const p of list) {
       if (p === '') continue;
       if (p.startsWith('.agents/runs/') || p.startsWith('.agents/local/') || p.startsWith(`${tasks}/`)) continue;
+      // A472 fix round 2: in a run worktree the untracked runtime settings the control plane copied in are its copies (refreshed before every dispatch), never the task's change
+      if (COPIED.includes(p) && !tracked.has(p) && ctx.controlRoot !== ctx.root) continue;
       const named = authorizedPath(maps, p);
       if (ks && inKnowledgeScope(ctx, p) && !named && knowledgeDocFile(ctx, p)) continue;
       if (p.startsWith('.agents/') && !named) continue;

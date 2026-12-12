@@ -38,6 +38,7 @@ import { fileText, gateField, gatesEnforced, ledgerLines, ledgerRows, sectionKey
 import { requireRun, runDir } from './runs.mjs';
 import { pathMatches } from './scope.mjs';
 import { pipelineClass, pipelineClassValid, taskChangedPaths, tierEffective } from './signals.mjs';
+import { controlChangeMessage, controlChanges } from './ctlcheck.mjs';
 import { testSidePath } from './testpaths.mjs';
 import { statusBlockUpdate } from './statusblock.mjs';
 import { scanKnowledgeSecrets } from './commands/runcmds.mjs';
@@ -517,6 +518,11 @@ export function recordHandoff(ctx, id, phase, reReview = false) {
   verifySeal(ctx, id, dir);
   const patch = taskPatchFingerprint(ctx, dir);
   const current = sectionValue(ctx, dir, 'handoff', 'state');
+  if (phase !== 'IMPLEMENTING') {
+    // A472 (issue 507): a control-plane file of the run worktree whose bytes on disk differ from the main tree's, and that the plan scope does not name, is refused
+    const changed = controlChanges(ctx, dir);
+    if (changed.length > 0) fail(controlChangeMessage(`${phase} blocked`, changed));
+  }
   let detail = '';
   /** @type {string[]} */ let approvals = [];
   const illegal = () => fail(`illegal handoff transition: ${current} -> ${phase}`);

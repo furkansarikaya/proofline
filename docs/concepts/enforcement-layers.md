@@ -141,10 +141,27 @@ The project config is the main tree's too (A468): in a run worktree every reader
 scripts the control plane starts, which get it as `--config`) reads the confirmed main tree's file, never the worktree's tracked copy, so a
 task cannot raise its own limits, switch the secret scan off, skip the push approval, add approval words or empty a database guard list. A task
 whose purpose is a config change names `.agents/config.yaml` in its plan scope: the edit is then in its task diff and reviewed like any diff, and it
-takes effect after the merge (an edit the scope does not name is left out of the task diff but still delivered: row A468.1). While the copies
+takes effect after the merge (an edit the scope does not name is refused before it can be delivered: A472 below). While the copies
 differ, or the worktree has no copy, `next` and `status` print one `note=CONFIG (A468)` line that names the main tree's file and the keys (never
 a value) and `proofline doctor` a WARN. "Installed" is decided from the main tree too, so deleting the worktree's copy switches no guard off. `proofline config <key> <value>`, `doctor --apply-commands`, `doctor --apply-scale`, `proofline init` and
 `proofline upgrade` started inside a run worktree are refused with the path of the main tree to run them in. Accepted limits: row A468.1.
+
+The other control files are the main tree's as well (A472): in a run worktree the role files `.agents/roles/<role>.md`, the generated agent files
+`.claude/agents/proofline-<role>.md` (handed to the runtime with `--agents`, so the worker never loads the worktree's copy) and `.agents/tools.conf`
+(the dispatcher: a role's instructions and tools, the security reviewer's included), `.agents/roles.conf` (models and tier floors),
+`.agents/owns.conf` (the planning attestation and the hook's owns guard), the mode policy `.agents/modes/<mode>.yaml` (the freeze hash,
+`verify-freeze`, `effective`) and the install manifest `.agents/.proofline-manifest` (which paths count as control plane) are read from the
+confirmed main tree. A task whose purpose is to change one of them names it in its plan scope; its change is in its task diff and takes effect
+after the merge. The control-plane files of a run worktree (`.agents/` outside the run folders, the local state and the task files, the runtime
+parts of `.claude/`, `.codex/`, `.mcp.json`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`) are compared byte for byte on disk with the main tree's
+disk, its canonical branch and the merge base with it; git's index, ignore rules, commits and the recorded baseline decide nothing. A file that
+differs and that the plan scope does not name stops every dispatch, `handoff IMPLEMENTED`, `CODE_DONE` and `DONE`, the delivery and the
+hand-delivery check, with the paths and the two ways out: revert them, or amend the plan scope to name them. No role but the implementer is
+started while a file the runtime loads (the hook, settings, rules, skills, commands, memory files, `.mcp.json`, Codex's config and hooks)
+differs from the main tree's, and a plan that names one stops at its freeze in a run worktree: such a task runs in the main tree. The untracked
+runtime settings the control plane copied into the worktree are refreshed from the main tree before every dispatch. A project's task-integration script runs as the main tree's bytes. A
+run in the main tree is not checked this way: the user's own `proofline upgrade`, `proofline config` and `doctor --apply-*` write the same files
+during a run there. Accepted limits: row A472.1.
 
 ## Hook cost (A188)
 

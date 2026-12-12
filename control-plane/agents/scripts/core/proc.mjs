@@ -183,6 +183,15 @@ export function runScript(argv, options = {}) {
 }
 
 /**
+ * A472 (issue 507): run the TEXT of a trusted script (the main tree's copy, read once) as if it were the file AS: `sh -c TEXT AS ARGS...`, so `$0` names the run worktree's path
+ * (a script that finds the project from its own folder acts on the worktree) while the bytes that run are the main tree's, never the worktree's copy, which its task can rewrite.
+ * @param {string} text @param {string} as @param {string[]} args @param {ProcOptions} [options]
+ */
+export function runScriptText(text, as, args, options = {}) {
+  return run(SCRIPT_SHELL, ['-c', text, scriptArgv([as])[0], ...args], options);
+}
+
+/**
  * The argument vector `sh` is started with (A263). Off Windows exactly ARGV. On win32 the script path is given in the form `sh` reads: Git for Windows `sh` takes backslashes of an
  * unquoted path as escapes and finds no file (`C:\Users\...\markdown.sh` -> 127), and the core's own paths are mixed (`C:\Users\...\p1/.agents/...`); the script is `posixForm` (forward
  * slashes, upper-case drive), the arguments after it are the caller's. @param {string[]} argv @param {string} [platform] @returns {string[]}

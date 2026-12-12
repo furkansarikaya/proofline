@@ -14,13 +14,14 @@ import { onDisk } from './pathin.mjs';
 /** @typedef {{ status: number, out: string }} GitResult */
 
 /**
- * Run git in the project root.
- * @param {Context} ctx @param {string[]} args @param {{ env?: Record<string, string>, input?: string | Buffer }} [opt]
+ * Run git in the project root (`tree`: in another working tree, the main tree of a run worktree, A472).
+ * @param {Context} ctx @param {string[]} args @param {{ env?: Record<string, string>, input?: string | Buffer, tree?: string }} [opt]
  * @returns {GitResult}
  */
 export function git(ctx, args, opt = {}) {
-  const r = proc.run('git', ['-C', ctx.root, ...args], {
-    cwd: ctx.cwd, env: hermeticEnv({ ...ctx.childEnv(), ...(opt.env ?? {}) }, blankNames(ctx, ctx.root, 'git', ctx.childEnv()), hooksOff()), input: opt.input, stdio: ['pipe', 'pipe', 'ignore'],
+  const tree = opt.tree ?? ctx.root;
+  const r = proc.run('git', ['-C', tree, ...args], {
+    cwd: ctx.cwd, env: hermeticEnv({ ...ctx.childEnv(), ...(opt.env ?? {}) }, blankNames(ctx, tree, 'git', ctx.childEnv()), hooksOff()), input: opt.input, stdio: ['pipe', 'pipe', 'ignore'],
   });
   return { status: r.status, out: r.stdout.toString('latin1') };
 }
@@ -218,8 +219,9 @@ export function gitPaths(ctx) {
 export function catBatch(ctx, specs) {
   /** @type {Map<string, string | null>} */ const out = new Map();
   if (specs.length === 0) return out;
+  // A472 fix round 3: the hardened environment (no replace refs, no grafts, hooks and drivers off), as every other read here
   const r = proc.run('git', ['-C', ctx.root, 'cat-file', '--batch'], {
-    cwd: ctx.cwd, env: ctx.childEnv(), input: Buffer.from(`${specs.join('\n')}\n`, 'latin1'), stdio: ['pipe', 'pipe', 'ignore'],
+    cwd: ctx.cwd, env: hermeticEnv(ctx.childEnv(), blankNames(ctx, ctx.root, 'git', ctx.childEnv()), hooksOff()), input: Buffer.from(`${specs.join('\n')}\n`, 'latin1'), stdio: ['pipe', 'pipe', 'ignore'],
   });
   const buf = r.stdout;
   let pos = 0;

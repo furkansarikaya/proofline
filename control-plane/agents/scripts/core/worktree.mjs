@@ -26,6 +26,7 @@ import { requireLead } from './approve.mjs';
 import { textLines } from './records.mjs';
 import { pruneEmptyRunFolders } from './tidy.mjs';
 import { syncCanonical } from './basesync.mjs';
+import { parentsInside, writeInside } from './ctlcheck.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -231,7 +232,8 @@ function rwPrepare(ctx, wt) {
   for (const s of SHARED) mkdirSync(`${m}/.agents/local/${s}`, { recursive: true });
   // runtime hooks and settings that are ignored or untracked are not in a checkout; without them the session would run unconfined
   for (const f of ['.claude/settings.json', '.claude/settings.local.json', '.codex/hooks.json', '.codex/config.toml']) {
-    if (isFile(`${m}/${f}`) && !existsSync(`${wt}/${f}`)) { mkdirSync(path.dirname(`${wt}/${f}`), { recursive: true }); copyFileSync(`${m}/${f}`, `${wt}/${f}`); }
+    // A472 fix round 3: written only into plain folders of the worktree, never through a link (a refused one stops the next dispatch)
+    if (isFile(`${m}/${f}`) && !present(`${wt}/${f}`)) writeInside(wt, f, readFileSync(`${m}/${f}`));
   }
   // A200: commands.build|test|lint written into the main tree (doctor --apply-commands, after the user's yes) are an uncommitted change a worktree made from the
   // committed branch does not have; carried over only when the commands block is the ONLY difference between the two configs
@@ -299,6 +301,10 @@ export function worktreeAdd(ctx, args) {
   for (const n of synced.notes) ctx.err(`worktree-add: ${n}\n`);
   if (!synced.ok) fail(`worktree-add refused: ${synced.state === 'diverged' ? '' : `the base is behind origin/${branch}: `}${synced.message}`);
   const sha = git(ctx, ['rev-parse', '-q', '--verify', `refs/heads/${branch}`]);
+  // A472 fix round 3: the start record is written only into a plain folder of the main tree (never through a link): checked before the worktree is made
+  const startRel = `.agents/local/worktree-starts/${id}`;
+  const startBad = parentsInside(rwMain(ctx), startRel, false);
+  if (startBad !== null) fail(`worktree-add refused: ${bytes(`${rwMain(ctx)}/${startBad}`)} is a symbolic link, a file or leads outside the project, so the start commit of the run cannot be recorded there; replace it with a plain folder (A472)`);
   mkdirSync(path.dirname(d), { recursive: true });
   // A248 round 6: `worktree add` checks out through a child git whose GIT_DIR is the NEW worktree's, where a `gitdir:` conditioned include can apply that the main tree does not
   // see. So the worktree is made WITHOUT a checkout, its drivers are found in the new worktree itself (hgit does it for the tree of the call), and the checkout runs through hgit there
@@ -311,6 +317,10 @@ export function worktreeAdd(ctx, args) {
     const gone = dropHalfWorktree(ctx, d);
     fail(`could not check out the worktree ${bytes(d)}; ${gone ? 'the half-made worktree was removed' : `it could NOT be removed: delete the folder ${bytes(d)} and run git worktree prune before the next worktree-add`}`);
   }
+  // A472 fix round 2: the start commit, recorded in the MAIN tree's local state (never in the worktree): a merge base older than it is not accepted by ctlcheck (a rewound task branch)
+  const start = sha.stdout.toString('latin1').replace(/\n+$/, '');
+  const startLate = writeInside(rwMain(ctx), startRel, Buffer.from(`${start}\n`, 'latin1'));
+  if (startLate !== null) fail(`worktree-add: ${bytes(`${rwMain(ctx)}/${startLate}`)} became a symbolic link, a file or a way out of the project, so the start commit was not recorded; replace it with a plain folder, remove the worktree ${bytes(d)} and run worktree-add again (A472)`);
   rwPrepare(ctx, d);
   ctx.out(`${bytes(d)}\n`);
   return 0;
