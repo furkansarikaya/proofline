@@ -134,10 +134,77 @@ export function toMsysPath(p, platform = process.platform) {
 }
 
 /**
- * A455 (review round 2): the path the control plane starts a skill script by. Several skill scripts run their main() only when `process.argv[1]` resolves to their own path, and
- * Node gives a main module its REAL path: started through a linked project path (a temporary folder on macOS, a linked checkout) such a validator did nothing and exited 0, which
- * the caller read as accepted. Every spawn site of a skill script passes its path through here (tests/core/skill-spawn-realpath.test.mjs keeps the list). @param {string} p
+ * A458 (issue 495): the folder whose `skills/` holds the skill scripts the control plane starts or reads, as a value only `skillsHome` makes (a string path cannot be passed to
+ * `skillScript`, `skillFile` or `skillDir`, so a call site cannot name `${ctx.root}/.agents/skills` by mistake).
  */
-export function skillScript(p) {
-  try { return realpathSync.native(p); } catch { return p; }
+export class SkillsHome {
+  /** @type {string} */ #dir;
+  /** @type {string} */ #worktreeAgents;
+  /** @param {string} dir @param {string} worktreeAgents the run worktree's own .agents ('' elsewhere) @param {symbol} key */
+  constructor(dir, worktreeAgents, key) {
+    if (key !== HOME_KEY) throw new TypeError('a SkillsHome is made by skillsHome(ctx) only');
+    this.#dir = dir; this.#worktreeAgents = worktreeAgents;
+  }
+  /** The folder that holds `skills/`. */
+  get dir() { return this.#dir; }
+  /** The run worktree's own `.agents`, '' outside a run worktree (for the one-line note of `skillMissingNote`). */
+  get worktreeAgents() { return this.#worktreeAgents; }
+}
+const HOME_KEY = Symbol('skills-home');
+
+/**
+ * THE home of the skill scripts (A458): `which` 'project' (default) is the `.agents` folder of the TRUSTED scripts (`ctx.trustedScripts`): the project's own in the main tree, the
+ * confirmed main tree's in a run worktree (A454; an unconfirmed one stops the command), never the worktree's tracked copy, which a role can rewrite. 'plugin' is the plugin's own
+ * folder (`PL_HOME`, doctor), '' when it is not set. @param {{ trustedScripts: string, scripts?: string, env?: NodeJS.ProcessEnv }} ctx @param {'project' | 'plugin'} [which] @returns {SkillsHome}
+ */
+export function skillsHome(ctx, which = 'project') {
+  if (which === 'plugin') return new SkillsHome(ctx.env?.PL_HOME ?? '', '', HOME_KEY);
+  const ts = ctx.trustedScripts;
+  const own = typeof ctx.scripts === 'string' && path.resolve(ts) !== path.resolve(ctx.scripts) ? path.dirname(ctx.scripts) : '';
+  return new SkillsHome(path.dirname(ts), own, HOME_KEY);
+}
+
+/** @param {unknown} home @returns {SkillsHome} */
+function homeOf(home) {
+  if (!(home instanceof SkillsHome)) throw new TypeError('a skill path needs the SkillsHome of skillsHome(ctx), not a path');
+  return home;
+}
+/** The folder of SKILL under HOME. @param {SkillsHome} home @param {string} skill */
+export function skillDir(home, skill) { return `${homeOf(home).dir}/skills/${skill}`; }
+/** The script SCRIPT of SKILL under HOME (its `scripts/` folder), not resolved: for a presence check or a read. @param {SkillsHome} home @param {string} skill @param {string} script */
+export function skillFile(home, skill, script) { return `${skillDir(home, skill)}/scripts/${script}`; }
+/** The project-relative name of a skill script, for a message. @param {string} skill @param {string} script */
+export function skillShown(skill, script) { return `.agents/skills/${skill}/scripts/${script}`; }
+
+/**
+ * A458 (fix round 1, R1): the one line a command says when the main tree lacks SKILL (or its SCRIPT) that the run worktree's own tree has (an upgrade or a change made in the
+ * worktree, not merged yet); '' otherwise. The command then behaves exactly as when the skill is not installed at all. @param {SkillsHome} home @param {string} skill @param {string} [script]
+ */
+export function skillMissingNote(home, skill, script) {
+  const h = homeOf(home);
+  if (h.worktreeAgents === '') return '';
+  const rel = script === undefined ? `skills/${skill}` : `skills/${skill}/scripts/${script}`;
+  const there = script === undefined ? isDir(`${h.worktreeAgents}/${rel}`) : isFile(`${h.worktreeAgents}/${rel}`);
+  const here = script === undefined ? isDir(`${h.dir}/${rel}`) : isFile(`${h.dir}/${rel}`);
+  if (!there || here) return '';
+  return `note: the main tree ${path.dirname(h.dir)} has no .agents/${rel}, which this run worktree has; a run worktree is judged by the main tree's skills (A458), so this run is judged as if it were not installed: merge the change or run proofline upgrade in the main tree`;
+}
+
+/**
+ * THE path the control plane starts a skill script by (A455, A458): SCRIPT of SKILL under HOME, by its REAL path. A455 (review round 2): several skill scripts run their main()
+ * only when `process.argv[1]` resolves to their own path, and Node gives a main module its real path: started through a linked project path a validator did nothing and exited 0,
+ * which the caller read as accepted. A458: that real path must lie inside HOME's real `skills` folder; a script missing at that point or one that resolves elsewhere (a link out of
+ * the folder, also in the main tree) stops the command (a ProoflineError naming both), there is no fallback to another copy. Every spawn site passes through here
+ * (tests/core/skill-spawn-realpath.test.mjs keeps the list). @param {SkillsHome} home @param {string} skill @param {string} script @returns {string}
+ */
+export function skillScript(home, skill, script) {
+  const p = skillFile(home, skill, script);
+  const top = `${homeOf(home).dir}/skills`;
+  let real = ''; let dir = '';
+  try { real = realpathSync.native(p); dir = realpathSync.native(top); } catch {
+    throw new ProoflineError(`proofline: the skill script ${p} is missing, so it cannot run (A458: the control plane starts the main tree's copy, never a run worktree's; install the skill there: proofline upgrade)`, 1, 'SKILL_SCRIPT');
+  }
+  const r = path.relative(dir, real);
+  if (r === '' || r === '..' || r.startsWith(`..${path.sep}`) || path.isAbsolute(r) || !isFile(real)) throw new ProoflineError(`proofline: the skill script ${p} resolves to ${real}, outside ${top} or not a file: refused, it is not started (A458)`, 1, 'SKILL_SCRIPT');
+  return real;
 }

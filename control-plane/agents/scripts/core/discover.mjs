@@ -11,7 +11,7 @@
 import { closeSync, openSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import * as proc from './proc.mjs';
-import { projectCommandVars, withCommandEnv } from './commandenv.mjs';
+import { coreDefinition, projectCommandVars, withCommandEnv } from './commandenv.mjs';
 import { lineHoldsSecret } from './secretscan.mjs';
 import { asciiLower, awkGlobRegExp as globToRegExp } from './shellglob.mjs';
 
@@ -22,8 +22,9 @@ import { asciiLower, awkGlobRegExp as globToRegExp } from './shellglob.mjs';
 
 /** The ecosystem definition shipped next to the scripts folder (the control plane's `ecosystems.json`, the single source of what each ecosystem looks like). */
 export function loadEcosystems() {
-  const f = new URL('../../ecosystems.json', import.meta.url);
-  try { return JSON.parse(readFileSync(f, 'utf8')); } catch (e) { throw new Error(`ecosystems.json is missing or invalid (${/** @type {Error} */ (e).message})`); }
+  const d = coreDefinition();   // A458: read by ecodata.mjs, the one module that reads the definition file
+  if (d === null) throw new Error('the control plane\'s ecosystem definition is missing or invalid');
+  return d;
 }
 
 /** @type {Kind[]} */

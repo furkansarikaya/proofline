@@ -11,7 +11,7 @@
 // require a finding (or an explicit, valid clearing) for every one of them in a run that carries the measurement stamp.
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { clean } from './codetrust.mjs';
-import { ecosystemRowsAll } from './ecodata.mjs';
+import { ecosystemRows, ecosystemRowsAll } from './ecodata.mjs';
 import { patchManifest, testCodePath } from './gates.mjs';
 import { sha256 } from './hash.mjs';
 import { TASK_EXC_MAX_LINE, TASK_EXC_MAX_LINES } from './exclimits.mjs';
@@ -209,10 +209,18 @@ export function collect(ctx, id) {
   // fail safe: every changed file an ecosystem claims is scanned; a test (by name, folder or content) for waits and clock reads, any other for clock reads
   const claimed = files.filter((f) => claimedBy(f, rules).length > 0);
   /** @type {Set<string>} */ const tests = new Set();
-  const scan = scanFiles(ctx.root, claimed, rules, (f, text) => { if (isTestFile(f, text, rules, testGlobs) || testCodePath(ctx, f)) { tests.add(f); return ['wait', 'clock_read']; } return ['clock_read']; });
+  // A458: which file is a test is asked twice. For the scan the union (a copy can add a test glob or marker: one more file scanned for waits); for the mutation order below the
+  // trusted rows alone (`ecosystemRows`), because there a test glob or marker REMOVES a file from what the reviewer mutates, and a run worktree's copy must not do that
+  const trusted = ecosystemRows(ctx); const trustedRules = scanRules(trusted); const trustedGlobs = testPathGlobs(trusted);
+  /** @type {Set<string>} */ const trustedTests = new Set();
+  const scan = scanFiles(ctx.root, claimed, rules, (f, text) => {
+    if (isTestFile(f, text, trustedRules, trustedGlobs) || testCodePath(ctx, f)) trustedTests.add(f);
+    if (isTestFile(f, text, rules, testGlobs) || testCodePath(ctx, f)) { tests.add(f); return ['wait', 'clock_read']; }
+    return ['clock_read'];
+  });
   // A379: the production files whose units the reviewer mutates, security-relevant ones first (the order HOLLOW.md tells the reviewer to scan units in). A455 (issue 488 B-5): never a
   // migration file (the migration and its generated companions): no test is asked for it; the data-design migration validation of REVIEW_DATA proves it
-  const mutationOrder = securityOrder(ctx, claimed.filter((f) => scan.scanned.includes(f) && !tests.has(f) && !migrationFile(ctx, f)));
+  const mutationOrder = securityOrder(ctx, claimed.filter((f) => scan.scanned.includes(f) && !trustedTests.has(f) && !migrationFile(ctx, f)));
   const waitFiles = new Set(scan.candidates.filter((c) => c.kind === 'wait').map((c) => c.file));
   const plan = fileText(ctx, `${dir}/PLAN.md`) ?? '';
   const exceptions = planExceptions(plan);

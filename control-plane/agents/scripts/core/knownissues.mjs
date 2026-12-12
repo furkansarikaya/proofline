@@ -9,7 +9,7 @@ import { blockingFindingIds, gateLatestFile, requiredGates } from './gates.mjs';
 import { canon, listable, lookup, placePath } from './kirules.mjs';
 import { sha256 } from './hash.mjs';
 import { findStanding, readStanding } from './standing.mjs';
-import { isFile } from './paths.mjs';
+import { isFile, skillFile, skillsHome } from './paths.mjs';
 import { fileText, gateField, sectionValue, textLines } from './records.mjs';
 import { asciiLower } from './shellglob.mjs';
 import { riskGateFocuses } from './signals.mjs';
@@ -113,9 +113,9 @@ export function findingBatchAccepted(ctx, id, rec, fid) {
 }
 
 /** The pattern ids of the installed visual-proof registry (`PATTERN_IDS` of patterns.mjs); none when the skill is not installed. @param {Context} ctx @returns {string[]} */
-function registryIds(ctx) {
+export function registryIds(ctx) {
   return ctx.once('standing:registry', () => {
-    const t = fileText(ctx, `${ctx.root}/.agents/skills/visual-proof/scripts/patterns.mjs`) ?? '';
+    const t = fileText(ctx, skillFile(skillsHome(ctx), 'visual-proof', 'patterns.mjs')) ?? '';   // A458: the main tree's registry in a run worktree
     const m = /export const PATTERN_IDS = \[([^\]]*)\]/.exec(t);
     return m === null ? [] : [...m[1].matchAll(/"([a-z][a-z0-9-]*)"/g)].map((x) => x[1]);
   });

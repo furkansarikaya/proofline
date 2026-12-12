@@ -11,8 +11,7 @@ import { unsupported } from './errors.mjs';
 import { samePath } from './pathin.mjs';
 import { baselineFingerprint, pathFingerprint } from './fingerprint.mjs';
 import { git, addedLines, cQuote, catBatch, diffNames, numstat, objectExists, show, untrackedPaths, sortUnique } from './git.mjs';
-import { ecosystemRows, flattenDefinition } from './ecodata.mjs';
-import { coreDefinition, trustedDefinition } from './commandenv.mjs';
+import { ecosystemRows, ecosystemRowsUnion, trustedDefinitionData, trustedDefinitionRows } from './ecodata.mjs';
 import { presentEcosystems } from './discover.mjs';
 import { unsafePattern } from './regexsafe.mjs';
 import { sha256 } from './hash.mjs';
@@ -32,14 +31,7 @@ import { blockOnlyText, designSurfaceNames, firstGlob, inKnowledgeScope, install
  * `trusted` is the main-tree definition alone, for the sets whose entries REMOVE a demand. @param {Context} ctx @returns {{ add: string[][] | null, trusted: string[][] | null }}
  */
 function ecoRowSets(ctx) {
-  return ctx.once('eco-row-sets', () => {
-    const local = ecosystemRows(ctx);
-    const ts = /** @type {any} */ (ctx).trustedScripts;
-    if (typeof ts !== 'string' || path.resolve(ts) === path.resolve(ctx.scripts)) return { add: local, trusted: local };
-    const def = trustedDefinition(ctx);
-    let tr = null; try { tr = def ? flattenDefinition(def) : null; } catch { tr = null; }
-    return { add: tr && local ? [...tr, ...local] : tr ?? local, trusted: tr ?? local };
-  });
+  return { add: ecosystemRowsUnion(ctx), trusted: ecosystemRows(ctx) };   // A458: the two readers of ecodata.mjs, safe by default and the union asked for by name
 }
 
 /**
@@ -49,12 +41,13 @@ function ecoRowSets(ctx) {
  * the union of the trusted main-tree definition and the worktree's copy (`ecoRowSets`): a copy can add and never remove. Two sets REMOVE something and come from the trusted
  * definition only: `uiExclude` (a backend folder whose scripts raise no visual signal) and `dependencyTrusted` (the manifests the sibling-test lookup skips). The narrow sets of A455
  * that exempt from tests are `trustedMigrationSets`.
- * @param {Context} ctx @returns {{ loaded: boolean, risky: string, dependency: string, dependencyTrusted: string, ui: string, uiAmbiguous: string, uiDirs: string, uiConfig: string, uiExclude: string, migration: string }}
+ * A458 (fix round 1, S1): `uiTrusted`, `uiAmbiguousTrusted`, `uiDirsTrusted` are the UI sets of the trusted definition alone, for `uiPathHitTrusted`.
+ * @param {Context} ctx @returns {{ loaded: boolean, risky: string, dependency: string, dependencyTrusted: string, ui: string, uiAmbiguous: string, uiDirs: string, uiConfig: string, uiExclude: string, migration: string, uiTrusted: string, uiAmbiguousTrusted: string, uiDirsTrusted: string }}
  */
 export function ecosystemSets(ctx) {
   return ctx.once('eco-sets', () => {
     const { add: rows, trusted } = ecoRowSets(ctx);
-    if (!rows) return { loaded: false, risky: '', dependency: '', dependencyTrusted: '', ui: '', uiAmbiguous: '', uiDirs: '', uiConfig: '', uiExclude: '', migration: '' };
+    if (!rows) return { loaded: false, risky: '', dependency: '', dependencyTrusted: '', ui: '', uiAmbiguous: '', uiDirs: '', uiConfig: '', uiExclude: '', migration: '', uiTrusted: '', uiAmbiguousTrusted: '', uiDirsTrusted: '' };
     /** @param {string[][]} src @param {(id: string, key: string) => boolean} want */
     const set = (src, want) => { /** @type {string[]} */ const out = []; for (const [id, key, val] of src) if (want(id ?? '', key ?? '') && val !== undefined && !out.includes(val)) out.push(val); return out.join(' '); };
     const isDep = (/** @type {string} */ id, /** @type {string} */ key) => id !== '*' && (key === 'manifests' || key === 'locks' || key === 'settings');
@@ -69,6 +62,10 @@ export function ecosystemSets(ctx) {
       uiConfig: set(rows, (id, key) => id === '*' && key === 'ui_config'),
       uiExclude: set(trusted ?? [], (id, key) => id === '*' && key === 'ui_exclude'),
       migration: set(rows, (_id, key) => key === 'migration_paths'),
+      // A458 (fix round 1, S1): the same three UI sets from the trusted definition alone, for a use of a UI path match as an EXCEPTION (a path that explains a change away)
+      uiTrusted: set(trusted ?? [], (id, key) => id === '*' && key === 'ui_paths.always'),
+      uiAmbiguousTrusted: set(trusted ?? [], (id, key) => id === '*' && key === 'ui_paths.ambiguous'),
+      uiDirsTrusted: set(trusted ?? [], (id, key) => id === '*' && key === 'ui_dirs'),
     };
   });
 }
@@ -415,11 +412,12 @@ export function strictTestPath(ctx, p) {
 
 /**
  * The UI data of ecosystems.json and the surface paths as lists and lower-cased strings, built once per invocation (`ctx.once`): `uiPathHit` runs for every changed path, and the
- * surface lookup walks the whole config. @param {Context} ctx
+ * surface lookup walks the whole config. TRUSTED (A458 fix round 1, S1): the sets of the trusted definition alone. @param {Context} ctx @param {boolean} [trusted]
  */
-function uiData(ctx) {
-  return ctx.once('ui-data', () => {
+function uiData(ctx, trusted = false) {
+  return ctx.once(trusted ? 'ui-data-trusted' : 'ui-data', () => {
     const eco = ecosystemSets(ctx);
+    if (trusted) return { always: words(eco.uiTrusted), ambiguous: words(eco.uiAmbiguousTrusted), front: asciiLower(`${eco.uiDirsTrusted} ${designSurfacePaths(ctx)}`), exclude: eco.uiExclude, tests: trustedTestPaths(ctx) };
     return { always: words(eco.ui), ambiguous: words(eco.uiAmbiguous), front: asciiLower(`${eco.uiDirs} ${designSurfacePaths(ctx)}`), exclude: eco.uiExclude, tests: trustedTestPaths(ctx) };
   });
 }
@@ -440,8 +438,16 @@ function strictTestWith(d, p) {
  * (`global.ui_paths.always`) always; a script type (`ui_paths.ambiguous`) only under a `global.ui_dirs` directory or a design-surface path and not under a `global.ui_exclude` backend route folder (`pages/api`); never a strict test path. Case is ignored.
  * @param {Context} ctx @param {string} p @returns {string | null}
  */
-export function uiPathHit(ctx, p) {
-  const d = uiData(ctx);
+export function uiPathHit(ctx, p) { return uiHitWith(uiData(ctx), p); }
+
+/**
+ * A458 (fix round 1, S1): `uiPathHit` over the TRUSTED UI sets only, for every use where a UI match is an EXCEPTION that explains a change away or skips a branch (a run worktree's
+ * copy of ecosystems.json can add `ui_paths` or `ui_dirs`, which must never remove a demand). In the main tree it gives what `uiPathHit` gives. @param {Context} ctx @param {string} p @returns {string | null}
+ */
+export function uiPathHitTrusted(ctx, p) { return uiHitWith(uiData(ctx, true), p); }
+
+/** @param {{ always: string[], ambiguous: string[], front: string, exclude: string }} d @param {string} p @returns {string | null} */
+function uiHitWith(d, p) {
   if (strictTestWith(d, p)) return null;
   const l = asciiLower(p);
   const hit = firstGlob(l, d.always);
@@ -493,8 +499,8 @@ export function migrationGlobs(ctx) {
  */
 export function trustedMigrationSets(ctx) {
   return ctx.once('eco-trusted-migration', () => {
+    const rows = trustedDefinitionRows(ctx);   // A458: through the one resolver (the trusted definition, or the core's own copy for a stand-in context)
     /** @type {Array<RegExp | string>} */ const files = []; /** @type {string[]} */ const gen = [];
-    const rows = trustedRows(ctx);
     if (!rows) return { files, generated: '' };
     for (const [id, key, val] of rows) {
       if (key === 'migration_files' && val !== '') {
@@ -508,15 +514,6 @@ export function trustedMigrationSets(ctx) {
   });
 }
 
-/** The flat rows of the TRUSTED definition (commandenv.mjs `trustedDefinition`, else the running core's own copy), or null when it cannot be read. @param {Context} ctx @returns {string[][] | null} */
-function trustedRows(ctx) {
-  return ctx.once('eco-trusted-rows', () => {
-    const data = typeof (/** @type {any} */ (ctx).trustedScripts) === 'string' ? trustedDefinition(ctx) : coreDefinition();
-    if (!data) return null;
-    try { return flattenDefinition(data); } catch { return null; }
-  });
-}
-
 /**
  * A456 (issue 488 C-5, T10): the `test_paths` of the ecosystems the project has (discover.mjs `presentEcosystems` on the project root, the reader `command_env` uses), from the TRUSTED
  * definition, space-joined: the test layouts of an ecosystem by its own convention. They REMOVE a demand (a test path has no TDD demand, no scope count, no sibling lookup, and most
@@ -525,7 +522,7 @@ function trustedRows(ctx) {
  */
 export function trustedTestPaths(ctx) {
   return ctx.once('eco-trusted-test-paths', () => {
-    const data = typeof (/** @type {any} */ (ctx).trustedScripts) === 'string' ? trustedDefinition(ctx) : coreDefinition();
+    const data = trustedDefinitionData(ctx);   // A458: through the one resolver of ecodata.mjs
     if (!data || !Array.isArray(data.ecosystems)) return '';
     let ids; try { ids = presentEcosystems(ctx.root, data); } catch { return ''; }
     /** @type {string[]} */ const out = [];
@@ -753,7 +750,8 @@ export function planVisualProofNone(plan) {
 function diffTouchesStyle(ctx, dir, visual) {
   const eco = ecosystemSets(ctx);
   if (!eco.loaded) return true;
-  if (visual.some((s) => s.source === 'diff' && !pathMatches(s.path, riskPaths(ctx, dir, s.name)) && uiPathHit(ctx, s.path) === null)) return true;   // a content signal
+  // a content signal; A458 (fix round 1, S1): a path explained by a UI glob is an EXCEPTION, so the trusted UI sets decide it (a worktree's added `ui_paths` entry dropped the visual focus)
+  if (visual.some((s) => s.source === 'diff' && !pathMatches(s.path, riskPaths(ctx, dir, s.name)) && uiPathHitTrusted(ctx, s.path) === null)) return true;
   const { paths, diff } = changedInfo(ctx, dir);
   const base = baseOrHead(ctx, dir);
   const doc = /\.(md|rst|adoc|txt)$/;

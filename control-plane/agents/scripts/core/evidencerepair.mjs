@@ -23,7 +23,8 @@ import { bytes } from './config.mjs';
 import { parseException, planTestsWithoutDurationOf } from './testreview.mjs';
 import { greenRecords, measureRequired } from './testmeasure.mjs';
 import { verifyCommandTimeout } from './timeouts.mjs';
-import { coreDefinition, projectCommandEnv, trustedDefinition } from './commandenv.mjs';
+import { projectCommandEnv } from './commandenv.mjs';
+import { trustedDefinitionData } from './ecodata.mjs';
 import { presentEcosystems } from './discover.mjs';
 import { unsafePattern } from './regexsafe.mjs';
 
@@ -62,13 +63,13 @@ export function resultShapeProblem(src, flags, status) {
 }
 
 /**
- * The result line shapes of every ecosystem, from the TRUSTED definition only (commandenv.mjs `trustedDefinition`, never a run worktree's copy, which a role can edit; the running core's own
+ * The result line shapes of every ecosystem, from the TRUSTED definition only (ecodata.mjs `trustedDefinitionData`, never a run worktree's copy, which a role can edit; the running core's own
  * copy when the context has no trusted scripts): a role cannot add a shape that reads its own printed lines as passing tests. An entry whose pattern breaks `resultShapeProblem`, or that is
  * not a /source/flags expression with a status, stops the command with a message naming it (fail closed: nothing is read until the definition is fixed). @param {Context} ctx @returns {ResultShape[]}
  */
 export function runnerShapes(ctx) {
   return ctx.once('eco-result-lines', () => {
-    const data = typeof (/** @type {any} */ (ctx).trustedScripts) === 'string' ? trustedDefinition(ctx) : coreDefinition();
+    const data = trustedDefinitionData(ctx);   // A458: through the one resolver of ecodata.mjs
     /** @type {ResultShape[]} */ const out = [];
     for (const e of Array.isArray(data?.ecosystems) ? data.ecosystems : []) {
       for (const x of Array.isArray(e?.test_output?.result_lines) ? e.test_output.result_lines : []) {
@@ -91,7 +92,7 @@ export function runnerShapes(ctx) {
  * @param {Context} ctx @returns {string[]}
  */
 export function perTestHints(ctx) {
-  const data = typeof (/** @type {any} */ (ctx).trustedScripts) === 'string' ? trustedDefinition(ctx) : coreDefinition();
+  const data = trustedDefinitionData(ctx);   // A458: through the one resolver of ecodata.mjs
   if (!data) return [];
   let ids; try { ids = presentEcosystems(ctx.root, data); } catch { return []; }
   return (data.ecosystems ?? []).filter((/** @type {any} */ e) => ids.includes(e.id) && typeof e.test_output?.per_test_hint === 'string').map((/** @type {any} */ e) => String(e.test_output.per_test_hint));

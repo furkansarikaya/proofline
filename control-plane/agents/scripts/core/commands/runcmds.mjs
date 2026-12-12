@@ -16,7 +16,7 @@ import { currentBranch, git, headSha, trackedPaths, untrackedPaths } from '../gi
 import { taskPatchFingerprint, taskOwnedPaths } from '../gates.mjs';
 import { ledgerAppend, verifySeal } from '../ledger.mjs';
 import { enforceTaskBranch, localTaskSource, localTaskSourceRun, setRunValue, taskSourceContractHash } from '../lifecycle.mjs';
-import { isFile, skillScript } from '../paths.mjs';
+import { isFile, skillFile, skillMissingNote, skillScript, skillsHome } from '../paths.mjs';
 import { notRunRelative, realpathPosix } from '../pathin.mjs';
 import * as proc from '../proc.mjs';
 import { askCommand, verifyAssumptions } from '../questions.mjs';
@@ -650,9 +650,10 @@ function taskSourceRelocate(ctx, args) {
 /** `knowledge_drift ID`: design-sync drift in knowledge-scope documents that the verifier reported and the tree still shows (at most five). @param {Context} ctx @param {string} id @returns {string[]} */
 export function knowledgeDrift(ctx, id) {
   const sync = `${runDir(ctx, id)}/design/SYNC.md`;
-  const script = `${ctx.root}/.agents/skills/design-sync/scripts/design-sync.mjs`;
-  if (!isFile(sync) || !isFile(script)) return [];
-  const r = proc.run(process.execPath, [skillScript(script), '--root', '.'], { cwd: ctx.root, env: ctx.childEnv(), stdio: ['ignore', 'pipe', 'ignore'] });
+  const home = skillsHome(ctx);   // A458: the main tree's copy in a run worktree
+  if (!isFile(sync)) return [];
+  if (!isFile(skillFile(home, 'design-sync', 'design-sync.mjs'))) { const n = skillMissingNote(home, 'design-sync', 'design-sync.mjs'); if (n !== '') ctx.err(`${n}\n`); return []; }
+  const r = proc.run(process.execPath, [skillScript(home, 'design-sync', 'design-sync.mjs'), '--root', '.'], { cwd: ctx.root, env: ctx.childEnv(), stdio: ['ignore', 'pipe', 'ignore'] });
   let j;
   try { j = JSON.parse(r.stdout.toString('utf8')); } catch { return []; }
   let drift = '';

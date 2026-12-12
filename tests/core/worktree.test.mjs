@@ -275,6 +275,17 @@ test('worktree-deps (the former worktree-prep.sh --deps for build-record): the i
   assert.ok(!has(`${out}/vendor`), 'a folder git does not ignore was copied');
   assert.equal(sh(dir, 'node', [path.join(scripts, 'proofline-core.mjs'), 'cli', 'worktree-deps', dir]).status, 2, 'a missing argument is a usage error');
   assert.equal(sh(dir, 'node', [path.join(scripts, 'proofline-core.mjs'), 'cli', 'worktree-deps', dir, `${out}/nope`]).status, 2, 'a missing folder is a usage error');
+  // A458 (fix round 1, R4): the folders come from the definition of the MAIN tree the command names, not from the definition of the core that runs it
+  const eco = `${dir}/.agents/ecosystems.json`;
+  const def = JSON.parse(readFileSync(path.join(repo, 'control-plane', 'agents', 'ecosystems.json'), 'utf8'));
+  for (const e of def.ecosystems) e.worktree_deps = { folders: ['vendorx'] };
+  rmSync(eco, { force: true }); mkdirSync(`${dir}/.agents`, { recursive: true }); writeFileSync(eco, JSON.stringify(def));
+  writeFileSync(`${dir}/.gitignore`, `${read(`${dir}/.gitignore`)}vendorx/\n`);
+  put(`${dir}/vendorx/a.txt`, 'x\n');
+  const out2 = `${F.FAKE}/export2`; mkdirSync(out2, { recursive: true });
+  assert.equal(sh(dir, 'node', [path.join(scripts, 'proofline-core.mjs'), 'cli', 'worktree-deps', dir, out2]).status, 0);
+  assert.equal(read(`${out2}/vendorx/a.txt`), 'x\n', 'the folder only MAIN\'s definition lists was not copied');
+  assert.ok(!has(`${out2}/node_modules`), 'a folder only the core\'s own definition lists was copied');
 });
 
 // ---- the leftover worktree (A215, A225) ------------------------------------------------------------------------------------------------

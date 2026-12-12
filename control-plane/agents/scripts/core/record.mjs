@@ -2,7 +2,7 @@
 // Stage 4, package 4C: `record`, the only way a verdict enters a run (D12). The validation (`record_validate`), the visual PASS check and the apply step
 // (`record_apply`) of agent.sh 0.0.47, in this process: the text of the result is held in memory, not in a temporary folder, and `submit` calls this
 // function directly. Every refusal is the shell's text ("record rejected: ..."), in the shell's order, so that no check is easier to pass.
-import { skillScript } from './paths.mjs';
+import { skillFile, skillMissingNote, skillScript, skillShown, skillsHome } from './paths.mjs';
 import { asciiLower, asciiUpper } from './shellglob.mjs';
 import { latin1Buf } from './wirebytes.mjs';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -93,14 +93,14 @@ function recordVisualCheck(ctx, id, result) {
     const why = visualReuseRefusal(ctx, dir, id, rep, gateFingerprint(ctx));
     if (why !== '') reject(`visual PASS reuses earlier cells (reused.viewports in report.json) that cannot be reused: ${why}. Measure those viewports again (measure.mjs without --reuse-viewports for them)`);
   }
-  const script = `${ctx.root}/.agents/skills/visual-proof/scripts/lint-source.mjs`;
-  if (!existsSync(script)) reject('visual PASS cannot be checked: .agents/skills/visual-proof/scripts/lint-source.mjs is missing, so the source lint cannot be rerun (install the visual-proof skill, or submit UNSUPPORTED with the reason)');
+  const home = skillsHome(ctx);   // A458: the main tree's copy in a run worktree
+  if (!existsSync(skillFile(home, 'visual-proof', 'lint-source.mjs'))) { const n = skillMissingNote(home, 'visual-proof', 'lint-source.mjs'); reject(`visual PASS cannot be checked: ${skillShown('visual-proof', 'lint-source.mjs')} is missing, so the source lint cannot be rerun (install the visual-proof skill, or submit UNSUPPORTED with the reason)${n !== '' ? `; ${n.replace(/^note: /, '')}` : ''}`); }
   const tmp = mkdtempSync(path.join(tmpdir(), 'proofline-lint.'));
   try {
     const ap = `${tmp}/approved.json`;
     writeFileSync(ap, latin1Buf(approvedRationalesJson(ctx, id)));
     const taskArgs = existsSync(`${runDir(ctx, id)}/TASK.md`) ? ['--task', `${runDir(ctx, id)}/TASK.md`] : []; // U7: raw markup in text is exempt only where TASK.md quotes it
-    const r = proc.run(process.execPath, [skillScript(script), '--root', ctx.root, '--approved-rationales', ap, ...taskArgs, '--out', tmp], { cwd: ctx.root, env: ctx.childEnv(), input: '', stdio: ['pipe', 'pipe', 'pipe'] });
+    const r = proc.run(process.execPath, [skillScript(home, 'visual-proof', 'lint-source.mjs'), '--root', ctx.root, '--approved-rationales', ap, ...taskArgs, '--out', tmp], { cwd: ctx.root, env: ctx.childEnv(), input: '', stdio: ['pipe', 'pipe', 'pipe'] });
     if (r.status !== 0 || !existsSync(`${tmp}/lint.json`)) {
       const log = Buffer.concat([r.stdout, r.stderr]).subarray(0, 300).toString('latin1').replace(/\n/g, ' ');
       reject(`visual PASS: lint-source.mjs could not run on the project, so the PASS cannot be checked (${log}); fix the cause, or submit UNSUPPORTED/BLOCKED with the reason`);
@@ -164,15 +164,15 @@ const VISUAL_BASE = 'base/report.json';
  */
 function visualBaseRows(ctx, id, d) {
   const why = (/** @type {string} */ t) => reject(`visual PASS contradicts reviews/visual-proof/report.json (RESULT: FAIL) and the base measurement does not make it information (A428): ${t}; submit FAIL with the blocking rows (validate-visual.mjs --base --rows marks the rows the base has too as info)`);
-  const script = `${ctx.root}/.agents/skills/visual-proof/scripts/validate-visual.mjs`;
-  if (!existsSync(script)) why('.agents/skills/visual-proof/scripts/validate-visual.mjs is missing (proofline upgrade installs it)');
+  const home = skillsHome(ctx);   // A458: the main tree's copy in a run worktree
+  if (!existsSync(skillFile(home, 'visual-proof', 'validate-visual.mjs'))) { const n = skillMissingNote(home, 'visual-proof', 'validate-visual.mjs'); why(`${skillShown('visual-proof', 'validate-visual.mjs')} is missing (proofline upgrade installs it)${n !== '' ? `; ${n.replace(/^note: /, '')}` : ''}`); }
   const dir = runDir(ctx, id);
   const base = sectionValue(ctx, dir, 'repository', 'base_sha');
   const full = /^[0-9a-f]{7,64}$/.test(base) ? git(ctx, ['rev-parse', '--verify', '--quiet', `${base}^{commit}`]).out.trim() : '';
   if (!/^[0-9a-f]{40}$/.test(full)) why(`the run's base commit (repository.base_sha ${base || 'missing'}) cannot be resolved`);
   // the frozen PLAN.md, as QA validates (its visual_proof criteria and visual_writes allowance count); the UI spec has no place the control plane knows (limits A428.4)
   const plan = existsSync(`${dir}/PLAN.md`) ? ['--plan', `${dir}/PLAN.md`] : [];
-  const r = proc.run(process.execPath, [skillScript(script), `${d}/report.json`, '--base', `${d}/${VISUAL_BASE}`, ...plan, '--json'], { cwd: ctx.root, env: ctx.childEnv(), input: '', stdio: ['pipe', 'pipe', 'pipe'] });
+  const r = proc.run(process.execPath, [skillScript(home, 'visual-proof', 'validate-visual.mjs'), `${d}/report.json`, '--base', `${d}/${VISUAL_BASE}`, ...plan, '--json'], { cwd: ctx.root, env: ctx.childEnv(), input: '', stdio: ['pipe', 'pipe', 'pipe'] });
   /** @type {any} */ let v = null;
   try { v = JSON.parse(r.stdout.toString('utf8')); } catch { v = null; }
   if (v === null || typeof v !== 'object') why(`validate-visual.mjs --base gave no result (${Buffer.concat([r.stdout, r.stderr]).subarray(0, 200).toString('latin1').replace(/\n/g, ' ')})`);

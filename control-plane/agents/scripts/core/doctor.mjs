@@ -20,7 +20,7 @@ import { emailOf, forbidden } from './githooks.mjs';
 import { sha256File } from './hash.mjs';
 import { leftoverWorktrees } from './leftover.mjs';
 import { githubLabelsMissing, userScript } from './adapters/index.mjs';
-import { isDir, isFile, skillScript } from './paths.mjs';
+import { isDir, isFile, skillFile, skillScript, skillsHome } from './paths.mjs';
 import { strayRunFolders } from './runs.mjs';
 import { eolText, nullDevice, realpathPosix, samePath } from './pathin.mjs';
 import { detectPlatform, droppedNetVars, warnText } from './platform.mjs';
@@ -506,9 +506,9 @@ class Doctor {
 
   /** 0.0.26: the language runtimes the project's CI specifies against the ones installed here (WARN only). */
   doctorToolchain() {
-    const script = `${this.plHome}/skills/verify-proof/scripts/runtime-versions.mjs`;
-    if (this.plHome === '' || !isFile(script)) return;
-    const r = proc.run(process.execPath, [skillScript(script)], { cwd: this.root, env: this.ctx.env, stdio: ['ignore', 'pipe', 'ignore'] });
+    const home = skillsHome(this.ctx, 'plugin');   // the plugin's own copy (PL_HOME), never a project's
+    if (this.plHome === '' || !isFile(skillFile(home, 'verify-proof', 'runtime-versions.mjs'))) return;
+    const r = proc.run(process.execPath, [skillScript(home, 'verify-proof', 'runtime-versions.mjs')], { cwd: this.root, env: this.ctx.env, stdio: ['ignore', 'pipe', 'ignore'] });
     if (r.status !== 0) return;
     /** @type {any} */ let defn = null;
     try { defn = JSON.parse(readFileSync(`${this.plHome}/control-plane/agents/ecosystems.json`, 'utf8')); } catch { defn = null; }
