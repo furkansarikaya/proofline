@@ -134,6 +134,7 @@ export function bodyLabels(text) {
     const bold = /^\*\*(.*)\*\*$/.exec(x);
     if (bold) x = bold[1].trim();
     if (x === '' || /^(none|n\/a)$/i.test(x) || /^\{\{.*\}\}$/.test(x)) continue;
+    if (/^(\*\*)?prd(_sha256)?:/i.test(x)) continue; // A461: a task's `prd:` or `prd_sha256:` line written under Labels is task data, never a label
     if (/^[A-Za-z0-9][\w./:-]*( [\w./:-]+)?$/.test(x)) { if (!got.includes(x)) got.push(x); } else ignored.push(x.replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 80));
   }
   return { labels: got.join(','), ignored };

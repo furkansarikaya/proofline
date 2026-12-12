@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.282 — 2026-12-12
+
+- Feature (A461, issue 483): a PRD edited after its split is noticed: task-author's split records the sha256 of the PRD text in each task (`prd_sha256:`, written by `link-origin.mjs`; line endings and trailing blanks do not count), and product-spec's `check-coverage.mjs` and `trace.mjs` print `task <id> was split from an older PRD` for each open task built on an older text; `check-coverage.mjs --diff` names the requirements whose text changed, from the PRD's git history. A notice only: exit codes are unchanged and nothing is edited; updating the tasks is the user's decision.
+
 ## 0.0.281 — 2026-12-12
 
 - Feature (A460, issue 479): task-author's split estimates, from the design documents, the code paths the freeze will count for each draft task (`scripts/scope-estimate.mjs`, the freeze's rule, kept in step with the core by a table test) and shows them in a `## Scope estimate` table beside the class limit; a task over its limit is proposed already split in the list you approve, a repeated pattern or the same file stays one task with an `Assumption:` line, and with no path list nothing is guessed.

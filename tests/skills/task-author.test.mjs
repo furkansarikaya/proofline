@@ -308,7 +308,16 @@ test("A202 link-origin writes the origin and the way back, once, and leaves the 
   assert.equal(r.valid, true, r.errors.join()); assert.equal(r.task.meta.origin, "T-1"); assert.deepEqual(r.warnings, []);
   assert.match(validate(withFm("origin: T-404"), { tasksDirs: [d] }).errors.join(), /matches no task/);
   const g = join(d, "T-2.md"); writeFileSync(g, GOOD.replace("T-1 —", "T-2 —"));
-  linkOrigin(g, { prd: "login-limits", tasksDir: d });
+  // A461 review: a PRD that cannot be read still gets the origin and the back link, without a hash, and a warning
+  const w = linkOrigin(g, { prd: "login-limits", tasksDir: d });
+  assert.equal(w.prdSha256, null); assert.match(w.warning, /PRD "login-limits".*so no prd_sha256 was recorded/);
+  assert.doesNotMatch(readFileSync(g, "utf8"), /prd_sha256/);
+  // A461: the PRD is found as validate-task finds it (<project>/<product.dir>/<slug>/PRD.md) and hashed into the task
+  const h = join(d, "T-3.md"); writeFileSync(h, GOOD.replace("T-1 —", "T-3 —"));
+  mkdirSync(join(d, ".agents")); writeFileSync(join(d, ".agents/config.yaml"), "product:\n  dir: docs/product\n");
+  mkdirSync(join(d, "docs/product/login-limits"), { recursive: true }); writeFileSync(join(d, "docs/product/login-limits/PRD.md"), "# PRD: Login limits\n");
+  assert.equal(linkOrigin(h, { prd: "login-limits", tasksDir: d }).warning, null);
+  assert.match(readFileSync(h, "utf8"), /^prd_sha256: [0-9a-f]{64}$/m);
   assert.match(readFileSync(g, "utf8"), /origin: prd:login-limits/);
   assert.match(readFileSync(join(d, "links.tsv"), "utf8"), /prd:login-limits\tT-2\tprd/);
   assert.equal(validate(readFileSync(g, "utf8")).valid, true);

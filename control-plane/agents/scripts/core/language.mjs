@@ -258,7 +258,7 @@ export function languageHit(ctx, file, text, hint, history, epochs = null) {
   for (const piece of pieces) {
     if (corpora.some((c) => inCorpus(c, piece))) { ok.add(piece); continue; }
     if (diffCorpora().some((c) => inCorpus(c, piece))) { ok.add(piece); continue; }
-    const r = hgit(ctx, ctx.root, ['grep', '-q', '-I', '-E', '-f', '-', 'HEAD', '--', '.', ':(exclude).agents'], { input: patternBytes(confirmPattern(piece)), stdio: ['pipe', 'ignore', 'ignore'] }); // the pattern goes in on stdin, never as an argument (A250)
+    const r = hgit(ctx, ctx.root, ['grep', '-q', '-I', '-E', '-f', '-', 'HEAD', '--', '.', ':(exclude).agents'], { input: patternBytes(confirmPattern(piece)), stdio: ['pipe', 'ignore', 'ignore'], readOnly: true }); // the pattern goes in on stdin, never as an argument (A250)
     if (r.status === 0) ok.add(piece);
   }
   return scanLine(text, file, hint, history, ok, null, epochs);

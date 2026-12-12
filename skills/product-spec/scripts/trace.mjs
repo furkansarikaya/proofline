@@ -14,15 +14,18 @@
 // PROBES.md that names the assumption), the decision (DECISION.md names the assumption or probe and has an effective
 // `decision:` line) and the outcome (a `- OC-n` line of OUTCOME.md that names a DEC id, a probe or the requirement).
 // A requirement without a ref has no evidence chain (not a missing link); each broken step of a ref'd one is named.
+// A461: a traced open task whose recorded `prd_sha256:` differs from its PRD now gets the notice `task <id> was split from an older PRD` (never a missing link, never the
+// exit code; check-coverage.mjs --diff names the changed ids).
 // Exit 0: every link found. 1: a link is missing (each is named). 2: usage, or the id matches no record.
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { programOf } from "./winprog.mjs";
+import { gitArgs, gitEnv } from "./safegit.mjs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { effectiveDecision, idKey, parsePrd, productDir, resolvePrd, tasksDir } from "./check-prd.mjs";
 import { MARKER, parseMarker, resolveRef } from "./validate-product-claims.mjs";
-import { belongs, parseTaskFile, taskFiles, trackerAdapter, trackerTasks } from "./check-coverage.mjs";
+import { belongs, noticeOf, parseTaskFile, staleTasks, taskFiles, trackerAdapter, trackerTasks } from "./check-coverage.mjs";
 
 const read = (f) => { try { return readFileSync(f, "utf8"); } catch { return null; } };
 const ls = (d) => { try { return readdirSync(d).sort(); } catch { return []; } };
@@ -46,7 +49,7 @@ function tasks(root, dir, tracker) {
   return byId;
 }
 
-const git = (root, args) => { try { return execFileSync(programOf("git"), ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); } catch { return ""; } };
+const git = (root, args) => { try { return execFileSync(programOf("git", root), gitArgs(root, args), { env: gitEnv(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); } catch { return ""; } };
 const TEST_FILE = /(^|\/)(tests?|__tests__|specs?)\/|[._-](test|spec)s?\.[A-Za-z0-9]+$|_test\.go$/;
 const isLive = (root, id) => existsSync(join(root, ".agents", "runs", id));
 
@@ -197,6 +200,16 @@ function evidenceChain(root, slug, req, missing) {
   return chains;
 }
 
+// A461: the notices of the traced tasks whose PRD changed since their split (staleTasks of check-coverage.mjs). Read only.
+function staleNotices(root, list) {
+  const out = [];
+  for (const t of list) {
+    const f = t.prd && (t.prdSha256 || t.badHash) ? prds(root, t.prd)[0] : null;
+    if (f) for (const s of staleTasks(f, [t])) out.push(noticeOf(s));
+  }
+  return out;
+}
+
 export function trace(query, opts = {}) {
   const root = resolve(opts.root || ".");
   const all = tasks(root, resolve(root, opts.tasksDir || tasksDir(root)), opts.tasksDir ? null : trackerAdapter(root));
@@ -216,7 +229,8 @@ export function trace(query, opts = {}) {
         tasks: linked.map((t) => taskNode(root, t, t.acs.filter((a) => a.covers.some((c) => idKey(c) === qk)), missing)) });
     }
     if (!chains.length) return { query, found: false, error: `${query} is defined in no PRD under ${productDir(root)}${opts.prd ? ` (--prd ${opts.prd})` : ""}` };
-    return { query, found: true, kind: "requirement", chains, missing, complete: missing.length === 0 };
+    const ids = new Set(chains.flatMap((c) => c.tasks.map((x) => x.id)));
+    return { query, found: true, kind: "requirement", chains, missing, notices: staleNotices(root, [...all.values()].filter((x) => ids.has(x.id))), complete: missing.length === 0 };
   }
   const t = all.get(query);
   if (!t) return { query, found: false, error: `no task file for ${query}` };
@@ -234,7 +248,7 @@ export function trace(query, opts = {}) {
   const node = taskNode(root, t, t.acs, missing);
   const requirements = [...new Set(t.acs.flatMap((a) => a.covers))].map((c) => reqs.get(idKey(c)) || { id: c, prd: null });
   for (const q of requirements) if (q.prd) q.evidence = evidenceChain(root, t.prd, { id: q.id, rawText: q.text }, missing);
-  return { query, found: true, kind: "task", requirements, task: node, missing, complete: missing.length === 0 };
+  return { query, found: true, kind: "task", requirements, task: node, missing, notices: staleNotices(root, [t]), complete: missing.length === 0 };
 }
 
 function render(r) {
@@ -271,6 +285,7 @@ function render(r) {
     }
     task(r.task, "");
   }
+  out.push(...r.notices);
   out.push(r.missing.length ? `missing links:\n${r.missing.map((m) => `- ${m}`).join("\n")}` : "chain complete");
   return out.join("\n");
 }
