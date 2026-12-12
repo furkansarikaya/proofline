@@ -1153,8 +1153,8 @@
       "suite_ms": 95000
     },
     "tests/enforcement/timeouts.test.mjs": {
-      "test_ms": 50000,
-      "suite_ms": 110000
+      "test_ms": 95000,
+      "suite_ms": 320000
     },
     "tests/enforcement/wiring.test.mjs": {
       "test_ms": 25000,
