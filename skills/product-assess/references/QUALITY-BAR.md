@@ -12,7 +12,7 @@ The rubric every product document is held to. The author runs it on a draft befo
 | 4 | **Unknowns.** Does it say what is not known, and what would settle it? | Every line is certain. Gaps are hidden, not listed as assumptions, open questions or "searched, not found". |
 | 5 | **So what?** Does each finding change a decision, and is the decision named? | A finding ends with "interesting". No insight names the decision of the frame it affects. |
 
-**Consistency.** Read the document against itself. Responses, requirements and decisions must not contradict each other: a risk response "import photos" next to another that says "no photo import" fails. Name both lines. No script judges this; the author checks it before showing, and the reviewer and red team check it again.
+**Consistency.** Read the document against itself, and against the approved documents of the same slug. Responses, requirements and decisions must not contradict each other: a risk response "import photos" next to another that says "no photo import" fails, and so does a decision that takes out what an approved `FRAME.md` still promises. Name both lines. No script judges this; the author checks it before showing, and the reviewer and red team check it again.
 
 ## Self-critique before showing
 

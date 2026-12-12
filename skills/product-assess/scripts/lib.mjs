@@ -3,6 +3,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { programOf } from "./winprog.mjs";
+import { gitArgs, gitEnv } from "./safegit.mjs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -57,7 +58,7 @@ export function field(item, key, known = []) {
 }
 
 export function git(root, args) {
-  try { return execFileSync(programOf("git"), ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); } catch { return null; }
+  try { return execFileSync(programOf("git", root), gitArgs(root, args), { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: gitEnv() }); } catch { return null; }
 }
 
 // Common CLI shell: { args, flags, root }, or null after printing usage.
@@ -74,7 +75,11 @@ export function cli(argv, usage, valued = []) {
 // Prints findings; returns the exit code (0 clean, 1 findings).
 export function report(file, findings, extra, json) {
   if (json) console.log(JSON.stringify({ file, clean: findings.length === 0, findings, ...extra }, null, 2));
-  else for (const f of findings) console.error(`${f.rule}: ${file}:${f.line ?? 0}: ${f.message}`);
+  else {
+    for (const f of findings) console.error(`${f.rule}: ${file}:${f.line ?? 0}: ${f.message}`);
+    for (const n of extra.notices || []) console.log(`notice: [${n.rule}] ${n.message}`);
+    for (const n of extra.notes || []) console.log(`note: ${n}`);
+  }
   return findings.length ? 1 : 0;
 }
 export const isMain = (url) => !!process.argv[1] && resolve(process.argv[1]) === fileURLToPath(url);

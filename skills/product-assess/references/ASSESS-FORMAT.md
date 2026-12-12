@@ -66,7 +66,7 @@ decision: build
 ## Rejected
 ```
 
-One effective `decision: build|clarify|stop` line. The four sections are not empty. The file names an `AS-n` or `PB-n`. `stop` blocks `check-prd.mjs --ready`; `clarify` means the open questions come first.
+One effective `decision: build|clarify|stop` line. The four sections are not empty. The file names an `AS-n` or `PB-n`. A `DEC-n` line, and an `RP-n` line of `DECISION.md`, `ASSUMPTIONS.md`, `PROBES.md` or `PREMORTEM.md`, that changes what an earlier document of the slug says ends with `touches: <FILE>#<ID>[, ...]` (a file name of the folder, never a path, and an id it defines on one line: `- DEC-1 Build the CSV export first, on PB-1. touches: FRAME.md#C-9`). `check-decision.mjs` fails `touches-unresolved` (no such file or id) and lists `touches-unchanged` as a notice that does not change the exit code (git: the named line reads as before the commit that first recorded that entry; the edit belongs to the skill that owns the document, after the user agrees), and prints a note when git cannot tell; the format is the one of product-discovery `references/DISCOVERY-FORMAT.md` (Proposals). `stop` blocks `check-prd.mjs --ready`; `clarify` means the open questions come first.
 
 ## OUTCOME.md (`check-outcome.mjs`)
 

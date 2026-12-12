@@ -97,7 +97,79 @@ export function report(findings, extra, json, label) {
   else {
     for (const f of findings) console.error(`error: ${f.file}:${f.line}: [${f.rule}] ${f.message}`);
     for (const s of extra.stale || []) console.error(`stale: ${s.file}:${s.line}: ${s.competitor} / ${s.attribute} observed ${s.observed} (${s.ageDays} days old)`);
+    for (const n of extra.notices || []) console.log(`notice: [${n.rule}] ${n.message}`);
+    for (const n of extra.notes || []) console.log(`note: ${n}`);
     console.log(`${label}: ${findings.length} finding(s)${extra.stale ? `, ${extra.stale.length} stale` : ""}`);
   }
   return findings.length ? 1 : 0;
+}
+
+// Absence claims from a script (A463, issue 484). A claim that rests on a script's output (a data fact) and says something is NOT in the source names a positive control:
+// `control: <what the same script found where the thing exists>` (a page known to have it, or a fixture). A word alone is never enough: the claim's own prose must hold one of the
+// ABSENCE CONSTRUCTIONS below, built on the issue's six words.
+//   Prose read: the line without its id and tags, markers, `control:` part, text in "double", curly, angle or 'single' quotes and in `code`; split into clauses at . ; : ! ? , and |
+//   (a table cell is never a sentence). English words compare in ASCII case only (explicit letters, no Unicode folding, nothing lower-cases Turkish).
+//   no      a presence verb or `with` / `there is|are|was|were` + `no <word>` ("has no language switch"), or a clause that starts `No <word>` ("No site shows ..."), except
+//           `No fewer|less|more|later|sooner|longer|thanks|doubt`; `No. 5` and `no-code` are never the word.
+//   none    a clause that starts `None` or holds `none of`, unless a hiding verb follows in the clause (hide, omit, lack, conceal, remove: a double negative is a presence claim).
+//   not     `is|are|was|were|does|do|did|has|have|had not` + a presence verb (show, have, offer, list, include, support, display, provide, mention, exist, appear, contain,
+//           any form), `not` + found, shown, present, available, listed, offered, supported, visible, displayed, provided, included, mentioned, or a clause that starts
+//           `Not all|every|any` (a partial absence). A `Not:` label, `NOT gate`, `has not changed`, `are not hidden` are none of these.
+//   without `without a|an|any <word>`, not after `with or`.
+//   absent  `is|are|was|were absent` (also "absent from the top-10 list": arguable, kept).
+//   yok     the predicate: the last word of a clause, `yok` or `yoktur` (also capitalised); `yok değil`, `yok sayılmaz`, `Stokta yok rozeti`, `yoksa` are not.
+// Not covered (out of the issue's list): lacks, missing, never, `0 sites show`, `hiçbir ... bulunmuyor`, `bulunmamaktadır`.
+// Which claims: one with at least one VALID data-fact marker and no web or interview fact (a quote) and no ref among its markers. A `control:` whose value is empty or only
+// none, n/a, na, -, yok, nothing, unknown or tbd is no control.
+const asciiLower = (s) => s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+const PRESENCE = "(?:show|have|has|had|offer|list|include|support|display|provide|mention|exist|appear|contain)(?:s|es|ed|ing)?";
+const NOT_STATE = "(?:found|shown|present|available|listed|offered|supported|visible|displayed|provided|included|mentioned)";
+const W = "(?![a-z0-9_'’-])";   // the end of an ASCII word (after asciiLower)
+const B = "(?<![a-z0-9_'’-])";  // its start
+const CONSTRUCTIONS = [
+  new RegExp(`${B}(?:${PRESENCE}|with|there (?:is|are|was|were))\\s+no\\s+(?!(?:fewer|less|more|later|sooner|longer|thanks|doubt)${W})[a-z]`),
+  new RegExp(`^no\\s+(?!(?:fewer|less|more|later|sooner|longer|thanks|doubt)${W})[a-z]`),
+  new RegExp(`${B}(?:is|are|was|were|does|do|did|has|have|had)\\s+not\\s+${PRESENCE}${W}`),
+  new RegExp(`${B}not\\s+${NOT_STATE}${W}`),
+  new RegExp(`^not\\s+(?:all|every|any)${W}`),
+  new RegExp(`(?<!with or )${B}without\\s+(?:a|an|any)\\s+[a-z]`),
+  new RegExp(`${B}(?:is|are|was|were)\\s+absent${W}`),
+];
+const NONE = new RegExp(`(?:^none${W}|${B}none\\s+of${W})`);
+const HIDING = new RegExp(`${B}(?:hid(?:e|es|den|ing)|omit(?:s|ted|ting)?|lack(?:s|ed|ing)?|conceal(?:s|ed|ing)?|remov(?:e|es|ed|ing))${W}`);
+const YOK = /(?<![\p{L}\p{M}\p{N}_'’-])(?:yok|Yok|yoktur|Yoktur)$/u;
+const NO_CONTROL = /^(?:none|n\/a|na|-+|yok|nothing|unknown|tbd)?$/;
+
+/** The clauses of a claim's own prose (see above). @param {string} raw */
+export function claimClauses(raw) {
+  const own = raw.replace(/^\s*[-*]\s+[A-Z]{1,4}-\d+\s*/, "").replace(MARKER, " ").replace(/(?<![\p{L}\p{N}_-])[Cc]ontrol:.*$/u, " ")
+    .replace(/\((?:SQ-\d+|critical[^)]*)\)/g, " ").replace(/`[^`]*`/g, " ").replace(/"[^"]*"/g, " ").replace(/“[^”]*”/g, " ").replace(/«[^»]*»/g, " ")
+    .replace(/(?<![\p{L}\p{N}])'[^']*'(?![\p{L}\p{N}])/gu, " ");
+  return own.split(/[.;:!?,|](?=\s|$|\|)|\|/).map((c) => c.trim().replace(/\s+/g, " ")).filter(Boolean);
+}
+/** The absence construction of a claim's own prose, or null. @param {string} raw */
+export function absenceOf(raw) {
+  for (const clause of claimClauses(raw)) {
+    const c = asciiLower(clause);
+    const hit = CONSTRUCTIONS.find((re) => re.test(c));
+    if (hit) return clause;
+    const none = NONE.exec(c);
+    if (none && !HIDING.test(c.slice(none.index))) return clause;
+    if (YOK.test(clause)) return clause;
+  }
+  return null;
+}
+/** `absence-without-control` for one line: the message, or null. @param {string} raw */
+export function absenceWithoutControl(raw) {
+  const ms = [...raw.matchAll(MARKER)].map((x) => parseMarker(x[1], x[2]));
+  if (!ms.some((m) => m.kind === "fact" && m.source === "data" && !m.errors.length)) return null;
+  if (ms.some((m) => m.kind === "fact" && ["web", "interview", "ref"].includes(m.source) && !m.errors.length)) return null;
+  const clause = absenceOf(raw);
+  if (clause === null) return null;
+  const ctl = /(?<![\p{L}\p{N}_-])[Cc]ontrol:([^\[]*)/u.exec(raw.replace(MARKER, " "));
+  const value = ctl ? asciiLower(ctl[1].trim().replace(/[.;,]+$/, "").trim()) : null;
+  const what = "a positive control names what the same script FOUND where the thing exists (a page known to have it, or a fixture): `control: <what the script found there>` on the line (references/EVIDENCE.md)";
+  if (value === null) return `the claim says "${clause}" (an absence) and rests on a script's output with no control: ${what}`;
+  if (NO_CONTROL.test(value)) return `"control: ${ctl[1].trim()}" is no control: ${what}`;
+  return null;
 }

@@ -4,7 +4,7 @@ description: Discovers a product problem with the user in the main session befor
 license: MIT
 disable-model-invocation: true
 metadata:
-  version: "0.0.282"
+  version: "0.0.283"
 ---
 
 # product-discovery
@@ -40,6 +40,8 @@ Output: `<product.dir>/<slug>/` (config `product.dir`, default `docs/product`): 
 6. **Opportunities.** From the evidence, list `OP-n` (with `S-n` solution ideas under them, and at least one alternative the user did not ask for as a proposal) and the Mermaid tree. Write the ranking: the top three with reasons, no invented scores. Run `check-opportunities.mjs`.
 7. **So what.** Close each of RESEARCH, INTERVIEWS, COMPETITORS and OPPORTUNITIES with `## So what`. Run `check-insights.mjs`.
 8. **Approve.** Run the quality bar, show each file with the result; after approval write it to `<product.dir>/<slug>/`. Without approval nothing is written outside `.agents/local/`. Next step: `product-spec` for a PRD, citing claims by `ref`.
+
+**Answers that change earlier documents.** In every step, BEFORE writing a document: when the user's answer to a proposal (accept, reject, change) changes what an earlier document of the slug says, search those documents for the ids and the topic and show the table `document:line | what it says now | what the answer says` with the draft; the user approves both. This skill edits its own documents (FRAME, RESEARCH, INTERVIEWS, COMPETITORS, OPPORTUNITIES) only after that approval; for `PRD.md` or an assessment document it tells the user that product-spec or product-assess makes the edit. The `RP-n` line names the lines: `touches: FRAME.md#C-9`; `check-research.mjs` fails a name that does not exist (`touches-unresolved`) and lists a named line not edited yet as a `touches-unchanged` notice that does not change its exit code ([DISCOVERY-FORMAT.md](references/DISCOVERY-FORMAT.md#8-proposals)).
 
 **Questions.** Independent questions may share one message, at most three, numbered, each with 2 to 4 lettered options (A, B, C) and a recommended answer with its reason, so the user can answer "1A, 2C". A question whose answer changes the next one goes alone. The user may answer something else.
 

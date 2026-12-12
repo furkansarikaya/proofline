@@ -14,12 +14,13 @@
 // `[assumption: <risk>]` marker. Positioning is the competitor's own words, praised and complained are user reviews:
 // those three are sourced or unknown. `## Implications for us` ends the file: at least one item, each naming a competitor
 // of the table. Rules: no-profile, profile-field, unverifiable-profile, profile-unknown-competitor, no-implications,
-// implication-without-competitor, pending-proposal, rejected-proposal.
+// implication-without-competitor, pending-proposal, rejected-proposal. absence-without-control (A463): a line outside the table with a data fact
+// (`[fact: data ...]`) whose own prose holds an absence construction names a positive control (`control: <what the script found there>`, lib.mjs).
 // Exit 0 clean, 1 findings, 2 usage.
 import { join, resolve, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
-import { read, resolveTarget, isDir, parseArgs, report, staleDays, stripComments, section, parseMarkers } from "./lib.mjs";
+import { read, resolveTarget, isDir, parseArgs, report, staleDays, stripComments, section, parseMarkers, absenceWithoutControl } from "./lib.mjs";
 import { rejectedProposals } from "./validate-product-claims.mjs";
 
 export const PROFILE_KEYS = ["sells to", "positioning", "pricing model", "praised", "complained", "switching cost"];
@@ -104,6 +105,13 @@ export function checkCompetitors(text, { today, stale = 90, name = "COMPETITORS.
       else if (age > stale) { cell.stale = true; staleCells.push({ file: name, line, competitor, attribute, observed: date, ageDays: age }); }
     }
     cells.push(cell);
+  });
+  // absence-without-control (A463): any line of the file outside the table that carries a data fact and holds an absence construction
+  let inFence = false;
+  stripComments(text).split(/\r?\n/).forEach((raw, i) => {
+    if (/^\s*(```|~~~)/.test(raw)) { inFence = !inFence; return; }
+    const absent = !inFence && !/^\s*\|/.test(raw) && absenceWithoutControl(raw);   // a table row is no claim sentence
+    if (absent) findings.push({ file: name, line: i + 1, id: /^- (C-\d+)\s/.exec(raw)?.[1] ?? null, rule: "absence-without-control", message: absent });
   });
   if (!sawTable) findings.push({ file: name, line: 0, id: null, rule: "no-table", message: `no competitor table found; the header row must be | ${HEADER.join(" | ")} |` });
   else checkProfiles(text, name, cells, { today, stale }, findings, staleCells);

@@ -239,3 +239,201 @@ test("the examples sit in code fences, so no checker reads them as real claims",
     assert.equal(text.replace(/^```[\s\S]*?^```$/gm, "").split("\n").filter((l) => /^(- (C|OP|AS|RK|IN|R|SQ)-\d+|\|)/.test(l)).length, 0, skill);
   }
 });
+
+// ---- A463 (issue 484): an absence claim from a script names a positive control ------------------------------------------------------------------------------------
+const { pathToFileURL } = await import("node:url");
+const { absenceWithoutControl } = await import(pathToFileURL(join(SKILL, "scripts/lib.mjs")).href);
+const DATA = "[fact: data `scripts/menu-text.mjs` sha256:9f2c41d09f2c41d09f2c41d09f2c41d09f2c41d09f2c41d09f2c41d09f2c41d0]";
+
+test("A463 AC-2, AC-4: an absence claim on a script's output without a control fails, with a control passes; a positive, quoted or judged claim is not affected", () => {
+  const root = project();
+  const w = (claims) => { writeFileSync(join(root, "docs/product/x/RESEARCH.md"), research(claims, undefined, "- none")); return json("check-research.mjs", ["x", "--root", root]); };
+  const absent = `- C-30 (SQ-1) The current menu has no language switch. ${DATA}`;
+  const r = w(absent);
+  assert.equal(r.status, 1);
+  assert.deepEqual(rules(r), ["absence-without-control"]);
+  assert.match(r.out.findings[0].message, /says "The current menu has no language switch" \(an absence\).*control: <what the script found there>/);
+  assert.equal(w(`- C-30 (SQ-1) The current menu has no language switch; control: the same script lists the five languages of the select on https://b.example/menu ${DATA}`).status, 0);
+  assert.equal(w(`- C-30 (SQ-1) The current menu lists five languages. ${DATA}`).status, 0, "a positive claim");
+  assert.equal(w('- C-30 (SQ-1) The menu has no language switch. [fact: web https://a.example/menu accessed 2026-10-01 "Language: none"]').status, 0, "a quoted fact");
+  assert.equal(w("- C-30 (SQ-1) The menu has no language switch. [assumption: usability]").status, 0, "an assumption");
+  assert.equal(w("- C-30 (SQ-1) The menu has no language switch. [decision: by product owner because the owner checked it]").status, 0, "a judgement");
+  // COMPETITORS.md: a line carrying a data fact is read the same way
+  const comp = (line) => { writeFileSync(join(root, "docs/product/x/COMPETITORS.md"), `| Competitor | Attribute | Value | Source | Observed | Quote |\n|---|---|---|---|---|---|\n| Acme | Formats | | | | |\n${PROFILE}\n${line}\n`); return json("check-competitors.mjs", ["x", "--root", root, "--today", "2026-10-20"]); };
+  assert.deepEqual(rules(comp(`- C-31 No Acme page shows a sold-out mark. ${DATA}`)), ["absence-without-control"]);
+  assert.equal(comp(`- C-31 No Acme page shows a sold-out mark. control: the script finds the mark on the fixture page sold-out.html ${DATA}`).status, 0);
+  assert.equal(comp(`- C-31 Every Acme page shows a sold-out mark. ${DATA}`).status, 0);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("A463 review: an absence is a construction, never a word alone; the reviewer's 40 lines and the required absences, each with its verdict and reason", () => {
+  const D = "[fact: data `scripts/menu.mjs` sha256:" + "a".repeat(64) + "]";
+  const line = (t) => `- C-1 (SQ-1) ${t}${t.includes("[fact") ? "" : ` ${D}`}`;
+  // [claim text, flagged?, reason]
+  const table = [
+    ["The checkout has not changed since 2024.", false, "`not changed` is no presence verb"],
+    ["Prices are shown without tax.", false, "`without` with no article is a manner, not an absence"],
+    ["No fewer than 12 sites show a badge.", false, "`No fewer than` is a count"],
+    ["The menu loads in no time.", false, "`in no time` has no presence verb before it"],
+    ["Not all sites show allergens.", true, "a partial absence: `Not all` starts the clause"],
+    ["The site is absent from the top-10 list.", true, "`is absent`: arguable (absent from a list, not from the source), kept flagged (A463)"],
+    ["Kampanya yok sayılmaz.", false, "`yok` is not the last word of the clause"],
+    ["Stokta yok rozeti 3 sitede var.", false, "`yok` modifies a noun; a positive claim about a badge"],
+    ["3 sitede 'Stokta yok' rozeti var.", false, "single-quoted text is not read"],
+    ['3 sitede "Stokta yok" rozeti var.', false, "double-quoted text is not read"],
+    ["Not: fiyatlar KDV dahil, 8 sitede.", false, "`Not:` is a label"],
+    ["NOT: prices include VAT.", false, "`NOT:` is a label"],
+    ["The NOT gate icon appears on 4 sites.", false, "`NOT` as a name, no construction"],
+    ["| No | Name | 12 sites show prices |", false, "a table row is no sentence"],
+    ["| 3 | Acme | shows a sold-out badge | no |", false, "a table cell is no sentence"],
+    [`Shows a badge on 4 sites. control: x ${D}`, false, "no absence"],
+    [`The menu has no language switch. ${D} ${D}`, true, "two data facts: read (any data-fact marker)"],
+    ["The menu has no language switch. [fact: data `s.mjs` sha256:abc]", false, "an invalid data fact is the validator's finding, not read here"],
+    [`The menu has no language switch. control: ${D}`, true, "an empty control is no control"],
+    ["The menu has no language switch. control: n/a", true, "`n/a` is no control"],
+    ["The menu has no language switch. control: none", true, "`none` is no control"],
+    ["The menu has no language switch.", true, "`has no <word>`"],
+    ["No site shows a sold-out mark.", true, "the clause starts `No <word>`"],
+    ["None of the 9 menus lists allergens.", true, "`None of`, no hiding verb"],
+    ["Menüde dil seçeneği yok.", true, "`yok` ends the clause"],
+    ["The menu lacks a language switch.", false, "not covered: `lacks` is not one of the six words (A463)"],
+    ["The language switch is missing on 8 sites.", false, "not covered: `missing` (A463)"],
+    ["The menu never shows prices.", false, "not covered: `never` (A463)"],
+    ["Hiçbir sitede alerjen bilgisi bulunmuyor.", false, "not covered: `hiçbir ... bulunmuyor` (A463)"],
+    ["0 sites show a sold-out mark.", false, "not covered: a zero count (A463)"],
+    ["Menüde dil seçeneği bulunmamaktadır.", false, "not covered: `bulunmamaktadır` (A463)"],
+    ["No. 5 of the list shows prices.", false, "`No.` before a number"],
+    ["Not only Turkish but English too.", false, "`Not only` is no construction"],
+    ["Siparişler yoksa bildirim gelir.", false, "`yoksa` is not `yok`"],
+    ["The site works with or without login.", false, "`with or without`"],
+    ["Ödeme kapıda; ek ücret yok değil, 5 TL.", false, "`yok değil`: `yok` does not end the clause"],
+    ["All 12 sites show prices, none hide them.", false, "`none` + a hiding verb is a double negative"],
+    ["Prices show; no-JS fallback exists.", false, "`no-JS` is one word"],
+    ["The page says No thanks on the popup.", false, "`says` is no presence verb, and `No thanks` is excluded"],
+    ["Allergens are not hidden on any site.", false, "`not hidden` is a presence claim"],
+    // the absences that must stay flagged
+    ["This menu has no language switch.", true, "`has no <word>`"],
+    ["The page does not show allergens.", true, "`does not` + a presence verb"],
+    ["The menu does NOT show a language switch.", true, "the same in capitals"],
+    ["None of the 12 sites lists calories.", true, "`None of`"],
+    ["The menu is offered without any language option.", true, "`without any <word>`"],
+    ["Bu menüde dil seçeneği yok.", true, "`yok` ends the clause"],
+    ["Dil seçeneği yoktur", true, "`yoktur` ends the clause"],
+    ["Allergens are not shown on 8 sites.", true, "`not shown`"],
+    ["The menu has no language switch; control: the same script lists 5 languages on b.example", false, "a control names what the script found"],
+    ['The menu has no language switch. [fact: web https://a.example accessed 2026-10-01 "Language: none"]', false, "a quoted fact is never read"],
+  ];
+  for (const [text, flagged, why] of table) assert.equal(absenceWithoutControl(line(text)) !== null, flagged, `${text} -> ${why}`);
+});
+
+test("A463 AC-1, AC-3: the evidence model and the method name the positive control and the hash of the OUTPUT file", () => {
+  const ev = readFileSync(join(SKILL, "references/EVIDENCE.md"), "utf8"), method = readFileSync(join(SKILL, "references/RESEARCH-METHOD.md"), "utf8");
+  for (const t of [ev, method]) { assert.match(t, /positive control/); assert.match(t, /control: <what the script found there>/); }
+  assert.match(ev, /The hash checked is the sha256 of the script's OUTPUT, the result the marker's script produced, never of the script file the marker names\./);
+});
+
+// ---- A462 (issue 485): a decision line names what it touches in an earlier document --------------------------------------------------------------------------------
+const { git: hgit, cleanEnv, tmp } = await import(pathToFileURL(join(SKILL, "../../tests/lib/harness.mjs")).href);
+// A throwaway repository that runs no background maintenance: a `git commit` of the setup may otherwise start `gc --auto` / `maintenance run --auto` detached, which creates and
+// removes `.git/objects/maintenance.lock` while a test compares every byte of `.git` (seen on macOS CI). Set before the first commit.
+function initRepo(root) {
+  hgit(root, ["init", "-q", "-b", "main"]);
+  for (const [k, v] of [["gc.auto", "0"], ["maintenance.auto", "false"], ["gc.autoDetach", "false"]]) hgit(root, ["config", k, v]);
+}
+const FRAME = "# Frame\n\n## Out of scope\n\n- C-9 Automatic translation ships in the first release. [assumption: value]\n- C-10 Orders are taken by phone. [assumption: value]\n";
+const RP = '- RP-1 Automatic translation in the first release rejected by user: "too early for us" touches: FRAME.md#C-9';
+const touchProject = (rp = RP) => {
+  const root = tmp("touches-");
+  const dir = join(root, "docs/product/x");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "FRAME.md"), FRAME);
+  writeFileSync(join(dir, "RESEARCH.md"), `${research("- C-3 (SQ-1) Teams export weekly. [assumption: value]", undefined, "- none")}\n## Rejected proposals\n\n${rp}\n`);
+  return { root, dir };
+};
+const touchRun = (root) => { const r = spawnSync(process.execPath, [join(SKILL, "scripts/check-research.mjs"), "x", "--root", root, "--json"], { cwd: root, encoding: "utf8", env: cleanEnv() }); return { status: r.status, out: JSON.parse(r.stdout), err: r.stderr }; };
+const touchRules = (r) => [...r.out.findings, ...r.out.notices].filter((f) => f.rule.startsWith("touches-")).map((f) => f.rule);
+function snapshot(dir) {
+  const out = {};
+  const walk = (d) => { for (const n of readdirSync(d, { withFileTypes: true })) { const p = join(d, n.name); if (n.isDirectory()) walk(p); else out[p] = readFileSync(p).toString("base64"); } };
+  walk(dir);
+  return out;
+}
+const { readdirSync } = await import("node:fs");
+
+test("A462 AC-2, AC-4: touches: naming a missing id, a missing file or a path fails; a valid one passes; a line without touches: is not a finding; without git the check says it cannot tell", () => {
+  const ok = touchProject();
+  const r = touchRun(ok.root);
+  assert.deepEqual(touchRules(r), [], JSON.stringify(r.out.findings));
+  assert.equal(r.status, 0);
+  assert.equal(r.out.notes.length, 1);
+  assert.match(r.out.notes[0], /^RESEARCH\.md:\d+ RP-1: cannot tell whether FRAME\.md#C-9 changed since the decision: not a git repository/);
+  for (const bad of ["FRAME.md#C-99", "FRAMES.md#C-9", "../x/FRAME.md#C-9", "FRAME.md", "FRAME.md#C-9, OPPORTUNITIES.md#OP-1"]) {
+    const p = touchProject(RP.replace("FRAME.md#C-9", bad));
+    const b = touchRun(p.root);
+    assert.deepEqual(touchRules(b), ["touches-unresolved"], `${bad}: ${JSON.stringify(b.out.findings)}`);
+    assert.equal(b.status, 1);
+  }
+  // an id defined twice is not resolved either
+  const dup = touchProject();
+  writeFileSync(join(dup.dir, "FRAME.md"), `${FRAME}- C-9 again [assumption: value]\n`);
+  assert.deepEqual(touchRules(touchRun(dup.root)), ["touches-unresolved"]);
+  // a ledger line without touches: is no finding and no note
+  const plain = touchProject(RP.replace(/ touches: .*$/, ""));
+  const p = touchRun(plain.root);
+  assert.deepEqual(touchRules(p), []);
+  assert.deepEqual(p.out.notes, []);
+});
+
+test("A462 AC-2, AC-4: touches-unchanged when the named text is the same as before the decision was recorded (git), committed or not; a later edit clears it; nothing is written", () => {
+  const { root, dir } = touchProject(RP.replace(/ touches: .*$/, ""));
+  initRepo(root);
+  hgit(root, ["add", "-A"]); hgit(root, ["commit", "-q", "-m", "frame and research"]);
+  const research = join(dir, "RESEARCH.md"), frame = join(dir, "FRAME.md");
+  // the decision line is not committed yet: compared with HEAD, FRAME.md is unchanged
+  writeFileSync(research, readFileSync(research, "utf8").replace(/- RP-1 .*$/m, RP));
+  assert.deepEqual(touchRules(touchRun(root)), ["touches-unchanged"]);
+  // committed without the edit: still unchanged, and the run writes nothing (tree and .git)
+  hgit(root, ["commit", "-q", "-am", "record RP-1"]);
+  const before = snapshot(root);
+  const r = touchRun(root);
+  assert.deepEqual(touchRules(r), ["touches-unchanged"]);
+  assert.equal(r.status, 0, "touches-unchanged is a notice: the exit code does not change");
+  assert.deepEqual(r.out.findings.filter((f) => f.rule.startsWith("touches-")), []);
+  assert.match(r.out.notices[0].message, /FRAME\.md#C-9 still says what it said before the decision/);
+  assert.deepEqual(snapshot(root), before, "the check wrote into the project");
+  // the user approved the edit: FRAME.md says the new thing (working tree, then a later commit)
+  writeFileSync(frame, FRAME.replace("Automatic translation ships in the first release.", "Automatic translation is out of the first release (RP-1)."));
+  assert.deepEqual(touchRules(touchRun(root)), []);
+  hgit(root, ["commit", "-q", "-am", "frame follows RP-1"]);
+  assert.deepEqual(touchRules(touchRun(root)), []);
+});
+
+test("A462 AC-2: a decision committed together with the edit it asks for is clean, also after an unrelated later edit of the named file", () => {
+  const two = touchProject(RP.replace(/ touches: .*$/, ""));
+  initRepo(two.root); hgit(two.root, ["add", "-A"]); hgit(two.root, ["commit", "-q", "-m", "v1"]);
+  writeFileSync(join(two.dir, "RESEARCH.md"), readFileSync(join(two.dir, "RESEARCH.md"), "utf8").replace(/- RP-1 .*$/m, RP));
+  writeFileSync(join(two.dir, "FRAME.md"), FRAME.replace("ships in", "is out of"));
+  hgit(two.root, ["commit", "-q", "-am", "RP-1 with its FRAME edit"]);
+  writeFileSync(join(two.dir, "FRAME.md"), `${readFileSync(join(two.dir, "FRAME.md"), "utf8")}- C-11 Payment stays at the counter. [assumption: value]\n`);
+  hgit(two.root, ["commit", "-q", "-am", "unrelated"]);
+  assert.deepEqual(touchRules(touchRun(two.root)), []);
+});
+
+test("A462 review: the recording point is taken per entry: extending a touches: list does not report an entry fixed earlier; a quoted touches: is not read, a glued one is a finding", () => {
+  const { root, dir } = touchProject(RP.replace(/ touches: .*$/, ""));
+  initRepo(root); hgit(root, ["add", "-A"]); hgit(root, ["commit", "-q", "-m", "v1"]);
+  const research = join(dir, "RESEARCH.md"), frame = join(dir, "FRAME.md");
+  const put = (rp) => writeFileSync(research, readFileSync(research, "utf8").replace(/- RP-1 .*$/m, rp));
+  put(RP); hgit(root, ["commit", "-q", "-am", "RP-1 touches C-9"]);
+  writeFileSync(frame, FRAME.replace("ships in", "is out of")); hgit(root, ["commit", "-q", "-am", "C-9 fixed"]);
+  put(`${RP}, FRAME.md#C-10`); hgit(root, ["commit", "-q", "-am", "RP-1 also touches C-10"]);
+  const r = touchRun(root);
+  assert.deepEqual(r.out.notices.map((n) => n.message.replace(/^.*?: /, "").slice(0, 13)), ["FRAME.md#C-10"], JSON.stringify(r.out.notices));
+  // a reason that quotes "touches:" is not the field; a field glued to the quote is a finding that says so
+  put('- RP-1 Automatic translation rejected by user: "it touches: everything"');
+  assert.deepEqual(touchRules(touchRun(root)), []);
+  put('- RP-1 Automatic translation rejected by user: "too early"touches: FRAME.md#C-99');
+  const g = touchRun(root);
+  assert.deepEqual(touchRules(g), ["touches-unresolved"]);
+  assert.match(g.out.findings.find((f) => f.rule === "touches-unresolved").message, /glued/);
+});
