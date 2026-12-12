@@ -27,6 +27,8 @@ Written at line start as `- <ID> <text> <marker>`, unique per slug, never renumb
 
 ## 3. Claims and numbers
 
+A claim that says something is absent (an absence construction on `no`, `not`, `none`, `without`, `absent`, `yok`: [EVIDENCE.md](EVIDENCE.md#1c-absence-from-a-script)) and rests on a script's output (a data fact) names a positive control on its line, `control: <what the script found there>`, or `check-research.mjs` and `check-competitors.mjs` report `absence-without-control` ([EVIDENCE.md](EVIDENCE.md#1c-absence-from-a-script)).
+
 A claim with a number, a percent, an amount of money or a market size is a valid sourced fact (`web`, `interview`, `data` or `ref`), or an assumption marked as an estimate with a basis (`[assumption: value estimate "<basis>"]`, or a range and why that range), or `check-research.mjs` rejects it as `unsourced-number`. A number with no source is never a fact. For a web or interview fact each number of the claim text also occurs in the quote (`number-not-in-quote`). Ids and dates are not numbers. A persona line is a fact, never an assumption (`persona-without-source`).
 
 ```markdown
@@ -137,3 +139,11 @@ An insight has an observation, the ids it rests on (`evidence: C-n, INT-n, OP-n,
 ## 8. Proposals
 
 The agent proposes: competitors to examine, opportunities, edge cases, alternative solutions, questions nobody asked ([EVIDENCE.md](EVIDENCE.md#1a-proposals)). The user answers each. An accepted proposal is written with `source agent accepted by user`; a rejected one is recorded as `- RP-<n> <proposal> rejected by user: <reason>` under `## Rejected proposals`; a `[proposal: ...]` marker never stays in a finished file (`pending-proposal`).
+
+An answer that changes what an earlier document of the slug says is shown to the user as a table (`document:line | what it says now | what the answer says`) before anything is written, and the `RP-n` line names what it changes at its end:
+
+```markdown
+- RP-6 Automatic translation in the first release rejected by user: "too early for us" touches: FRAME.md#C-9, RESEARCH.md#C-14
+```
+
+`touches:` lists `<FILE>#<ID>`: a file name of the slug's folder (never a path) and an id that file defines on one line (`- <ID> ...`, `- <ID>: ...` or `### <ID>`). The field is the last part of the line, after a blank and outside quotes and code (a quoted reason "it touches: everything" is not read; a `touches:` glued to the text before it is a finding). `check-research.mjs` reads the `RP-n` lines of the discovery files (`OPPORTUNITIES.md` included). `touches-unresolved` is a finding (exit 1): no such file or id, the id defined twice, an entry that is not `<FILE>#<ID>`, a glued field. `touches-unchanged` is a notice, printed and listed (`notices` in `--json`) without changing the exit code: git shows the named line reading as it did before the commit that first recorded that entry on the `RP-n` line (or before HEAD while the entry is not committed); the earlier document may belong to another skill and its edit is the user's decision. Without git it prints a note that it cannot tell. A line without `touches:` is not read. Nothing edits the named line by itself: the user approves the change, and the skill that owns the document makes it.

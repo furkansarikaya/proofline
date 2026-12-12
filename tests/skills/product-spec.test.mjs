@@ -519,25 +519,7 @@ test("A461 AC-3: --diff names the requirements whose text changed since the reco
 });
 
 // ---- A461 review round 1 ---------------------------------------------------------------------------------------------------------------------------------------
-test("A461 review: the skills' git settings equal the core's readOnlyEnv, the two copies are one file, and every git call of the two skills uses them", async () => {
-  const { readOnlyEnv } = await import(pathToFileURL(join(SKILL, "../../control-plane/agents/scripts/core/hgit.mjs")).href);
-  const core = readOnlyEnv({}, []);
-  const kv = (e) => Array.from({ length: Number(e.GIT_CONFIG_COUNT) }, (_, i) => [e[`GIT_CONFIG_KEY_${i}`], e[`GIT_CONFIG_VALUE_${i}`]]);
-  const sg = await import(pathToFileURL(join(SKILL, "scripts/safegit.mjs")).href);
-  const env = sg.gitEnv({ PATH: "p", GIT_DIR: "x", git_work_tree: "x", GIT_CONFIG_PARAMETERS: "'a.b=c'", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "gpg.program", GIT_CONFIG_VALUE_0: "evil", GIT_EXTERNAL_DIFF: "e", GIT_PAGER: "e", PAGER: "e", GIT_CONFIG_GLOBAL: "g" });
-  assert.deepEqual(kv(env), kv(core));
-  assert.equal(env.GIT_NO_LAZY_FETCH, core.GIT_NO_LAZY_FETCH);
-  for (const k of ["GIT_DIR", "git_work_tree", "GIT_CONFIG_PARAMETERS", "GIT_EXTERNAL_DIFF", "GIT_PAGER", "PAGER"]) assert.equal(env[k], undefined, k);
-  assert.equal(env.GIT_CONFIG_GLOBAL, "g"); assert.equal(env.PATH, "p");
-  assert.equal(readFileSync(join(SKILL, "scripts/safegit.mjs"), "utf8"), readFileSync(join(TA, "safegit.mjs"), "utf8"));
-  for (const f of [join(SKILL, "scripts/check-coverage.mjs"), join(SKILL, "scripts/trace.mjs"), join(TA, "validate-task.mjs")]) {
-    const src = readFileSync(f, "utf8");
-    const calls = src.split(/\r?\n/).filter((l) => /programOf\("git"/.test(l));
-    assert.ok(calls.length > 0, f);
-    for (const l of calls) assert.match(l, /gitArgs\(.*env: gitEnv\(\)/, `${f}: ${l.trim()}`);
-  }
-});
-
+// The pin of the skills' safegit.mjs to the core's readOnlyEnv and the census of their git calls: tests/skills/product-assess.test.mjs (A462 review round 2).
 test("A461 review: a hostile repository (signed commit, showSignature, gpg, pager, external diff, fsmonitor programs) runs none of them in check-coverage --diff or trace", { skip: process.platform === "win32" ? "the planted programs are POSIX shell scripts" : false }, () => {
   const h = cov.prdSha256(PRD);
   const { root, prd } = staleProject([["todo", "TASK-1", [`prd_sha256: ${h}`]]]);

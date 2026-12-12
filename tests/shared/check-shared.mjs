@@ -97,6 +97,22 @@ export function main(argv, o = {}) {
       else fail(`${name} (references/${ref} differs from skills/product-spec/references/${ref})`);
     }
   }
+  // The hardened git of the skills (A461, A462): every skill that carries scripts/safegit.mjs carries product-spec's bytes.
+  const gitCopy = path.join(sk, 'product-spec/scripts/safegit.mjs');
+  if (existsSync(sk) && existsSync(gitCopy)) {
+    for (const name of readdirSync(sk).sort(globOrder)) {
+      const f = path.join(sk, name, 'scripts/safegit.mjs');
+      if (!existsSync(f) || name === 'product-spec') continue;
+      if (same(f, gitCopy)) pass(`${name} scripts/safegit.mjs`); else fail(`${name} (scripts/safegit.mjs differs from skills/product-spec/scripts/safegit.mjs)`);
+    }
+  }
+  // The `touches:` check (A462): one copy in product-discovery and one in product-assess, the same bytes.
+  for (const f of ['touches.mjs']) {
+    const a = path.join(sk, 'product-assess/scripts', f), d = path.join(sk, 'product-discovery/scripts', f);
+    if (!existsSync(a) && !existsSync(d)) continue;
+    if (existsSync(a) && existsSync(d) && same(a, d)) pass(`product-assess scripts/${f}`);
+    else fail(`product-assess (scripts/${f} differs from skills/product-discovery/scripts/${f}, or one is missing)`);
+  }
   // Ecosystem definition copies (A173): control-plane/agents holds the canonical ecosystems.json and ecosystems.mjs (A245: the generated tsv and
   // the sh reader are gone); a skill that carries one carries the same bytes (it is installable alone). The definition must pass its schema.
   const eco = path.join(root, 'control-plane/agents');

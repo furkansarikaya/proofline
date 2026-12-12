@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Feature (A462, issue 485): a product answer or decision that changes an approved earlier document of the slug is shown to the user as a table (`document:line | what it says now | what the answer says`) before anything is written, and an `RP-n` or `DEC-n` line may end with `touches: <FILE>#<ID>, ...`; `check-research.mjs` and `check-decision.mjs` fail `touches-unresolved` and list `touches-unchanged` as a notice that does not change the exit code (git, per entry; a note when git cannot tell), the quality bar reads consistency against the slug's approved documents too, and the git calls of product-discovery and product-assess go through the one `safegit.mjs` of the four skills that start git (the core's read-only settings, no lazy fetch, hooks off per platform).
+- Feature (A463, issue 484): an absence claim (an absence construction such as `has no X`, `No site shows`, `does not show`, a clause ending in `yok`; a word alone is not enough) that rests on a script's output names a positive control (`control: <what the script found there>`), or `check-research.mjs` and `check-competitors.mjs` report `absence-without-control`; the evidence model and the red-team page say the hash checked is that of the script's output, never of the script file.
+
 ## 0.0.282 — 2026-12-12
 
 - Feature (A461, issue 483): a PRD edited after its split is noticed: task-author's split records the sha256 of the PRD text in each task (`prd_sha256:`, written by `link-origin.mjs`; line endings and trailing blanks do not count), and product-spec's `check-coverage.mjs` and `trace.mjs` print `task <id> was split from an older PRD` for each open task built on an older text; `check-coverage.mjs --diff` names the requirements whose text changed, from the PRD's git history. A notice only: exit codes are unchanged and nothing is edited; updating the tasks is the user's decision.

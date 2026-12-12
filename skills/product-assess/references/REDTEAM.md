@@ -31,6 +31,7 @@ result: weakened
 
 - One `## AS-n` section per attacked assumption, at most five, the most trusted first. The section names the claims (`C-n`) it relies on, so the trace can follow them.
 - `result: holds|weakened|broken`. Never a numeric score.
+- A data fact (`[fact: data <script> sha256:...]`) is checked against the sha256 of the script's OUTPUT, the result the marker's script produced, never of the script file the marker names; a hash of the script file is no mismatch.
 - At most 2 rounds. After the author answers (new evidence, a probe, a changed plan) the reviewer runs once more and sets `round: 2`. A `broken` assumption after round 2 goes back to the user to decide.
 
 ## After the review

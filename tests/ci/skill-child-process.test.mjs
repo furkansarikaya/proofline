@@ -23,7 +23,9 @@ export const LIST = [
   'skills/performance-proof/scripts/run-bench.mjs',
   'skills/product-assess/scripts/check-outcome.mjs',
   'skills/product-assess/scripts/lib.mjs',
+  'skills/product-assess/scripts/touches.mjs', // A462: the history of a decision line and of the line it names (git, read only, safegit.mjs)
   'skills/product-discovery/scripts/check-quotes.mjs',
+  'skills/product-discovery/scripts/touches.mjs', // A462: the same file as product-assess's
   'skills/product-spec/scripts/check-coverage.mjs', // A427: reads the tracker through the project's control plane (node, an absolute path)
   'skills/product-spec/scripts/trace.mjs',
   'skills/proof-review/scripts/check-config.mjs',

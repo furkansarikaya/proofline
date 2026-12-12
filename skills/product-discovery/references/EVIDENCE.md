@@ -50,6 +50,16 @@ Exports may fail on a month with no orders. [assumption: feasibility source agen
 CSV is the only format of the first release. [decision: by product owner because the accounting tool imports CSV]
 ```
 
+## 1c. Absence from a script
+
+An absence ("no site shows a sold-out mark", "the menu has no language switch") cannot be quoted, so it rests on a script's output, a data fact. A script misses what it never reads (a `<select>`, another screen width). So an absence claim from a script names a positive control, a case where the same script finds the thing (a page known to have it, or a fixture), and the claim line shows it before the marker as `control: <what the script found there>`:
+
+```markdown
+- C-30 The menu has no language switch; control: the same script lists the five languages of the select on https://b.example/menu [fact: data `scripts/menu-text.mjs` sha256:9f2c41d09f2c41d09f2c41d09f2c41d09f2c41d09f2c41d09f2c41d09f2c41d0]
+```
+
+`check-research.mjs` and `check-competitors.mjs` (product-discovery) report `absence-without-control` for a claim with a data-fact marker (and no quoted or cited fact) whose own prose holds an absence construction on `no`, `not`, `none`, `without`, `absent` or `yok` (`has no X`, `No site shows`, `does not show`, `not found`, `Not all`, `none of`, `without any`, `is absent`, a clause ending in `yok`; the list is in `scripts/lib.mjs` of product-discovery) and no `control:`, or a `control:` that is empty, `none`, `n/a`, `-` or `yok`. A word alone is never enough; the marker, quoted text, code and table cells are not read. The check reads that a control is named; the reviewer judges it. The hash checked is the sha256 of the script's OUTPUT, the result the marker's script produced, never of the script file the marker names.
+
 ## 2. Rules
 
 1. **A fact names its source.** `[fact]`, `[fact: web]` without the URL, date or quote, an interview without its id or quote, and data without the hash are rejected (exit 1).

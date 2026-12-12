@@ -13,11 +13,16 @@
 // listed under `## Searched, not found` (rules no-search-plan, plan-field, query-unanswered, dangling-query,
 // no-not-found). A claim tagged `(critical; second source: C-m)` needs a second valid fact from an independent source
 // (critical-needs-second-source, not-independent). Web facts older than product.stale_days are listed as stale.
+// absence-without-control (A463): a claim with a data fact whose own prose holds an absence construction names a positive
+// control (`control: <what the script found there>`; lib.mjs absenceOf). touches-unresolved (A462): an `RP-n` line of these files or of
+// OPPORTUNITIES.md may end with `touches: <FILE>#<ID>, ...` (touches.mjs); a named line not edited since the decision is a `touches-unchanged`
+// notice (listed, exit code unchanged); without git the check prints a note that it cannot tell.
 // Exit 0 clean (stale facts are listed, not failed), 1 findings, 2 usage.
-import { join, resolve, basename } from "node:path";
+import { join, resolve, basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
-import { read, idLines, resolveTarget, isDir, parseArgs, report, stripComments, section, sectionItems, staleDays } from "./lib.mjs";
+import { read, idLines, resolveTarget, isDir, parseArgs, report, stripComments, section, sectionItems, staleDays, absenceWithoutControl } from "./lib.mjs";
+import { checkTouches } from "./touches.mjs";
 import { MARKER, rejectedProposals } from "./validate-product-claims.mjs";
 
 const FILES = ["FRAME.md", "RESEARCH.md", "COMPETITORS.md", "INTERVIEWS.md"];
@@ -113,6 +118,8 @@ export function checkResearch(files) {
         if (missing.length) add(l, "number-not-in-quote", `number ${missing.join(", ")} of the claim does not occur in its quote`);
       }
       if (/\bpersona\b/i.test(l.text.replace(MARKER, "")) && !validFact) add(l, "persona-without-source", "a persona needs a valid fact marker (web, interview, data or ref)");
+      const absent = absenceWithoutControl(l.text);
+      if (absent) add(l, "absence-without-control", absent);
     }
     // persona lines that are no claims (`- Persona: ...`)
     let fence = false;
@@ -136,7 +143,11 @@ function main(argv) {
   const files = names.map((n) => ({ name: n, text: read(isDir(target) ? join(target, n) : target) }));
   if (!files.length) { console.error(`no discovery documents in ${target}`); return 2; }
   const today = a.today || new Date().toISOString().slice(0, 10);
-  return report(checkResearch(files), { stale: staleFacts(files, today, staleDays(root)) }, a.json, "check-research");
+  // touches: of the RP-n lines, the opportunities' ledger included (A462)
+  const dir = isDir(target) ? target : dirname(target);
+  const ledger = isDir(target) && existsSync(join(target, "OPPORTUNITIES.md")) ? [...files, { name: "OPPORTUNITIES.md", text: read(join(target, "OPPORTUNITIES.md")) }] : files;
+  const t = checkTouches(dir, ledger);
+  return report([...checkResearch(files), ...t.findings], { stale: staleFacts(files, today, staleDays(root)), notices: t.notices, notes: t.notes }, a.json, "check-research");
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exit(main(process.argv.slice(2)));

@@ -181,3 +181,188 @@ test("assumptions: a sourced fact may sit in the file as a C-n line; a fact with
   assert.deepEqual(rules(checkAssumptions(facts("- C-1 Finance copies the rows by hand."))), ["fact"]);
   assert.deepEqual(rules(checkAssumptions(facts("- C-1 Finance copies rows. [assumption: value]"))), ["fact"]);
 });
+
+// ---- A462 (issue 485): a decision line names what it touches in an earlier document; the skills' git is hardened --------------------------------------------------
+const { pathToFileURL } = await import("node:url");
+const { readdirSync } = await import("node:fs");
+const { git: hgit, cleanEnv, tmp: htmp } = await import(pathToFileURL(join(SKILL, "../../tests/lib/harness.mjs")).href);
+// A throwaway repository that runs no background maintenance: a `git commit` of the setup may otherwise start `gc --auto` / `maintenance run --auto` detached, which creates and
+// removes `.git/objects/maintenance.lock` while a test compares every byte of `.git` (seen on macOS CI). Set before the first commit.
+function initRepo(root) {
+  hgit(root, ["init", "-q", "-b", "main"]);
+  for (const [k, v] of [["gc.auto", "0"], ["maintenance.auto", "false"], ["gc.autoDetach", "false"]]) hgit(root, ["config", k, v]);
+}
+const DISCOVERY = join(SKILL, "../product-discovery/");
+const FRAME = "# Frame\n\n## Out of scope\n\n- C-9 Business chores are automated in the first release. [assumption: value]\n";
+const DEC = "- DEC-1 Build the CSV export first, on the evidence of PB-1 and AS-1. touches: FRAME.md#C-9";
+const decision = (dec = DEC) => `decision: build\n\n${dec}\n\n## Context\nFinance copies rows by hand.\n\n## Decision\nBuild the export.\n\n## Consequences\nChores stay manual.\n\n## Rejected\nA full import.\n`;
+function decProject(dec = DEC) {
+  const root = htmp("assess-touches-");
+  const dir = join(root, "docs/product/x");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "FRAME.md"), FRAME);
+  writeFileSync(join(dir, "DECISION.md"), decision(dec));
+  return { root, dir };
+}
+const decRun = (root, env = cleanEnv()) => { const r = spawnSync(process.execPath, [join(SKILL, "scripts/check-decision.mjs"), "x", "--root", root, "--json"], { cwd: root, encoding: "utf8", env }); return { status: r.status, out: JSON.parse(r.stdout), err: r.stderr }; };
+const touchRules = (r) => [...r.out.findings, ...r.out.notices].filter((f) => f.rule.startsWith("touches-")).map((f) => f.rule);
+function snapshot(dir) {
+  const out = {};
+  const walk = (d) => { for (const n of readdirSync(d, { withFileTypes: true })) { const p = join(d, n.name); if (n.isDirectory()) walk(p); else out[p] = readFileSync(p).toString("base64"); } };
+  walk(dir);
+  return out;
+}
+
+test("A462 AC-2, AC-4: check-decision: touches: naming a missing id fails, a valid one passes, a line without touches: is not a finding; without git it cannot tell", () => {
+  const ok = decRun(decProject().root);
+  assert.deepEqual(touchRules(ok), []);
+  assert.equal(ok.status, 0, JSON.stringify(ok.out));
+  assert.match(ok.out.notes[0], /^DECISION\.md:3 DEC-1: cannot tell whether FRAME\.md#C-9 changed since the decision: not a git repository/);
+  for (const bad of ["FRAME.md#C-8", "ASSUMPTIONS.md#AS-1", "sub/FRAME.md#C-9", "FRAME.md#c-9"]) {
+    const r = decRun(decProject(DEC.replace("FRAME.md#C-9", bad)).root);
+    assert.deepEqual(touchRules(r), ["touches-unresolved"], bad);
+    assert.equal(r.status, 1);
+  }
+  // an RP-n line of an assessment document next to it is read too
+  const p = decProject(DEC.replace(/ touches: .*$/, ""));
+  writeFileSync(join(p.dir, "PREMORTEM.md"), "## Rejected proposals\n\n- RP-2 Chores are automated rejected by user: no reason given touches: FRAME.md#C-7\n");
+  assert.deepEqual(touchRules(decRun(p.root)), ["touches-unresolved"]);
+  const plain = decRun(decProject(DEC.replace(/ touches: .*$/, "")).root);
+  assert.deepEqual(touchRules(plain), []);
+  assert.deepEqual(plain.out.notes, []);
+});
+
+test("A462 AC-2, AC-4: check-decision: touches-unchanged from git until the named line is edited; the check writes nothing", () => {
+  const { root, dir } = decProject(DEC.replace(/ touches: .*$/, ""));
+  initRepo(root); hgit(root, ["add", "-A"]); hgit(root, ["commit", "-q", "-m", "v1"]);
+  writeFileSync(join(dir, "DECISION.md"), decision());
+  hgit(root, ["commit", "-q", "-am", "DEC-1 touches FRAME"]);
+  const before = snapshot(root);
+  const r = decRun(root);
+  assert.deepEqual(touchRules(r), ["touches-unchanged"]);
+  assert.equal(r.status, 0, "touches-unchanged is a notice");
+  assert.deepEqual(snapshot(root), before, "the check wrote into the project");
+  writeFileSync(join(dir, "FRAME.md"), FRAME.replace("are automated", "stay manual (DEC-1)"));
+  hgit(root, ["commit", "-q", "-am", "FRAME follows DEC-1"]);
+  assert.deepEqual(touchRules(decRun(root)), []);
+});
+
+test("A462 review: the motivating case end to end: DEC-1 touches FRAME.md#C-9, which this skill never edits; the decision gate passes and prints the notice", () => {
+  const { root, dir } = decProject(DEC.replace(/ touches: .*$/, ""));
+  initRepo(root); hgit(root, ["add", "-A"]); hgit(root, ["commit", "-q", "-m", "frame approved"]);
+  writeFileSync(join(dir, "DECISION.md"), decision());   // step 7 writes the decision after the table; FRAME.md waits for product-discovery
+  const r = spawnSync(process.execPath, [join(SKILL, "scripts/check-decision.mjs"), "x", "--root", root], { cwd: root, encoding: "utf8", env: cleanEnv() });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^notice: \[touches-unchanged\] DECISION\.md:3 DEC-1: FRAME\.md#C-9 still says what it said before the decision was recorded/m);
+  const skill = readFileSync(join(SKILL, "SKILL.md"), "utf8");
+  assert.ok(skill.indexOf("Before writing `DECISION.md`") < skill.indexOf("Run `check-decision.mjs`"), "the table comes before the write and the check");
+  assert.match(skill, /It never edits a discovery document/);
+  assert.doesNotMatch(skill, /Nothing in an earlier document is edited without that approval/);
+});
+
+test("A461, A462: the four skills' safegit.mjs is one file pinned to the core's readOnlyEnv with hooksOff() of this platform, and every git call of the four skills uses it", async () => {
+  const { readOnlyEnv } = await import(pathToFileURL(join(SKILL, "../../control-plane/agents/scripts/core/hgit.mjs")).href);
+  const { hooksOff } = await import(pathToFileURL(join(SKILL, "../../control-plane/agents/scripts/core/hooksoff.mjs")).href);
+  const core = readOnlyEnv({}, [], hooksOff());
+  const kv = (e) => Array.from({ length: Number(e.GIT_CONFIG_COUNT) }, (_, i) => [e[`GIT_CONFIG_KEY_${i}`], e[`GIT_CONFIG_VALUE_${i}`]]);
+  const sg = await import(pathToFileURL(join(SKILL, "scripts/safegit.mjs")).href);
+  const env = sg.gitEnv({ PATH: "p", GIT_DIR: "x", git_work_tree: "x", GIT_CONFIG_PARAMETERS: "'a.b=c'", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "gpg.program", GIT_CONFIG_VALUE_0: "evil", GIT_EXTERNAL_DIFF: "e", GIT_PAGER: "e", PAGER: "e", GIT_CONFIG_GLOBAL: "g" });
+  assert.deepEqual(kv(env), kv(core), "the same keys and values as the core's read-only git on this platform, core.hooksPath and protocol.allow included");
+  assert.equal(env.GIT_NO_LAZY_FETCH, core.GIT_NO_LAZY_FETCH);
+  for (const k of ["GIT_DIR", "git_work_tree", "GIT_CONFIG_PARAMETERS", "GIT_EXTERNAL_DIFF", "GIT_PAGER", "PAGER"]) assert.equal(env[k], undefined, k);
+  assert.equal(env.GIT_CONFIG_GLOBAL, "g"); assert.equal(env.PATH, "p");
+  if (process.platform !== "win32") assert.throws(() => sg.hooksOff("win32", htmp("home-")), /not on a local drive/, "Windows: a home off a drive is refused, never a relative NUL");
+  const skills = join(SKILL, "..");
+  const four = ["product-discovery", "product-assess", "product-spec", "task-author"];
+  for (const s of four) assert.equal(readFileSync(join(skills, s, "scripts/safegit.mjs"), "utf8"), readFileSync(join(SKILL, "scripts/safegit.mjs"), "utf8"), `${s}/scripts/safegit.mjs differs`);
+  assert.equal(readFileSync(join(SKILL, "scripts/touches.mjs"), "utf8"), readFileSync(join(DISCOVERY, "scripts/touches.mjs"), "utf8"), "touches.mjs differs between product-assess and product-discovery");
+  let n = 0;
+  for (const s of four) for (const f of readdirSync(join(skills, s, "scripts")).filter((x) => x.endsWith(".mjs") && x !== "safegit.mjs")) {
+    const calls = readFileSync(join(skills, s, "scripts", f), "utf8").split(/\r?\n/).filter((l) => /programOf\("git"/.test(l));
+    for (const l of calls) { n++; assert.match(l, /gitArgs\(.*env: gitEnv\(\)/, `${s}/${f}: ${l.trim()}`); }
+  }
+  assert.ok(n >= 6, `git calls found: ${n}`);
+});
+
+test("A462 security: a hostile repository (signed commit, showSignature, gpg, pager, external diff, fsmonitor, hooks) runs none of its programs in check-decision or check-probes", { skip: process.platform === "win32" ? "the planted programs are POSIX shell scripts" : false }, () => {
+  const { root, dir } = decProject(DEC.replace(/ touches: .*$/, ""));
+  const marks = htmp("marks-");
+  initRepo(root); hgit(root, ["add", "-A"]); hgit(root, ["commit", "-q", "-m", "v1"]);
+  const parent = hgit(root, ["rev-parse", "HEAD"]);
+  writeFileSync(join(dir, "DECISION.md"), decision());
+  writeFileSync(join(dir, "PROBES.md"), "- PB-1 Ask finance. success: 3 of 5 say yes; failure: 1 of 5 or fewer\n");
+  hgit(root, ["add", "-A"]);
+  const tree = hgit(root, ["write-tree"]);
+  const c = join(marks, "commit.txt");
+  writeFileSync(c, `tree ${tree}\nparent ${parent}\nauthor f <f@e.invalid> 1700000000 +0000\ncommitter f <f@e.invalid> 1700000000 +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n iQEz\n -----END PGP SIGNATURE-----\n\nDEC-1\n`);
+  hgit(root, ["update-ref", "refs/heads/main", hgit(root, ["hash-object", "-t", "commit", "-w", c])]);
+  const evil = (k) => { const f = join(marks, `evil-${k}.sh`); writeFileSync(f, `#!/bin/sh\ntouch '${join(marks, `pwned.${k}`)}'\ncat >/dev/null 2>&1\nexit 1\n`, { mode: 0o755 }); return f; };
+  const hooks = join(marks, "hooks");
+  mkdirSync(hooks);
+  for (const h of ["post-checkout", "post-index-change", "reference-transaction"]) writeFileSync(join(hooks, h), `#!/bin/sh\ntouch '${join(marks, `pwned.hook-${h}`)}'\n`, { mode: 0o755 });
+  writeFileSync(join(root, ".git/config"), `${readFileSync(join(root, ".git/config"), "utf8")}[log]\n\tshowSignature = true\n[gpg]\n\tprogram = ${evil("gpg")}\n[core]\n\tpager = ${evil("pager")}\n\tfsmonitor = ${evil("fsm")}\n\thooksPath = ${hooks}\n[diff]\n\texternal = ${evil("ext")}\n`);
+  const pwned = () => readdirSync(marks).filter((n) => n.startsWith("pwned."));
+  // premise: a plain log of the decision in this repository runs the planted gpg program
+  spawnSync("git", ["-C", root, "log", "-n", "2", "--format=%H", "--", "docs/product/x/DECISION.md"], { encoding: "utf8", env: cleanEnv() });
+  assert.deepEqual(pwned(), ["pwned.gpg"], "test premise: the hostile config runs its gpg program on a plain git log");
+  rmSync(join(marks, "pwned.gpg"));
+  const env = cleanEnv({ GIT_PAGER: evil("pager"), GIT_EXTERNAL_DIFF: evil("ext"), GIT_DIR: join(marks, "nowhere") });
+  assert.deepEqual(touchRules(decRun(root, env)), ["touches-unchanged"], "the history was read through the hardened git");
+  spawnSync(process.execPath, [join(SKILL, "scripts/check-probes.mjs"), "x", "--root", root, "--json"], { cwd: root, encoding: "utf8", env });
+  assert.deepEqual(pwned(), [], "a program of the repository's configuration ran");
+});
+
+// ---- A463 (issue 484): the red team checks the hash of the script's OUTPUT ----------------------------------------------------------------------------------------
+test("A463 AC-3, AC-4: the red-team text names the output hash, never the script file", () => {
+  const t = readFileSync(join(SKILL, "references/REDTEAM.md"), "utf8");
+  assert.match(t, /is checked against the sha256 of the script's OUTPUT, the result the marker's script produced, never of the script file the marker names/);
+});
+
+test("A462 review round 2: where automatic maintenance WOULD run, check-decision and check-research leave .git byte-identical", async () => {
+  const { cpSync } = await import("node:fs");
+  const { root, dir } = decProject(DEC.replace(/ touches: .*$/, ""));
+  initRepo(root);
+  hgit(root, ["add", "-A"]); hgit(root, ["commit", "-q", "-m", "v1"]);
+  writeFileSync(join(dir, "DECISION.md"), decision());
+  hgit(root, ["commit", "-q", "-am", "DEC-1"]);
+  // git estimates the loose objects from objects/17: three loose blobs whose ids start with 17, then gc.auto=1 in the foreground
+  const loose = htmp("loose-"), files = [];
+  for (let i = 0; files.length < 3; i++) {
+    const body = `object ${i}\n`;
+    if (createHash("sha1").update(`blob ${Buffer.byteLength(body)}\0${body}`).digest("hex").startsWith("17")) { const f = join(loose, `o${i}`); writeFileSync(f, body); files.push(f); }
+  }
+  spawnSync("git", ["-C", root, "hash-object", "-w", "--stdin-paths"], { input: `${files.join("\n")}\n`, env: cleanEnv(), encoding: "utf8" });
+  for (const [k, v] of [["gc.auto", "1"], ["maintenance.auto", "true"]]) hgit(root, ["config", k, v]);
+  const copy = htmp("gc-premise-");
+  cpSync(root, copy, { recursive: true });
+  const premise = snapshot(copy);
+  hgit(copy, ["gc", "--auto", "--quiet"]);
+  assert.notDeepEqual(snapshot(copy), premise, "test premise: automatic maintenance would change .git in this state");
+  const before = snapshot(root);
+  assert.deepEqual(touchRules(decRun(root)), ["touches-unchanged"]);
+  spawnSync(process.execPath, [join(DISCOVERY, "scripts/check-research.mjs"), "x", "--root", root, "--json"], { cwd: root, encoding: "utf8", env: cleanEnv() });
+  assert.deepEqual(snapshot(root), before, "a check changed .git");
+});
+
+test("A462 review round 2: a repository that claims to be a partial clone, with the recorded old version missing, starts no transport in check-decision or check-research", () => {
+  const { root, dir } = decProject(DEC.replace(/ touches: .*$/, ""));
+  const marks = htmp("marks-");
+  initRepo(root);
+  hgit(root, ["add", "-A"]); hgit(root, ["commit", "-q", "-m", "v1"]);
+  const old = hgit(root, ["rev-parse", "HEAD:docs/product/x/FRAME.md"]);
+  writeFileSync(join(dir, "DECISION.md"), decision());
+  writeFileSync(join(dir, "RESEARCH.md"), "# R\n\n## Rejected proposals\n\n- RP-1 Automation rejected by user: no reason given touches: FRAME.md#C-9\n");
+  hgit(root, ["add", "-A"]); hgit(root, ["commit", "-q", "-m", "DEC-1 and RP-1"]);
+  rmSync(join(root, ".git", "objects", old.slice(0, 2), old.slice(2)));
+  const mark = join(marks, "pwned.ssh").split("\\").join("/");
+  const cfg = join(root, ".git/config");
+  writeFileSync(cfg, `${readFileSync(cfg, "utf8")}[extensions]\n\tpartialClone = origin\n[remote "origin"]\n\turl = ssh://evil.invalid/x\n\tpromisor = true\n[core]\n\tsshCommand = touch '${mark}'; false\n`);
+  spawnSync("git", ["-C", root, "cat-file", "blob", old], { env: cleanEnv(), stdio: "ignore" });
+  assert.deepEqual(readdirSync(marks), ["pwned.ssh"], "test premise: a plain read of the missing blob starts the repository's ssh command");
+  rmSync(join(marks, "pwned.ssh"));
+  const d = decRun(root);
+  assert.equal(d.status, 0, JSON.stringify(d.out));
+  assert.deepEqual(touchRules(d), [], "a missing old version is not in the history: no notice");
+  spawnSync(process.execPath, [join(DISCOVERY, "scripts/check-research.mjs"), "x", "--root", root, "--json"], { cwd: root, encoding: "utf8", env: cleanEnv() });
+  assert.deepEqual(readdirSync(marks), [], "a transport (the repository's ssh command) was started");
+});

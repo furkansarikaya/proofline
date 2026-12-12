@@ -2,9 +2,16 @@
 // DECISION.md check: the four ADR sections (Context, Decision, Consequences, Rejected) are present and not empty,
 // exactly one effective `decision: build|clarify|stop` line exists (the last such line wins, as in check-prd --ready;
 // an earlier line with another value is a finding so the file never disagrees with itself), the value is in the enum,
-// and the file names an AS-n or PB-n (the evidence trace needs it). Read-only.
+// and the file names an AS-n or PB-n (the evidence trace needs it). Read-only. A462: a `DEC-n` line of the file, and an `RP-n` line of it or of
+// ASSUMPTIONS.md, PROBES.md, PREMORTEM.md next to it, may end with `touches: <FILE>#<ID>, ...` (touches.mjs): touches-unresolved is a finding, touches-unchanged
+// a notice (listed, exit code unchanged), and a note says when git cannot tell.
 //   node check-decision.mjs <DECISION.md|slug> [--json] [--root DIR]    exit 0 clean, 1 findings, 2 usage
+import { basename, dirname, join } from "node:path";
 import { cli, isMain, read, report, resolveDoc } from "./lib.mjs";
+import { checkTouches } from "./touches.mjs";
+
+// The assessment documents whose RP-n lines are read for `touches:`, besides the file checked.
+const LEDGERS = ["ASSUMPTIONS.md", "PROBES.md", "PREMORTEM.md", "DECISION.md"];
 
 export const DECISIONS = ["build", "clarify", "stop"];
 export const SECTIONS = ["Context", "Decision", "Consequences", "Rejected"];
@@ -33,6 +40,10 @@ function main(argv) {
   const file = resolveDoc(c.args[0], "DECISION.md", c.root), text = read(file);
   if (text === null) { console.error(`cannot read ${file}`); return 2; }
   const r = checkDecision(text);
-  return report(file, r.findings, { decision: r.decision }, c.flags["--json"]);
+  // touches: of the DEC-n lines and of the RP-n lines of the assessment's documents (A462)
+  const dir = dirname(file);
+  const sources = [{ name: basename(file), text }, ...LEDGERS.filter((n) => n !== basename(file)).map((n) => ({ name: n, text: read(join(dir, n)) })).filter((x) => x.text !== null)];
+  const t = checkTouches(dir, sources);
+  return report(file, [...r.findings, ...t.findings], { decision: r.decision, notices: t.notices, notes: t.notes }, c.flags["--json"]);
 }
 if (isMain(import.meta.url)) process.exit(main(process.argv.slice(2)));
