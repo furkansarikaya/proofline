@@ -167,7 +167,7 @@ test('F3: a file that only sits in a folder named like a migration, or any .sql 
   solo(d, 'GREEN', 'pass', 'impl.txt', 'impl: lookup returns the stored value', 'impl.txt,impl_test.txt');
   const r = A(d, ['handoff', 'LC', 'IMPLEMENTED']);
   expectMsg('IMPLEMENTED without RED/GREEN for files the narrow set does not name', 'missing valid RED+GREEN', r);
-  for (const p of keep) assert.ok(r.text.includes(p), `${p} lost its test demand: ${r.text}`);
+  for (const p of keep) assert.ok(r.text.split('; note:')[0].includes(p), `${p} lost its test demand: ${r.text}`);   // the missing list, not a note line (A473)
   assert.ok(!r.text.includes('note: no test asked for these migration files'), r.text);
 });
 

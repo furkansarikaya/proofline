@@ -13,7 +13,7 @@ One rule: **a test that never failed for the right reason proves nothing.**
 
 Role: Implementer. Output: the change inside the plan's scope, `tdd.json` (the cycle ledger), and recorded RED/GREEN/REFACTOR evidence.
 
-Talk to the user in their language. Machine files (`tdd.json`, `ledger.md`, evidence fields) are English; identifiers, paths, commands and enum values are never translated.
+Talk to the user in their language. Machine files (`tdd.json`, `ledger.md`, evidence fields) are English (identifiers: shared rule 11).
 
 **Bundled paths.** `references/`, `assets/`, `schema/`, `scripts/` resolve relative to the directory containing this `SKILL.md`.
 
@@ -54,7 +54,7 @@ Talk to the user in their language. Machine files (`tdd.json`, `ledger.md`, evid
    5. Hollow check in a worktree ([HOLLOW.md](references/HOLLOW.md)). Passing test there -> back to 3.1.
    6. Record GREEN with the duration (`green.duration_ms`, `duration_source`, `duration_excerpt` in `tdd.json`). Optionally refactor with the suite green and record REFACTOR.
 4. **Ledger and `tdd.json`** ([schema](schema/tdd.schema.json)) are written per cycle, before the next cycle starts.
-5. **Validate.** `node <skill-dir>/scripts/validate-tdd.mjs <tdd.json> --scope <path:AC-1+AC-2,path,...>` (criteria after the path, from the plan's scope); exit 0 required. Without Node, check [RED.md](references/RED.md#5-validation-rules) by hand and say so.
+5. **Validate.** `node <skill-dir>/scripts/validate-tdd.mjs <tdd.json> --scope <path:AC-1+AC-2,path,...>` (criteria after the path, from the plan's scope; only paths that need a cycle); exit 0 required. Without Node, check [RED.md](references/RED.md#5-validation-rules) by hand and say so.
 6. **Clean up** the worktree (path recorded before use; removed on resume), verify the user's tree holds only scope changes.
 7. **Report.** Per path: test, RED reason (one line), GREEN command, hollow-check result, refactor note. Standalone: name the output path. Final question or the result header.
 

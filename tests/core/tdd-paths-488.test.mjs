@@ -164,6 +164,7 @@ function projectCtx(marker) {
 }
 
 // marker, path, test code (the kind), test side (worker evidence), strict test (the visual decisions). The parent values (2f5fc86e) and the reason of every change are in A456.
+// A473: `src/test/java/...` is strict test code now (jvm test_paths `**/src/test/**`), and nested pytest files (`**/tests/**/test_*.py`) are listed; `lib/test_mode.py` stays no strict test.
 const TABLE = [
   ['App.csproj', 'App.Tests/MenuServiceShould.cs', 1, 1, 1], ['App.csproj', 'App.Tests.Common/Fakes.cs', 1, 1, 1], ['App.csproj', 'src/App.UnitTests/PriceShould.cs', 1, 1, 1],
   ['App.csproj', 'Menu.Api.IntegrationTests/Program.cs', 1, 1, 1], ['App.csproj', 'src/App.FunctionalTests/Pay.cs', 1, 1, 1],
@@ -174,9 +175,9 @@ const TABLE = [
   ['Gemfile', 'spec/models/menu_spec.rb', 1, 1, 1], ['Gemfile', 'spec/support/factories.rb', 1, 1, 1], ['Gemfile', 'spec/spec_helper.rb', 1, 1, 1], ['Gemfile', 'spec/rails_helper.rb', 1, 1, 1],
   ['Gemfile', 'spec/factories/menu.rb', 0, 1, 1], ['Gemfile', 'spec/lib/payments.rb', 0, 1, 1], ['Gemfile', 'spec/migrations/add_menu_spec.rb', 1, 1, 1], ['Gemfile', 'app/models/menu.rb', 0, 0, 0],
   ['Gemfile', 'test/dummy/db/migrate/20240101000000_create_menus.rb', 1, 1, 1], ['Gemfile', 'db/migrate/20240101_add_menu.rb', 0, 0, 0],
-  ['pyproject.toml', 'app/tests.py', 1, 1, 1], ['pyproject.toml', 'lib/app/tests.py', 1, 1, 1], ['pyproject.toml', 'app/conftest.py', 1, 1, 1], ['pyproject.toml', 'tests/test_menu.py', 1, 1, 1],
+  ['pyproject.toml', 'app/tests.py', 1, 1, 1], ['pyproject.toml', 'lib/app/tests.py', 1, 1, 1], ['pyproject.toml', 'app/conftest.py', 1, 1, 1], ['pyproject.toml', 'tests/test_menu.py', 1, 1, 1], ['pyproject.toml', 'pkg/tests/test_menu.py', 1, 1, 1], ['pyproject.toml', 'lib/test_mode.py', 1, 1, 0],
   ['pyproject.toml', 'tests/migrations/0001_initial.py', 1, 1, 1], ['pyproject.toml', 'app/migrations/0001_initial.py', 0, 0, 0], ['pyproject.toml', 'app/latest/views.py', 0, 0, 0], ['pyproject.toml', 'src/attestation.py', 0, 0, 0],
-  ['build.gradle', 'src/integrationTest/java/com/x/MenuIT.java', 1, 1, 1], ['build.gradle', 'src/testFixtures/java/X.java', 1, 1, 1], ['build.gradle', 'src/test/java/com/x/MenuTest.java', 1, 1, 0],
+  ['build.gradle', 'src/integrationTest/java/com/x/MenuIT.java', 1, 1, 1], ['build.gradle', 'src/testFixtures/java/X.java', 1, 1, 1], ['build.gradle', 'src/test/java/com/x/MenuTest.java', 1, 1, 1],
   ['build.gradle', 'src/main/java/com/x/Latest.java', 0, 0, 0], ['build.gradle', 'src/main/kotlin/com/x/ApiSpec.kt', 0, 0, 0],
   ['Cargo.toml', 'src/menu/tests.rs', 0, 0, 0], ['Cargo.toml', 'tests.rs', 0, 0, 0], ['Cargo.toml', 'tests/integration.rs', 1, 1, 1], ['Cargo.toml', 'src/attestation.rs', 0, 0, 0], ['Cargo.toml', 'benches/x.rs', 0, 0, 0],
   ['go.mod', 'menu_test.go', 1, 1, 1], ['go.mod', 'testdata/x.go', 1, 1, 1], ['go.mod', 'internal/menu/menu.go', 0, 0, 0], ['go.mod', 'internal/testutil/db.go', 0, 0, 0],

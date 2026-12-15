@@ -11,6 +11,7 @@ import { test } from 'node:test';
 import { A, accepted, cleanEnv, commitAll, expectMsg, git } from '../lib/harness.mjs';
 import { Context } from '../../control-plane/agents/scripts/core/context.mjs';
 import { manifestExemptNote, manifestFile, testCodeExemptNote } from '../../control-plane/agents/scripts/core/signals.mjs';
+import { evidenceExemptKind } from '../../control-plane/agents/scripts/core/testpaths.mjs';
 import { skillValidator } from '../../control-plane/agents/scripts/core/resultutil.mjs';
 import { RUN, frozen, pv, rebase, repoRoot, rrun, snap, wr } from './risk-s1-lib.mjs';
 
@@ -22,6 +23,8 @@ const HELPERS = ['tests/App.Tests/TestHost.cs', 'tests/App.Tests/WebAppFactory.c
 const MANIFESTS = ['src/Menu/Menu.csproj', 'tests/App.Tests/App.Tests.csproj', 'Directory.Packages.props', 'App.slnx'];
 const TEST_NOTE = 'note: no test asked for these test files (test code is proved through the RED and GREEN of the product path it covers): ';
 const MANIFEST_NOTE = 'note: no test asked for these manifests: ';
+/** Product files with test-like names or folders (PRODUCT_LOOKALIKES of tests/core/sibling-tests-in-scope.test.mjs, plus the shapes of the A473 review): they keep their demand. */
+const PRODUCT_LOOKALIKES = ['app/test/page.tsx', 'src/components/SpeedTest.tsx', 'scripts/test_deploy.sh', 'app/api/test/route.ts', 'src/app/test/page.tsx', 'src/ABTest.tsx', 'lib/test_mode.py'];
 
 /**
  * A frozen standalone COMPLEX run whose base holds FILES and whose plan scope is exactly SCOPE (no tdd_exemption on any path). @param {Record<string, string>} files @param {string[]} scope
@@ -77,9 +80,10 @@ test('516 AC-6, 517 AC-5: the same with the product file left out fails, and nam
   assert.ok(v.text.includes(MANIFEST_NOTE) && v.text.includes(TEST_NOTE), `the refusal still names the exempt paths: ${v.text}`);
 });
 
-test('517 AC-4, 516 AC-3: a configuration file, a lock file and a Dockerfile in the scope still ask for RED and GREEN', () => {
-  const keep = ['src/Menu/appsettings.Production.json', 'src/Menu/packages.lock.json', 'Dockerfile'];
-  const files = { ...GH25, 'src/Menu/appsettings.Production.json': '{ "Menu": { "Size": 2 } }\n', 'src/Menu/packages.lock.json': '{ "version": 1 }\n', Dockerfile: 'FROM scratch\n' };
+test('517 AC-4, 516 AC-3: a configuration file, a lock file, a Dockerfile, a risky CI file, a script and a product file with a test-like name in the scope still ask for RED and GREEN', () => {
+  const keep = ['src/Menu/appsettings.Production.json', 'src/Menu/packages.lock.json', 'Dockerfile', '.github/workflows/ci.yml', 'scripts/test_deploy.sh', 'src/app/test/page.tsx'];
+  const files = { ...GH25, 'src/Menu/appsettings.Production.json': '{ "Menu": { "Size": 2 } }\n', 'src/Menu/packages.lock.json': '{ "version": 1 }\n', Dockerfile: 'FROM scratch\n',
+    '.github/workflows/ci.yml': 'on: push\n', 'scripts/test_deploy.sh': '#!/bin/sh\necho deploy\n', 'src/app/test/page.tsx': 'export default function Page() { return null; }\n' };
   const d = run(files, [PRODUCT, TEST_CLASS, ...MANIFESTS, ...keep]);
   accepted(ev(d, 'RED', `${PRODUCT},${TEST_CLASS}`), 'RED');
   touch(d, [PRODUCT, ...keep.filter((p) => p !== 'Dockerfile')]);
@@ -106,18 +110,17 @@ test('517 AC-5: the same shape in a Python project (pyproject.toml and requireme
   assert.ok(v.out.includes(`${TEST_NOTE}tests/conftest.py tests/test_service.py\n`), v.out);
 });
 
-test('517 AC-1: GREEN and REFACTOR of a manifest or a test helper alone are not refused for lacking RED; a change to them alone is no implementation change for a GREEN', () => {
+test('517 AC-1: GREEN and REFACTOR of a manifest or a test helper alone are not refused for lacking RED; after RED a test-only change is no implementation change, a manifest change still is (unchanged)', () => {
   const d = run(GH25, [PRODUCT, TEST_CLASS, ...HELPERS, ...MANIFESTS]);
   touch(d, ['src/Menu/Menu.csproj', HELPERS[0]]);
   accepted(ev(d, 'GREEN', `src/Menu/Menu.csproj,${HELPERS[0]}`), 'GREEN of a manifest and a helper without RED');
   accepted(ev(d, 'REFACTOR', `Directory.Packages.props,${HELPERS[1]}`), 'REFACTOR of a manifest and a helper without RED or GREEN');
   accepted(ev(d, 'RED', `${PRODUCT},${TEST_CLASS}`), 'RED');
-  touch(d, ['src/Menu/Menu.csproj', 'App.slnx', TEST_CLASS, ...HELPERS]);
-  const r = ev(d, 'GREEN', `${PRODUCT},${TEST_CLASS}`);
-  expectMsg('GREEN after a manifest and test-only change', `no implementation file changed since the RED record for ${PRODUCT}`, r);
-  assert.ok(r.text.includes(MANIFEST_NOTE), `the refusal names the manifests: ${r.text}`);
-  touch(d, [PRODUCT]);
-  accepted(ev(d, 'GREEN', `${PRODUCT},${TEST_CLASS}`), 'GREEN after the product change');
+  touch(d, [TEST_CLASS, ...HELPERS]);
+  expectMsg('GREEN after a test-only change', `no implementation file changed since the RED record for ${PRODUCT}`, ev(d, 'GREEN', `${PRODUCT},${TEST_CLASS}`));
+  // fix round 1 (review S3): the GREEN-after-change check keeps its pre-A473 meaning for a manifest: a build change after RED counts as an implementation change
+  touch(d, ['src/Menu/Menu.csproj']);
+  accepted(ev(d, 'GREEN', `${PRODUCT},${TEST_CLASS}`), 'GREEN after a manifest change');
 });
 
 test('516 AC-4: a run of test files and manifests only needs no worker evidence, and still keeps REVIEW_TESTS and VERIFY before CODE_DONE', () => {
@@ -174,4 +177,21 @@ test('A473 (as A455 F6): at the verifier\'s submit a criterion of manifests only
   wr(d, `${RUN}/PLAN.md`, plan(`  - path: ${PRODUCT}\n    criteria: [AC-1]\n`));
   const p = skillValidator(ctxOf(), 'LC', 'verifier', '', 'reports/VERIFY.md');
   assert.equal(p.rc, 1); assert.match(p.text, /requires tdd_exemption/);
+  // fix round 1 (security F2): a criterion mapped only to test code is not granted an exemption: it still needs a test reference, not a bare command
+  wr(d, `${RUN}/PLAN.md`, `---\nscope:\n  - path: ${TEST_CLASS}\n    criteria: [AC-1]\n---\n# Plan: LC\n`);
+  const q = skillValidator(ctxOf(), 'LC', 'verifier', '', 'reports/VERIFY.md');
+  assert.equal(q.rc, 1, `a test file was granted a tdd_exemption: ${q.text}`); assert.match(q.text, /requires tdd_exemption/);
+});
+
+test('A473 fix round 1: test code is only the strict test shapes; a product file with a test-like name keeps its demand; a manifest wins over a test-like name', () => {
+  const d = realpathSync.native(rrun('COMPLEX', ''));
+  for (const [f, t] of Object.entries(GH25)) wr(d, f, t);
+  wr(d, 'pyproject.toml', '[project]\nname = "menu"\n'); wr(d, 'go.mod', 'module menu\n'); wr(d, 'build.gradle', 'plugins { id "java" }\n');
+  commitAll(d, 'base');
+  const c = new Context({ env: cleanEnv({}), cwd: d, scriptPath: path.join(d, '.agents/scripts/agent.sh'), stdout: { write() {} }, stderr: { write() {} } }, path.join(d, '.agents/scripts/agent.sh'));
+  for (const p of PRODUCT_LOOKALIKES) assert.equal(evidenceExemptKind(c, p), '', `${p} lost its demand`);
+  for (const p of [TEST_CLASS, ...HELPERS, 'src/App.Tests/TestHost.cs', 'pkg/tests/test_menu.py', 'pkg/tests/unit/menu_test.py', 'tests/conftest.py', 'internal/menu/menu_test.go', 'src/menu.test.js', 'tests/helpers/db.js', 'app/src/test/java/a/MenuTest.java'])
+    assert.equal(evidenceExemptKind(c, p), 'test', `${p} is test code`);
+  for (const p of ['App.Tests.slnx', 'tests/App.Tests/App.Tests.csproj', ...MANIFESTS]) assert.equal(evidenceExemptKind(c, p), 'manifest', `${p} is a manifest`);
+  assert.equal(evidenceExemptKind(c, PRODUCT), '');
 });

@@ -130,7 +130,7 @@ Implements the frozen plan inside its scope with recorded RED, GREEN and REFACTO
 - Sandbox: workspace-write
 - Tier floor: 2
 - Timeout: 3600 s
-- Stop condition: Stops when every non-exempt scope path has valid RED and GREEN evidence and the assignment's tests pass, or at the first need outside frozen scope.
+- Stop condition: Stops when every scope path that needs a cycle has valid RED and GREEN evidence and the assignment's tests pass, or at the first need outside frozen scope.
 
 | Profile | Claude model | Codex model | Effort |
 |---|---|---|---|
