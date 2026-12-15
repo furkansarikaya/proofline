@@ -31,7 +31,7 @@ import { requireRun, runDir } from './runs.mjs';
 import { expandWords } from './shellglob.mjs';
 import { evidenceExemptKind, testSidePath } from './testpaths.mjs';
 import { runSecretScan } from './secretscan.mjs';
-import { exemptedPath, verifyFreeze } from './commands/verify.mjs';
+import { evidenceGapNotice, exemptedPath, verifyFreeze } from './commands/verify.mjs';
 import { headSha } from './git.mjs';
 import { greenCommandRule, greenRecords, measureRequired } from './testmeasure.mjs';
 import { evidenceRepairPlan, evidenceRepairRun } from './evidencerepair.mjs';
@@ -296,7 +296,8 @@ function recordEvidence(ctx, id, dir, topology, phase, result, stdin, quiet = fa
   try { size = statSync(out).size; } catch { /* none */ }
   if (size === 0) { rmSync(out, { force: true }); fail(`worker evidence file was not actually written (empty or missing after redirect): ${out}`); }
   ctx.forget('file:');
-  if (!quiet) ctx.out(`worker evidence recorded: ${id} ${phase}-${seq} (${result})\n${notes}`);
+  // A474 (issue 518): every record names the changed scope paths that still have no RED (information only: nothing is refused or written by it)
+  if (!quiet) ctx.out(`worker evidence recorded: ${id} ${phase}-${seq} (${result})\n${notes}${evidenceGapNotice(ctx, id)}`);
   return 0;
 }
 

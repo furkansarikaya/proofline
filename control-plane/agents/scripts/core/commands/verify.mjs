@@ -11,7 +11,7 @@ import { bytes } from '../config.mjs';
 import { fail, unsupported } from '../errors.mjs';
 import { baselineFingerprint, hashFile, knowledgeGatedPrefix, pathFingerprint } from '../fingerprint.mjs';
 import { createHash } from 'node:crypto';
-import { git, isAncestor, sortUnique, trackedPaths, untrackedPaths } from '../git.mjs';
+import { cQuote, diffNames, git, isAncestor, sortUnique, trackedPaths, untrackedPaths } from '../git.mjs';
 import { verifyLifecycleGates, taskPatchFingerprint } from '../gates.mjs';
 import { boundNames, listNames } from '../ledger.mjs';
 import {
@@ -578,6 +578,42 @@ export function workerEvidenceMissing(ctx, id) {
     if (!(redOk && greenOk)) missing += ` ${p}`;
   }
   return { enforced: true, topology, expected, missing, exempt };
+}
+
+/** At most this many paths are printed in the evidence-gap notice; the rest are counted (`and N more`, the A403 sibling-test warning's bound). */
+const GAP_SHOWN = 10;
+
+/**
+ * A474 (issue 518): the ONE notice line naming each scope path that differs from the run's base (`git diff BASE` plus the untracked files, the comparison of signals `changedInfo`),
+ * has no tdd_exemption, is not exempt by the trusted data (testpaths `evidenceExemptKind`: a migration file, strict test code, a build manifest; A455, A473) and has no valid RED
+ * record of the expected role yet, with the recording command and the A198 way for code already written; '' when there is none or the policy asks no worker evidence. Read from the
+ * scope, the base and the records only, never from an agent's statement. It refuses nothing and writes nothing: printed with every worker-evidence record, an implementer's BLOCKED or
+ * NEEDS_INPUT submit and the lead's `next` after one; DONE and IMPLEMENTED keep their refusal (`workerEvidenceMissing`, A332).
+ * @param {Context} ctx @param {string} id @returns {string}
+ */
+export function evidenceGapNotice(ctx, id) {
+  const dir = runDir(ctx, id);
+  if (!sectionKeyPresent(ctx, dir, 'worker_evidence', 'required')) return '';
+  let topology = sectionValue(ctx, dir, 'execution', 'topology');
+  if (topology !== 'standalone' && topology !== 'orchestrated') topology = ctx.config().get('default_topology', '');
+  if (topology !== 'standalone' && topology !== 'orchestrated') return '';
+  const expected = topology === 'standalone' ? 'lead' : 'implementer';
+  const sc = planScope(ctx, dir);
+  if (!sc.ok) return '';
+  const b = sectionValue(ctx, dir, 'repository', 'base_sha');
+  const changed = new Set([...diffNames(ctx, b === '' || b === 'PENDING' ? 'HEAD' : b), ...untrackedPaths(ctx)]);
+  const plan = fileLines(ctx, `${dir}/PLAN.md`);
+  const evdir = `${dir}/worker-evidence`;
+  const red = listNames(evdir, /^RED-.*\.yaml$/).map((n) => `${evdir}/${n}`);
+  /** @type {string[]} */ const gap = [];
+  for (const p of shellWords(ctx, scopePaths(sc.rows))) {
+    if (!changed.has(p) || gap.includes(p) || exemptedPath(plan, p) !== '' || evidenceExemptKind(ctx, p) !== '') continue;
+    if (!red.some((f) => evidenceCovers(ctx, f, p) && validEvidenceFile(ctx, id, dir, f, expected))) gap.push(p);
+  }
+  if (gap.length === 0) return '';
+  const shown = gap.slice(0, GAP_SHOWN);
+  const more = gap.length > GAP_SHOWN ? ` and ${gap.length - GAP_SHOWN} more` : '';
+  return `note: changed scope paths without a RED record yet (A474, information only; DONE is refused until each has RED and GREEN): ${shown.map(cQuote).join(' ')}${more}; ${workerEvidenceHowTo(id, shown.join(','))}. Code written before its RED: save the file to scratch, put it back to the base content (git show <base>:<path>, or a failing stub for a new file; never delete a file), record RED, restore it, record GREEN, all in one turn (A198)\n`;
 }
 
 /** @param {Context} ctx @param {string} id */
