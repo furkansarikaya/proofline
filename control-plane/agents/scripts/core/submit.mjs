@@ -15,7 +15,7 @@ import { ProoflineError, fail } from './errors.mjs';
 import { gateFingerprint, hashFile } from './fingerprint.mjs';
 import { languageFailText, languageScanFiles } from './language.mjs';
 import { oneLine, readStdin } from './lifeutil.mjs';
-import { migrationExemptNote, pipelineClass, riskFocusRole } from './signals.mjs';
+import { evidenceExemptNotes, pipelineClass, riskFocusRole } from './signals.mjs';
 import { recordText } from './record.mjs';
 import { fileText, gateField, ledgerRows, textLines } from './records.mjs';
 import { NOT_MUTATED_EVIDENCE, NOT_MUTATED_TEXT, carriedWaiversForRows, gatesDir, taskPatchFingerprint, testReviewClock, testReviewMinutesCap } from './gates.mjs';
@@ -444,8 +444,8 @@ export function submitResult(ctx, id, args) {
       /** @type {ReturnType<typeof workerEvidenceMissing> | null} */ let w = null;
       try { w = workerEvidenceMissing(ctx, id); } catch (e) { if (!(e instanceof ProoflineError)) throw e; }
       if (w && w.enforced && w.expected === 'implementer' && w.missing !== '') {
-        const note = migrationExemptNote(w.exempt);
-        submitFail(`DONE needs worker evidence first: no valid RED+GREEN record for:${w.missing}. ${workerEvidenceHowTo(id, w.missing.trim().split(' ').join(','))}. Then submit DONE again (a TDD exemption in PLAN.md replaces it for an exempt path)${note === '' ? '' : `; ${note.trim()}`}`);
+        const note = evidenceExemptNotes(w.exempt);
+        submitFail(`DONE needs worker evidence first: no valid RED+GREEN record for:${w.missing}. ${workerEvidenceHowTo(id, w.missing.trim().split(' ').join(','))}. Then submit DONE again (a TDD exemption in PLAN.md replaces it for an exempt path)${note === '' ? '' : `; ${note.trim().split('\n').join('; ')}`}`);
       }
     }
     if (role === 'verifier' && res !== 'BLOCKED' && res !== 'NEEDS_INPUT') { const m = verifyDesignSync(ctx, id); if (m !== '') submitFail(m); }

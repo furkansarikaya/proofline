@@ -15,7 +15,7 @@ import { addStanding } from './standing.mjs';
 import { measureBinding, measureRows, measureWhere } from './standingmeasure.mjs';
 import { recordSurvivors } from './survivors.mjs';
 import { findingWaiverKey, gateFocus, gateOwner, gateStatus, notMutatedFinding, resolveTopology, taskPatchFingerprint } from './gates.mjs';
-import { migrationExemptNote, migrationFile, taskChangedPaths } from './signals.mjs';
+import { evidenceExemptNotes, manifestExemptNote, manifestFile, migrationExemptNote, migrationFile, taskChangedPaths } from './signals.mjs';
 import { gateDefaultArtifact, gatePreconditions, validGateName, writeGate } from './gatewrite.mjs';
 import { artifactAllowed, artifactPaths } from './resultutil.mjs';
 import { scopeEntryPaths } from './reopen.mjs';
@@ -29,7 +29,7 @@ import { ledgerToken } from './questions.mjs';
 import { evidenceTargets, fieldOf, fileLines, fileText, gateField, gatesEnforced, planScope, scopePaths, authorizedPath, sectionValue } from './records.mjs';
 import { requireRun, runDir } from './runs.mjs';
 import { expandWords } from './shellglob.mjs';
-import { testSidePath } from './testpaths.mjs';
+import { evidenceExemptKind, testSidePath } from './testpaths.mjs';
 import { runSecretScan } from './secretscan.mjs';
 import { exemptedPath, verifyFreeze } from './commands/verify.mjs';
 import { headSha } from './git.mjs';
@@ -84,7 +84,8 @@ export function secretScanCommand(ctx, args) {
 // ---- worker-evidence -----------------------------------------------------------------------------------------------------------------
 
 /**
- * `green_after_change OLD NEW`. A455: a migration file (`mig`) is neither a test nor the implementation file the cycle must change; its change counts for nothing here. A456 (issue 488
+ * `green_after_change OLD NEW`. A455: a migration file (`mig`) is neither a test nor the implementation file the cycle must change; its change counts for nothing here; A473: nor
+ * does a build manifest's (the caller passes both kinds as `mig`). A456 (issue 488
  * C-5): the test side is testpaths.mjs `testSidePath` (`side`), the ONE test-path rule plus the test-data folders; the regular expression that stood here (`LoadTest.Core/` was a test,
  * `App.Tests/` and `spec/models/x_spec.rb` were not) is gone.
  * @param {string} old @param {string} snapshot @param {(p: string) => boolean} mig @param {(p: string) => boolean} side
@@ -239,25 +240,31 @@ function recordEvidence(ctx, id, dir, topology, phase, result, stdin, quiet = fa
   const snapshot = scopeSnapshot(ctx, scopePaths(sc.rows));
   const plan = fileLines(ctx, `${dir}/PLAN.md`);
   const side = (/** @type {string} */ p) => testSidePath(ctx, p);   // A456 (issue 488 C-5): the ONE test-path rule plus the test-data folders
-  const mig = (/** @type {string} */ p) => migrationFile(ctx, p);   // A455 (issue 488 B-5): a migration file needs no RED and is not the file a GREEN must have changed
-  const migNote = migrationExemptNote(expandWords(scopePaths(sc.rows).join('\n'), ctx.cwd).filter((p) => exemptedPath(plan, p) === '' && mig(p)));   // the scope's migration files, named in the answer (A455)
+  // A455 (issue 488 B-5): a migration file needs no RED and is not the file a GREEN must have changed; A473 (issue 517): nor is a build manifest (`free`). A473 (issue 516): test
+  // code needs no RED of its own either (`kind`), and stays on the test side of the GREEN-after-change check (`side`)
+  const free = (/** @type {string} */ p) => migrationFile(ctx, p) || manifestFile(ctx, p);
+  const kind = (/** @type {string} */ p) => evidenceExemptKind(ctx, p);
+  /** @type {import('./signals.mjs').EvidenceExempt} */ const exempt = { migration: [], test: [], manifest: [] };
+  for (const p of expandWords(scopePaths(sc.rows).join('\n'), ctx.cwd)) { const k = exemptedPath(plan, p) === '' ? kind(p) : ''; if (k !== '') exempt[k].push(p); }
+  const notes = evidenceExemptNotes(exempt);   // the scope's exempt paths, named in the answer (A455, A473)
+  const freeNotes = (migrationExemptNote(exempt.migration) + manifestExemptNote(exempt.manifest)).trim().split('\n').filter((l) => l !== '').join('; ');
   if (phase === 'GREEN' || phase === 'REFACTOR') {
     for (const p of targets) {
-      if (exemptedPath(plan, p) !== '' || mig(p)) continue;
+      if (exemptedPath(plan, p) !== '' || kind(p) !== '') continue;
       const red = latestEvidence(ctx, evdir, 'RED', p);
       if (red === '') fail(`${phase} evidence rejected: no RED evidence for ${p} yet; record RED (the failing test, before the fix) first`);
       if (phase === 'GREEN') {
         const old = fieldOf(fileLines(ctx, red), 'scope_snapshot');
-        const sinceGreen = (/** @type {string} */ ph) => { const f = latestEvidence(ctx, evdir, ph, p); return f !== '' && implUnchangedSince(fieldOf(fileLines(ctx, f), 'scope_snapshot'), snapshot, mig, side); };
-        if (old !== '' && !greenAfterChange(old, snapshot, mig, side) && !sinceGreen('GREEN') && !sinceGreen('FIX')) {
-          fail(`GREEN evidence rejected: no implementation file changed since the RED record for ${p}; make the fix, then record GREEN. Your own work: record RED before the fix next time. A change that someone else left in the tree before you started: save the file to scratch, put it back to the base content (git show <base>:<path>, or a failing stub for a new file; never delete a file), record RED, restore it, record GREEN, all in one turn (A198)${migNote === '' ? '' : `; a migration file is no implementation file here: ${migNote.trim()}`}`);
+        const sinceGreen = (/** @type {string} */ ph) => { const f = latestEvidence(ctx, evdir, ph, p); return f !== '' && implUnchangedSince(fieldOf(fileLines(ctx, f), 'scope_snapshot'), snapshot, free, side); };
+        if (old !== '' && !greenAfterChange(old, snapshot, free, side) && !sinceGreen('GREEN') && !sinceGreen('FIX')) {
+          fail(`GREEN evidence rejected: no implementation file changed since the RED record for ${p}; make the fix, then record GREEN. Your own work: record RED before the fix next time. A change that someone else left in the tree before you started: save the file to scratch, put it back to the base content (git show <base>:<path>, or a failing stub for a new file; never delete a file), record RED, restore it, record GREEN, all in one turn (A198)${freeNotes === '' ? '' : `; a migration file or a manifest is no implementation file here: ${freeNotes}`}`);
         }
       } else if (latestEvidence(ctx, evdir, 'GREEN', p) === '' && latestEvidence(ctx, evdir, 'FIX', p) === '') fail(`REFACTOR evidence rejected: no GREEN evidence for ${p} yet`);
     }
   }
   // #265 package B (A275): a run started with the measure=1 stamp (sealed in its ledger) must report the duration of the new tests with every GREEN that
   // covers a non-exempt path. A run started before the stamp existed keeps the optional field.
-  if (phase === 'GREEN' && !durationsGiven && measureRequired(ctx, id) && targets.some((p) => exemptedPath(plan, p) === '' && !mig(p))) {
+  if (phase === 'GREEN' && !durationsGiven && measureRequired(ctx, id) && targets.some((p) => exemptedPath(plan, p) === '' && !free(p))) {
     fail('GREEN evidence requires `test_durations: <test name>=<milliseconds>[; ...]` (the duration of each new test, read from the GREEN run output, never an estimate): this run was started with the test measurement (#265); a run started before it does not need the line');
   }
   if (phase === 'GREEN' && durationsGiven && durations === '') fail('test_durations is empty: name each new test with its measured milliseconds');
@@ -289,7 +296,7 @@ function recordEvidence(ctx, id, dir, topology, phase, result, stdin, quiet = fa
   try { size = statSync(out).size; } catch { /* none */ }
   if (size === 0) { rmSync(out, { force: true }); fail(`worker evidence file was not actually written (empty or missing after redirect): ${out}`); }
   ctx.forget('file:');
-  if (!quiet) ctx.out(`worker evidence recorded: ${id} ${phase}-${seq} (${result})\n${migNote}`);
+  if (!quiet) ctx.out(`worker evidence recorded: ${id} ${phase}-${seq} (${result})\n${notes}`);
   return 0;
 }
 

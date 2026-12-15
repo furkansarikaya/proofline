@@ -1,0 +1,13 @@
+{
+  "$comment": "Issues 516 and 517 (A473): the shape of a real .NET run (GH-25), cut down to one product file, one test class, two test helpers, two project files, the central package version file and the solution file. Kept as JSON so this repository itself holds no .NET marker file; the test writes each entry into its throwaway project.",
+  "files": {
+    "src/Menu/MenuService.cs": "namespace Menu;\n\npublic sealed class MenuService\n{\n    public int Count() => 0;\n}\n",
+    "src/Menu/Menu.csproj": "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFramework>net9.0</TargetFramework>\n  </PropertyGroup>\n</Project>\n",
+    "tests/App.Tests/MenuServiceTests.cs": "namespace App.Tests;\n\npublic sealed class MenuServiceTests\n{\n    [Fact]\n    public void Count_is_zero_for_an_empty_menu() => Assert.Equal(0, new Menu.MenuService().Count());\n}\n",
+    "tests/App.Tests/TestHost.cs": "namespace App.Tests;\n\ninternal static class TestHost\n{\n    public static string Root => System.AppContext.BaseDirectory;\n}\n",
+    "tests/App.Tests/WebAppFactory.cs": "namespace App.Tests;\n\npublic sealed class WebAppFactory\n{\n    public string Environment => \"Testing\";\n}\n",
+    "tests/App.Tests/App.Tests.csproj": "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <ProjectReference Include=\"../../src/Menu/Menu.csproj\" />\n  </ItemGroup>\n</Project>\n",
+    "Directory.Packages.props": "<Project>\n  <PropertyGroup>\n    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>\n  </PropertyGroup>\n</Project>\n",
+    "App.slnx": "<Solution>\n  <Project Path=\"src/Menu/Menu.csproj\" />\n  <Project Path=\"tests/App.Tests/App.Tests.csproj\" />\n</Solution>\n"
+  }
+}

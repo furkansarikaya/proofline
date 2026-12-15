@@ -20,7 +20,8 @@ import { fileText, gateField, sectionValue, textLines } from './records.mjs';
 import { configuredRuntime } from './execpolicy.mjs';
 import { inside, isLocalAbsolute, notRunRelative, realpathPosix } from './pathin.mjs';
 import { runDir } from './runs.mjs';
-import { migrationFile, riskSignals } from './signals.mjs';
+import { riskSignals } from './signals.mjs';
+import { evidenceExemptKind } from './testpaths.mjs';
 import { verifyCommandTimeout } from './timeouts.mjs';
 import { listNames } from './ledger.mjs';
 import { metricsJson, metricsLine } from './runend.mjs';
@@ -291,7 +292,8 @@ function nodeRun(ctx, args) {
 
 /**
  * A455: PLAN.md as validate-verify reads it at the verifier's submit: every scope entry whose path is a migration file (signals.mjs `migrationFile`, the trusted narrow set) and
- * that has no `tdd_exemption` gets one, the exemption the control plane grants it. The standalone skill run reads PLAN.md as written. @param {Context} ctx @param {string} text
+ * that has no `tdd_exemption` gets one, the exemption the control plane grants it. A473 (issues 516, 517): test code and a build manifest (testpaths.mjs `evidenceExemptKind`) get
+ * theirs the same way. The standalone skill run reads PLAN.md as written. @param {Context} ctx @param {string} text
  */
 export function migrationExemptPlan(ctx, text) {
   const lines = text.split('\n');
@@ -306,7 +308,11 @@ export function migrationExemptPlan(ctx, text) {
     if (!m) continue;
     let has = false;
     for (let j = i + 1; j < end && !/^ {2}- path: /.test(/** @type {string} */ (lines[j])); j++) if (/^ {4}tdd_exemption: /.test(/** @type {string} */ (lines[j]))) has = true;
-    if (!has && migrationFile(ctx, (m[1] ?? '').trim())) out.push('    tdd_exemption: "migration file: no test is asked for it, the data-design migration validation of REVIEW_DATA proves it (A455)"');
+    if (has) continue;
+    const kind = evidenceExemptKind(ctx, (m[1] ?? '').trim());
+    if (kind === 'migration') out.push('    tdd_exemption: "migration file: no test is asked for it, the data-design migration validation of REVIEW_DATA proves it (A455)"');
+    else if (kind === 'test') out.push('    tdd_exemption: "test code: it is proved through the RED and GREEN of the product path it covers (A473)"');
+    else if (kind === 'manifest') out.push('    tdd_exemption: "build manifest: no assertion can fail for it, the build and the review focuses check it (A473)"');
   }
   return out.join('\n');
 }

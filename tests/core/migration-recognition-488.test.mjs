@@ -168,7 +168,7 @@ test('F3: a file that only sits in a folder named like a migration, or any .sql 
   const r = A(d, ['handoff', 'LC', 'IMPLEMENTED']);
   expectMsg('IMPLEMENTED without RED/GREEN for files the narrow set does not name', 'missing valid RED+GREEN', r);
   for (const p of keep) assert.ok(r.text.includes(p), `${p} lost its test demand: ${r.text}`);
-  assert.ok(!r.text.includes('note: no test asked'), r.text);
+  assert.ok(!r.text.includes('note: no test asked for these migration files'), r.text);
 });
 
 test('F1, F3: the narrow sets come from the trusted definition: one honest file per listed ecosystem is a migration file, and a run worktree\'s edited copy exempts nothing', () => {

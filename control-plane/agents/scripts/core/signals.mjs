@@ -519,6 +519,14 @@ export function trustedMigrationSets(ctx) {
 }
 
 /**
+ * The ids of the ecosystems the project has (discover.mjs `presentEcosystems` on the project root over the TRUSTED definition), walked once per command and shared by the readers
+ * whose entries remove a demand (`trustedTestPaths`, A456; `trustedManifestGlobs`, A473); null when the walk fails. @param {Context} ctx @param {any} data the trusted definition (both callers read it through the one resolver) @returns {string[] | null}
+ */
+function trustedPresentIds(ctx, data) {
+  return ctx.once('eco-trusted-present', () => { try { return presentEcosystems(ctx.root, data); } catch { return null; } });
+}
+
+/**
  * A456 (issue 488 C-5, T10): the `test_paths` of the ecosystems the project has (discover.mjs `presentEcosystems` on the project root, the reader `command_env` uses), from the TRUSTED
  * definition, space-joined: the test layouts of an ecosystem by its own convention. They REMOVE a demand (a test path has no TDD demand, no scope count, no sibling lookup, and most
  * review gates skip it), so a run worktree's copy, which a role can edit, is never read, and a layout of an ecosystem the project does not have (`tests.py` in a Go project) never
@@ -528,7 +536,8 @@ export function trustedTestPaths(ctx) {
   return ctx.once('eco-trusted-test-paths', () => {
     const data = trustedDefinitionData(ctx);   // A458: through the one resolver of ecodata.mjs
     if (!data || !Array.isArray(data.ecosystems)) return '';
-    let ids; try { ids = presentEcosystems(ctx.root, data); } catch { return ''; }
+    const ids = trustedPresentIds(ctx, data);
+    if (ids === null) return '';
     /** @type {string[]} */ const out = [];
     for (const e of data.ecosystems) {
       if (!ids.includes(e?.id) || !Array.isArray(e.test_paths)) continue;
@@ -559,6 +568,60 @@ export function migrationFile(ctx, p) {
 export function migrationExemptNote(paths) {
   const u = [...new Set(paths)].sort();
   return u.length === 0 ? '' : `note: no test asked for these migration files (ecosystems.json migration_files and generated_paths; REVIEW_DATA's migration focus proves them, A455): ${u.map(cQuote).join(' ')}\n`;   // c-quoted: a path prints no raw control character
+}
+
+/**
+ * A473 (issue 517): the `manifests` and `solution_files` of the ecosystems the project has (discover.mjs `presentEcosystems` on the project root, as `trustedTestPaths`), from the
+ * TRUSTED definition, space-joined. They REMOVE the test demand (`manifestFile`), so a run worktree's copy, which a role can edit, is never read, and a manifest name of an ecosystem
+ * the project does not have (`package.json` in a .NET project) never applies. @param {Context} ctx @returns {string}
+ */
+export function trustedManifestGlobs(ctx) {
+  return ctx.once('eco-trusted-manifests', () => {
+    const data = trustedDefinitionData(ctx);   // A458: through the one resolver of ecodata.mjs
+    if (!data || !Array.isArray(data.ecosystems)) return '';
+    const ids = trustedPresentIds(ctx, data);
+    if (ids === null) return '';
+    /** @type {string[]} */ const out = [];
+    for (const e of data.ecosystems) {
+      if (!ids.includes(e?.id)) continue;
+      for (const key of ['manifests', 'solution_files']) {
+        if (!Array.isArray(e[key])) continue;
+        for (const val of e[key]) if (typeof val === 'string' && val !== '' && !/\s/.test(val) && !out.includes(val)) out.push(val);
+      }
+    }
+    return out.join(' ');
+  });
+}
+
+/**
+ * A473 (issue 517): a build manifest, a path the trusted `manifests` or `solution_files` of a present ecosystem match (`trustedManifestGlobs`): a project file, a central package
+ * version file, a solution file. No assertion can fail for it (reverting it breaks the build, and a compile error is no RED), so no RED or GREEN is asked for it and it is not the
+ * implementation file a GREEN must change; the review focuses, the risk signals, SECURITY and the plan's verification commands (the build) still read it. The callers print the
+ * paths they exempt (`manifestExemptNote`). @param {Context} ctx @param {string} p
+ */
+export function manifestFile(ctx, p) {
+  if (p.includes('\n')) return false;
+  const g = trustedManifestGlobs(ctx);
+  return g !== '' && pathMatches(p, g);
+}
+
+/** A473 (issue 517): the one line that names the scope's manifests exempted from the test demand ('' when none). @param {string[]} paths */
+export function manifestExemptNote(paths) {
+  const u = [...new Set(paths)].sort();
+  return u.length === 0 ? '' : `note: no test asked for these manifests: ${u.map(cQuote).join(' ')}\n`;
+}
+
+/** A473 (issue 516): the one line that names the scope's test code exempted from the test demand ('' when none). @param {string[]} paths */
+export function testCodeExemptNote(paths) {
+  const u = [...new Set(paths)].sort();
+  return u.length === 0 ? '' : `note: no test asked for these test files (test code is proved through the RED and GREEN of the product path it covers): ${u.map(cQuote).join(' ')}\n`;
+}
+
+/** @typedef {{ migration: string[], test: string[], manifest: string[] }} EvidenceExempt the scope paths the worker-evidence check asked no test for, by kind (A455, A473) */
+
+/** A473: the note lines of the paths the worker-evidence check exempted: migration files (A455), test code and manifests, in that order ('' when none). @param {EvidenceExempt} x */
+export function evidenceExemptNotes(x) {
+  return migrationExemptNote(x.migration) + testCodeExemptNote(x.test) + manifestExemptNote(x.manifest);
 }
 
 /** Verbatim copy of contract-proof's NOT_A_CONTRACT (risk-test asserts equality, A92). */

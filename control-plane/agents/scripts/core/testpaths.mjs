@@ -9,7 +9,7 @@
 //  - `testSidePath`: the test SIDE of a change for the GREEN-after-change check of worker-evidence: a test glob or a test-data folder (fixtures, testdata, snapshots, `test_*`
 //    folders), whatever the extension, so that a change to test data alone is never "an implementation file changed".
 //  - signals.mjs `strictTestPath` keeps its deliberately stricter generic part (A340: `ABTest.tsx` is product UI) and reads the same per-ecosystem data.
-import { migrationFile, ecosystemSets, trustedTestPaths } from './signals.mjs';
+import { manifestFile, migrationFile, ecosystemSets, trustedTestPaths } from './signals.mjs';
 import { caseMatch, pathMatches } from './shellglob.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -66,3 +66,16 @@ export function testFolderPath(ctx, p) { return pathMatches(p, testPathGlobs(ctx
 
 /** The test side of a change (GREEN-after-change, gatecmd.mjs): a test glob or a fixture / test-data folder, any extension. @param {Context} ctx @param {string} p */
 export function testSidePath(ctx, p) { return testPathMatch(ctx, p) || pathMatches(p, `${FIXTURE_GLOBS} ${TEST_DATA_DIRS}`); }
+
+/**
+ * A473 (issues 516 and 517): why the worker-evidence check asks no RED and no GREEN of a scope path without a plan `tdd_exemption`: `migration` (signals.mjs `migrationFile`, A455),
+ * `test` (`testCodePath`: test code and test helpers are proved through the RED and GREEN of the product path they cover, A456), `manifest` (signals.mjs `manifestFile`: a build
+ * manifest has no assertion that could fail), '' when the path needs its own cycle. Every set is read from the trusted definition. @param {Context} ctx @param {string} p
+ * @returns {'' | 'migration' | 'test' | 'manifest'}
+ */
+export function evidenceExemptKind(ctx, p) {
+  if (migrationFile(ctx, p)) return 'migration';
+  if (testCodePath(ctx, p)) return 'test';
+  if (manifestFile(ctx, p)) return 'manifest';
+  return '';
+}

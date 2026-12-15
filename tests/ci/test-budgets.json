@@ -1635,6 +1635,10 @@
     "tests/core/worktree-control-files-507.test.mjs": {
       "test_ms": 45000,
       "suite_ms": 90000
+    },
+    "tests/core/test-manifest-evidence-516.test.mjs": {
+      "test_ms": 8000,
+      "suite_ms": 40000
     }
   }
 }
