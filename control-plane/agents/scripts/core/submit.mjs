@@ -26,7 +26,7 @@ import {
   resultKind, riskFocusReport, skillValidator,
 } from './resultutil.mjs';
 import { gateDefaultArtifact } from './gatewrite.mjs';
-import { workerEvidenceHowTo, workerEvidenceMissing } from './commands/verify.mjs';
+import { evidenceGapNotice, workerEvidenceHowTo, workerEvidenceMissing } from './commands/verify.mjs';
 import * as proc from './proc.mjs';
 import { notRunRelative, reportNamesAgent } from './pathin.mjs';
 import { requireRun, runDir } from './runs.mjs';
@@ -594,6 +594,8 @@ export function submitResult(ctx, id, args) {
     const glabel = kind === 'gate' ? gate : '';
     submitStatus(ctx, [agent, 'ok', id, role, final, glabel, rec.raw, '']);
     ctx.out(`submitted: ${id} ${role} ${final}${glabel !== '' ? ` gate=${glabel}` : ''} (${rec.raw === '' ? 'no raw' : rec.raw})\n`);
+    // A474 (issue 518): an implementer that stops BLOCKED or NEEDS_INPUT learns which changed scope paths still have no RED (information only; DONE keeps its refusal, A332)
+    if (role === 'implementer' && (final === 'BLOCKED' || final === 'NEEDS_INPUT')) ctx.out(evidenceGapNotice(ctx, id));   // never throws a ProoflineError (it gives '' then)
     return 0;
   }
 

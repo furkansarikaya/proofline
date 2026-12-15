@@ -1639,6 +1639,10 @@
     "tests/core/test-manifest-evidence-516.test.mjs": {
       "test_ms": 8000,
       "suite_ms": 40000
+    },
+    "tests/core/evidence-gap-notice-518.test.mjs": {
+      "test_ms": 8000,
+      "suite_ms": 50000
     }
   }
 }

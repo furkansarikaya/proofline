@@ -10,7 +10,7 @@ import { existsSync, lstatSync, readdirSync, statSync } from 'node:fs';
 import { batchApproval } from './approvals.mjs';
 import { ciProgress } from './deliver.mjs';
 import { knowledgeDrift } from './commands/runcmds.mjs';
-import { workerEvidenceHowTo, workerEvidenceMissing } from './commands/verify.mjs';
+import { evidenceGapNotice, workerEvidenceHowTo, workerEvidenceMissing } from './commands/verify.mjs';
 import { approvalWaitO } from './approve.mjs';
 import { amendAccepts } from './reopen.mjs';
 import { ProoflineError } from './errors.mjs';
@@ -498,6 +498,10 @@ function implementing(ctx, id, d, o, r, emit) {
     r(`artifact-only amend ${n}: no code change and no implementer; after IMPLEMENTED, SECRETS${redo.length > 0 ? ` and ${redo.join(' ')}` : ''} run${redo.length > 0 ? '' : 's'} again, the other gates keep their records`);
     return;
   }
+  // A474 (issue 518): after the implementer stopped BLOCKED or NEEDS_INPUT in this round, the changed scope paths without RED, for the next dispatch to name
+  let stopped = false;
+  for (const row of ledgerRows(ctx, d, /^(handoff:IMPLEMENTING|record:implementer:(BLOCKED|NEEDS_INPUT))$/)) stopped = row.event !== 'handoff:IMPLEMENTING';
+  if (stopped) emit(evidenceGapNotice(ctx, id));   // never throws a ProoflineError (it gives '' then); any other error is a defect and surfaces
   o(`dispatch.sh ${id} implementer`); o(`agent.sh handoff ${id} IMPLEMENTED`); emit(fixPathsLines(ctx, id, d)); r('implementation in progress');
 }
 
