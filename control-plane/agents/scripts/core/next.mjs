@@ -501,7 +501,7 @@ function implementing(ctx, id, d, o, r, emit) {
   // A474 (issue 518): after the implementer stopped BLOCKED or NEEDS_INPUT in this round, the changed scope paths without RED, for the next dispatch to name
   let stopped = false;
   for (const row of ledgerRows(ctx, d, /^(handoff:IMPLEMENTING|record:implementer:(BLOCKED|NEEDS_INPUT))$/)) stopped = row.event !== 'handoff:IMPLEMENTING';
-  if (stopped) { try { emit(evidenceGapNotice(ctx, id)); } catch { /* the DONE and IMPLEMENTED checks report a broken run */ } }
+  if (stopped) emit(evidenceGapNotice(ctx, id));   // never throws a ProoflineError (it gives '' then); any other error is a defect and surfaces
   o(`dispatch.sh ${id} implementer`); o(`agent.sh handoff ${id} IMPLEMENTED`); emit(fixPathsLines(ctx, id, d)); r('implementation in progress');
 }
 

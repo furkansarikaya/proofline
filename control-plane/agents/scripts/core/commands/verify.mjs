@@ -8,10 +8,10 @@ import { keysShown, worktreeConfigState } from '../configmain.mjs';
 import { statSync } from 'node:fs';
 import * as proc from '../proc.mjs';
 import { bytes } from '../config.mjs';
-import { fail, unsupported } from '../errors.mjs';
+import { ProoflineError, fail, unsupported } from '../errors.mjs';
 import { baselineFingerprint, hashFile, knowledgeGatedPrefix, pathFingerprint } from '../fingerprint.mjs';
 import { createHash } from 'node:crypto';
-import { cQuote, diffNames, git, isAncestor, sortUnique, trackedPaths, untrackedPaths } from '../git.mjs';
+import { cQuote, git, isAncestor, sortUnique, trackedPaths, untrackedPaths } from '../git.mjs';
 import { verifyLifecycleGates, taskPatchFingerprint } from '../gates.mjs';
 import { boundNames, listNames } from '../ledger.mjs';
 import {
@@ -592,6 +592,18 @@ const GAP_SHOWN = 10;
  * @param {Context} ctx @param {string} id @returns {string}
  */
 export function evidenceGapNotice(ctx, id) {
+  // fix round 1: printed after a record is written or a result is recorded, so it never fails the command; a ProoflineError (an unreadable run, an unsupported input) gives no notice
+  try { return gapNotice(ctx, id); } catch (e) { if (e instanceof ProoflineError) return ''; throw e; }
+}
+
+/** The NUL-separated names of a git listing (`-z`: a name git would c-quote comes as its bytes, so a non-ASCII scope path is compared as it is). @param {Context} ctx @param {string[]} args */
+function gitNames(ctx, args) {
+  const r = git(ctx, args);
+  return r.status === 0 ? r.out.split('\0').filter((n) => n !== '') : [];
+}
+
+/** `evidenceGapNotice` without its guard. @param {Context} ctx @param {string} id */
+function gapNotice(ctx, id) {
   const dir = runDir(ctx, id);
   if (!sectionKeyPresent(ctx, dir, 'worker_evidence', 'required')) return '';
   let topology = sectionValue(ctx, dir, 'execution', 'topology');
@@ -600,8 +612,12 @@ export function evidenceGapNotice(ctx, id) {
   const expected = topology === 'standalone' ? 'lead' : 'implementer';
   const sc = planScope(ctx, dir);
   if (!sc.ok) return '';
+  // the raw comparison with the base: `git diff <base>` and the untracked files (not changedInfo's filtering of baseline or control-plane paths)
   const b = sectionValue(ctx, dir, 'repository', 'base_sha');
-  const changed = new Set([...diffNames(ctx, b === '' || b === 'PENDING' ? 'HEAD' : b), ...untrackedPaths(ctx)]);
+  const changed = new Set([
+    ...gitNames(ctx, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', b === '' || b === 'PENDING' ? 'HEAD' : b, '--']),
+    ...gitNames(ctx, ['ls-files', '--others', '--exclude-standard', '-z']),
+  ]);
   const plan = fileLines(ctx, `${dir}/PLAN.md`);
   const evdir = `${dir}/worker-evidence`;
   const red = listNames(evdir, /^RED-.*\.yaml$/).map((n) => `${evdir}/${n}`);
@@ -613,7 +629,9 @@ export function evidenceGapNotice(ctx, id) {
   if (gap.length === 0) return '';
   const shown = gap.slice(0, GAP_SHOWN);
   const more = gap.length > GAP_SHOWN ? ` and ${gap.length - GAP_SHOWN} more` : '';
-  return `note: changed scope paths without a RED record yet (A474, information only; DONE is refused until each has RED and GREEN): ${shown.map(cQuote).join(' ')}${more}; ${workerEvidenceHowTo(id, shown.join(','))}. Code written before its RED: save the file to scratch, put it back to the base content (git show <base>:<path>, or a failing stub for a new file; never delete a file), record RED, restore it, record GREEN, all in one turn (A198)\n`;
+  // the recording command names only the shown paths that print as they are: a path cQuote changes is named in the list, not inside the printf text
+  const plain = shown.filter((p) => cQuote(p) === p);
+  return `note: changed scope paths without a RED record yet (A474, information only; DONE is refused until each has RED and GREEN): ${shown.map(cQuote).join(' ')}${more}; ${workerEvidenceHowTo(id, plain.join(','))}. Code written before its RED: save the file to scratch, put it back to the base content (git show <base>:<path>, or a failing stub for a new file; never delete a file), record RED, restore it, record GREEN, all in one turn (A198)\n`;
 }
 
 /** @param {Context} ctx @param {string} id */

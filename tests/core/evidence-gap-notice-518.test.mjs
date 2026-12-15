@@ -4,7 +4,7 @@
 // strict test code, build manifest, A455 and A473) and has no valid RED record yet; the lead's `next` shows it after such a submit. The notice never refuses and writes nothing; the
 // DONE refusal is unchanged (tests/core/submit-worker-evidence.test.mjs). The real control plane, orchestrated topology; nothing is mocked.
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { A, AS, accepted, commitAll, must, scaffold } from '../lib/harness.mjs';
@@ -23,14 +23,15 @@ const touch = (d, f) => appendFileSync(path.join(d, f), 'changed\n');
 
 /**
  * A frozen orchestrated run at IMPLEMENTING whose scope is impl.txt, impl_test.txt, extra.txt and, with `exempt`, one path of each exempt kind (all present at the base).
- * @param {boolean} [exempt] @returns {string} the project
+ * `more` adds scope paths present at the base, `absent` scope paths the base does not have (`new: true`).
+ * @param {boolean} [exempt] @param {string[]} [more] @param {string[]} [absent] @returns {string} the project
  */
-function run(exempt = false, more = /** @type {string[]} */ ([])) {
+function run(exempt = false, more = [], absent = []) {
   const d = scaffold({ fresh: true });
   const extra = [...(exempt ? [MIGRATION, STRICT_TEST, MANIFEST, EXEMPTED] : []), ...more];
   wr(d, 'extra.txt', '');
   for (const f of extra) wr(d, f, f === MANIFEST ? '{ "name": "menu", "version": "1.0.0" }\n' : '');
-  const scope = ['impl.txt', 'impl_test.txt', 'extra.txt', ...extra].flatMap((p) => [`  - path: ${p}`, '    criteria: [AC-1]',
+  const scope = ['impl.txt', 'impl_test.txt', 'extra.txt', ...extra, ...absent].flatMap((p) => [`  - path: ${p}`, ...(absent.includes(p) ? ['    new: true'] : []), '    criteria: [AC-1]',
     ...(p === EXEMPTED ? ['    tdd_exemption: release notes text without executable behaviour to test'] : [])]);
   wr(d, `${RUN}/PLAN.md`, `${['---', 'scope:', ...scope, '---', '# Plan', '', '## Assumptions', 'none', '', '## Architecture', 'one storage map; no new module'].join('\n')}\n`);
   commitAll(d, 'the project at the run base');
@@ -148,4 +149,60 @@ test('518: the printed list is bounded: the first 10 paths, the rest counted; th
   const shown = ['extra.txt', ...many].sort().slice(0, 10);
   assert.ok(n.includes(`): ${shown.join(' ')} and 4 more; `), n);
   assert.ok(n.includes(`target: ${shown.join(',')}\\n`), n);
+});
+
+const POSIX = process.platform !== 'win32';   // the non-ASCII file names below are POSIX file names (A457: such names are not made on Windows)
+
+test('518 fix round 1: an untracked file git would c-quote elsewhere in the tree does not fail the record: RED exits 0 and writes exactly one record', { skip: !POSIX }, () => {
+  const d = run();
+  wr(d, 'notes/çizim.txt', 'a sketch the user keeps\n');
+  touch(d, 'extra.txt');
+  const r = accepted(ev(d, 'RED', 'impl.txt'), 'RED with a non-ASCII untracked file in the tree');
+  assert.deepEqual(readdirSync(path.join(d, RUN, 'worker-evidence')).filter((f) => f.endsWith('.yaml')), ['RED-1.yaml'], r.out);
+  assert.deepEqual(named(noticeOf(r.out)), ['extra.txt'], r.out);
+});
+
+// The freeze checks that a scope path the base has exists, and does not find a non-ASCII one (the plan is read as bytes); the path is therefore a new one, committed on the task branch:
+// a tracked change against the base, the half of the comparison `git diff -z` answers.
+test('518 fix round 1: a non-ASCII scope path committed since the base is named, and the recording command names it', { skip: !POSIX }, () => {
+  const d = run(false, [], ['menü.txt']);
+  wr(d, 'menü.txt', 'menu\n');
+  commitAll(d, 'the menu file');
+  const r = accepted(ev(d, 'RED', 'impl.txt'), 'RED');
+  const n = noticeOf(r.out);
+  assert.deepEqual(named(n), ['menü.txt'], r.out);
+  assert.ok(n.includes('target: menü.txt\\n'), n);
+});
+
+test('518 fix round 1: a new scope file the base does not have (untracked) is named', () => {
+  const d = run(false, [], ['src/new.txt']);
+  wr(d, 'src/new.txt', 'new\n');
+  assert.deepEqual(named(noticeOf(accepted(ev(d, 'RED', 'impl.txt'), 'RED').out)), ['src/new.txt']);
+});
+
+test('518 fix round 1: a RED of another role or of another plan does not count, the path stays named; the same copy left valid counts', () => {
+  const d = run();
+  touch(d, 'extra.txt');
+  accepted(ev(d, 'RED', 'impl.txt'), 'RED of impl.txt');
+  const evdir = path.join(d, RUN, 'worker-evidence');
+  const red = readFileSync(path.join(evdir, 'RED-1.yaml'), 'utf8').replace(/^target: .*$/m, 'target: extra.txt');
+  const probe = () => named(noticeOf(accepted(ev(d, 'REFACTOR', 'impl_test.txt'), 'REFACTOR of the test file').out));
+  writeFileSync(path.join(evdir, 'RED-2.yaml'), red.replace(/^role: .*$/m, 'role: "reviewer"'));
+  assert.deepEqual(probe(), ['extra.txt'], 'a RED of another role counted');
+  writeFileSync(path.join(evdir, 'RED-2.yaml'), red.replace(/^plan_sha256: .*$/m, `plan_sha256: "${'0'.repeat(64)}"`));
+  assert.deepEqual(probe(), ['extra.txt'], 'a RED of another plan counted');
+  writeFileSync(path.join(evdir, 'RED-2.yaml'), red);
+  assert.deepEqual(probe(), [], 'the valid copy did not count (the probe is not sensitive)');
+});
+
+test('518 fix round 1: next shows no notice without a BLOCKED or NEEDS_INPUT row after the last handoff IMPLEMENTING', () => {
+  const d = run();
+  touch(d, 'impl_test.txt');
+  accepted(ev(d, 'RED', 'impl.txt'), 'RED');
+  touch(d, 'impl.txt');
+  touch(d, 'extra.txt');
+  assert.deepEqual(named(noticeOf(accepted(ev(d, 'GREEN', 'impl.txt'), 'GREEN').out)), ['extra.txt'], 'the gap exists');
+  const n = A(d, ['next', 'LC']);
+  assert.match(n.out, /^next=dispatch\.sh LC implementer$/m, n.out);
+  assert.equal(noticeOf(n.out), '', n.out);
 });

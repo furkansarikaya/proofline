@@ -202,16 +202,16 @@ function evidenceRepair(ctx, id, dir, topology, stdin) {
   /** @type {string[]} */ const made = [];
   for (const r of run.records) {
     const before = new Set(greenRecords(ctx, id).map((g) => g.file));
-    recordEvidence(ctx, id, dir, topology, 'GREEN', 'pass', `command: ${r.command}\ntarget: ${plan.target}\ntest_durations: ${r.durations}\n`);
+    recordEvidence(ctx, id, dir, topology, 'GREEN', 'pass', `command: ${r.command}\ntarget: ${plan.target}\ntest_durations: ${r.durations}\n`, false, false);   // A474: the notice once, below
     made.push(...greenRecords(ctx, id).map((g) => g.file).filter((f) => !before.has(f)).map((f) => f.replace(/\.yaml$/, '')));
   }
   ledgerIf(ctx, id, 'evidence-repair', 'IMPLEMENTING', 'IMPLEMENTING', `finding=${plan.recName} patch=${plan.patch} commands=${run.records.length} records=${made.join(',')} tests=${oneLine(run.names.join(', '))}`);
-  ctx.out(`evidence-only repair recorded: ${id} (${run.records.length} GREEN record(s): ${made.join(' ')}); it is a fix round and passes no gate: record IMPLEMENTED, then the REVIEW_TESTS reviewer judges the new durations\n`);
+  ctx.out(`evidence-only repair recorded: ${id} (${run.records.length} GREEN record(s): ${made.join(' ')}); it is a fix round and passes no gate: record IMPLEMENTED, then the REVIEW_TESTS reviewer judges the new durations\n${evidenceGapNotice(ctx, id)}`);
   return 0;
 }
 
 /** The worker-evidence record itself, after the checks of the command (a form on stdin, or the control plane's own measurement in the repair). @param {Context} ctx @param {string} id @param {string} dir @param {string} topology @param {string} phase @param {string} result @param {string} stdin */
-function recordEvidence(ctx, id, dir, topology, phase, result, stdin, quiet = false) {
+function recordEvidence(ctx, id, dir, topology, phase, result, stdin, quiet = false, gap = true) {
   const commandText = fieldFromText(stdin, 'command');
   const targetText = fieldFromText(stdin, 'target');
   const expectedFailure = fieldFromText(stdin, 'expected_failure');
@@ -297,7 +297,7 @@ function recordEvidence(ctx, id, dir, topology, phase, result, stdin, quiet = fa
   if (size === 0) { rmSync(out, { force: true }); fail(`worker evidence file was not actually written (empty or missing after redirect): ${out}`); }
   ctx.forget('file:');
   // A474 (issue 518): every record names the changed scope paths that still have no RED (information only: nothing is refused or written by it)
-  if (!quiet) ctx.out(`worker evidence recorded: ${id} ${phase}-${seq} (${result})\n${notes}${evidenceGapNotice(ctx, id)}`);
+  if (!quiet) ctx.out(`worker evidence recorded: ${id} ${phase}-${seq} (${result})\n${notes}${gap ? evidenceGapNotice(ctx, id) : ''}`);
   return 0;
 }
 

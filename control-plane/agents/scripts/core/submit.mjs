@@ -595,7 +595,7 @@ export function submitResult(ctx, id, args) {
     submitStatus(ctx, [agent, 'ok', id, role, final, glabel, rec.raw, '']);
     ctx.out(`submitted: ${id} ${role} ${final}${glabel !== '' ? ` gate=${glabel}` : ''} (${rec.raw === '' ? 'no raw' : rec.raw})\n`);
     // A474 (issue 518): an implementer that stops BLOCKED or NEEDS_INPUT learns which changed scope paths still have no RED (information only; DONE keeps its refusal, A332)
-    if (role === 'implementer' && (final === 'BLOCKED' || final === 'NEEDS_INPUT')) { try { ctx.out(evidenceGapNotice(ctx, id)); } catch (e) { if (!(e instanceof ProoflineError)) throw e; } }
+    if (role === 'implementer' && (final === 'BLOCKED' || final === 'NEEDS_INPUT')) ctx.out(evidenceGapNotice(ctx, id));   // never throws a ProoflineError (it gives '' then)
     return 0;
   }
 
