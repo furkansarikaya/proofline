@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.292 — 2026-12-16
+
 - Fix (A474, issue 518): a changed scope path that has no RED record is named while the work goes on, not only at the implementer's DONE: every `worker-evidence` record and an implementer's BLOCKED or NEEDS_INPUT submit print one `note: changed scope paths without a RED record yet` line (paths that differ from the run's base, without `tdd_exemption`, not a migration file, test code or build manifest; at most 10 listed, the rest counted) with the recording command and the A198 way for code already written, and the lead's `next` shows it after such a round. It refuses nothing and writes nothing; DONE and IMPLEMENTED refuse as before.
 
 ## 0.0.291 — 2026-12-15
