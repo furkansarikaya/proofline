@@ -20,7 +20,8 @@ import { fileText, gateField, sectionValue, textLines } from './records.mjs';
 import { configuredRuntime } from './execpolicy.mjs';
 import { inside, isLocalAbsolute, notRunRelative, realpathPosix } from './pathin.mjs';
 import { runDir } from './runs.mjs';
-import { migrationFile, riskSignals } from './signals.mjs';
+import { riskSignals } from './signals.mjs';
+import { evidenceExemptKind } from './testpaths.mjs';
 import { verifyCommandTimeout } from './timeouts.mjs';
 import { listNames } from './ledger.mjs';
 import { metricsJson, metricsLine } from './runend.mjs';
@@ -291,9 +292,11 @@ function nodeRun(ctx, args) {
 
 /**
  * A455: PLAN.md as validate-verify reads it at the verifier's submit: every scope entry whose path is a migration file (signals.mjs `migrationFile`, the trusted narrow set) and
- * that has no `tdd_exemption` gets one, the exemption the control plane grants it. The standalone skill run reads PLAN.md as written. @param {Context} ctx @param {string} text
+ * that has no `tdd_exemption` gets one, the exemption the control plane grants it. A473 (issue 517): a build manifest (testpaths.mjs `evidenceExemptKind`) gets one the same way.
+ * Test code does NOT (A473 fix round 1): a criterion mapped only to a test file still needs a test reference, not a bare command. The standalone skill run reads PLAN.md as written.
+ * (Named `migrationExemptPlan` before A473.) @param {Context} ctx @param {string} text
  */
-export function migrationExemptPlan(ctx, text) {
+export function grantedExemptionPlan(ctx, text) {
   const lines = text.split('\n');
   if (lines[0] !== '---') return text;
   const end = lines.indexOf('---', 1);
@@ -306,7 +309,10 @@ export function migrationExemptPlan(ctx, text) {
     if (!m) continue;
     let has = false;
     for (let j = i + 1; j < end && !/^ {2}- path: /.test(/** @type {string} */ (lines[j])); j++) if (/^ {4}tdd_exemption: /.test(/** @type {string} */ (lines[j]))) has = true;
-    if (!has && migrationFile(ctx, (m[1] ?? '').trim())) out.push('    tdd_exemption: "migration file: no test is asked for it, the data-design migration validation of REVIEW_DATA proves it (A455)"');
+    if (has) continue;
+    const kind = evidenceExemptKind(ctx, (m[1] ?? '').trim());
+    if (kind === 'migration') out.push('    tdd_exemption: "migration file: no test is asked for it, the data-design migration validation of REVIEW_DATA proves it (A455)"');
+    else if (kind === 'manifest') out.push('    tdd_exemption: "build manifest: no assertion can fail for it, the build and the review focuses check it (A473)"');
   }
   return out.join('\n');
 }
@@ -333,12 +339,12 @@ export function skillValidator(ctx, id, role, focus, artifact) {
     if (!plainOrLinkFile(s)) return { text: `UNRUN ${s} is missing`, rc: 0 };
     const a = [];
     if (plainOrLinkFile(`${d}/TASK.md`)) a.push('--task', `${d}/TASK.md`);
-    // A455 (issue 488 B-5): the validator asks a tdd_exemption on every scope path of a criterion proven by a command; a migration file (the trusted narrow set) needs no test,
+    // A455 (issue 488 B-5): the validator asks a tdd_exemption on every scope path of a criterion proven by a command; a migration file (the trusted narrow set) and a manifest (A473) need no test,
     // so the plan it reads gives each such path that has none the exemption the control plane grants (a copy in a temporary folder; PLAN.md is not touched)
     let tmp = '';
     const planText = plainOrLinkFile(`${d}/PLAN.md`) ? fileText(ctx, `${d}/PLAN.md`) : null;
     if (planText !== null) {
-      const withMig = migrationExemptPlan(ctx, planText);
+      const withMig = grantedExemptionPlan(ctx, planText);
       if (withMig === planText) a.push('--plan', `${d}/PLAN.md`);
       else { tmp = mkdtempSync(path.join(tmpdir(), 'proofline-verify-')); writeFileSync(`${tmp}/PLAN.md`, latin1Buf(withMig)); a.push('--plan', `${tmp}/PLAN.md`); }
     }

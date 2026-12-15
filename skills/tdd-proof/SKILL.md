@@ -4,7 +4,7 @@ description: Implements a change test-first with recorded proof. For every non-e
 license: MIT
 disable-model-invocation: true
 metadata:
-  version: "0.0.290"
+  version: "0.0.291"
 ---
 
 # tdd-proof
@@ -13,7 +13,7 @@ One rule: **a test that never failed for the right reason proves nothing.**
 
 Role: Implementer. Output: the change inside the plan's scope, `tdd.json` (the cycle ledger), and recorded RED/GREEN/REFACTOR evidence.
 
-Talk to the user in their language. Machine files (`tdd.json`, `ledger.md`, evidence fields) are English; identifiers, paths, commands and enum values are never translated.
+Talk to the user in their language. Machine files (`tdd.json`, `ledger.md`, evidence fields) are English (identifiers: shared rule 11).
 
 **Bundled paths.** `references/`, `assets/`, `schema/`, `scripts/` resolve relative to the directory containing this `SKILL.md`.
 
@@ -28,7 +28,7 @@ Talk to the user in their language. Machine files (`tdd.json`, `ledger.md`, evid
 6. **Refactor only with tests green**, only inside scope, with no behaviour change and no unrelated cleanup; re-run the suite after each step and record REFACTOR evidence. REFACTOR is optional and never substitutes for RED/GREEN.
 7. **Exemptions are the plan's, not yours.** A path with `tdd_exemption` in the plan needs no cycle; never invent one. Standalone: an exemption is the user's explicit statement, recorded verbatim.
 8. **Never weaken a check** (skip, delete, loosen an assertion, widen a tolerance) to reach GREEN. Never touch the evidence files by hand; they are written only through the recorder.
-9. **No installs, no network.** Use the project's own test command (from the plan, CI config or README); prove a capability with a real trial before relying on it.
+9. **No installs, no network.** Use the project's own test command (from the plan, CI config or README).
 10. **Fast, deterministic tests** ([FAST.md](references/FAST.md)), before any test is written. A test finishes fast and takes the same time on every run. No real waiting (sleep, delay, timeout or polling for a duration). Time-dependent code gets an injectable clock and the test uses fake time (the ecosystem's facility is `fast_tests` in `references/ecosystems.json`; `unsupported` means a small fake clock written inside the test, never an install). Code does not read the system clock directly, and no test asserts on wall-clock elapsed time. Randomness uses a fixed seed. External calls are faked. A concurrency test waits on an event, not a duration. Parallelism is not a fix for a slow test: fix its cause.
 
 ## Standalone vs team
@@ -46,7 +46,7 @@ Talk to the user in their language. Machine files (`tdd.json`, `ledger.md`, evid
 
 1. **Scope.** Read the assignment: scope paths with criteria, exemptions, verification commands. Discover the exact single-test command ([RED.md](references/RED.md#2-run-one-test)) and measure its duration (timeout = 3x, at least 30 seconds). Copy [ledger-template.md](assets/ledger-template.md).
 2. **Baseline.** Run the suite once untouched; record exit code. Pre-existing failures are listed, never fixed, and excluded from "nothing else broke" by name.
-3. **For each non-exempt scope path and each acceptance criterion the plan maps to it, one cycle** (a path with two criteria gets two cycles, each with its own test and criterion):
+3. **For each non-exempt scope path and each acceptance criterion the plan maps to it, one cycle** (two criteria: two cycles, each with its own test). Test files and helpers are covered by the cycle of the product path they test; build manifests need none (A473):
    1. Write the test for the criterion. Stub the unit if needed to compile ([RED.md](references/RED.md#3-stub-first)).
    2. Run it; classify the output (`node <skill-dir>/scripts/classify-red.mjs --exit-code <N> --ecosystem <id>`; the last two are optional, the patterns come from `references/ecosystems.json`, [RED.md](references/RED.md)). Not `assertion` -> fix the cause and re-run; never record it as RED. Record RED.
    3. Implement the minimum production change.
@@ -54,7 +54,7 @@ Talk to the user in their language. Machine files (`tdd.json`, `ledger.md`, evid
    5. Hollow check in a worktree ([HOLLOW.md](references/HOLLOW.md)). Passing test there -> back to 3.1.
    6. Record GREEN with the duration (`green.duration_ms`, `duration_source`, `duration_excerpt` in `tdd.json`). Optionally refactor with the suite green and record REFACTOR.
 4. **Ledger and `tdd.json`** ([schema](schema/tdd.schema.json)) are written per cycle, before the next cycle starts.
-5. **Validate.** `node <skill-dir>/scripts/validate-tdd.mjs <tdd.json> --scope <path:AC-1+AC-2,path,...>` (criteria after the path, from the plan's scope); exit 0 required. Without Node, check [RED.md](references/RED.md#5-validation-rules) by hand and say so.
+5. **Validate.** `node <skill-dir>/scripts/validate-tdd.mjs <tdd.json> --scope <path:AC-1+AC-2,path,...>` (criteria after the path, from the plan's scope; only paths that need a cycle); exit 0 required. Without Node, check [RED.md](references/RED.md#5-validation-rules) by hand and say so.
 6. **Clean up** the worktree (path recorded before use; removed on resume), verify the user's tree holds only scope changes.
 7. **Report.** Per path: test, RED reason (one line), GREEN command, hollow-check result, refactor note. Standalone: name the output path. Final question or the result header.
 

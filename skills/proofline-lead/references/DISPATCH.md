@@ -107,7 +107,7 @@ Rules:
 | data_architect | `## Data` text / `design/DATA.md` / migration plan classified |
 | designer | `## UI` text / `design/UI.md` / spec complete |
 | qa (plan) | QA scenarios for each AC / `QA_PLAN.md` / every AC covered |
-| implementer | implement the frozen plan / product code in scope / every scope path has RED+GREEN or the round's findings are fixed |
+| implementer | implement the frozen plan / product code in scope / every scope path that needs a cycle (not test code or a manifest, A473) has RED+GREEN or the round's findings are fixed |
 | reviewer | gate `REVIEW_<FOCUS>` / `reviews/proof-review/<dir>/REPORT.md`, `reviews/test-trust/tests/REPORT.md` or `reviews/data-design/REVIEW.md` / gate rule applied |
 | security_reviewer | gate `SECURITY` / `security/REPORT.md` / gate rule applied |
 | qa (gate) | gate `QA` / `QA_REPORT.md` / every frozen scenario run |

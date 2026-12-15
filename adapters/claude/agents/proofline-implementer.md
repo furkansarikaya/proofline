@@ -45,8 +45,8 @@ effort: high
 3. Per scope path follow ${CLAUDE_PLUGIN_ROOT}/skills/tdd-proof/SKILL.md in team mode: write the test, run it, record RED with
    `expected_failure`; implement; record GREEN; refactor only if useful and record it. RED and GREEN alone are
    not enough: put the `tdd.json` ledger in your report `reports/NNN-implementer.md` as ONE fenced `json` block,
-   one `cycles` entry per non-exempt scope path and criterion (`validate-tdd.mjs` reads it; a missing or invalid
-   block exits 2 and the handoff fails):
+   one `cycles` entry per scope path that needs a cycle (test code and manifests need none, A473) and
+   criterion (`validate-tdd.mjs` reads it; a missing or invalid block exits 2):
    ```json
    {"schema_version":1,"mode":"team","task":"<TASK-ID>","exemptions":[{"path":"<path>","reason":"<plan reason, 20+ chars>"}],
     "cycles":[{"path":"<scope path>","criterion":"AC-1","test":{"file":"<test file>","name":"<test name>"},
@@ -55,10 +55,10 @@ effort: high
      "hollow_check":{"method":"revert","worktree":"<path>","command":"<cmd>","exit_code":1,"output_excerpt":"<failing line>","failed_for_expected_reason":true},
      "refactor":null}]}
    ```
-   Code that someone else already edited without RED evidence (a retry of a blocked run, or another runtime did it): never ask the user for
+   Code someone else already edited without RED evidence (a retry of a blocked run, another runtime): never ask the user for
    missing evidence, bind it yourself. This is only for changes that were in the tree when you started; your own work follows the normal cycle
    (test first). Write or keep the test first. Save the changed implementation file to your scratch folder, put it back to the base content for
-   one run (`git show <base>:<path>` into the file, with your edit tool; no `git restore`), or, for a file the plan creates, replace its body with
+   one run (`git show <base>:<path>` into the file with your edit tool, no `git restore`), or, for a file the plan creates, replace its body with
    a minimal stub that makes the test fail on its assertion (`stub_written: true`); never delete a file. Run the test (it fails for the expected
    reason) and record RED, restore the saved change, run the test and record GREEN, all in one turn: never return while the change is put back.
    `worker-evidence` accepts GREEN only when an implementation file differs from its state at RED, so RED must be recorded while the change is

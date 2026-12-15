@@ -141,19 +141,16 @@ test('AC-2, AC-5, AC-6: a single-task run with the plan approval on record: the 
   for (const p of [MENU, ROUTES]) assert.match(am, new RegExp(`^- \`${p.replace(/\./g, '\\.')}\`: an existing test file added to PLAN\\.md ## Sibling tests; covered by the plan approval \\(approvals/[0-9]{3}-plan\\.yaml\\), no scope approval asked$`, 'm'));
 });
 
-test('AC-3: after the sibling refreeze the earlier GREEN is still genuine; IMPLEMENTED is refused naming only the added files until they have RED and GREEN', () => {
+test('AC-3: after the sibling refreeze the earlier GREEN is still genuine; the added test files ask for no RED or GREEN of their own (A473) and are named in the note', () => {
   const d = blockedOnSiblings();
   buildState(() => accepted(A(d, ['refreeze', 'LC', '001.md', '--rebind-qa']), 'the in-class refreeze'));
   const ctx = new Context({ env: { PATH: process.env.PATH ?? '' }, cwd: d, stdout: { write: () => true }, stderr: { write: () => true }, scriptPath: `${d}/.agents/scripts/agent.sh` }, `${d}/.agents/scripts/agent.sh`);
   const greens = greenRecords(ctx, 'LC');
   assert.equal(greens.length, 1);
   assert.equal(greens[0].genuine, true, 'the GREEN record of the earlier plan hash still counts');
-  const h = A(d, ['handoff', 'LC', 'IMPLEMENTED']);
-  refused(h, 'IMPLEMENTED before the added files have evidence', 'missing valid RED+GREEN');
-  assert.match(h.text, /for: tests\/menu\.test\.mjs tests\/routes\.test\.mjs\b/, 'each added test file is named');
-  assert.doesNotMatch(h.text.slice(h.text.indexOf('for:')), /impl(_test)?\.txt/, 'no record of another file is asked again');
-  redGreen(d, `${MENU},${ROUTES}`);
-  accepted(A(d, ['handoff', 'LC', 'IMPLEMENTED']), 'IMPLEMENTED once the added files have RED and GREEN');
+  // A473 (issue 516): a test file is proved through the RED and GREEN of the product path it covers; before A473 each added test file needed records of its own
+  const h = accepted(A(d, ['handoff', 'LC', 'IMPLEMENTED']), 'IMPLEMENTED with the added test files covered by the product path\'s cycle');
+  assert.ok(h.text.includes(`note: no test asked for these test files (test code is proved through the RED and GREEN of the product path it covers): impl_test.txt ${MENU} ${ROUTES}\n`), `each added test file is named: ${h.text}`);
 });
 
 test('AC-5: the completion report must name every added test file in ## Amendments with the approval that covered it', () => {

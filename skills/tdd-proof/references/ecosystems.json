@@ -223,7 +223,7 @@
         { "kind": "gitlab_image", "image": "python" }
       ],
       "migration_files": ["/(^|\\/)migrations\\/[0-9]{4}_[^/]+\\.py$/", "/(^|\\/)(alembic|migrations)\\/versions\\/[^/]+\\.py$/"],
-      "test_paths": ["**/tests.py", "conftest.py"],
+      "test_paths": ["**/tests.py", "conftest.py", "**/tests/**/test_*.py", "**/tests/**/*_test.py"],
       "risky_paths": ["tox.ini", "noxfile.py"],
       "commands": {
         "truth": "tools",
@@ -433,7 +433,7 @@
         { "kind": "match", "file": "build.gradle", "flatten": "true", "pattern": "JavaLanguageVersion\\.of\\(([0-9]+)\\)", "group": "1" }
       ],
       "migration_files": ["/(^|\\/)db\\/migration\\/(V[0-9][0-9._]*__|U[0-9][0-9._]*__|R__)[^/]+\\.sql$/", "/(^|\\/)db\\/changelog\\/[^\\n]*\\.(xml|yaml|yml|json|sql)$/"],
-      "test_paths": ["**/src/integrationTest/**", "**/src/testFixtures/**"],
+      "test_paths": ["**/src/test/**", "**/src/integrationTest/**", "**/src/testFixtures/**"],
       "risky_paths": ["gradlew", "gradlew.bat", "mvnw", "mvnw.cmd", "**/buildSrc/**", "**/build-logic/**", "**/.mvn/**"],
       "migration_paths": ["**/db/changelog/**"],
       "commands": {

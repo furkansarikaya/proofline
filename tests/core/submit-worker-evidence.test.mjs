@@ -20,9 +20,11 @@ test('an implementer DONE without worker evidence is rejected in its own turn, n
   const r = sub(d);
   assert.notEqual(r.status, 0, 'DONE was accepted without worker evidence');
   const text = `${r.out}${r.err}`;
-  assert.match(text, /submit rejected: DONE needs worker evidence first: no valid RED\+GREEN record for: impl\.txt impl_test\.txt/);
+  // A473 (issue 516): impl_test.txt is test code, proved through the cycle of impl.txt; the refusal names it in the note and asks no record for it
+  assert.match(text, /submit rejected: DONE needs worker evidence first: no valid RED\+GREEN record for: impl\.txt\. /);
+  assert.match(text, /; note: no test asked for these test files \(test code is proved through the RED and GREEN of the product path it covers\): impl_test\.txt/);
   assert.match(text, /agent\.sh worker-evidence LC RED fail/);
-  assert.match(text, /target: impl\.txt,impl_test\.txt/);
+  assert.match(text, /target: impl\.txt\\n/);
   assert.match(text, /at least 20 characters/);
   assert.match(text, /GREEN pass/);
   assert.match(text, /worker-evidence\/RED-\*\.yaml and GREEN-\*\.yaml/);
@@ -55,7 +57,8 @@ test('the handoff refusal names the command and the folder; next re-dispatches w
   for (const n of readdirSync(ev)) if (/^(RED|GREEN)-/.test(n)) rmSync(path.join(ev, n));
   const n = A(d, ['next', 'LC']);
   assert.match(n.out, /^next=dispatch\.sh LC implementer$/m, n.out);
-  assert.match(n.out, /reason=DONE recorded without worker-evidence RED\/GREEN for impl\.txt impl_test\.txt: re-dispatch and tell it to record them with agent\.sh worker-evidence/, n.out);
+  assert.match(n.out, /^note: no test asked for these test files \(test code is proved through the RED and GREEN of the product path it covers\): impl_test\.txt$/m, n.out);   // A473
+  assert.match(n.out, /reason=DONE recorded without worker-evidence RED\/GREEN for impl\.txt: re-dispatch and tell it to record them with agent\.sh worker-evidence/, n.out);
   assert.doesNotMatch(n.out, /record IMPLEMENTED now/);
   expectMsg('the handoff without evidence', 'To fix: record it with: printf', A(d, ['handoff', 'LC', 'IMPLEMENTED']));
   expectMsg('the handoff without evidence (folder)', 'worker-evidence/RED-*.yaml and GREEN-*.yaml', A(d, ['handoff', 'LC', 'IMPLEMENTED']));

@@ -202,6 +202,7 @@ describe('AC-3, AC-4: every reader of ecosystems.json in the core and the hook i
     'core/runend.mjs worktreeDepFolders ecosystemRows': ['worktree_deps.folders', 'removes', 'trusted'],
     'core/signals.mjs ecoRowSets ecosystemRows': ['ui_exclude, the manifests of the sibling-test lookup, and ui_paths/ui_dirs where a UI match is an exception (uiPathHitTrusted)', 'removes', 'trusted'],
     'core/signals.mjs ecoRowSets ecosystemRowsUnion': ['risky_paths, manifests, locks, settings, migration_paths, ui_config, and ui_paths/ui_dirs where a UI match adds a signal or keeps a check', 'adds', 'union'],
+    'core/signals.mjs trustedManifestGlobs trustedDefinitionData': ['manifests, solution_files of the present ecosystems (A473: a build manifest asks for no RED or GREEN)', 'removes', 'trusted'],
     'core/signals.mjs trustedTestPaths trustedDefinitionData': ['test_paths of the present ecosystems (A456: a test path has no TDD demand, no scope count, no sibling lookup)', 'removes', 'trusted'],
     'core/evidencerepair.mjs runnerShapes trustedDefinitionData': ['test_output.result_lines (A456: which runner lines count as passing tests and their durations)', 'removes', 'trusted'],
     'core/evidencerepair.mjs perTestHints trustedDefinitionData': ['test_output.per_test_hint (A456: the text of a refusal)', 'text', 'trusted'],

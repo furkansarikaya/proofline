@@ -15,7 +15,7 @@ import { addStanding } from './standing.mjs';
 import { measureBinding, measureRows, measureWhere } from './standingmeasure.mjs';
 import { recordSurvivors } from './survivors.mjs';
 import { findingWaiverKey, gateFocus, gateOwner, gateStatus, notMutatedFinding, resolveTopology, taskPatchFingerprint } from './gates.mjs';
-import { migrationExemptNote, migrationFile, taskChangedPaths } from './signals.mjs';
+import { evidenceExemptNotes, manifestFile, migrationExemptNote, migrationFile, taskChangedPaths } from './signals.mjs';
 import { gateDefaultArtifact, gatePreconditions, validGateName, writeGate } from './gatewrite.mjs';
 import { artifactAllowed, artifactPaths } from './resultutil.mjs';
 import { scopeEntryPaths } from './reopen.mjs';
@@ -29,7 +29,7 @@ import { ledgerToken } from './questions.mjs';
 import { evidenceTargets, fieldOf, fileLines, fileText, gateField, gatesEnforced, planScope, scopePaths, authorizedPath, sectionValue } from './records.mjs';
 import { requireRun, runDir } from './runs.mjs';
 import { expandWords } from './shellglob.mjs';
-import { testSidePath } from './testpaths.mjs';
+import { evidenceExemptKind, testSidePath } from './testpaths.mjs';
 import { runSecretScan } from './secretscan.mjs';
 import { exemptedPath, verifyFreeze } from './commands/verify.mjs';
 import { headSha } from './git.mjs';
@@ -239,11 +239,18 @@ function recordEvidence(ctx, id, dir, topology, phase, result, stdin, quiet = fa
   const snapshot = scopeSnapshot(ctx, scopePaths(sc.rows));
   const plan = fileLines(ctx, `${dir}/PLAN.md`);
   const side = (/** @type {string} */ p) => testSidePath(ctx, p);   // A456 (issue 488 C-5): the ONE test-path rule plus the test-data folders
-  const mig = (/** @type {string} */ p) => migrationFile(ctx, p);   // A455 (issue 488 B-5): a migration file needs no RED and is not the file a GREEN must have changed
-  const migNote = migrationExemptNote(expandWords(scopePaths(sc.rows).join('\n'), ctx.cwd).filter((p) => exemptedPath(plan, p) === '' && mig(p)));   // the scope's migration files, named in the answer (A455)
+  // A455 (issue 488 B-5): a migration file needs no RED and is not the file a GREEN must have changed (`mig`). A473 (issues 516, 517): test code and a build manifest need no RED of
+  // their own either (`kind`); test code stays on the test side of the GREEN-after-change check (`side`), and a manifest still counts there as an implementation file (fix round 1:
+  // a manifest-only change after RED is a change of the build, so the check keeps its pre-A473 meaning for it)
+  const mig = (/** @type {string} */ p) => migrationFile(ctx, p);
+  const kind = (/** @type {string} */ p) => evidenceExemptKind(ctx, p);
+  /** @type {import('./signals.mjs').EvidenceExempt} */ const exempt = { migration: [], test: [], manifest: [] };
+  for (const p of expandWords(scopePaths(sc.rows).join('\n'), ctx.cwd)) { const k = exemptedPath(plan, p) === '' ? kind(p) : ''; if (k !== '') exempt[k].push(p); }
+  const notes = evidenceExemptNotes(exempt);   // the scope's exempt paths, named in the answer (A455, A473)
+  const migNote = migrationExemptNote(exempt.migration);
   if (phase === 'GREEN' || phase === 'REFACTOR') {
     for (const p of targets) {
-      if (exemptedPath(plan, p) !== '' || mig(p)) continue;
+      if (exemptedPath(plan, p) !== '' || kind(p) !== '') continue;
       const red = latestEvidence(ctx, evdir, 'RED', p);
       if (red === '') fail(`${phase} evidence rejected: no RED evidence for ${p} yet; record RED (the failing test, before the fix) first`);
       if (phase === 'GREEN') {
@@ -257,7 +264,7 @@ function recordEvidence(ctx, id, dir, topology, phase, result, stdin, quiet = fa
   }
   // #265 package B (A275): a run started with the measure=1 stamp (sealed in its ledger) must report the duration of the new tests with every GREEN that
   // covers a non-exempt path. A run started before the stamp existed keeps the optional field.
-  if (phase === 'GREEN' && !durationsGiven && measureRequired(ctx, id) && targets.some((p) => exemptedPath(plan, p) === '' && !mig(p))) {
+  if (phase === 'GREEN' && !durationsGiven && measureRequired(ctx, id) && targets.some((p) => exemptedPath(plan, p) === '' && !mig(p) && !manifestFile(ctx, p))) {
     fail('GREEN evidence requires `test_durations: <test name>=<milliseconds>[; ...]` (the duration of each new test, read from the GREEN run output, never an estimate): this run was started with the test measurement (#265); a run started before it does not need the line');
   }
   if (phase === 'GREEN' && durationsGiven && durations === '') fail('test_durations is empty: name each new test with its measured milliseconds');
@@ -289,7 +296,7 @@ function recordEvidence(ctx, id, dir, topology, phase, result, stdin, quiet = fa
   try { size = statSync(out).size; } catch { /* none */ }
   if (size === 0) { rmSync(out, { force: true }); fail(`worker evidence file was not actually written (empty or missing after redirect): ${out}`); }
   ctx.forget('file:');
-  if (!quiet) ctx.out(`worker evidence recorded: ${id} ${phase}-${seq} (${result})\n${migNote}`);
+  if (!quiet) ctx.out(`worker evidence recorded: ${id} ${phase}-${seq} (${result})\n${notes}`);
   return 0;
 }
 
