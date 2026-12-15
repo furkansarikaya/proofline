@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.291 — 2026-12-15
+
 - Fix (A473, issues 516 and 517): the worker-evidence check (`handoff IMPLEMENTED`, `verify-worker-evidence`, `next`, the implementer's DONE) and `worker-evidence` GREEN and REFACTOR no longer ask a RED and a GREEN of their own for test code (a test file or test helper in a strict test shape: `testCodePath` and `strictTestPath`; a product file named like a test, such as `app/api/test/route.ts` or `scripts/test_deploy.sh`, keeps its demand) or for a build manifest (the trusted `manifests` and `solution_files` of an ecosystem the project has: `*.csproj`, `Directory.Packages.props`, `*.slnx`, `package.json`, `pyproject.toml`, ...); a test is proved through the cycle of the product path it covers. `ecosystems.json` `test_paths` gains nested pytest files (`**/tests/**/test_*.py`, `**/tests/**/*_test.py`) and the JVM test source set (`**/src/test/**`). Each kind is named in a `note:` line. Reviews, risk signals, SECURITY, the scope check and the plan's verification commands still read and build these paths; a configuration file, a lock file and a Dockerfile keep their demand, and a run worktree's copy of `ecosystems.json` cannot widen the set. Executable build scripts on the manifest lists (`setup.py`, `*.gradle`, `Package.swift`, `Gemfile`, the `scripts` of `package.json`, ...) are exempt from test-first too (docs/limits.md A473.1).
 
 ## 0.0.290 — 2026-12-12
