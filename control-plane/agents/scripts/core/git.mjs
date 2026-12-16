@@ -8,19 +8,22 @@ import { blankNames, hermeticEnv } from './hgit.mjs';
 import { hooksOff } from './hooksoff.mjs';
 import * as proc from './proc.mjs';
 import { onDisk } from './pathin.mjs';
+import { argText, utf8Text } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
 /** @typedef {{ status: number, out: string }} GitResult */
 
 /**
- * Run git in the project root (`tree`: in another working tree, the main tree of a run worktree, A472).
+ * Run git in the project root (`tree`: in another working tree, the main tree of a run worktree, A472). Every argument goes through `argText` (A475).
  * @param {Context} ctx @param {string[]} args @param {{ env?: Record<string, string>, input?: string | Buffer, tree?: string }} [opt]
  * @returns {GitResult}
  */
 export function git(ctx, args, opt = {}) {
   const tree = opt.tree ?? ctx.root;
-  const r = proc.run('git', ['-C', tree, ...args], {
+  // A475: an argument the core holds as a byte string (a path from a plan, a record or git output) is given to git as the text it spells (`argText`), never encoded twice;
+  // core.quotePath off, so every name git prints is its raw bytes (a name with a control character, a double quote or a backslash is still c-quoted, and refused where read)
+  const r = proc.run('git', ['-C', tree, '-c', 'core.quotePath=false', ...args.map(argText)], {
     cwd: ctx.cwd, env: hermeticEnv({ ...ctx.childEnv(), ...(opt.env ?? {}) }, blankNames(ctx, tree, 'git', ctx.childEnv()), hooksOff()), input: opt.input, stdio: ['pipe', 'pipe', 'ignore'],
   });
   return { status: r.status, out: r.stdout.toString('latin1') };
@@ -29,15 +32,27 @@ export function git(ctx, args, opt = {}) {
 /** `LC_ALL=C sort -u` over lines (byte order: the strings are byte strings). @param {string[]} lines */
 export function sortUnique(lines) { return [...new Set(lines)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)); }
 
-/** Non-empty lines of git output. @param {string} out */
-function nonEmpty(out) { return out.split('\n').filter((l) => l !== ''); }
+/**
+ * Can a changed path NOT be carried by the core (A475, issue 521; A268 made it a function of its own so the rule is tested without creating a file)? The paths are read
+ * NUL-separated (`-z`, raw bytes), so a non-ASCII name is carried as its bytes: refused are only a name with a control character (C0, DEL, or a C1 code point), a double
+ * quote or a backslash (the records hold paths in lines and quoted values), a name that is not valid UTF-8 (no process argument and no Windows name can spell it), and a
+ * name that holds a character that reorders or hides text (the rule of `cQuote`, A464). Before A475 any byte of 0x80 or more was refused.
+ * @param {string} name a byte string
+ */
+export function needsCQuote(name) {
+  if (/[\x00-\x1f\x7f"\\]/.test(name)) return true;
+  if (!/[\x80-\xff]/.test(name)) return false;
+  if (/[^\x00-\xff]/.test(name) || utf8Text(name) === null) return true;
+  return cQuote(name) !== name;
+}
 
 /**
- * Would git c-quote this changed path (a control character, DEL, a byte of 0x80 or more, a double quote, a backslash)? Such a name is the shell's to judge. A function of its own (A268), so the
- * rule is tested without creating a file: Windows cannot make most of these names.
- * @param {string} name
+ * A475 fix round 1: the characters that show nothing or nothing of their own: every format (Cf, the soft hyphen U+00AD, the tags U+E0000..), control (Cc), line and paragraph separator
+ * (Zl, Zp) by category, and the default-ignorable letters and marks no category catches (the combining grapheme joiner U+034F, the Hangul fillers U+115F, U+1160, U+3164, U+FFA0, the
+ * Khmer inherent vowels U+17B4, U+17B5, the Mongolian selectors U+180B..U+180F, the variation selectors U+FE00..U+FE0F and U+E0100..U+E01EF); every Default_Ignorable_Code_Point and every unassigned code point (Cn: U+FFF0..U+FFF8, U+E0080..U+E00FF, U+E01F0..U+E0FFF; the
+ * runtime's Unicode data decides). U+00A0 and every letter stay.
  */
-export function needsCQuote(name) { return /[\x00-\x1f\x7f-\xff"\\]/.test(name); }
+const HIDDEN = /[\p{Default_Ignorable_Code_Point}\p{Cn}\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164\ufe00-\ufe0f\uffa0\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/u;
 
 /**
  * A455 (review round 2): NAME in git's c-quoted form (`core.quotePath`) when it holds a control character (C0, DEL or C1), a double quote or a backslash, else as it is
@@ -49,9 +64,12 @@ export function needsCQuote(name) { return /[\x00-\x1f\x7f-\xff"\\]/.test(name);
  */
 export function cQuote(name) {
   let txt = name;
-  if (!/[^\x00-\xff]/.test(name) && /[\x80-\xff]/.test(name)) { try { txt = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(name, 'latin1')); } catch { /* not UTF-8: by bytes */ } }
-  // review round 1 (N2): a character that reorders or hides text (line and paragraph separators, bidi controls, zero-width characters, the BOM) quotes it too
-  if (!/[\x00-\x1f\x7f-\x9f"\\\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/.test(txt)) return name;
+  // A475 fix round 1: ignoreBOM, so a leading U+FEFF stays in the text and quotes the name (the decoder drops it otherwise)
+  if (!/[^\x00-\xff]/.test(name) && /[\x80-\xff]/.test(name)) { try { txt = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.from(name, 'latin1')); } catch { /* not UTF-8: by bytes */ } }
+  // review round 1 (N2): a character that reorders or hides text (line and paragraph separators, bidi controls, zero-width characters, the BOM) quotes it too; A475 fix round 1: so
+  // does any other invisible or default-ignorable character of a decoded name (`HIDDEN`)
+  const decoded = txt !== name || /[^\x00-\xff]/.test(name);
+  if (!/[\x00-\x1f\x7f-\x9f"\\\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/.test(txt) && !(decoded && HIDDEN.test(txt))) return name;
   const named = /** @type {Record<string, string>} */ ({ '\x07': '\\a', '\b': '\\b', '\t': '\\t', '\n': '\\n', '\v': '\\v', '\f': '\\f', '\r': '\\r', '"': '\\"', '\\': '\\\\' });
   let out = '"';
   for (const c of name) {
@@ -75,7 +93,7 @@ function statusLists(ctx) {
     /** @type {string[]} */ const tracked = []; /** @type {string[]} */ const untracked = [];
     for (const e of r.out.split('\0')) {
       if (e.length < 4) continue;
-      // the shell reads git's c-quoted names (`diff --name-only`, quotepath): a name that git would quote is the shell's to judge
+      // A475: `-z` gives the raw bytes of a name, so a non-ASCII name is carried; only a name the records cannot hold is refused (`needsCQuote`)
       if (needsCQuote(e.slice(3))) throw unsupported('a changed path git would c-quote');
       (e.startsWith('??') ? untracked : tracked).push(e.slice(3));
     }
@@ -87,7 +105,17 @@ function statusLists(ctx) {
 export function trackedPaths(ctx) {
   const base = ctx.ctpBase;
   if (base === '') return statusLists(ctx).tracked;
-  return sortUnique(nonEmpty(git(ctx, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', base]).out));
+  return sortUnique(zNames(git(ctx, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', base]).out));
+}
+
+/**
+ * A475: the names of a `-z` listing (raw bytes, never c-quoted). Fix round 1: a name the records cannot carry is refused here as in `statusLists` (`needsCQuote`), never passed on raw.
+ * @param {string} out
+ */
+export function zNames(out) {
+  const names = out.split('\0').filter((l) => l !== '');
+  for (const n of names) if (needsCQuote(n)) throw unsupported('a changed path git would c-quote');
+  return names;
 }
 
 /** The repository's `info/exclude` (absolute), or '' outside a repository. @param {Context} ctx */
@@ -156,7 +184,7 @@ export function untrackedPaths(ctx) { return statusLists(ctx).untracked; }
 
 /** `git diff --no-renames --name-only BASE --` (the task's tracked changes against its base), sorted. @param {Context} ctx @param {string} base */
 export function diffNames(ctx, base) {
-  return sortUnique(nonEmpty(git(ctx, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', base, '--']).out));
+  return sortUnique(zNames(git(ctx, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', base, '--']).out));
 }
 
 /** `git branch --show-current`, asked once per invocation (the `branch` command forgets it after its checkout). @param {Context} ctx */
@@ -251,6 +279,7 @@ export function addedLines(ctx, base, paths) {
 /** @param {Context} ctx @param {string} base @param {string[]} paths @returns {Map<string, string[]>} */
 function addedLinesNow(ctx, base, paths) {
   /** @type {Map<string, string[]>} */ const out = new Map();
+  // A475: core.quotePath is off in `git` (above), so a non-ASCII name is printed as its bytes in the `diff --git` line (a name with a control character, a quote or a backslash stays quoted)
   const r = git(ctx, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '-U0', base, '--', ...paths]);
   /** @type {string[] | null} */ let cur = null;
   let hunk = false;

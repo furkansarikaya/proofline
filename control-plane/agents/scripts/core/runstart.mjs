@@ -26,7 +26,7 @@ import { TRACKERS, trackerSync } from './trackersync.mjs';
 import { MCP_WAIT } from './adapters/mcp.mjs';
 import { keptSource } from './adapters/lib.mjs';
 import { isMcp } from './mcpsource.mjs';
-import { latin1Buf } from './wirebytes.mjs';
+import { latin1Buf, fsAt } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -157,7 +157,7 @@ export function startRun(ctx, argv) {
       const rel = file.startsWith(`${root}/`) ? file.slice(root.length + 1) : file.replace(/^\.\//, '');
       if (!rel.startsWith(`${tasks}/`)) fail(`task file must be under tasks.dir (${tasks}): ${file}`);
       if (rel.includes('..')) fail(`invalid task path: ${file}`);
-      if (!isFile(`${ctx.root}/${Buffer.from(rel, 'latin1').toString('utf8')}`)) fail(`task file missing: ${file}`);
+      if (!isFile(fsAt(ctx.root, rel))) fail(`task file missing: ${file}`);
       const name = rel.slice(rel.lastIndexOf('/') + 1);
       if (!(name === `${id}.md` || (name.startsWith(`${id}-`) && name.endsWith('.md')))) fail(`task file name must start with ${id}: ${file}`);
       const imp = adapterRun(ctx, ['import', toArg(rel), tmp], false);

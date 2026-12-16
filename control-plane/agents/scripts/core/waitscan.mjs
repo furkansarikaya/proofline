@@ -197,16 +197,18 @@ export function pruneNames(rows) { return new Set((rows ?? []).filter((r) => r[1
 /**
  * Scan files of a root. `kindsOf(file)` says which kinds to look for in each file (default all); a file that no ecosystem claims, is too large or unreadable is
  * skipped and counted. @param {string} root @param {string[]} files @param {Rule[]} rules @param {(file: string, text: string) => string[]} [kindsOf]
+ * @param {(root: string, file: string) => string | Buffer} [open] the path `fs` opens for FILE (A475 fix round 1: the control plane passes `fsAt` for its byte-string paths; the CLI
+ * passes real text and keeps `path.join`)
  * @returns {{ scanned: string[], skipped: string[], candidates: Candidate[] }}
  */
-export function scanFiles(root, files, rules, kindsOf = () => KINDS) {
+export function scanFiles(root, files, rules, kindsOf = () => KINDS, open = (r, f) => path.join(r, f)) {
   /** @type {string[]} */ const scanned = []; /** @type {string[]} */ const skipped = []; /** @type {Candidate[]} */ const candidates = [];
   for (const r of rules) for (const m of r.refused ?? []) if (!skipped.includes(m)) skipped.push(m);   // a refused data entry makes the run not clean (exit 1), with its message
   for (const f of files) {
     if (claimedBy(f, rules).length === 0) continue;
     let text;
     try {
-      const abs = path.join(root, f); const st = lstatSync(abs);
+      const abs = open(root, f); const st = lstatSync(abs);
       if (!st.isFile() || st.size > MAX_FILE_BYTES) { skipped.push(f); continue; }
       const buf = readFileSync(abs);
       // text this scan cannot read is not a clean file: a NUL byte (UTF-16 or binary) or a UTF-16 byte order mark; a UTF-8 byte order mark is just dropped

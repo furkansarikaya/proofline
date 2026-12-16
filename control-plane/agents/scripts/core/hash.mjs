@@ -8,7 +8,7 @@ export function sha256(data) {
   return createHash('sha256').update(typeof data === 'string' ? latin1Buf(data) : data).digest('hex');
 }
 
-/** SHA-256 of a file's bytes, or '' when it cannot be read (the shell's `hash_file` prints nothing then). @param {string} file */
+/** SHA-256 of a file's bytes, or '' when it cannot be read (the shell's `hash_file` prints nothing then). @param {string | Buffer} file */
 export function sha256File(file) {
   try { return sha256(readFileSync(file)); } catch { return ''; }
 }

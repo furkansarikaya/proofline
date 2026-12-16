@@ -11,8 +11,9 @@ import { sharedDirOf, sortedNames } from './approvals.mjs';
 import { patternBytes } from './grepfile.mjs';
 import { isFile } from './paths.mjs';
 import { hgit } from './hgit.mjs';
-import { readBytes, textLines } from './records.mjs';
+import { readBytes, sectionValue, textLines } from './records.mjs';
 import { taskOwnedPaths } from './gates.mjs';
+import { fsAt } from './wirebytes.mjs';
 
 /** A409: a changed file of the task diff larger than this is not read for quotes (a generated bundle). */
 const DIFF_FILE_MAX = 4 * 1024 * 1024;
@@ -216,11 +217,52 @@ export function languageOwner(hit) {
 }
 
 /**
+ * A475 (issue 521; fix round 1): a file name is product text. In a file of a run, a non-English path is read as the word `PATH` by the language check only when it is a name the run
+ * did not make up: it holds a `/` or a `.`, it EXISTS IN THE RUN'S BASE COMMIT (`repository.base_sha`, `git cat-file -e`, hardened git), and it is replaced only as a whole path token
+ * (bounded by the line start or end, a blank, a quote, a backtick, `:`, `,`, `=` or `;`), never inside a word; while the base is PENDING the base is HEAD. After the freeze the names are the FROZEN scope (`freeze.scope_paths`
+ * of RUN.yaml, written by freeze, not the live PLAN.md), in every file of the run (a `target:`, a `scope_snapshot:`, a sentence); before the freeze only the value of a `  - path:`
+ * line of the plan's own front matter (the line the freeze reads; a new file is quoted from TASK.md as before). Line numbers do not change.
+ * @param {Context} ctx @param {string} p the file, or the hint it is judged under @param {string} text
+ */
+function withoutScopeNames(ctx, p, text) {
+  if (!/[\x80-\xff]/.test(text) || !p.includes('.agents/runs/')) return text;
+  const run = p.slice(p.indexOf('.agents/runs/') + '.agents/runs/'.length).split('/')[0];
+  if (!/^[A-Za-z0-9._-]+$/.test(run)) return text;
+  const dir = `${ctx.root}/.agents/runs/${run}`;
+  if (!isFile(`${dir}/RUN.yaml`)) return text;
+  // the base commit; while it is PENDING (before the run's first handoff) the commit it will be, HEAD (as A474 reads it)
+  const b0 = sectionValue(ctx, dir, 'repository', 'base_sha');
+  const base = b0 === '' || b0 === 'PENDING' ? 'HEAD' : b0;
+  if (base !== 'HEAD' && !/^[0-9a-f]{40,64}$/.test(base)) return text;
+  const f0 = sectionValue(ctx, dir, 'freeze', 'scope_paths');
+  const frozen = f0 === 'PENDING' ? '' : f0;
+  const atBase = (/** @type {string} */ n) => ctx.once(`lang:base:${base}:${n}`, () => hgit(ctx, ctx.root, ['cat-file', '-e', `${base}:${n}`], { stdio: ['ignore', 'ignore', 'ignore'], readOnly: true }).status === 0);
+  const usable = (/** @type {string} */ n) => /[./]/.test(n) && (n.match(FOREIGN) ?? []).length > 0 && !/[\x00-\x1f\x7f]/.test(n) && atBase(n);
+  const esc = (/** @type {string} */ n) => n.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+  const B = '[ \\t"\'`:,=;]';
+  if (frozen === '') {
+    // before the freeze: the value of a plan front-matter `  - path:` line, whole
+    if (!/\/PLAN\.md$/.test(p)) return text;
+    let fm = 0;   // 1 inside the first front matter block, 2 after it
+    return text.split('\n').map((l) => {
+      if (l.replace(/\r$/, '') === '---' && fm < 2) { fm += 1; return l; }
+      const m = fm === 1 ? /^ {2}- path: (.+)$/.exec(l) : null;
+      return m !== null && usable(m[1]) ? '  - path: PATH' : l;
+    }).join('\n');
+  }
+  const names = frozen.split(',').filter((n) => n !== '' && usable(n)).sort((a, b) => b.length - a.length);
+  let out = text;
+  for (const n of names) out = out.replace(new RegExp(`(?<=^|${B})${esc(n)}(?=$|${B})`, 'gm'), 'PATH');
+  return out;
+}
+
+/**
  * The line of the third foreign letter of one text that is not quoted product text, 0 when there is none (the core of `language_scan` for one file).
- * @param {Context} ctx @param {string} file @param {string} text @param {string} hint @param {string[]} history the captured prompts, one entry per message
+ * @param {Context} ctx @param {string} file @param {string} text0 @param {string} hint @param {string[]} history the captured prompts, one entry per message
  * @param {number[] | null} [epochs] the send time of each entry of HISTORY
  */
-export function languageHit(ctx, file, text, hint, history, epochs = null) {
+export function languageHit(ctx, file, text0, hint, history, epochs = null) {
+  const text = withoutScopeNames(ctx, hint !== '' ? hint : file, text0);
   const first = scanLine(text, file, hint, history, null, null, epochs);
   if (first === 0) return 0;
   // the quoted pieces: product text of the run's TASK.md, of the user's prompts, or of the committed files
@@ -250,7 +292,7 @@ export function languageHit(ctx, file, text, hint, history, epochs = null) {
     if (why !== '') ctx.err(`note: the changed files of ${run}'s task diff could not be listed for quotes (${why}); only TASK.md, the prompts and committed files count\n`);
     for (const q of owned) {
       if (q.startsWith('.agents/')) continue;
-      const t = isFile(`${ctx.root}/${q}`) ? readBytes(`${ctx.root}/${q}`) : null;
+      const t = isFile(fsAt(ctx.root, q)) ? readBytes(fsAt(ctx.root, q)) : null;
       if (t !== null && t.length <= DIFF_FILE_MAX) diff.push(squeeze(t));
     }
     return diff;

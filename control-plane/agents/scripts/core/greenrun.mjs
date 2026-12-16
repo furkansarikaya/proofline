@@ -17,6 +17,7 @@ import { runDir } from './runs.mjs';
 import { asciiLower } from './shellglob.mjs';
 import { controlGreenFor, controlGreenToken, greenRecords, measureRequired, planKinds } from './testmeasure.mjs';
 import { verifyCommandTimeout } from './timeouts.mjs';
+import { fsAt } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -244,7 +245,7 @@ export function controlPlaneGreen(ctx, id, patch) {
   // a plan name counts only when it is DECLARED as a test (the first argument of a test call, exactly one declaration) in the files the command runs: a line a test prints, a quoted word or a
   // comment in a file, or a title in another file is no test
     const files = runFiles(ctx.root, commands);
-  const parsed = files.map((f) => testTitles(fileText(ctx, `${ctx.root}/${f}`) ?? ''));
+  const parsed = files.map((f) => testTitles(fileText(ctx, fsAt(ctx.root, f)) ?? ''));
   // any file the command runs that the scanner cannot read with certainty (or that shadows the runner, or does not import it) makes the whole run record nothing
   const sound = files.length > 0 && parsed.every((m) => m !== null);
   const titled = (/** @type {string} */ n) => sound && parsed.reduce((k, m) => k + (m?.get(asciiLower(n)) ?? 0), 0) === 1;

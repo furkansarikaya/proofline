@@ -77,22 +77,25 @@ describe('a changed path that cannot be baselined fails the scope commands (S2-1
 
 describe('a name git would c-quote (S2-5)', () => {
   // Windows cannot create a file name with a control character, a double quote or a backslash (a separator): there the shell is compared on the names it can hold (non-ASCII, spaces), and the
-  // rule that sends the rest to the shell is tested on the strings themselves (the next test), never by skipping the comparison.
+  // rule that sends the rest to the shell is tested on the strings themselves (the next test), never by skipping the comparison. A475 (issue 521): a non-ASCII name that is valid UTF-8 is
+  // carried now (read NUL-separated, as its bytes), so it is no longer refused; the run on both engines still has to agree for it.
   const NAMES = process.platform === 'win32'
     ? ['caf\u00e9.txt', 'na\u00efve \u00e9.txt', '\u65e5\u672c\u8a9e.txt']
     : ['evil-\u001b]0;PWNED\u0007-\u001b[2J.txt', 'carriage\rreturn.txt', 'quo"te.txt', 'caf\u00e9.txt', 'back\\slash.txt'];
+  const CARRIED = new Set(['caf\u00e9.txt', 'na\u00efve \u00e9.txt', '\u65e5\u672c\u8a9e.txt']);
   // the core reads git's output as a byte string (latin1), so a name is checked as the bytes of its UTF-8 form
   const bytes = (/** @type {string} */ n) => Buffer.from(n, 'utf8').toString('latin1');
-  test('control characters, a double quote and a non-ASCII name are judged by the shell', () => {
+  test('control characters, a double quote and a non-ASCII name: the same answer on both runs (a non-ASCII name is carried since A475)', () => {
     const fx = base();
-    for (const n of NAMES) { assert.ok(needsCQuote(bytes(n)), `premise: git would c-quote ${JSON.stringify(n)}`); writeFileSync(path.join(fx, n), 'x\n'); }
+    for (const n of NAMES) { assert.equal(needsCQuote(bytes(n)), !CARRIED.has(n), `premise: refused unless carried (A475) ${JSON.stringify(n)}`); writeFileSync(path.join(fx, n), 'x\n'); }
     const r = same(fx, ['verify-scope', 'LC']);
     assert.ok(!String(r.err).includes('\u001b'), 'no raw escape byte in the output');
     all(fx);
   });
-  test('the c-quote rule: control characters, DEL, a byte of 0x80 or more, a double quote and a backslash are quoted by git; a plain name, a space and a dot are not', () => {
-    for (const n of ['a\u001bb', 'a\rb', 'a\tb', 'a\nb', 'a\u007fb', 'caf\u00e9', '\u65e5\u672c\u8a9e', 'a"b', 'a\\b', '\u0000x']) assert.equal(needsCQuote(bytes(n)), true, JSON.stringify(n));
-    // the bounds of the byte range, as latin1 text without a UTF-8 round trip: 0x7e is plain, 0x7f and 0x80 and 0xff are quoted
+  test('the refusal rule (A475): control characters, DEL, a double quote, a backslash and a name that is not valid UTF-8 are refused; a plain name, a space, a dot and a valid UTF-8 non-ASCII name are not', () => {
+    for (const n of ['a\u001bb', 'a\rb', 'a\tb', 'a\nb', 'a\u007fb', 'a"b', 'a\\b', '\u0000x']) assert.equal(needsCQuote(bytes(n)), true, JSON.stringify(n));
+    for (const n of ['caf\u00e9', '\u65e5\u672c\u8a9e']) assert.equal(needsCQuote(bytes(n)), false, `A475: carried as its bytes ${JSON.stringify(n)}`);
+    // the bounds of the byte range, as latin1 text without a UTF-8 round trip: 0x7e is plain, 0x7f is refused, and a lone 0x80 or 0xff is not valid UTF-8 (refused)
     assert.equal(needsCQuote('a~b'), false); assert.equal(needsCQuote('\u007f'), true); assert.equal(needsCQuote('\u0080'), true); assert.equal(needsCQuote('ÿ'), true); assert.equal(needsCQuote('aÿb'), true);
     for (const n of ['plain.txt', 'with space.txt', 'dir/sub-dir/a_b.c', '.hidden', 'a~b', "it's"]) assert.equal(needsCQuote(bytes(n)), false, JSON.stringify(n));
   });

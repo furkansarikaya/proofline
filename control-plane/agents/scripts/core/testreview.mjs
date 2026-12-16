@@ -23,7 +23,7 @@ import { asciiLower } from './shellglob.mjs';
 import { pathMatches } from './scope.mjs';
 import { greenRecords, measureRequired, measureRun, planKinds, recordedTestPin, supersededGreens, supersederFilter, testCmdPin, controlGreenFor } from './testmeasure.mjs';
 import { claimedBy, isTestFile, reportJson, reportText, scanFiles, scanRules, testPathGlobs } from './waitscan.mjs';
-import { latin1Buf } from './wirebytes.mjs';
+import { latin1Buf, fsAt } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -205,7 +205,7 @@ export function collect(ctx, id) {
   const rows = ecosystemRowsAll(ctx);
   const rules = scanRules(rows);
   const testGlobs = testPathGlobs(rows);
-  const files = patchManifest(ctx, dir).map((l) => l.slice(0, l.indexOf('|'))).filter((p) => p !== '' && existsSync(`${ctx.root}/${p}`)).sort();
+  const files = patchManifest(ctx, dir).map((l) => l.slice(0, l.indexOf('|'))).filter((p) => p !== '' && existsSync(fsAt(ctx.root, p))).sort();
   // fail safe: every changed file an ecosystem claims is scanned; a test (by name, folder or content) for waits and clock reads, any other for clock reads
   const claimed = files.filter((f) => claimedBy(f, rules).length > 0);
   /** @type {Set<string>} */ const tests = new Set();
@@ -217,7 +217,7 @@ export function collect(ctx, id) {
     if (isTestFile(f, text, trustedRules, trustedGlobs) || testCodePath(ctx, f)) trustedTests.add(f);
     if (isTestFile(f, text, rules, testGlobs) || testCodePath(ctx, f)) { tests.add(f); return ['wait', 'clock_read']; }
     return ['clock_read'];
-  });
+  }, fsAt);   // A475 fix round 1: the patch manifest holds byte strings
   // A379: the production files whose units the reviewer mutates, security-relevant ones first (the order HOLLOW.md tells the reviewer to scan units in). A455 (issue 488 B-5): never a
   // migration file (the migration and its generated companions): no test is asked for it; the data-design migration validation of REVIEW_DATA proves it
   const mutationOrder = securityOrder(ctx, claimed.filter((f) => scan.scanned.includes(f) && !trustedTests.has(f) && !migrationFile(ctx, f)));

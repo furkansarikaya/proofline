@@ -12,6 +12,7 @@ import { pathOf } from './platform.mjs';
 import { ecosystemSets } from './signals.mjs';
 import { textLines } from './records.mjs';
 import path from 'node:path';
+import { fsAt } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -83,8 +84,8 @@ export function probeVisual(ctx) {
   if (eco === null) return '';
   for (const e of eco.ids()) {
     const m = eco.first(e, 'browser_test.manifest'); const dd = eco.first(e, 'browser_test.deps_dir');
-    if (m === '' || dd === '' || !isFile(`${ctx.root}/${m}`)) continue;
-    const manifest = readFileSync(`${ctx.root}/${m}`, 'latin1');
+    if (m === '' || dd === '' || !isFile(fsAt(ctx.root, m))) continue;
+    const manifest = readFileSync(fsAt(ctx.root, m), 'latin1');
     for (const t of eco.get(e, 'browser_test.names')) {
       let dir = false;
       try { dir = statSync(`${ctx.root}/${dd}/${t}`).isDirectory(); } catch { /* none */ }
@@ -112,21 +113,21 @@ export function probePerformance(ctx) {
   const grepFirst = (list, re) => {
     for (const f of list) {
       let t;
-      try { t = readFileSync(`${ctx.root}/${f}`, 'latin1'); } catch { continue; }
+      try { t = readFileSync(fsAt(ctx.root, f), 'latin1'); } catch { continue; }
       if (grepEq(ctx, re, t)) return f;
     }
     return '';
   };
   for (const m of ['Makefile', 'makefile', 'GNUmakefile', 'justfile', 'Justfile', 'Taskfile.yml', 'Taskfile.yaml']) {
-    if (!isFile(`${ctx.root}/${m}`)) continue;
-    if (textLines(readFileSync(`${ctx.root}/${m}`, 'latin1')).some((l) => /^(bench|benchmark)[ \t\n\v\f\r]*:/.test(l))) return `${m} target bench/benchmark`;
+    if (!isFile(fsAt(ctx.root, m))) continue;
+    if (textLines(readFileSync(fsAt(ctx.root, m), 'latin1')).some((l) => /^(bench|benchmark)[ \t\n\v\f\r]*:/.test(l))) return `${m} target bench/benchmark`;
   }
   for (const e of eco.ids()) {
     const sc = eco.get(e, 'benchmark.scripts').map((s) => s.replace(/\./g, '\\.').replace(/\*/g, '[A-Za-z0-9:_.-]*')).join('|');
     if (sc !== '') {
       for (const f of pick([eco.get(e, 'manifests')[0] ?? ''])) {
         let t = '';
-        try { t = readFileSync(`${ctx.root}/${f}`, 'latin1'); } catch { continue; }
+        try { t = readFileSync(fsAt(ctx.root, f), 'latin1'); } catch { continue; }
         // sed -n '/"scripts"[[:space:]]*:/,/}/p'
         const keep = [];
         let inRange = false;

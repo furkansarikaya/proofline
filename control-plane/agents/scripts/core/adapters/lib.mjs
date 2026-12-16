@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, statSyn
 import path from 'node:path';
 import { sharedRoot } from '../paths.mjs';
 import { asciiLower, asciiUpper } from '../shellglob.mjs';
-import { latin1Buf } from '../wirebytes.mjs';
+import { latin1Buf, utf8Text } from '../wirebytes.mjs';
 import { textHoldsSecret } from '../secretscan.mjs';
 
 /** The end of an adapter run with an exit code. */
@@ -314,7 +314,7 @@ export function readText(f) { try { return readFileSync(f, 'latin1'); } catch { 
 export function isFile(f) { try { return statSync(f).isFile(); } catch { return false; } }
 
 /** A path that came out of file CONTENT (a byte string) as a file system path. @param {string} s */
-export const fsPath = (s) => Buffer.from(s, 'latin1').toString('utf8');
+export const fsPath = (s) => utf8Text(s) ?? s;   // A475: the core's rule (wirebytes.mjs), as text: these paths are joined in templates
 
 /** The lines of a text the way awk reads records (no empty record for a final newline). @param {string} t */
 export function lines(t) {

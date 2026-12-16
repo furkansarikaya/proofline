@@ -21,6 +21,7 @@ import * as proc from './proc.mjs';
 import { COPIED } from './ctlcheck.mjs';
 import { WS, authorizedPath, fileText, gatesEnforced, planDestructive, planScope, planSectionPresent, scopePaths, sectionKeyPresent, sectionValue, textLines } from './records.mjs';
 import { blockOnlyText, designSurfaceNames, firstGlob, inKnowledgeScope, installedControlPath, isBlockFile, pathMatches, stripProoflineBlock, words } from './scope.mjs';
+import { fsAt, utf8Text } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -120,7 +121,7 @@ function baseOrHead(ctx, dir) {
 export function controlPlaneOnly(ctx, p) {
   if (installedControlPath(ctx, p)) return true;
   if (!isBlockFile(p)) return false;
-  const f = `${ctx.root}/${p}`;
+  const f = fsAt(ctx.root, p);
   let l; try { l = lstatSync(f); } catch { return false; }
   if (!l.isFile()) return false;
   const head = show(ctx, `HEAD:${p}`);
@@ -155,7 +156,7 @@ export function indexHoldsExecutable(ctx, p) {
  * Is PATH executable by the file system's own rule? POSIX: the execute bit. Windows (A266): NTFS has none and `accessSync(X_OK)` answers yes for every file, so every page would
  * count as an executable doc; the only execute bit a Windows tree can carry is git's own (`update-index --chmod=+x`, mode 100755), so the index decides there (a file that is not
  * tracked cannot hold one). The check is not weaker than the POSIX one: a page that is committed or staged as 100755 still counts.
- * @param {Context} ctx @param {string} f @param {string} p @param {string} platform
+ * @param {Context} ctx @param {string | Buffer} f @param {string} p @param {string} platform
  */
 function hasExecuteBit(ctx, f, p, platform) {
   if (platform === 'win32') return indexHoldsExecutable(ctx, p);
@@ -167,7 +168,7 @@ function hasExecuteBit(ctx, f, p, platform) {
  * @param {Context} ctx @param {string} p @param {string} [platform] the host platform (a seam for tests) @param {(x: string) => string} [real] the real-path function (a seam for tests)
  */
 export function knowledgeDocFile(ctx, p, platform = process.platform, real = realpathSync) {
-  const f = `${ctx.root}/${p}`;
+  const f = fsAt(ctx.root, p);
   try {
     const l = lstatSync(f);
     if (!l.isFile()) return false;
@@ -175,7 +176,11 @@ export function knowledgeDocFile(ctx, p, platform = process.platform, real = rea
   } catch { return false; }
   if (!/\.(md|mdx|rst|adoc|html|txt|png|jpg|jpeg|gif|svg|webp)$/.test(p)) return false;
   // the folder must be the one the path names (no link on the way); `realpathSync` answers backslashes on Windows, so both sides are compared in the core's one path form
-  try { return samePath(real(path.dirname(f)), `${real(ctx.root)}/${path.posix.dirname(p)}`.replace(/\/\.$/, ''), platform); } catch { return false; }
+  // A475: both sides as text (the folder the path names, its bytes decoded), so a non-ASCII folder is compared as itself; fix round 1: a path that is not valid UTF-8 has no
+  // text spelling that names the same folder as the bytes checked above, so it is no documentation file (false), never compared in another spelling
+  const dirText = utf8Text(path.posix.dirname(p));
+  if (dirText === null || utf8Text(p) === null) return false;
+  try { return samePath(real(dirText === '.' ? ctx.root : `${ctx.root}/${dirText}`), `${real(ctx.root)}/${dirText}`.replace(/\/\.$/, ''), platform); } catch { return false; }
 }
 
 /** `fingerprint_path` where a failure is printed and read as empty (a `$(...)` inside a test). @param {Context} ctx @param {string} p */
@@ -242,7 +247,7 @@ export function pathChangedLines(ctx, dir, paths) {
   const stats = numstat(ctx, base, paths.filter((p) => diff.has(p)));
   for (const p of paths) {
     if (diff.has(p)) { out.set(p, stats.get(p) ?? 0); continue; }
-    const f = `${ctx.root}/${p}`;
+    const f = fsAt(ctx.root, p);
     if (isFile(f)) {
       const buf = readFileSync(f);
       if (buf.length === 0) { out.set(p, 0); continue; }
@@ -713,7 +718,7 @@ function riskCompute(ctx, dir) {
     added = addedLines(ctx, base, old);
     for (const x of changed) {
       if (old.includes(x)) { if (!added.has(x)) added.set(x, /[^\x21-\x7e]|["\\]/.test(x) ? addedLines(ctx, base, [x]).get(x) ?? [] : []); }
-      else { const t = fileText(ctx, `${ctx.root}/${x}`); added.set(x, t === null ? [] : textLines(t)); }
+      else { const t = fileText(ctx, fsAt(ctx.root, x)); added.set(x, t === null ? [] : textLines(t)); }
     }
     return added;
   };
@@ -749,7 +754,7 @@ function riskCompute(ctx, dir) {
         const ig = cfg.get('contract.ignore', '');
         if (ig !== '' && pathMatches(p, ig)) continue;
       }
-      const cur = fileText(ctx, `${ctx.root}/${p}`);
+      const cur = fileText(ctx, fsAt(ctx.root, p));
       const text = (baseBlobs().get(`${base}:${p}`) ?? '') + (cur ?? '');
       if (grepEq(ctx, c, text)) out.push({ name: n, source: 'diff', path: p, why: `content /${c.replace(/\|/g, '/')}/` });
     }
@@ -827,7 +832,7 @@ function diffTouchesStyle(ctx, dir, visual) {
     const l = asciiLower(p);
     if (STYLESHEET.test(l) || VISUAL_ASSET.test(l) || pathMatches(l, asciiLower(eco.uiConfig)) || pathMatches(l, asciiLower(eco.dependency))) return true;
     if (!visual.some((s) => s.source === 'diff' && s.path === p)) { if (doc.test(l)) continue; if (uiPathHit(ctx, p) === null && !pathMatches(p, visualGlobs(ctx, dir))) continue; }
-    const cur = fileText(ctx, `${ctx.root}/${p}`);
+    const cur = fileText(ctx, fsAt(ctx.root, p));
     const old = diff.has(p) ? catBatch(ctx, [`${base}:${p}`]).get(`${base}:${p}`) ?? '' : '';
     if (STYLE_FILE.test(old) || STYLE_FILE.test(cur ?? '')) return true;
     /** @type {string[]} */ let lines;
@@ -947,7 +952,7 @@ export function validationCandidates(ctx, dir) {
   /** @type {string[]} */ const out = [];
   const doc = /\.(md|mdx|rst|adoc)$/;
   for (const x of scopePaths(planScope(ctx, dir).rows).filter((p) => !doc.test(p))) {
-    const t = isFile(`${ctx.root}/${x}`) ? fileText(ctx, `${ctx.root}/${x}`) : null;
+    const t = isFile(fsAt(ctx.root, x)) ? fileText(ctx, fsAt(ctx.root, x)) : null;
     if (t !== null && grepEq(ctx, pat, t)) out.push(`scope|${x}`);
   }
   const changed = taskChangedPaths(ctx, dir).filter((p) => !doc.test(p) && !p.startsWith('.agents/'));
@@ -958,8 +963,8 @@ export function validationCandidates(ctx, dir) {
     if (old.includes(x)) {
       const ls = (added.get(x) ?? (/[^\x21-\x7e]|["\\]/.test(x) ? addedLines(ctx, base, [x]).get(x) : undefined) ?? []).filter((l) => !l.startsWith('++'));
       if (grepEq(ctx, pat, ls.join('\n'))) out.push(`diff|${x}`);
-    } else if (isFile(`${ctx.root}/${x}`)) {
-      const t = fileText(ctx, `${ctx.root}/${x}`);
+    } else if (isFile(fsAt(ctx.root, x))) {
+      const t = fileText(ctx, fsAt(ctx.root, x));
       if (t !== null && grepEq(ctx, pat, t)) out.push(`diff|${x}`);
     }
   }

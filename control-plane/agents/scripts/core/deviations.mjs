@@ -21,6 +21,7 @@ import { designDocPaths } from './scope.mjs';
 import { requireLead, requireOpenRun, waiveCanon, waiveTarget } from './approve.mjs';
 import { askQuestion } from './questions.mjs';
 import { findingRuleId } from './findingrules.mjs';
+import { fsAt } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -201,7 +202,7 @@ export function planDesignGapRows(ctx, id) {
     const p = g.at.includes(':') ? g.at.slice(0, g.at.lastIndexOf(':')) : '';
     let text = null;
     const design = isDesignDocPath(ctx, p);
-    try { text = !design ? null : readFileSync(`${ctx.root}/${p}`, 'latin1'); } catch { text = null; }
+    try { text = !design ? null : readFileSync(fsAt(ctx.root, p), 'latin1'); } catch { text = null; }
     const key = designLineKey(g.at, text);
     devs.push(key === '' ? `   NOTE: ${g.id} source=${g.source} at=${g.at} | ${design ? 'not a readable, non-blank line of that design document' : 'not a line of a design document (a product file, a run file or a section name)'}: listed for the user's decision only; a later finding there is asked as now`
       : `   DEVIATION: ${g.id} kind=design source=${g.source} key=${key} at=${g.at} | ${g.what.replace(/\|/g, '/')}`);

@@ -23,6 +23,7 @@ import { importedModules, runFiles, testTitles } from './greenrun.mjs';
 import { claimedBy, scanRules } from './waitscan.mjs';
 import { tmScaleMilli, verifyCommandTimeout } from './timeouts.mjs';
 import { projectCommandEnv } from './commandenv.mjs';
+import { fsAt } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 /** @typedef {import('./config.mjs').Config} Config */
@@ -91,7 +92,7 @@ export function withoutRemovedTests(ctx, greens) {
     if (files.length === 0) return null;
     /** @type {Set<string>} */ const declared = new Set();
     for (const f of files) {
-      const text = fileText(ctx, `${ctx.root}/${f}`);
+      const text = fileText(ctx, fsAt(ctx.root, f));
       if (text === null) return null;
       const titles = testTitles(text);
       // a test whose title is not one plain quoted string (a template, a variable) is invisible to the scanner: then nothing is dropped
@@ -287,13 +288,13 @@ export function commandKind(ctx, command) {
   return ctx.once(`cmd-kind:${command}`, () => {
     const rows = ecosystemRows(ctx) ?? [];
     const rules = scanRules(rows);
-    const files = [...new Set(command.split(/[ \t]+/).map((w) => w.replace(/^(['"])(.*)\1$/, '$2')).filter((w) => literalPath(w) && /\.[A-Za-z0-9]+$/.test(w) && isRegular(`${ctx.root}/${w}`)))];
+    const files = [...new Set(command.split(/[ \t]+/).map((w) => w.replace(/^(['"])(.*)\1$/, '$2')).filter((w) => literalPath(w) && /\.[A-Za-z0-9]+$/.test(w) && isRegular(fsAt(ctx.root, w))))];
     if (files.length === 0) return '';
     for (const f of files) {
       const ecos = claimedBy(f, rules).map((r) => r.id);
       const libs = rows.filter((r) => ecos.includes(r[0]) && r[1] === 'browser_test.names').map((r) => r[2]).filter((x) => x !== '');
       if (libs.length === 0) return '';
-      let text; try { const b = readFileSync(`${ctx.root}/${f}`); if (b.length > 2 * 1024 * 1024) return ''; text = b.toString('utf8'); } catch { return ''; }
+      let text; try { const b = readFileSync(fsAt(ctx.root, f)); if (b.length > 2 * 1024 * 1024) return ''; text = b.toString('utf8'); } catch { return ''; }
       const mods = importedModules(text);
       if (mods === null || ![...mods].some((m) => libs.some((l) => m === l || m.startsWith(`${l}/`)))) return '';
     }
@@ -301,7 +302,7 @@ export function commandKind(ctx, command) {
   });
 }
 
-/** @param {string} p */
+/** @param {string | Buffer} p */
 function isRegular(p) { try { return lstatSync(p).isFile(); } catch { return false; } }
 
 // ---- A414 (issue 409 AC-3, AC-4): a budget the base commit is over too ---------------------------------------------------------------------
@@ -523,7 +524,7 @@ export function retriesInProject(ctx) {
     for (const f of files) {
       if (!pathMatches(f, r.file)) continue;
       let text;
-      try { text = readFileSync(`${ctx.root}/${f}`, 'utf8'); } catch { continue; }
+      try { text = readFileSync(fsAt(ctx.root, f), 'utf8'); } catch { continue; }
       const lines = text.split('\n');
       for (let i = 0; i < lines.length && out.length < 20; i++) if (lines[i].length < 2000 && re.test(lines[i])) { out.push(`${f}:${i + 1} ${r.what}`); break; }
     }
