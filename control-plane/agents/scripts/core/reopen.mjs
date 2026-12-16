@@ -18,7 +18,7 @@ import { authorizedPath, ledgerLines, ledgerRows, fileText, gateField, gatesEnfo
 import { requireRun, runDir } from './runs.mjs';
 import { ledgerToken } from './questions.mjs';
 import { freshness, verifyHandoff, verifyScope } from './commands/verify.mjs';
-import { latin1Buf } from './wirebytes.mjs';
+import { latin1Buf, fsAt } from './wirebytes.mjs';
 import { bytes } from './config.mjs';
 import { trackerSync } from './trackersync.mjs';
 
@@ -97,7 +97,7 @@ export function amendRun(ctx, id, input) {
   // A451 (issue 487 AC-4): a run file named run-relative (`reports/004-implementer.md`) is the run file, so the lead never names a product path for a fix that changes none. Only when the
   // path cannot be a product path: the frozen scope does not authorize it, nothing of that name is in the repository, and the run holds the file
   // (review round 1: never with plan_change: yes, where a path outside the scope is the product path the plan will take)
-  const asRun = (/** @type {string} */ p) => pchange !== 'yes' && !p.startsWith(runPrefix) && !p.startsWith('.agents/') && !p.includes('..') && !(maps.ok && authorizedPath(maps.rows, p)) && !existsSync(`${ctx.root}/${p}`) && isFile(`${dir}/${p}`);
+  const asRun = (/** @type {string} */ p) => pchange !== 'yes' && !p.startsWith(runPrefix) && !p.startsWith('.agents/') && !p.includes('..') && !(maps.ok && authorizedPath(maps.rows, p)) && !existsSync(fsAt(ctx.root, p)) && isFile(fsAt(dir, p));
   const named = scopeEntryPaths(fscope0).map((p) => (asRun(p) ? `${runPrefix}${p}` : p));
   const runNamed = named.filter((p) => p.startsWith(runPrefix));
   /** @type {ReturnType<typeof artifactRedoOf> | null} */ let art = null;

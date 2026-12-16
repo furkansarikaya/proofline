@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix (A475, issue 521): a scope path with a non-ASCII letter (`menü.txt`, `ş ı ğ.txt`) that exists at the base now passes `freeze`, the scope checks, worker-evidence RED/GREEN/REFACTOR and the GREEN-after-change check (its scope snapshot was `missing`), fingerprints and the SECRETS scan, which skipped such a changed file before and now fails on a secret in it. The core's byte-string paths reach the file system, git and the user's commands as their exact bytes through one rule (`wirebytes.mjs`); git names are read raw, and a changed non-ASCII path is no longer refused (only a name with a control character, a quote, a backslash, a reordering character or invalid UTF-8 is). A scope path with spaces is one path. The NFC and NFD spellings of a name stay two paths (docs/limits.md A475.1).
+
 ## 0.0.292 — 2026-12-16
 
 - Fix (A474, issue 518): a changed scope path that has no RED record is named while the work goes on, not only at the implementer's DONE: every `worker-evidence` record and an implementer's BLOCKED or NEEDS_INPUT submit print one `note: changed scope paths without a RED record yet` line (paths that differ from the run's base, without `tdd_exemption`, not a migration file, test code or build manifest; at most 10 listed, the rest counted) with the recording command and the A198 way for code already written, and the lead's `next` shows it after such a round. It refuses nothing and writes nothing; DONE and IMPLEMENTED refuse as before.

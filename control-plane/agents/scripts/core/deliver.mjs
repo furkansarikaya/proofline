@@ -44,7 +44,7 @@ import { taskOwnedPaths, taskPatchFingerprint } from './gates.mjs';
 import { ciChainOk, ciFixRecs, commitMessageIsApproved, lifecycleFolderStatus, requireRun, runDir } from './runs.mjs';
 import { runSourceAdapter, statusBlockBody, statusBlockUpdate } from './statusblock.mjs';
 import { trackerSync } from './trackersync.mjs';
-import { latin1Buf } from './wirebytes.mjs';
+import { latin1Buf, fsAt } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -349,7 +349,7 @@ function taskDonePlan(ctx, id) {
   const old = sectionValue(ctx, d, 'task_source', 'path');
   const root = ctx.config().get('tasks.dir', '.agents/tasks');
   if (!old.startsWith(`${root}/`)) return '';
-  if (lifecycleFolderStatus(old) === 'done' || !existsSync(`${ctx.root}/${old}`)) return '';
+  if (lifecycleFolderStatus(old) === 'done' || !existsSync(fsAt(ctx.root, old))) return '';
   return `${old} ${root}/done/${path.basename(old)}`;
 }
 
@@ -365,7 +365,7 @@ export function taskSourceDone(ctx, id) {
   if (lifecycleFolderStatus(old) === 'done') return 0;
   const src = localTaskSource(ctx, dir);
   const next = `${root}/done/${path.basename(old)}`;
-  if (existsSync(`${ctx.root}/${next}`)) fail(`cannot move the task file: ${next} already exists`);
+  if (existsSync(fsAt(ctx.root, next))) fail(`cannot move the task file: ${next} already exists`);
   // a file without a Status line gets none (adding one would change the frozen contract); the folder is its status
   const text = readFileSync(src, 'latin1');
   const lines = text.split('\n');
@@ -378,7 +378,7 @@ export function taskSourceDone(ctx, id) {
   mkdirSync(`${ctx.root}/${root}/done`, { recursive: true });
   writeFileSync(src, latin1Buf(moved));
   rmSync(path.dirname(tmp), { recursive: true, force: true });
-  renameSync(src, `${ctx.root}/${next}`);
+  renameSync(src, fsAt(ctx.root, next));
   setRunValue(ctx, id, 'task_source', 'path', next);
   const rc = sectionValue(ctx, dir, 'completion_report', 'receipt');
   if (rc.startsWith(`${old}#`)) setRunValue(ctx, id, 'completion_report', 'receipt', `${next}#${rc.slice(rc.indexOf('#') + 1)}`);
@@ -1333,7 +1333,7 @@ export function deliverStep(ctx, id, step, prArg) {
     const td = v('task_done');
     if (td === '') return;
     const to = td.replace(/.* -> /, ''); const from = td.replace(/ -> .*/, '');
-    if (!(existsSync(`${ctx.root}/${to}`) && !existsSync(`${ctx.root}/${from}`) && git(ctx, ['cat-file', '-e', `HEAD:${to}`]).status === 0)) stop(`the task file is not in ${to} in the delivery commit (run the task-source-done line of the commit step before git add -A)`);
+    if (!(existsSync(fsAt(ctx.root, to)) && !existsSync(fsAt(ctx.root, from)) && git(ctx, ['cat-file', '-e', `HEAD:${to}`]).status === 0)) stop(`the task file is not in ${to} in the delivery commit (run the task-source-done line of the commit step before git add -A)`);
   };
   const app = findApproval(ctx, id, step, v('content'), h) ?? noApp();
   if ((step === 'merge' || step === 'cleanup') && prArg === '') fail(`usage: agent.sh deliver-step ${id} ${step} <PR-NUMBER>`);

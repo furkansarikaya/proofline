@@ -8,19 +8,22 @@ import { blankNames, hermeticEnv } from './hgit.mjs';
 import { hooksOff } from './hooksoff.mjs';
 import * as proc from './proc.mjs';
 import { onDisk } from './pathin.mjs';
+import { argText, utf8Text } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
 /** @typedef {{ status: number, out: string }} GitResult */
 
 /**
- * Run git in the project root (`tree`: in another working tree, the main tree of a run worktree, A472).
+ * Run git in the project root (`tree`: in another working tree, the main tree of a run worktree, A472). Every argument goes through `argText` (A475).
  * @param {Context} ctx @param {string[]} args @param {{ env?: Record<string, string>, input?: string | Buffer, tree?: string }} [opt]
  * @returns {GitResult}
  */
 export function git(ctx, args, opt = {}) {
   const tree = opt.tree ?? ctx.root;
-  const r = proc.run('git', ['-C', tree, ...args], {
+  // A475: an argument the core holds as a byte string (a path from a plan, a record or git output) is given to git as the text it spells (`argText`), never encoded twice;
+  // core.quotePath off, so every name git prints is its raw bytes (a name with a control character, a double quote or a backslash is still c-quoted, and refused where read)
+  const r = proc.run('git', ['-C', tree, '-c', 'core.quotePath=false', ...args.map(argText)], {
     cwd: ctx.cwd, env: hermeticEnv({ ...ctx.childEnv(), ...(opt.env ?? {}) }, blankNames(ctx, tree, 'git', ctx.childEnv()), hooksOff()), input: opt.input, stdio: ['pipe', 'pipe', 'ignore'],
   });
   return { status: r.status, out: r.stdout.toString('latin1') };
@@ -29,15 +32,19 @@ export function git(ctx, args, opt = {}) {
 /** `LC_ALL=C sort -u` over lines (byte order: the strings are byte strings). @param {string[]} lines */
 export function sortUnique(lines) { return [...new Set(lines)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)); }
 
-/** Non-empty lines of git output. @param {string} out */
-function nonEmpty(out) { return out.split('\n').filter((l) => l !== ''); }
-
 /**
- * Would git c-quote this changed path (a control character, DEL, a byte of 0x80 or more, a double quote, a backslash)? Such a name is the shell's to judge. A function of its own (A268), so the
- * rule is tested without creating a file: Windows cannot make most of these names.
- * @param {string} name
+ * Can a changed path NOT be carried by the core (A475, issue 521; A268 made it a function of its own so the rule is tested without creating a file)? The paths are read
+ * NUL-separated (`-z`, raw bytes), so a non-ASCII name is carried as its bytes: refused are only a name with a control character (C0, DEL, or a C1 code point), a double
+ * quote or a backslash (the records hold paths in lines and quoted values), a name that is not valid UTF-8 (no process argument and no Windows name can spell it), and a
+ * name that holds a character that reorders or hides text (the rule of `cQuote`, A464). Before A475 any byte of 0x80 or more was refused.
+ * @param {string} name a byte string
  */
-export function needsCQuote(name) { return /[\x00-\x1f\x7f-\xff"\\]/.test(name); }
+export function needsCQuote(name) {
+  if (/[\x00-\x1f\x7f"\\]/.test(name)) return true;
+  if (!/[\x80-\xff]/.test(name)) return false;
+  if (/[^\x00-\xff]/.test(name) || utf8Text(name) === null) return true;
+  return cQuote(name) !== name;
+}
 
 /**
  * A455 (review round 2): NAME in git's c-quoted form (`core.quotePath`) when it holds a control character (C0, DEL or C1), a double quote or a backslash, else as it is
@@ -75,7 +82,7 @@ function statusLists(ctx) {
     /** @type {string[]} */ const tracked = []; /** @type {string[]} */ const untracked = [];
     for (const e of r.out.split('\0')) {
       if (e.length < 4) continue;
-      // the shell reads git's c-quoted names (`diff --name-only`, quotepath): a name that git would quote is the shell's to judge
+      // A475: `-z` gives the raw bytes of a name, so a non-ASCII name is carried; only a name the records cannot hold is refused (`needsCQuote`)
       if (needsCQuote(e.slice(3))) throw unsupported('a changed path git would c-quote');
       (e.startsWith('??') ? untracked : tracked).push(e.slice(3));
     }
@@ -87,8 +94,11 @@ function statusLists(ctx) {
 export function trackedPaths(ctx) {
   const base = ctx.ctpBase;
   if (base === '') return statusLists(ctx).tracked;
-  return sortUnique(nonEmpty(git(ctx, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', base]).out));
+  return sortUnique(zNames(git(ctx, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', base]).out));
 }
+
+/** A475: the names of a `-z` listing (raw bytes, never c-quoted). @param {string} out */
+function zNames(out) { return out.split('\0').filter((l) => l !== ''); }
 
 /** The repository's `info/exclude` (absolute), or '' outside a repository. @param {Context} ctx */
 function excludeFile(ctx) {
@@ -156,7 +166,7 @@ export function untrackedPaths(ctx) { return statusLists(ctx).untracked; }
 
 /** `git diff --no-renames --name-only BASE --` (the task's tracked changes against its base), sorted. @param {Context} ctx @param {string} base */
 export function diffNames(ctx, base) {
-  return sortUnique(nonEmpty(git(ctx, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', base, '--']).out));
+  return sortUnique(zNames(git(ctx, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', base, '--']).out));
 }
 
 /** `git branch --show-current`, asked once per invocation (the `branch` command forgets it after its checkout). @param {Context} ctx */
@@ -251,6 +261,7 @@ export function addedLines(ctx, base, paths) {
 /** @param {Context} ctx @param {string} base @param {string[]} paths @returns {Map<string, string[]>} */
 function addedLinesNow(ctx, base, paths) {
   /** @type {Map<string, string[]>} */ const out = new Map();
+  // A475: core.quotePath is off in `git` (above), so a non-ASCII name is printed as its bytes in the `diff --git` line (a name with a control character, a quote or a backslash stays quoted)
   const r = git(ctx, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '-U0', base, '--', ...paths]);
   /** @type {string[] | null} */ let cur = null;
   let hunk = false;

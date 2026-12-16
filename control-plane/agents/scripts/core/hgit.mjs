@@ -9,6 +9,7 @@ import path from 'node:path';
 import { hooksOff } from './hooksoff.mjs';
 import { nullDevice } from './pathin.mjs';
 import * as proc from './proc.mjs';
+import { argText } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -282,7 +283,8 @@ export function hgit(ctx, tree, args, opt = {}) {
   const a = args[0] === 'status' && !args.some((x) => x.startsWith('--ignore-submodules')) ? ['status', '--ignore-submodules=all', ...args.slice(1)] : args;
   const bin = opt.bin ?? 'git';
   const env = opt.env ?? ctx.childEnv();
-  return proc.run(bin, ['-C', tree, ...a], {
+  // A475: a byte-string path argument is given as the text it spells; core.quotePath off, so a name git prints is its raw bytes (as `git` of git.mjs)
+  return proc.run(bin, ['-C', tree, '-c', 'core.quotePath=false', ...a.map(argText)], {
     cwd: opt.cwd ?? ctx.cwd, env: (opt.readOnly ? readOnlyEnv : hermeticEnv)(env, blankNames(ctx, tree, bin, env), hooksOff()), input: opt.input, stdio: opt.stdio ?? [opt.input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'],
   });
 }

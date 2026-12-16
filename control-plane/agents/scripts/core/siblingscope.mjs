@@ -18,6 +18,7 @@ import { WS, fileText, ledgerRows, readBytes, sectionValue, textLines } from './
 import { runDir } from './runs.mjs';
 import { hashFile } from './fingerprint.mjs';
 import { pipelineClass } from './signals.mjs';
+import { fsAt } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -230,7 +231,7 @@ export function siblingScan(ctx, dir) {
   const pk = new PathKinds(ctx);
   const files = git(ctx, ['ls-files', '-z']).out.split('\0').filter((p) => p !== '' && !p.startsWith('.agents/') && pk.siblingOk(p)).sort();
   for (const p of files) {
-    const t = readBytes(`${ctx.root}/${p}`);
+    const t = readBytes(fsAt(ctx.root, p));
     if (t === null || t.length > MAX_FILE || t.includes('\0')) continue;
     textLines(t).forEach((l, i) => {
       if (hits.length >= MAX_HITS) return;

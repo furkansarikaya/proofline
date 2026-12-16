@@ -15,14 +15,14 @@ export function evidenceTargets(line) {
   return line.slice('target:'.length).split(',').map((x) => x.replace(/^[ \t]+/, '').replace(/[ \t]+$/, '')).filter((x) => x !== '');
 }
 
-/** The text of a file as a byte string, or null when it cannot be read. @param {string} file @returns {string | null} */
+/** The text of a file as a byte string, or null when it cannot be read. @param {string | Buffer} file @returns {string | null} */
 export function readBytes(file) {
   try { return readFileSync(file, 'latin1'); } catch { return null; }
 }
 
-/** A file read once per invocation: its bytes as a string, or null. @param {Context} ctx @param {string} file */
+/** A file read once per invocation: its bytes as a string, or null. @param {Context} ctx @param {string | Buffer} file */
 export function fileText(ctx, file) {
-  return ctx.once(`file:${file}`, () => readBytes(file));
+  return ctx.once(`file:${typeof file === 'string' ? file : file.toString('latin1')}`, () => readBytes(file));
 }
 
 /** The lines of a text like `while read` sees them (a final line without a newline counts; no phantom empty line). @param {string} text */

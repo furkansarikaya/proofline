@@ -37,7 +37,7 @@ import { unapprovedExceptions } from './exceptionsapproval.mjs';
 import { exemptedPath, checkTypeExemptions, pipelineSignature, verifyQaPlanBound } from './commands/verify.mjs';
 import { pathsExecutable, requireTaskDefects } from './handoff.mjs';
 import { sharedDirOf, sortedNames } from './approvals.mjs';
-import { latin1Buf } from './wirebytes.mjs';
+import { latin1Buf, fsAt } from './wirebytes.mjs';
 import { bytes } from './config.mjs';
 import { rebindQaPlan, recordQaBind } from './qarebind.mjs';
 import { coverText, recordPlanRest, siblingClass, siblingInClass, siblingScan } from './siblingscope.mjs';
@@ -93,7 +93,7 @@ export function requireTaskCopyMatchesSource(ctx, id) {
   const dir = runDir(ctx, id);
   if (!localTaskSourceRun(ctx, id)) return;
   const p = sectionValue(ctx, dir, 'task_source', 'path');
-  const abs = `${ctx.root}/${p}`;
+  const abs = fsAt(ctx.root, p);
   if (p === '' || !isFile(abs) || isLink(abs)) return;
   const src = fileText(ctx, abs);
   if (src === null) return;
@@ -111,7 +111,7 @@ export function requireTaskCopyMatchesSource(ctx, id) {
   }
 }
 
-/** @param {string} f */
+/** @param {string | Buffer} f */
 function isLink(f) { try { return lstatSync(f).isSymbolicLink(); } catch { return false; } }
 
 /** `require_task_boundaries ID` @param {Context} ctx @param {string} id */
@@ -143,7 +143,7 @@ export function requireTaskBoundaries(ctx, id) {
   const plan = fileText(ctx, `${dir}/PLAN.md`) ?? '';
   for (const r of refs) {
     if (r === '' || /[*?[]/.test(r)) continue;
-    if (!existsSync(`${ctx.root}/${r.replace(/\/$/, '')}`)) fail(`the task's Existing pattern references name ${r}, which does not exist in the repository: the user corrects the reference (A202)`);
+    if (!existsSync(fsAt(ctx.root, r.replace(/\/$/, '')))) fail(`the task's Existing pattern references name ${r}, which does not exist in the repository: the user corrects the reference (A202)`);
     if (!plan.includes(r)) fail(`PLAN.md does not mention the task's Existing pattern reference ${r}: name it where the plan follows that pattern (or says why it cannot), in the architecture, scope or tests text, and freeze again (A202)`);
   }
 }
@@ -307,7 +307,7 @@ export function verifyScopeExistence(ctx, id, mode) {
   const fresh = scopeNewPaths(fileText(ctx, `${dir}/PLAN.md`) ?? '');
   for (const p of scopePaths(planScope(ctx, dir).rows)) {
     if (old.length > 0 && old.includes(p)) continue;
-    if (fresh.includes(p)) { if (existsSync(`${ctx.root}/${p}`)) fail(`scope path ${p} is marked 'new: true' but already exists`); } else if (!existsSync(`${ctx.root}/${p}`)) fail(`scope path ${p} does not exist; mark it 'new: true' when the task creates it`);
+    if (fresh.includes(p)) { if (existsSync(fsAt(ctx.root, p))) fail(`scope path ${p} is marked 'new: true' but already exists`); } else if (!existsSync(fsAt(ctx.root, p))) fail(`scope path ${p} does not exist; mark it 'new: true' when the task creates it`);
   }
 }
 

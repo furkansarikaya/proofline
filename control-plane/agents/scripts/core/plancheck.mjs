@@ -8,6 +8,7 @@ import { ecosystemSets, migrationFile, pipelineClass, pipelineNeeds } from './si
 import { git } from './git.mjs';
 import { PathKinds } from './pathkind.mjs';
 import { pathMatches } from './shellglob.mjs';
+import { fsAt } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -277,7 +278,7 @@ function scopeTestReadersOf(ctx, plan) {
   /** @type {Array<{ path: string, names: string }>} */ const out = [];
   for (const p of tests) {
     if (out.length >= READER_MAX) break;
-    const t = readBytes(`${ctx.root}/${p}`);
+    const t = readBytes(fsAt(ctx.root, p));
     if (t === null || t.length > READER_MAX_FILE || t.includes('\0')) continue;
     const hit = res.filter(([x, re]) => t.includes(/** @type {string} */ (x)) && /** @type {RegExp} */ (re).test(t)).map(([x]) => x);
     if (hit.length > 0) out.push({ path: p, names: hit.join(',') });

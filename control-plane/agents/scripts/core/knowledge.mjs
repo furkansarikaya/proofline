@@ -6,7 +6,7 @@ import { batchKnowledgeRun, DEFAULT_REASON, imitatesBatchDefault, plainLine } fr
 import { bdOf, tsvText } from './batch.mjs';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { fail } from './errors.mjs';
-import { latin1Buf } from './wirebytes.mjs';
+import { latin1Buf, fsAt } from './wirebytes.mjs';
 import { forgetFiles, requireLead } from './approve.mjs';
 import { hashFile } from './fingerprint.mjs';
 import { taskOwnedPaths } from './gates.mjs';
@@ -193,7 +193,7 @@ export function knowledgeDoneCommand(ctx, args) {
   if (gatesEnforced(ctx, dir)) {
     led(ctx, id, 'knowledge-done', sectionValue(ctx, dir, 'handoff', 'state'), state, reason);
     if (state === 'KNOWLEDGE_DONE') {
-      const l = knowledgeOwnedPaths(ctx, id).filter((p) => isFile(`${ctx.root}/${p}`)).map((p) => `${p}@${hashFile(`${ctx.root}/${p}`)}`);
+      const l = knowledgeOwnedPaths(ctx, id).filter((p) => isFile(fsAt(ctx.root, p))).map((p) => `${p}@${hashFile(fsAt(ctx.root, p))}`);
       if (l.length > 0) led(ctx, id, 'knowledge-paths', '-', '-', l.join(' '));
       if (pageReason !== '') led(ctx, id, 'knowledge-pages-reason', '-', '-', pageReason);
     }

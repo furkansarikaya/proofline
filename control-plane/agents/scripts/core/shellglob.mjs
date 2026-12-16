@@ -119,6 +119,19 @@ export function expandWords(text, cwd) {
   return out;
 }
 
+/**
+ * A475 (issue 521): the plan's scope paths as the words `expandWords` gives, one path per entry: a path that holds a blank is ONE literal path (a file name may hold spaces, and the
+ * plan names one path per row); any other entry is expanded as before (a glob word without a slash against CWD). @param {string[]} paths @param {string} cwd
+ */
+export function scopeWords(paths, cwd) {
+  /** @type {string[]} */ const out = [];
+  for (const p of paths) {
+    if (/^[ \t\n]*$/.test(p)) continue;
+    if (/[ \t\n]/.test(p)) out.push(p); else out.push(...expandWords(p, cwd));
+  }
+  return out;
+}
+
 /** @type {Map<string, RegExp>} */
 const globRes = new Map();
 

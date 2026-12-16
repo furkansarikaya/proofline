@@ -7,6 +7,7 @@ import { constants, copyFileSync, lstatSync, mkdirSync, readFileSync, rmSync, wr
 import { recordedSource } from './adapters/lib.mjs';
 import { excludedByProofline, ignoredUntracked } from './git.mjs';
 import { sha256File } from './hash.mjs';
+import { fsAt } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -35,9 +36,9 @@ export function isTaskCopy(ctx, rel, id, source, root = ctx.root) {
   if (!realDir(`${root}/${tasks}`) || (parts.length === 2 && !realDir(`${root}/${tasks}/${parts[0]}`))) return false;
   let text;
   try {
-    const st = lstatSync(`${root}/${rel}`);
+    const st = lstatSync(fsAt(root, rel));
     if (!st.isFile() || st.isSymbolicLink()) return false;
-    text = readFileSync(`${root}/${rel}`, 'latin1');
+    text = readFileSync(fsAt(root, rel), 'latin1');
   } catch { return false; }
   const s = recordedSource(text);
   if (s === null || `${s.tracker} ${s.url}` !== source) return false;
@@ -56,7 +57,7 @@ function recordedPath(ctx, id) {
 export function recordCopy(ctx, id, rel) {
   try {
     mkdirSync(store(ctx), { recursive: true });
-    writeFileSync(`${store(ctx)}/${id}.tsv`, `${rel}\t${sha256File(`${ctx.root}/${rel}`)}\n`);
+    writeFileSync(`${store(ctx)}/${id}.tsv`, `${rel}\t${sha256File(fsAt(ctx.root, rel))}\n`);
   } catch { /* the move below is the safe side */ }
 }
 
@@ -65,16 +66,16 @@ export function copyUnchanged(ctx, id, rel, root = ctx.root) {
   let rec = '';
   try { rec = readFileSync(`${store(ctx)}/${id}.tsv`, 'latin1'); } catch { return false; }
   const [rp = '', rh = ''] = rec.replace(/\n+$/, '').split('\t');
-  return rp === rel && rh !== '' && sha256File(`${root}/${rel}`) === rh;
+  return rp === rel && rh !== '' && sha256File(fsAt(root, rel)) === rh;
 }
 
 /**
  * Retire the copy REL of ID (isTaskCopy said yes): removed when its bytes are the ones start recorded for it, else moved to .agents/local/task-copies/<ID>-<n>.md (a
  * person may have edited it). Never throws: a failure (the file swapped for a folder, a permission) is one warning and the copy stays. Returns the note to print, or ''.
- * @param {Context} ctx @param {string} id @param {string} rel @param {{ rm?: (f: string) => void, unchanged?: typeof copyUnchanged }} [fsx] injectable for the tests
+ * @param {Context} ctx @param {string} id @param {string} rel @param {{ rm?: (f: string | Buffer) => void, unchanged?: typeof copyUnchanged }} [fsx] injectable for the tests
  */
 export function retireCopy(ctx, id, rel, fsx = {}) {
-  const file = `${ctx.root}/${rel}`;
+  const file = fsAt(ctx.root, rel);
   try {
     if ((fsx.unchanged ?? copyUnchanged)(ctx, id, rel)) {
       (fsx.rm ?? rmSync)(file); // a folder swapped in after the check throws (EISDIR): caught below, nothing is removed

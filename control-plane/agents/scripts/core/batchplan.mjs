@@ -22,7 +22,7 @@ import { asciiLower } from './shellglob.mjs';
 import { scopeEntries, scopeEntryCovers, taskType } from './taskfile.mjs';
 import { PLUG_LINE, agentCall, answerLetter, saysAllRecommended, bdOf, bid, deriveState, mdFiles, nextReport, tfile, tid } from './batch.mjs';
 import { now } from './clock.mjs';
-import { latin1Buf } from './wirebytes.mjs';
+import { latin1Buf, fsAt } from './wirebytes.mjs';
 import { lintState } from './configset.mjs';
 import { lintWarning } from './commandsprop.mjs';
 import { codexRoles, permissionLine, sandboxPermission } from './codexsandbox.mjs';
@@ -113,7 +113,7 @@ function lintPaths(ctx, text) {
       if (!(/\//.test(p) || /[.][A-Za-z][A-Za-z0-9]{0,4}$/.test(p))) continue;
       if (p.startsWith('/') && !existsSync(`${ctx.root}${p}`)) continue;
       const head = p.split('/')[0];
-      if (p.includes('/') && /^[A-Za-z0-9-]+([.][A-Za-z0-9-]+)*[.][A-Za-z]{2,}$/.test(head) && !existsSync(`${ctx.root}/${head}`)) continue;
+      if (p.includes('/') && /^[A-Za-z0-9-]+([.][A-Za-z0-9-]+)*[.][A-Za-z]{2,}$/.test(head) && !existsSync(fsAt(ctx.root, head))) continue;
       out.add(p);
     }
   }

@@ -7,9 +7,9 @@ import { posixForm, realpathPosix, runWorktreeOf, samePath } from './pathin.mjs'
 import { asciiUpper } from './shellglob.mjs';
 import * as proc from './proc.mjs';
 
-/** @param {string} p */
+/** @param {string | Buffer} p */
 export function isFile(p) { try { return statSync(p).isFile(); } catch { return false; } }
-/** @param {string} p */
+/** @param {string | Buffer} p */
 export function isDir(p) { try { return statSync(p).isDirectory(); } catch { return false; } }
 /** @param {string} p */
 function real(p) { try { return realpathSync(p); } catch { return p; }}

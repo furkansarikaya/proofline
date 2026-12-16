@@ -7,6 +7,7 @@
 import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { configPath, isFile } from './paths.mjs';
 import * as proc from './proc.mjs';
+import { argText, fsAt } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -82,11 +83,12 @@ function walk(root, rel, out, errors) {
   const base = rel.replace(/\/+$/, '').split('/').pop() ?? '';
   if (base === '.git') return;
   let st;
-  try { st = lstatSync(`${root}/${rel}`); } catch { errors.push(rel); return; }
+  try { st = lstatSync(fsAt(root, rel)); } catch { errors.push(rel); return; }
   if (st.isFile()) { out.push(rel); return; }
   if (!st.isDirectory()) return;
   let names = [];
-  try { names = readdirSync(`${root}/${rel}`); } catch { errors.push(rel); return; }
+  // A475: the names as byte strings, like every path of the core
+  try { names = readdirSync(fsAt(root, rel), { encoding: 'latin1' }); } catch { errors.push(rel); return; }
   const pre = rel.endsWith('/') ? rel : `${rel}/`;
   for (const n of names) walk(root, `${pre}${n}`, out, errors);
 }
@@ -124,7 +126,7 @@ export function builtinScan(ctx, root, paths) {
   }
   for (const p of paths) {
     let there = false;
-    try { statSync(`${root}/${p}`); there = true; } catch { /* missing */ }
+    try { statSync(fsAt(root, p)); there = true; } catch { /* missing */ }
     if (!there) return { status: 2, stdout: '', stderr: `secret-scan: no such path: ${p}\n` };
   }
   /** @type {string[]} */ const files = [];
@@ -133,7 +135,7 @@ export function builtinScan(ctx, root, paths) {
   const found = new Set();
   for (const f of files) {
     let buf;
-    try { buf = readFileSync(`${root}/${f}`); } catch { unreadable.push(f); continue; }
+    try { buf = readFileSync(fsAt(root, f)); } catch { unreadable.push(f); continue; }
     const base = f.split('/').pop() ?? '';
     const env = (base === '.env' || base.startsWith('.env.')) && !/\.(example|sample|template)$/.test(base);
     // as grep -I: the head of the file decides, a NUL further in does not hide a secret before it
@@ -166,7 +168,7 @@ export function builtinScan(ctx, root, paths) {
 export function runSecretScan(ctx, paths) {
   const script = `${ctx.trustedScripts}/secret-scan.sh`;
   if (isFile(script)) {
-    const r = proc.runScript([script, '--root', ctx.root, ...paths], { cwd: ctx.root, env: ctx.childEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+    const r = proc.runScript([script, '--root', ctx.root, ...paths.map(argText)], { cwd: ctx.root, env: ctx.childEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
     return { status: r.status, stdout: r.stdout, stderr: r.stderr };
   }
   const r = builtinScan(ctx, ctx.root, paths);

@@ -12,11 +12,11 @@ import { isFile } from './paths.mjs';
 import { scratchRoot } from './pathin.mjs';
 import { fileLines, fileText, ledgerRows, planScope, scopePaths, sectionValue } from './records.mjs';
 import { blockOnlyText, hasBlockMarkers, inKnowledgeScope, installedControlPath, installedControlPaths, knowledgeScopeEntries, stripProoflineBlock, words } from './scope.mjs';
-import { latin1Buf } from './wirebytes.mjs';
+import { latin1Buf, fsAt } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
-/** SHA-256 hex of a file, read in chunks; '' when it cannot be read (the shell's hash_file prints nothing). @param {string} file */
+/** SHA-256 hex of a file, read in chunks; '' when it cannot be read (the shell's hash_file prints nothing). @param {string | Buffer} file a Buffer: a path from `fsAt` (A475) */
 export function hashFile(file) {
   let fd;
   try { fd = openSync(file, 'r'); } catch { return ''; }
@@ -42,7 +42,7 @@ function secNs(ns) { return `${ns / 1000000000n}.${String(ns % 1000000000n).padS
 
 /**
  * `fp_cache_key FILE PATH`: "path|size|mtime_ns|inode|ctime_ns" of a file of at least fingerprint.cache_min_bytes (default 262144), else null.
- * @param {Context} ctx @param {string} target @param {string} rel
+ * @param {Context} ctx @param {string | Buffer} target @param {string} rel
  */
 export function cacheKey(ctx, target, rel) {
   let min = ctx.config().get('fingerprint.cache_min_bytes', '262144');
@@ -113,7 +113,7 @@ export function cachePut(ctx, key, hash) {
  * @param {Context} ctx @param {string} rel
  */
 export function pathFingerprint(ctx, rel) {
-  const target = `${ctx.root}/${rel}`;
+  const target = fsAt(ctx.root, rel);
   let l;
   try { l = lstatSync(target); } catch { return 'missing'; }
   if (l.isSymbolicLink()) {
@@ -202,12 +202,12 @@ function namedPaths(ctx) {
   for (const r of runs) {
     const dir = `${ctx.root}/.agents/runs/${r}`;
     if (!isFile(`${dir}/PLAN.md`)) continue;
-    for (const p of words(scopePaths(planScope(ctx, dir).rows).join('\n'))) {
+    for (const p of scopePaths(planScope(ctx, dir).rows).flatMap((x) => (/[ \t\n]/.test(x.trim()) ? [x] : words(x)))) {   // A475: a path with a blank is one path
       named.push(p);
       if (p.startsWith('.agents/runs/') || p.startsWith('.agents/local/')) continue;
       if (!p.startsWith('.agents/')) continue;
       if (p === td || p.startsWith(`${td}/`)) continue;
-      if (isFile(`${ctx.root}/${p}`)) keep.push(p);
+      if (isFile(fsAt(ctx.root, p))) keep.push(p);
     }
   }
   return { named, keep, td };
@@ -227,9 +227,9 @@ export function knowledgeBaseNow(ctx, dir) {
   /** @type {Array<[string, number, string]>} */ const out = [];
   for (const p of scopePaths(planScope(ctx, dir).rows)) {
     if (!KNOWLEDGE_DOC.test(p) || /[\s@=]/.test(p) || !inKnowledgeScope(ctx, p)) continue;
-    let st; try { st = lstatSync(`${ctx.root}/${p}`); } catch { continue; }
+    let st; try { st = lstatSync(fsAt(ctx.root, p)); } catch { continue; }
     if (!st.isFile()) continue;
-    out.push([p, st.size, hashFile(`${ctx.root}/${p}`)]);
+    out.push([p, st.size, hashFile(fsAt(ctx.root, p))]);
   }
   return out;
 }
@@ -261,7 +261,7 @@ export function knowledgeGatedPrefix(ctx, dir, rel) { return knowledgeGated(ctx,
 export function knowledgeGated(ctx, dir, rel) {
   const b = knowledgeBase(ctx, dir).get(rel);
   if (b === undefined || !KNOWLEDGE_DOC.test(rel)) return null;
-  let buf; try { if (!lstatSync(`${ctx.root}/${rel}`).isFile()) return null; buf = readFileSync(`${ctx.root}/${rel}`); } catch { return null; }
+  let buf; try { if (!lstatSync(fsAt(ctx.root, rel)).isFile()) return null; buf = readFileSync(fsAt(ctx.root, rel)); } catch { return null; }
   if (buf.length < b[0]) return null;
   const pre = buf.subarray(0, b[0]);
   // review round 1: the recorded text ends a line, so an addition starts a new line and cannot extend the last reviewed one
@@ -289,7 +289,7 @@ function judgedKnowledgePrefix(ctx, rel) {
 }
 
 /** A path exists in the working tree (a link counts). @param {Context} ctx @param {string} rel */
-function onDisk(ctx, rel) { try { lstatSync(`${ctx.root}/${rel}`); return true; } catch { return false; } }
+function onDisk(ctx, rel) { try { lstatSync(fsAt(ctx.root, rel)); return true; } catch { return false; } }
 
 /** The files `upgrade` installs that are in the working tree: the agent files by pattern and the manifest-listed ones. @param {Context} ctx */
 function installedOnDisk(ctx) {
@@ -348,7 +348,7 @@ export function contentFingerprint(ctx, mode = '') {
           const list = ls.out.split('\0').filter((x) => x !== '' && /\.(md|json|ya?ml|txt)$/i.test(x));
           for (const c of chunks(list, 500)) g(['rm', '-q', '--cached', '--ignore-unmatch', '--', ...c]);
         }
-        const add = named.filter((n) => inKnowledgeScope(ctx, n) && isFile(`${ctx.root}/${n}`));
+        const add = named.filter((n) => inKnowledgeScope(ctx, n) && isFile(fsAt(ctx.root, n)));
         // A424 (issue 429 AC-3): a knowledge document of a plan scope whose recorded base is unchanged at its start counts with that base only (the knowledge step's additions are
         // not what the gates checked); a changed or shortened one counts whole
         /** @type {Array<[string, Buffer]>} */ const pre = [];
@@ -364,7 +364,7 @@ export function contentFingerprint(ctx, mode = '') {
       if (keep.length > 0 && g(['add', '-f', '--', ...keep]).status !== 0) return '';
       const inst = installedOnDisk(ctx);
       if (inst.length > 0) g(['rm', '-r', '-q', '--cached', '--ignore-unmatch', '--', '.claude/agents/proofline-*.md', '.codex/agents/proofline-*.toml', ...installedControlPaths(ctx)]);
-      const back = named.filter((n) => installedControlPath(ctx, n) && isFile(`${ctx.root}/${n}`));
+      const back = named.filter((n) => installedControlPath(ctx, n) && isFile(fsAt(ctx.root, n)));
       if (back.length > 0 && g(['add', '-f', '--', ...back]).status !== 0) return '';
       for (const b of ['AGENTS.md', 'CLAUDE.md']) {
         if (named.includes(b)) continue;

@@ -13,7 +13,7 @@ import { isFile } from './paths.mjs';
 import { notRunRelative } from './pathin.mjs';
 import { ciChainOk, knownControlArtifact, lifecycleFolderStatus, runDir } from './runs.mjs';
 import { blockOnlyText, inKnowledgeScope, installedControlPath, isBlockFile, stripProoflineBlock } from './scope.mjs';
-import { latin1Buf } from './wirebytes.mjs';
+import { latin1Buf, fsAt } from './wirebytes.mjs';
 import { controlChanges } from './ctlcheck.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -82,7 +82,7 @@ export function localTaskSourceRun(ctx, id) { return sectionValue(ctx, runDir(ct
 /**
  * `task_source_contract_hash ID FILE`: the task file without the status block and the completion report block the control plane writes and
  * without the Status value, its trailing blank lines dropped.
- * @param {Context} ctx @param {string} id @param {string} file
+ * @param {Context} ctx @param {string} id @param {string | Buffer} file
  */
 export function taskSourceContractHash(ctx, id, file) {
   const text = fileText(ctx, file);
@@ -125,7 +125,7 @@ export function taskSourceContractHash(ctx, id, file) {
   return sha256(kept.slice(0, n).map((l) => `${l}\n`).join(''));
 }
 
-/** A regular file that is not a link. @param {string} p */
+/** A regular file that is not a link. @param {string | Buffer} p */
 function plainFile(p) { try { return lstatSync(p).isFile(); } catch { return false; } }
 
 /** `task_source_bookkeeping_only ID PATH`: the path is the run's task file and its contract is unchanged. @param {Context} ctx @param {string} id @param {string} p */
@@ -135,15 +135,15 @@ export function taskSourceBookkeepingOnly(ctx, id, p) {
   if (p !== sectionValue(ctx, dir, 'task_source', 'path')) return false;
   const revision = sectionValue(ctx, dir, 'task_source', 'revision');
   if (revision === '' || revision === 'PENDING' || revision === 'not_applicable') return false;
-  if (!plainFile(`${ctx.root}/${p}`)) return false;
-  return revision === taskSourceContractHash(ctx, id, `${ctx.root}/${p}`);
+  if (!plainFile(fsAt(ctx.root, p))) return false;
+  return revision === taskSourceContractHash(ctx, id, fsAt(ctx.root, p));
 }
 
 /** `local_task_source DIR`: the task file of a local Markdown run, or a failure. @param {Context} ctx @param {string} dir */
 export function localTaskSource(ctx, dir) {
   const p = sectionValue(ctx, dir, 'task_source', 'path');
   if (p === '' || notRunRelative(p) || p.includes('//')) fail('invalid local Markdown task source path');
-  const source = `${ctx.root}/${p}`;
+  const source = fsAt(ctx.root, p);
   let link = false;
   try { link = lstatSync(source).isSymbolicLink(); } catch { /* absent */ }
   if (link) fail(`task source must not be a symlink: ${p}`);
@@ -157,7 +157,7 @@ export function verifyTaskSourceStatus(ctx, id) {
   if (!localTaskSourceRun(ctx, id)) return;
   const p = sectionValue(ctx, dir, 'task_source', 'path');
   const want = lifecycleFolderStatus(p);
-  const abs = `${ctx.root}/${p}`;
+  const abs = fsAt(ctx.root, p);
   const text = want === '' ? null : fileText(ctx, abs);
   if (want === '' || text === null || !isFile(abs)) return;
   let have = '';

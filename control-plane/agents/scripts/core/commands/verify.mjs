@@ -24,11 +24,12 @@ import { knownControlArtifact, requireRun, runDir } from '../runs.mjs';
 import { controlPlaneOnly, pipelineClass, pipelineDeclared, pipelineNeeds, pipelineReview, pipelineClassValid, evidenceExemptNotes, planEntries, riskFreezeOk } from '../signals.mjs';
 import { evidenceExemptKind } from '../testpaths.mjs';
 import { inKnowledgeScope } from '../scope.mjs';
-import { asciiLower, expandWords, pathMatches } from '../shellglob.mjs';
+import { asciiLower, expandWords, pathMatches, scopeWords } from '../shellglob.mjs';
 import { taskType } from '../taskfile.mjs';
 import { codexSessionsDir } from '../codexsandbox.mjs';
 import { acceptedPlanHashes } from '../siblingscope.mjs';
 import { stageProblems } from '../postdelivery.mjs';
+import { fsAt } from '../wirebytes.mjs';
 
 /** @typedef {import('../context.mjs').Context} Context */
 
@@ -258,7 +259,7 @@ export function freshness(ctx, id) {
   // every condition that leaves the command to the shell is decided here, before RUN.yaml or the ledger is written: the shell then runs it whole
   if (fileText(ctx, `${dir}/RUN.yaml`) === null) throw unsupported('RUN.yaml is not readable');
   if (sectionValue(ctx, dir, 'task_source', 'type') === 'local_markdown') {
-    const tp = `${ctx.root}/${sectionValue(ctx, dir, 'task_source', 'path')}`;
+    const tp = fsAt(ctx.root, sectionValue(ctx, dir, 'task_source', 'path'));
     if (isFile(tp) && fileText(ctx, tp) === null) throw unsupported('task source is not readable');
   }
   if (base !== head && !(ctx.ctpBase === base && isAncestor(ctx, base, 'HEAD'))) {
@@ -457,7 +458,7 @@ function isDocPath(ctx, p, entries) {
 const EXECUTABLE_DEFAULT = '*.go *.py *.pyw *.js *.mjs *.cjs *.jsx *.ts *.mts *.cts *.tsx *.java *.kt *.kts *.scala *.groovy *.rs *.c *.cc *.cpp *.cxx *.h *.hh *.hpp *.cs *.fs *.vb *.rb *.php *.swift *.m *.mm *.dart *.lua *.pl *.pm *.r *.jl *.ex *.exs *.erl *.hs *.ml *.clj *.sh *.bash *.zsh *.fish *.ps1 *.bat *.cmd *.sql *.vue *.svelte *.gradle';
 
 /** The words of `for x in $(...)`: split on blanks, a glob expanded in the working folder. @param {Context} ctx @param {string[]} list */
-function shellWords(ctx, list) { return expandWords(list.join('\n'), ctx.cwd); }
+function shellWords(ctx, list) { return scopeWords(list, ctx.cwd); }
 
 /** @param {Context} ctx @param {string} dir */
 function validateTddExemptions(ctx, dir) {

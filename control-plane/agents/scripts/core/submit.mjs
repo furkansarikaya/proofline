@@ -5,7 +5,7 @@
 import { skillDir, skillFile, skillMissingNote, skillScript, skillsHome } from './paths.mjs';
 import { asciiLower } from './shellglob.mjs';
 import { FINDING_RULE_IDS, findingRuleId } from './findingrules.mjs';
-import { latin1Buf } from './wirebytes.mjs';
+import { latin1Buf, fsAt } from './wirebytes.mjs';
 import { takeCommandLocks } from './lock.mjs';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -41,7 +41,7 @@ import { correctQaScenario } from './qacorrect.mjs';
 const WSC = '[ \\t\\n\\v\\f\\r]';
 const USAGE = 'usage: agent.sh submit <ID> [--result R] --confidence C [--focus F] [--artifact P] [--findings FILE|-] [--reason T] [--evidence P[@SHA256]]... [--validator-result PASS|FAIL] [--questions FILE] [--agent TOKEN] | submit <ID> --correct-scenario QA-<n> --report FILE|- --reason T [--agent TOKEN] (role qa, A408)';
 
-/** `[ -f F ]` (links followed) @param {string} f */
+/** `[ -f F ]` (links followed) @param {string | Buffer} f */
 function isFileFollow(f) { try { return statSync(f).isFile(); } catch { return false; } }
 
 /** The file of a path typed by the caller, relative to the working directory. @param {Context} ctx @param {string} p */
@@ -79,7 +79,7 @@ function verifyDesignSync(ctx, id) {
   let need = false;
   for (const k of ['data_model', 'api', 'architecture']) {
     const p = ctx.config().get(`design_docs.${k}`, '');
-    if (p === '' || !isFileFollow(`${ctx.root}/${p}`)) continue;
+    if (p === '' || !isFileFollow(fsAt(ctx.root, p))) continue;
     if (k === 'data_model') {
       let inside = false; let n = 0;
       for (const l of textLines(plan)) {

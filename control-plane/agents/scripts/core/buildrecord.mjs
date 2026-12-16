@@ -37,7 +37,7 @@ import { git } from './git.mjs';
 import { reviewInputs } from './testreview.mjs';
 import { tmScaled, verifyCommandTimeout } from './timeouts.mjs';
 import { prepareWorktree } from './worktree.mjs';
-import { latin1Buf } from './wirebytes.mjs';
+import { latin1Buf, fsAt } from './wirebytes.mjs';
 import { projectCommandEnv } from './commandenv.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -49,11 +49,11 @@ class Stop extends Error {
   constructor(code) { super(''); this.name = 'Stop'; this.code = code; }
 }
 
-/** @param {string} p */
+/** @param {string | Buffer} p */
 function readText(p) { try { return readFileSync(p, 'latin1'); } catch { return ''; } }
 /** `$(cat FILE)`: the text without trailing newlines. @param {string} p */
 function catSub(p) { return readText(p).replace(/\n+$/, ''); }
-/** @param {string} p */
+/** @param {string | Buffer} p */
 function isLink(p) { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } }
 /** @param {number} pid */
 function alive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return /** @type {NodeJS.ErrnoException} */ (e).code === 'EPERM'; } }
@@ -150,10 +150,10 @@ function checkEnvFiles(ctx, envs, err) {
   let rr;
   try { rr = realpathSync(root); } catch { throw new Stop(2); }
   for (const f of envs) {
-    const abs = `${root}/${f}`;
+    const abs = fsAt(root, f);
     if (!existsSync(abs) && !isLink(abs)) { err(`build-record: note: verification.env_files lists ${f}, which does not exist; skipped\n`); continue; }
     let pd = '';
-    try { pd = realpathSync(path.dirname(abs)); } catch { pd = ''; }
+    try { pd = realpathSync(fsAt(root, path.posix.dirname(f))); } catch { pd = ''; }
     if (`${pd}/`.startsWith(`${rr}/.git/`)) pd = '';
     else if (!`${pd}/`.startsWith(`${rr}/`)) pd = '';
     if (`/${f}/`.includes('/.git/')) pd = '';
@@ -169,10 +169,10 @@ function checkEnvFiles(ctx, envs, err) {
   try {
     let i = 0; /** @type {string[]} */ const names = []; /** @type {string[]} */ const paths = [];
     for (const f of envs) {
-      if (!isFile(`${root}/${f}`)) continue;
+      if (!isFile(fsAt(root, f))) continue;
       i++;
       // an unquoted KEY=value line is shown to the scanner as KEY="value", so its assignment rule sees env files as it sees code
-      const text = readText(`${root}/${f}`).split('\n').map((l) => l.replace(/^[ \t\v\f\r]*(export[ \t\v\f\r]+)?([A-Za-z_][A-Za-z0-9_]*)=([^"' \t\v\f\r#][^ \t\v\f\r#]*)/, '$2="$3"')).join('\n');
+      const text = readText(fsAt(root, f)).split('\n').map((l) => l.replace(/^[ \t\v\f\r]*(export[ \t\v\f\r]+)?([A-Za-z_][A-Za-z0-9_]*)=([^"' \t\v\f\r#][^ \t\v\f\r#]*)/, '$2="$3"')).join('\n');
       writeFileSync(`${sd}/e${i}.txt`, latin1Buf(text));
       names[i] = f; paths.push(`${rel}/e${i}.txt`);
     }
@@ -261,9 +261,9 @@ export function buildRecord(ctx, op, rev = '', runId = '') {
               ctx.chunks.length = mark;
             }
             for (const f of k.envs) {   // listed and scanned above; copied only when the export lacks it (a tracked file is already there)
-              if (!isFile(`${ctx.root}/${f}`) || isLink(`${ctx.root}/${f}`) || existsSync(`${wt}/src/${f}`)) continue;
-              mkdirSync(path.dirname(`${wt}/src/${f}`), { recursive: true });
-              copyFileSync(`${ctx.root}/${f}`, `${wt}/src/${f}`);
+              if (!isFile(fsAt(ctx.root, f)) || isLink(fsAt(ctx.root, f)) || existsSync(fsAt(`${wt}/src`, f))) continue;
+              mkdirSync(fsAt(`${wt}/src`, path.posix.dirname(f)), { recursive: true });
+              copyFileSync(fsAt(ctx.root, f), fsAt(`${wt}/src`, f));
             }
             let limit = verifyCommandTimeout(cfg);
             if (!(limit > 0)) limit = 1800;

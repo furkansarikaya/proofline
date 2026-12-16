@@ -28,7 +28,7 @@ import * as proc from './proc.mjs';
 import { ledgerToken } from './questions.mjs';
 import { evidenceTargets, fieldOf, fileLines, fileText, gateField, gatesEnforced, planScope, scopePaths, authorizedPath, sectionValue } from './records.mjs';
 import { requireRun, runDir } from './runs.mjs';
-import { expandWords } from './shellglob.mjs';
+import { expandWords, scopeWords } from './shellglob.mjs';
 import { evidenceExemptKind, testSidePath } from './testpaths.mjs';
 import { runSecretScan } from './secretscan.mjs';
 import { evidenceGapNotice, exemptedPath, verifyFreeze } from './commands/verify.mjs';
@@ -36,7 +36,7 @@ import { headSha } from './git.mjs';
 import { greenCommandRule, greenRecords, measureRequired } from './testmeasure.mjs';
 import { evidenceRepairPlan, evidenceRepairRun } from './evidencerepair.mjs';
 import { notRunRelative } from './pathin.mjs';
-import { latin1Buf } from './wirebytes.mjs';
+import { latin1Buf, fsAt } from './wirebytes.mjs';
 import { bytes } from './config.mjs';
 import { deviationCover } from './deviations.mjs';
 import { followupCover } from './edgecases.mjs';
@@ -52,7 +52,7 @@ export function secretScanCommand(ctx, args) {
   requireLead(ctx);
   gatePreconditions(ctx, id, 'SECRETS');
   const dir = runDir(ctx, id);
-  const paths = taskChangedPaths(ctx, dir).filter((p) => isFile(`${ctx.root}/${p}`));
+  const paths = taskChangedPaths(ctx, dir).filter((p) => isFile(fsAt(ctx.root, p)));
   let rc = 0;
   let out = '';
   let err = '';
@@ -160,9 +160,9 @@ function nextEvidenceSeq(evdir, phase) {
 /** `scope_snapshot MAPPINGS` @param {Context} ctx @param {string[]} paths */
 function scopeSnapshot(ctx, paths) {
   let out = '';
-  for (const p of expandWords(paths.join('\n'), ctx.cwd)) {
+  for (const p of scopeWords(paths, ctx.cwd)) {   // A475: a scope path with a blank is one path
     let h = 'missing';
-    try { if (lstatSync(`${ctx.root}/${p}`).isFile()) h = hashFile(`${ctx.root}/${p}`); } catch { /* missing */ }
+    try { if (lstatSync(fsAt(ctx.root, p)).isFile()) h = hashFile(fsAt(ctx.root, p)); } catch { /* missing */ }
     out += `${p}=${h};`;
   }
   return out;
@@ -229,7 +229,8 @@ function recordEvidence(ctx, id, dir, topology, phase, result, stdin, quiet = fa
   if (targetText === '') fail('worker evidence requires a non-empty target (comma-separated scope paths)');
   const sc = planScope(ctx, dir);
   if (!sc.ok) fail('invalid scope mapping');
-  const targets = expandWords(targetText.replace(/,/g, ' '), ctx.cwd);
+  // A475: a comma-separated element (A330) that holds a blank and is itself a path of the frozen scope is that one path; any other element is split into words as before
+  const targets = evidenceTargets(`target:${targetText}`).flatMap((t) => (/[ \t]/.test(t) && authorizedPath(sc.rows, t) ? [t] : expandWords(t, ctx.cwd)));
   for (const p of targets) if (!authorizedPath(sc.rows, p)) fail(`worker evidence rejected: target outside frozen scope: ${p}`);
   if (phase === 'RED') {
     if (result !== 'fail') fail('RED evidence must record result: fail');
@@ -245,7 +246,7 @@ function recordEvidence(ctx, id, dir, topology, phase, result, stdin, quiet = fa
   const mig = (/** @type {string} */ p) => migrationFile(ctx, p);
   const kind = (/** @type {string} */ p) => evidenceExemptKind(ctx, p);
   /** @type {import('./signals.mjs').EvidenceExempt} */ const exempt = { migration: [], test: [], manifest: [] };
-  for (const p of expandWords(scopePaths(sc.rows).join('\n'), ctx.cwd)) { const k = exemptedPath(plan, p) === '' ? kind(p) : ''; if (k !== '') exempt[k].push(p); }
+  for (const p of scopeWords(scopePaths(sc.rows), ctx.cwd)) { const k = exemptedPath(plan, p) === '' ? kind(p) : ''; if (k !== '') exempt[k].push(p); }
   const notes = evidenceExemptNotes(exempt);   // the scope's exempt paths, named in the answer (A455, A473)
   const migNote = migrationExemptNote(exempt.migration);
   if (phase === 'GREEN' || phase === 'REFACTOR') {

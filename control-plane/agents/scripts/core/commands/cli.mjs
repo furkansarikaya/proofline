@@ -89,7 +89,8 @@ function secretScanCli(ctx, args) {
   let rest = args;
   if (rest[0] === '--root') { if (rest[1] === undefined || rest[1] === '') throw new ProoflineError('proofline-core cli scan-secrets: --root needs a directory', 2, 'USAGE'); root = rest[1]; rest = rest.slice(2); }
   if (rest.length === 0) throw new ProoflineError('proofline-core cli scan-secrets: [--root DIR] <path>...', 2, 'USAGE');
-  const r = builtinScan(ctx, root, rest);
+  // A475: an argument is text; the scanner takes the core's byte strings (the UTF-8 bytes of each path, as git output and the plan give them)
+  const r = builtinScan(ctx, root, rest.map(bytes));
   ctx.out(r.stdout); ctx.err(r.stderr);
   return r.status;
 }

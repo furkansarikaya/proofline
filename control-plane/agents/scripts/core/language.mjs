@@ -6,13 +6,14 @@
 // or not, A409) or in a file COMMITTED to git (HEAD, outside .agents/; any other staged, modified or untracked file is no source). The lookup of a piece
 // in the committed text is a `git grep` on HEAD for each piece the other sources do not hold, so a cache file that something forged can vouch for
 // nothing. An English write costs no process.
-import { readFileSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { sharedDirOf, sortedNames } from './approvals.mjs';
 import { patternBytes } from './grepfile.mjs';
 import { isFile } from './paths.mjs';
 import { hgit } from './hgit.mjs';
-import { readBytes, textLines } from './records.mjs';
+import { planScope, readBytes, scopePaths, textLines } from './records.mjs';
 import { taskOwnedPaths } from './gates.mjs';
+import { fsAt } from './wirebytes.mjs';
 
 /** A409: a changed file of the task diff larger than this is not read for quotes (a generated bundle). */
 const DIFF_FILE_MAX = 4 * 1024 * 1024;
@@ -216,11 +217,30 @@ export function languageOwner(hit) {
 }
 
 /**
+ * A475 (issue 521): a file name is product text. In a file of a run, every path of that run's plan scope that holds a non-English letter and EXISTS in the working tree is read as
+ * the word `PATH` by the language check (the plan's `- path:` line, an evidence `target:`, a `scope_snapshot:`, a sentence that names it): the name of an existing file is not
+ * prose the run wrote. A name that does not exist (yet) is checked as before (quote it from TASK.md). Line numbers do not change (a name holds no line break, A475 refuses one).
+ * @param {Context} ctx @param {string} p the file, or the hint it is judged under @param {string} text
+ */
+function withoutScopeNames(ctx, p, text) {
+  if (!/[\x80-\xff]/.test(text) || !p.includes('.agents/runs/')) return text;
+  const run = p.slice(p.indexOf('.agents/runs/') + '.agents/runs/'.length).split('/')[0];
+  if (!/^[A-Za-z0-9._-]+$/.test(run) || !isFile(`${ctx.root}/.agents/runs/${run}/PLAN.md`)) return text;
+  const names = scopePaths(planScope(ctx, `${ctx.root}/.agents/runs/${run}`).rows)
+    .filter((n) => (n.match(FOREIGN) ?? []).length > 0 && !n.includes('\n') && (() => { try { lstatSync(fsAt(ctx.root, n)); return true; } catch { return false; } })())
+    .sort((a, b) => b.length - a.length);
+  let out = text;
+  for (const n of names) out = out.split(n).join('PATH');
+  return out;
+}
+
+/**
  * The line of the third foreign letter of one text that is not quoted product text, 0 when there is none (the core of `language_scan` for one file).
- * @param {Context} ctx @param {string} file @param {string} text @param {string} hint @param {string[]} history the captured prompts, one entry per message
+ * @param {Context} ctx @param {string} file @param {string} text0 @param {string} hint @param {string[]} history the captured prompts, one entry per message
  * @param {number[] | null} [epochs] the send time of each entry of HISTORY
  */
-export function languageHit(ctx, file, text, hint, history, epochs = null) {
+export function languageHit(ctx, file, text0, hint, history, epochs = null) {
+  const text = withoutScopeNames(ctx, hint !== '' ? hint : file, text0);
   const first = scanLine(text, file, hint, history, null, null, epochs);
   if (first === 0) return 0;
   // the quoted pieces: product text of the run's TASK.md, of the user's prompts, or of the committed files
@@ -250,7 +270,7 @@ export function languageHit(ctx, file, text, hint, history, epochs = null) {
     if (why !== '') ctx.err(`note: the changed files of ${run}'s task diff could not be listed for quotes (${why}); only TASK.md, the prompts and committed files count\n`);
     for (const q of owned) {
       if (q.startsWith('.agents/')) continue;
-      const t = isFile(`${ctx.root}/${q}`) ? readBytes(`${ctx.root}/${q}`) : null;
+      const t = isFile(fsAt(ctx.root, q)) ? readBytes(fsAt(ctx.root, q)) : null;
       if (t !== null && t.length <= DIFF_FILE_MAX) diff.push(squeeze(t));
     }
     return diff;

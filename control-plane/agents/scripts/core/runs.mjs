@@ -8,13 +8,14 @@ import { boundNames, listNames } from './ledger.mjs';
 import { isFile } from './paths.mjs';
 import { fieldOf, fileLines, fileText, sectionValue, textLines, validTaskId } from './records.mjs';
 import { pipelineNeeds } from './signals.mjs';
+import { fsAt } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
 /** `run_dir ID` @param {Context} ctx @param {string} id */
 export function runDir(ctx, id) { return `${ctx.root}/.agents/runs/${id}`; }
 
-/** @param {string} p */
+/** @param {string | Buffer} p */
 function isDirectory(p) { try { return statSync(p).isDirectory(); } catch { return false; } }
 
 /** `active_run`: the id in the ACTIVE_RUN marker, '' when there is none. Fails when the marker is not one valid id of an existing run. @param {Context} ctx */
@@ -198,7 +199,7 @@ export function knownControlArtifact(ctx, id, p) {
       const td = ctx.config().get('tasks.dir', '.agents/tasks');
       // A409: the published report beside the task file (A369), committed with the task by hand, is the control plane's own publication
       if (sectionValue(ctx, dir, 'completion_report', 'published') === 'true' && p === `${td}/${id}/COMPLETION_REPORT.md`) return true;
-      if (p.startsWith(`${td}/`) && src !== '' && p.split('/').pop() === src.split('/').pop() && lifecycleFolderStatus(src) === 'done' && !isFile(`${ctx.root}/${p}`) && !isDirectory(`${ctx.root}/${p}`)) return true;
+      if (p.startsWith(`${td}/`) && src !== '' && p.split('/').pop() === src.split('/').pop() && lifecycleFolderStatus(src) === 'done' && !isFile(fsAt(ctx.root, p)) && !isDirectory(fsAt(ctx.root, p))) return true;
     }
     return false;
   }

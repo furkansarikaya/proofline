@@ -15,6 +15,7 @@ import { fileLines, fileText } from '../records.mjs';
 import { requireRun, runDir } from '../runs.mjs';
 import { rationaleCarried } from '../standing.mjs';
 import { taskChangedPaths } from '../signals.mjs';
+import { fsAt } from '../wirebytes.mjs';
 
 /** @typedef {import('../context.mjs').Context} Context */
 
@@ -201,7 +202,7 @@ function writeApprovedFile(ctx, id, outFile, body, n, carried) {
   try { const t = lstatSync(tmpName); if (t.isFile() && !t.isSymbolicLink()) unlinkSync(tmpName); else fail('--out refused: a stray temporary file is not a plain file'); } catch (e) { if (e instanceof ProoflineError) throw e; }
   writeFileSync(tmpName, Buffer.from(body, 'latin1'), { flag: 'wx' });
   renameSync(tmpName, target);
-  const paths = taskChangedPaths(ctx, dir).filter((p) => !/[,\n]/.test(p) && isFile(`${ctx.root}/${p}`));
+  const paths = taskChangedPaths(ctx, dir).filter((p) => !/[,\n]/.test(p) && isFile(fsAt(ctx.root, p)));
   ctx.out(`approved-rationales: ${path.relative(ctx.root, target).split(path.sep).join('/')} (${n} approved, ${carried} of them carried from standing approvals)\nlint-paths: ${paths.join(',')}\n`);
   return 0;
 }

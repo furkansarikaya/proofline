@@ -33,7 +33,7 @@ import { topology, windowFiles } from './hookcmds.mjs';
 import { forgetFiles } from '../approve.mjs';
 import { sha256 } from '../hash.mjs';
 import { runSecretScan } from '../secretscan.mjs';
-import { latin1Buf } from '../wirebytes.mjs';
+import { latin1Buf, fsAt } from '../wirebytes.mjs';
 export { runSecretScan };
 
 /** @typedef {import('../context.mjs').Context} Context */
@@ -603,7 +603,7 @@ function taskSourceStatus(ctx, args) {
   return 0;
 }
 
-/** @param {string} p */
+/** @param {string | Buffer} p */
 function lexists(p) { try { lstatSync(p); return true; } catch { return false; } }
 
 /** `freeze_hash_present` @param {Context} ctx @param {string} dir */
@@ -633,12 +633,12 @@ function taskSourceRelocate(ctx, args) {
   if (notRunRelative(nw) || nw.includes('//') || /[\x00-\x1f\x7f"\\]/.test(nw)) fail(`invalid task source path: ${JSON.stringify(nw)}`);
   const old = sectionValue(ctx, dir, 'task_source', 'path');
   if (nw === old) fail(`the task source is already recorded at ${old}`);
-  if (lexists(`${ctx.root}/${old}`)) fail(`the task source still exists at ${old}: a relocation is a move, not a copy`);
+  if (lexists(fsAt(ctx.root, old))) fail(`the task source still exists at ${old}: a relocation is a move, not a copy`);
   let link = false;
-  try { link = lstatSync(`${ctx.root}/${nw}`).isSymbolicLink(); } catch { /* absent */ }
+  try { link = lstatSync(fsAt(ctx.root, nw)).isSymbolicLink(); } catch { /* absent */ }
   if (link) fail(`task source must not be a symlink: ${nw}`);
-  if (!isFile(`${ctx.root}/${nw}`)) fail(`task source missing or non-regular: ${nw}`);
-  if (sectionValue(ctx, dir, 'task_source', 'revision') !== taskSourceContractHash(ctx, id, `${ctx.root}/${nw}`)) fail(`the task contract at ${nw} differs from the frozen contract (only the Status value and the published completion-report block may differ); amendment and refreeze required`);
+  if (!isFile(fsAt(ctx.root, nw))) fail(`task source missing or non-regular: ${nw}`);
+  if (sectionValue(ctx, dir, 'task_source', 'revision') !== taskSourceContractHash(ctx, id, fsAt(ctx.root, nw))) fail(`the task contract at ${nw} differs from the frozen contract (only the Status value and the published completion-report block may differ); amendment and refreeze required`);
   setRunValue(ctx, id, 'task_source', 'path', nw);
   if (gatesEnforced(ctx, dir)) { const s = sectionValue(ctx, dir, 'handoff', 'state'); led(ctx, id, 'task-source-relocate', s, s, `${old} -> ${nw}`); }
   ctx.out(`task source relocated: ${id} ${old} -> ${nw}\n`);
@@ -673,7 +673,7 @@ export function knowledgeDrift(ctx, id) {
 
 /** `scan_knowledge_secrets ID` @param {Context} ctx @param {string} id */
 export function scanKnowledgeSecrets(ctx, id) {
-  const paths = knowledgeOwnedPaths(ctx, id).filter((p) => isFile(`${ctx.root}/${p}`));
+  const paths = knowledgeOwnedPaths(ctx, id).filter((p) => isFile(fsAt(ctx.root, p)));
   if (paths.length === 0) return;
   const r = runSecretScan(ctx, paths);
   if (r.status === 0) return;

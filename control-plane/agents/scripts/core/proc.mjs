@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { posixForm } from './pathin.mjs';
+import { argText } from './wirebytes.mjs';
 import { refuseUntrustedScript } from './tree.mjs';
 import { makeRefusedDir, resolveWindowsTool, shimMessage } from './wintool.mjs';
 // The environment of this process, handed in by the entry point through setOwnEnv, never read here: this module reads no environment itself (a test holds
@@ -165,7 +166,8 @@ export function runAsync(program, args, options = {}) {
  * @param {string} text @param {ProcOptions} [options] @returns {ProcResult}
  */
 export function runUserCommand(text, options = {}) {
-  const [program, ...args] = userShellArgv(text);
+  // A475: the command is a core byte string (config.yaml, the plan): it is handed over as the text its bytes spell, so a non-ASCII path in it names its file
+  const [program, ...args] = userShellArgv(argText(text));
   return run(program, args, options);
 }
 

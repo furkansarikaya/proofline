@@ -27,7 +27,7 @@ import { freshness } from './commands/verify.mjs';
 import { runSourceAdapter } from './statusblock.mjs';
 import { unrecordedIssue } from './trackersync.mjs';
 import { listNames } from './ledger.mjs';
-import { latin1Buf } from './wirebytes.mjs';
+import { latin1Buf, fsAt } from './wirebytes.mjs';
 import { siblingScopeRows } from './siblingscope.mjs';
 import { measureRun } from './testmeasure.mjs';
 import { postDeliveryScenarios } from './postdelivery.mjs';
@@ -543,7 +543,7 @@ export function publishCompletionReport(ctx, id, given) {
   ctx.forget('file:');
   const restoreReport = () => { if (original !== null) writeFileSync(report, original); ctx.forget('file:'); };
   /** @type {string} */ let script;
-  /** @type {{ file: string, data: Buffer, mode: number, atime: Date, mtime: Date } | null} */ let backup = null;
+  /** @type {{ file: string | Buffer, data: Buffer, mode: number, atime: Date, mtime: Date } | null} */ let backup = null;
   try {
     script = adapterScript(ctx, adapter);
     if (localTaskSourceRun(ctx, id)) {
@@ -625,7 +625,7 @@ export function verifyCompletionReport(ctx, id) {
         // A369: a pointer block names the sibling report file of the task; that file is the copy to read
         const inner = t.slice(t.indexOf(b) + b.length, t.indexOf(e));
         const ptr = /^\nReport: ([^\n]+)\nReport-sha256: [0-9a-f]{64}\n(Changed: [^\n]*\n)?$/.exec(inner)?.[1] ?? '';
-        const sib = ptr === `${ctx.config().get('tasks.dir', '.agents/tasks')}/${id}/COMPLETION_REPORT.md` ? fileText(ctx, `${ctx.root}/${ptr}`) : null;
+        const sib = ptr === `${ctx.config().get('tasks.dir', '.agents/tasks')}/${id}/COMPLETION_REPORT.md` ? fileText(ctx, fsAt(ctx.root, ptr)) : null;
         const copy = completionAudit(ctx, id, records(sib ?? inner));
         if (copy !== '') fail(copy);
       }

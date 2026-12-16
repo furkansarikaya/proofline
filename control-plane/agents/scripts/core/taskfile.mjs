@@ -12,7 +12,7 @@ export function records(text) {
   return rows;
 }
 
-/** @param {string} file @returns {string | null} null: not readable */
+/** @param {string | Buffer} file @returns {string | null} null: not readable */
 export function readBytes(file) {
   try { return readFileSync(file, 'latin1'); } catch { return null; }
 }
