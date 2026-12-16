@@ -32,7 +32,7 @@ import { expandWords, scopeWords } from './shellglob.mjs';
 import { evidenceExemptKind, testSidePath } from './testpaths.mjs';
 import { runSecretScan } from './secretscan.mjs';
 import { evidenceGapNotice, exemptedPath, verifyFreeze } from './commands/verify.mjs';
-import { headSha } from './git.mjs';
+import { cQuote, git, headSha, trackedSet, untrackedPaths } from './git.mjs';
 import { greenCommandRule, greenRecords, measureRequired } from './testmeasure.mjs';
 import { evidenceRepairPlan, evidenceRepairRun } from './evidencerepair.mjs';
 import { notRunRelative } from './pathin.mjs';
@@ -45,6 +45,18 @@ import { followupCover } from './edgecases.mjs';
 
 // ---- secret-scan ---------------------------------------------------------------------------------------------------------------------
 
+/**
+ * A475 fix round 1: of the changed paths the file system does not find (ABSENT), the ones git still has a file for: untracked (git saw the file), or in the index and not deleted
+ * from the working tree. A pure function of its own, so the rule is tested without a file system that loses a name. @param {string[]} absent @param {Set<string>} untracked
+ * @param {Set<string>} indexed @param {Set<string>} deleted @returns {string[]}
+ */
+export function lostPaths(absent, untracked, indexed, deleted) {
+  return absent.filter((p) => untracked.has(p) || (indexed.has(p) && !deleted.has(p)));
+}
+
+/** The paths of PATHS that are in the index but gone from the working tree (`ls-files --deleted`). @param {Context} ctx @param {string[]} paths */
+function deletedSet(ctx, paths) { return new Set(git(ctx, ['--literal-pathspecs', 'ls-files', '--deleted', '-z', '--', ...paths]).out.split('\0').filter((x) => x !== '')); }
+
 /** `secret-scan ID`: SECRETS is a script gate, never a role and never waivable. @param {Context} ctx @param {string[]} args */
 export function secretScanCommand(ctx, args) {
   const id = need(args, 0);
@@ -52,7 +64,13 @@ export function secretScanCommand(ctx, args) {
   requireLead(ctx);
   gatePreconditions(ctx, id, 'SECRETS');
   const dir = runDir(ctx, id);
-  const paths = taskChangedPaths(ctx, dir).filter((p) => isFile(fsAt(ctx.root, p)));
+  const changed = taskChangedPaths(ctx, dir);
+  // A475 fix round 1: a changed path the file system cannot find is dropped only when git has no file there either (a deletion); one git lists as present that cannot be found
+  // is an error (nothing recorded), never a path left out of the scan
+  const absent = changed.filter((p) => { try { lstatSync(fsAt(ctx.root, p)); return false; } catch { return true; } });
+  const lost = absent.length === 0 ? [] : lostPaths(absent, new Set(untrackedPaths(ctx)), trackedSet(ctx, absent), deletedSet(ctx, absent));
+  if (lost.length > 0) fail(`secret scan error: git lists ${lost.map(cQuote).join(' ')} as present but the file cannot be found or read ${bytes('—')} nothing recorded (BLOCKED)`);
+  const paths = changed.filter((p) => isFile(fsAt(ctx.root, p)));
   let rc = 0;
   let out = '';
   let err = '';
@@ -597,7 +615,11 @@ export function gateCommand(ctx, args) {
     if (!justificationOk(findings)) fail('a failing gate requires specific findings (>=20 chars)');
     if (scopeEntryPaths(fscope).length === 0) fail('a failing gate requires fix_scope with at least one path (comma-separated paths the fix may touch)');
     let i = 0;
-    for (const p of expandWords(fscope.replace(/,/g, ' '), ctx.cwd)) { i++; rows.push(`${gate}-${i}|blocking|${p}|${oneLine(findings)}|${art}`); }
+    // A475 fix round 1 (N5): a comma-separated element that holds a blank and is (before an optional `:line`) a frozen scope path stays one path, as a `target:` element does
+    const sc = planScope(ctx, dir);
+    const whole = (/** @type {string} */ t) => /[ \t]/.test(t) && sc.ok && authorizedPath(sc.rows, t.replace(/:[0-9]+(-[0-9]+)?$/, ''));
+    const words = fscope.split(',').map((t) => t.replace(/^[ \t]+|[ \t]+$/g, '')).filter((t) => t !== '').flatMap((t) => (whole(t) ? [t] : expandWords(t, ctx.cwd)));
+    for (const p of words) { i++; rows.push(`${gate}-${i}|blocking|${p}|${oneLine(findings)}|${art}`); }
   }
   writeGate(ctx, { id, gate, result, role: ctx.role, confidence: 'high', focus: gateFocus(gate), artifact: art, findings: rows, resultFile: '', fingerprint: gateFingerprint(ctx) });
   return 0;

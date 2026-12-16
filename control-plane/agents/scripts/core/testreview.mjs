@@ -217,7 +217,7 @@ export function collect(ctx, id) {
     if (isTestFile(f, text, trustedRules, trustedGlobs) || testCodePath(ctx, f)) trustedTests.add(f);
     if (isTestFile(f, text, rules, testGlobs) || testCodePath(ctx, f)) { tests.add(f); return ['wait', 'clock_read']; }
     return ['clock_read'];
-  });
+  }, fsAt);   // A475 fix round 1: the patch manifest holds byte strings
   // A379: the production files whose units the reviewer mutates, security-relevant ones first (the order HOLLOW.md tells the reviewer to scan units in). A455 (issue 488 B-5): never a
   // migration file (the migration and its generated companions): no test is asked for it; the data-design migration validation of REVIEW_DATA proves it
   const mutationOrder = securityOrder(ctx, claimed.filter((f) => scan.scanned.includes(f) && !trustedTests.has(f) && !migrationFile(ctx, f)));

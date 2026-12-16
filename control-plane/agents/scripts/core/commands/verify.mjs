@@ -11,7 +11,7 @@ import { bytes } from '../config.mjs';
 import { ProoflineError, fail, unsupported } from '../errors.mjs';
 import { baselineFingerprint, hashFile, knowledgeGatedPrefix, pathFingerprint } from '../fingerprint.mjs';
 import { createHash } from 'node:crypto';
-import { cQuote, git, isAncestor, sortUnique, trackedPaths, untrackedPaths } from '../git.mjs';
+import { cQuote, git, isAncestor, sortUnique, trackedPaths, untrackedPaths, zNames } from '../git.mjs';
 import { verifyLifecycleGates, taskPatchFingerprint } from '../gates.mjs';
 import { boundNames, listNames } from '../ledger.mjs';
 import {
@@ -600,7 +600,7 @@ export function evidenceGapNotice(ctx, id) {
 /** The NUL-separated names of a git listing (`-z`: a name git would c-quote comes as its bytes, so a non-ASCII scope path is compared as it is). @param {Context} ctx @param {string[]} args */
 function gitNames(ctx, args) {
   const r = git(ctx, args);
-  return r.status === 0 ? r.out.split('\0').filter((n) => n !== '') : [];
+  return r.status === 0 ? zNames(r.out) : [];   // A475 fix round 1: a name the records cannot carry is refused (the notice's guard turns that into no notice)
 }
 
 /** `evidenceGapNotice` without its guard. @param {Context} ctx @param {string} id */

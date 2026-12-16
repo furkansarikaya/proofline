@@ -47,6 +47,14 @@ export function needsCQuote(name) {
 }
 
 /**
+ * A475 fix round 1: the characters that show nothing or nothing of their own: every format (Cf, the soft hyphen U+00AD, the tags U+E0000..), control (Cc), line and paragraph separator
+ * (Zl, Zp) by category, and the default-ignorable letters and marks no category catches (the combining grapheme joiner U+034F, the Hangul fillers U+115F, U+1160, U+3164, U+FFA0, the
+ * Khmer inherent vowels U+17B4, U+17B5, the Mongolian selectors U+180B..U+180F, the variation selectors U+FE00..U+FE0F and U+E0100..U+E01EF); every Default_Ignorable_Code_Point and every unassigned code point (Cn: U+FFF0..U+FFF8, U+E0080..U+E00FF, U+E01F0..U+E0FFF; the
+ * runtime's Unicode data decides). U+00A0 and every letter stay.
+ */
+const HIDDEN = /[\p{Default_Ignorable_Code_Point}\p{Cn}\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164\ufe00-\ufe0f\uffa0\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/u;
+
+/**
  * A455 (review round 2): NAME in git's c-quoted form (`core.quotePath`) when it holds a control character (C0, DEL or C1), a double quote or a backslash, else as it is
  * (non-ASCII letters and spaces print raw, fix round 3): `\a \b \t \n \v \f \r \" \\` by name, any other control byte, DEL and a byte of 0x80 or more as three octal
  * digits. A message that names a path prints no raw control character. A464: NAME is a latin1 byte string holding UTF-8, so a byte of 0x80..0x9F is mostly the
@@ -56,9 +64,12 @@ export function needsCQuote(name) {
  */
 export function cQuote(name) {
   let txt = name;
-  if (!/[^\x00-\xff]/.test(name) && /[\x80-\xff]/.test(name)) { try { txt = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(name, 'latin1')); } catch { /* not UTF-8: by bytes */ } }
-  // review round 1 (N2): a character that reorders or hides text (line and paragraph separators, bidi controls, zero-width characters, the BOM) quotes it too
-  if (!/[\x00-\x1f\x7f-\x9f"\\\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/.test(txt)) return name;
+  // A475 fix round 1: ignoreBOM, so a leading U+FEFF stays in the text and quotes the name (the decoder drops it otherwise)
+  if (!/[^\x00-\xff]/.test(name) && /[\x80-\xff]/.test(name)) { try { txt = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.from(name, 'latin1')); } catch { /* not UTF-8: by bytes */ } }
+  // review round 1 (N2): a character that reorders or hides text (line and paragraph separators, bidi controls, zero-width characters, the BOM) quotes it too; A475 fix round 1: so
+  // does any other invisible or default-ignorable character of a decoded name (`HIDDEN`)
+  const decoded = txt !== name || /[^\x00-\xff]/.test(name);
+  if (!/[\x00-\x1f\x7f-\x9f"\\\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/.test(txt) && !(decoded && HIDDEN.test(txt))) return name;
   const named = /** @type {Record<string, string>} */ ({ '\x07': '\\a', '\b': '\\b', '\t': '\\t', '\n': '\\n', '\v': '\\v', '\f': '\\f', '\r': '\\r', '"': '\\"', '\\': '\\\\' });
   let out = '"';
   for (const c of name) {
@@ -97,8 +108,15 @@ export function trackedPaths(ctx) {
   return sortUnique(zNames(git(ctx, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', base]).out));
 }
 
-/** A475: the names of a `-z` listing (raw bytes, never c-quoted). @param {string} out */
-function zNames(out) { return out.split('\0').filter((l) => l !== ''); }
+/**
+ * A475: the names of a `-z` listing (raw bytes, never c-quoted). Fix round 1: a name the records cannot carry is refused here as in `statusLists` (`needsCQuote`), never passed on raw.
+ * @param {string} out
+ */
+export function zNames(out) {
+  const names = out.split('\0').filter((l) => l !== '');
+  for (const n of names) if (needsCQuote(n)) throw unsupported('a changed path git would c-quote');
+  return names;
+}
 
 /** The repository's `info/exclude` (absolute), or '' outside a repository. @param {Context} ctx */
 function excludeFile(ctx) {

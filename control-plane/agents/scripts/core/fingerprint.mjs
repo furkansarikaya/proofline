@@ -13,6 +13,7 @@ import { scratchRoot } from './pathin.mjs';
 import { fileLines, fileText, ledgerRows, planScope, scopePaths, sectionValue } from './records.mjs';
 import { blockOnlyText, hasBlockMarkers, inKnowledgeScope, installedControlPath, installedControlPaths, knowledgeScopeEntries, stripProoflineBlock, words } from './scope.mjs';
 import { latin1Buf, fsAt } from './wirebytes.mjs';
+import { scopeWords } from './shellglob.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -202,7 +203,7 @@ function namedPaths(ctx) {
   for (const r of runs) {
     const dir = `${ctx.root}/.agents/runs/${r}`;
     if (!isFile(`${dir}/PLAN.md`)) continue;
-    for (const p of scopePaths(planScope(ctx, dir).rows).flatMap((x) => (/[ \t\n]/.test(x.trim()) ? [x] : words(x)))) {   // A475: a path with a blank is one path
+    for (const p of scopeWords(scopePaths(planScope(ctx, dir).rows), ctx.cwd, false)) {   // A475: a path with a blank is one path (the one rule, no expansion here)
       named.push(p);
       if (p.startsWith('.agents/runs/') || p.startsWith('.agents/local/')) continue;
       if (!p.startsWith('.agents/')) continue;

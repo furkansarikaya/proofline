@@ -121,13 +121,15 @@ export function expandWords(text, cwd) {
 
 /**
  * A475 (issue 521): the plan's scope paths as the words `expandWords` gives, one path per entry: a path that holds a blank is ONE literal path (a file name may hold spaces, and the
- * plan names one path per row); any other entry is expanded as before (a glob word without a slash against CWD). @param {string[]} paths @param {string} cwd
+ * plan names one path per row); any other entry is expanded as before (a glob word without a slash against CWD), or kept as it is when EXPAND is false (a reader that never
+ * expanded, fingerprint.mjs). A blank before or after a path is not part of it. @param {string[]} paths @param {string} cwd @param {boolean} [expand]
  */
-export function scopeWords(paths, cwd) {
+export function scopeWords(paths, cwd, expand = true) {
   /** @type {string[]} */ const out = [];
-  for (const p of paths) {
-    if (/^[ \t\n]*$/.test(p)) continue;
-    if (/[ \t\n]/.test(p)) out.push(p); else out.push(...expandWords(p, cwd));
+  for (const p0 of paths) {
+    const p = p0.replace(/^[ \t\n]+|[ \t\n]+$/g, '');
+    if (p === '') continue;
+    if (/[ \t\n]/.test(p) || !expand) out.push(p); else out.push(...expandWords(p, cwd));
   }
   return out;
 }

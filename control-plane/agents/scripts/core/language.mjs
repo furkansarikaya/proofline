@@ -6,12 +6,12 @@
 // or not, A409) or in a file COMMITTED to git (HEAD, outside .agents/; any other staged, modified or untracked file is no source). The lookup of a piece
 // in the committed text is a `git grep` on HEAD for each piece the other sources do not hold, so a cache file that something forged can vouch for
 // nothing. An English write costs no process.
-import { lstatSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { sharedDirOf, sortedNames } from './approvals.mjs';
 import { patternBytes } from './grepfile.mjs';
 import { isFile } from './paths.mjs';
 import { hgit } from './hgit.mjs';
-import { planScope, readBytes, scopePaths, textLines } from './records.mjs';
+import { readBytes, sectionValue, textLines } from './records.mjs';
 import { taskOwnedPaths } from './gates.mjs';
 import { fsAt } from './wirebytes.mjs';
 
@@ -217,20 +217,42 @@ export function languageOwner(hit) {
 }
 
 /**
- * A475 (issue 521): a file name is product text. In a file of a run, every path of that run's plan scope that holds a non-English letter and EXISTS in the working tree is read as
- * the word `PATH` by the language check (the plan's `- path:` line, an evidence `target:`, a `scope_snapshot:`, a sentence that names it): the name of an existing file is not
- * prose the run wrote. A name that does not exist (yet) is checked as before (quote it from TASK.md). Line numbers do not change (a name holds no line break, A475 refuses one).
+ * A475 (issue 521; fix round 1): a file name is product text. In a file of a run, a non-English path is read as the word `PATH` by the language check only when it is a name the run
+ * did not make up: it holds a `/` or a `.`, it EXISTS IN THE RUN'S BASE COMMIT (`repository.base_sha`, `git cat-file -e`, hardened git), and it is replaced only as a whole path token
+ * (bounded by the line start or end, a blank, a quote, a backtick, `:`, `,`, `=` or `;`), never inside a word; while the base is PENDING the base is HEAD. After the freeze the names are the FROZEN scope (`freeze.scope_paths`
+ * of RUN.yaml, written by freeze, not the live PLAN.md), in every file of the run (a `target:`, a `scope_snapshot:`, a sentence); before the freeze only the value of a `  - path:`
+ * line of the plan's own front matter (the line the freeze reads; a new file is quoted from TASK.md as before). Line numbers do not change.
  * @param {Context} ctx @param {string} p the file, or the hint it is judged under @param {string} text
  */
 function withoutScopeNames(ctx, p, text) {
   if (!/[\x80-\xff]/.test(text) || !p.includes('.agents/runs/')) return text;
   const run = p.slice(p.indexOf('.agents/runs/') + '.agents/runs/'.length).split('/')[0];
-  if (!/^[A-Za-z0-9._-]+$/.test(run) || !isFile(`${ctx.root}/.agents/runs/${run}/PLAN.md`)) return text;
-  const names = scopePaths(planScope(ctx, `${ctx.root}/.agents/runs/${run}`).rows)
-    .filter((n) => (n.match(FOREIGN) ?? []).length > 0 && !n.includes('\n') && (() => { try { lstatSync(fsAt(ctx.root, n)); return true; } catch { return false; } })())
-    .sort((a, b) => b.length - a.length);
+  if (!/^[A-Za-z0-9._-]+$/.test(run)) return text;
+  const dir = `${ctx.root}/.agents/runs/${run}`;
+  if (!isFile(`${dir}/RUN.yaml`)) return text;
+  // the base commit; while it is PENDING (before the run's first handoff) the commit it will be, HEAD (as A474 reads it)
+  const b0 = sectionValue(ctx, dir, 'repository', 'base_sha');
+  const base = b0 === '' || b0 === 'PENDING' ? 'HEAD' : b0;
+  if (base !== 'HEAD' && !/^[0-9a-f]{40,64}$/.test(base)) return text;
+  const f0 = sectionValue(ctx, dir, 'freeze', 'scope_paths');
+  const frozen = f0 === 'PENDING' ? '' : f0;
+  const atBase = (/** @type {string} */ n) => ctx.once(`lang:base:${base}:${n}`, () => hgit(ctx, ctx.root, ['cat-file', '-e', `${base}:${n}`], { stdio: ['ignore', 'ignore', 'ignore'], readOnly: true }).status === 0);
+  const usable = (/** @type {string} */ n) => /[./]/.test(n) && (n.match(FOREIGN) ?? []).length > 0 && !/[\x00-\x1f\x7f]/.test(n) && atBase(n);
+  const esc = (/** @type {string} */ n) => n.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+  const B = '[ \\t"\'`:,=;]';
+  if (frozen === '') {
+    // before the freeze: the value of a plan front-matter `  - path:` line, whole
+    if (!/\/PLAN\.md$/.test(p)) return text;
+    let fm = 0;   // 1 inside the first front matter block, 2 after it
+    return text.split('\n').map((l) => {
+      if (l.replace(/\r$/, '') === '---' && fm < 2) { fm += 1; return l; }
+      const m = fm === 1 ? /^ {2}- path: (.+)$/.exec(l) : null;
+      return m !== null && usable(m[1]) ? '  - path: PATH' : l;
+    }).join('\n');
+  }
+  const names = frozen.split(',').filter((n) => n !== '' && usable(n)).sort((a, b) => b.length - a.length);
   let out = text;
-  for (const n of names) out = out.split(n).join('PATH');
+  for (const n of names) out = out.replace(new RegExp(`(?<=^|${B})${esc(n)}(?=$|${B})`, 'gm'), 'PATH');
   return out;
 }
 

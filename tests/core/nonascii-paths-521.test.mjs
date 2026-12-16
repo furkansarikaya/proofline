@@ -7,9 +7,13 @@ import assert from 'node:assert/strict';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { A, AS, accepted, commitAll, must, scaffold, tmp, wclose, wopen } from '../lib/harness.mjs';
+import { spawnSync } from 'node:child_process';
+import { A, AS, accepted, commitAll, must, project, scaffold, tmp, wclose, wopen } from '../lib/harness.mjs';
 import { argText, fsAt, fsPath, utf8Text } from '../../control-plane/agents/scripts/core/wirebytes.mjs';
-import { needsCQuote } from '../../control-plane/agents/scripts/core/git.mjs';
+import { diffNames, needsCQuote, trackedPaths, zNames } from '../../control-plane/agents/scripts/core/git.mjs';
+import { lostPaths } from '../../control-plane/agents/scripts/core/gatecmd.mjs';
+import { runUserCommand } from '../../control-plane/agents/scripts/core/proc.mjs';
+import { scopeWords } from '../../control-plane/agents/scripts/core/shellglob.mjs';
 import { builtinScan } from '../../control-plane/agents/scripts/core/secretscan.mjs';
 
 const RUN = '.agents/runs/LC';
@@ -158,5 +162,112 @@ test('A475: the NFC and the NFD spelling of a name each pass freeze, RED and GRE
     // the other spelling is another byte string: a file system that folds the two finds the file under it, one that keeps bytes does not (A475: the core adds no normalization)
     const other = name === NFC ? NFD : NFC;
     assert.equal(existsSync(fsAt(d, bytes(other))), folds, `lookup of the other spelling follows the file system (folds: ${folds})`);
+  }
+});
+
+// ---- fix round 1 ---------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+test('A475 fix round 1 (B1): a leading U+FEFF is part of the name: refused where a changed path is read, never dropped by fsPath or argText', () => {
+  const n = bytes('﻿key.js');
+  assert.equal(needsCQuote(n), true, 'a name with a BOM is refused');
+  assert.equal(fsPath(n, 'win32'), '﻿key.js', 'Windows: the BOM stays in the name');
+  assert.equal(argText(n), '﻿key.js', 'a process argument keeps the BOM');
+  assert.equal(utf8Text(n), '﻿key.js');
+});
+
+test('A475 fix round 1: an invisible or default-ignorable character in a name is refused; a no-break space and Turkish letters are not', () => {
+  const hidden = ['\u00ad', '\u034f', '\u115f', '\u1160', '\u17b4', '\u17b5', '\u180b', '\u180e', '\u180f', '\u3164', '\ufe00', '\ufe0f', '\uffa0', '\u{e0001}', '\u{e007f}', '\u{e0100}', '\u{e01ef}', '\u200b', '\u2028', '\u202e', '\u0600',
+    '\ufff0', '\ufff8', '\u{e0080}', '\u{e00ff}', '\u{e01f0}', '\u{e0fff}'];   // the last six: unassigned default-ignorable code points
+  for (const c of hidden) assert.equal(needsCQuote(bytes(`a${c}b.txt`)), true, `U+${c.codePointAt(0)?.toString(16)}`);
+  for (const n of ['a\u00a0b.txt', 'İğüşöçı.txt', 'naïve.md']) assert.equal(needsCQuote(bytes(n)), false, JSON.stringify(n));
+});
+
+test('A475 fix round 1: scopeWords keeps a path with a blank whole, drops blanks around a path and empty entries, and expands a glob word as before', () => {
+  const d = tmp('sw-');
+  try {
+    writeFileSync(path.join(d, 'x1.md'), ''); writeFileSync(path.join(d, 'x2.md'), '');
+    assert.deepEqual(scopeWords(['ş ı ğ.txt', '  a.txt ', '', '   ', 'x*.md', ' lead space.txt'], d), ['ş ı ğ.txt', 'a.txt', 'x1.md', 'x2.md', 'lead space.txt']);
+    assert.deepEqual(scopeWords(['x*.md', 'a b'], d, false), ['x*.md', 'a b'], 'no expansion when asked not to');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('A475 fix round 1 (S1): six one-letter files of the base do not switch the language check off; a name that is not in the base exempts nothing', () => {
+  const letters = ['ş', 'ı', 'ğ', 'ç', 'ö', 'ü'];
+  const d = scaffold({ fresh: true });
+  for (const n of letters) wr(d, n, `${n}\n`);
+  wr(d, `${RUN}/PLAN.md`, `${['---', 'scope:', ...letters.flatMap((p) => [`  - path: ${p}`, '    criteria: [AC-1]']), '---', '# Plan', '', '## Assumptions', 'none', '', '## Architecture', `one storage map; the words ${letters.join(' ')} are prose`].join('\n')}\n`);
+  commitAll(d, 'the project at the run base');
+  must(d, ['classify', 'LC', 'COMPLEX']); must(d, ['baseline', 'LC']);
+  appendFileSync(path.join(d, RUN, 'EVIDENCE.md'), 'discovered\n'); appendFileSync(path.join(d, RUN, 'PLAN.md'), 'planned\n');
+  const f = A(d, ['freeze', 'LC'], { bind: true });
+  assert.notEqual(f.status, 0, 'one-letter names switched the language check off');
+  assert.match(f.text, /language: run artifacts are English/, f.text);
+  // a Turkish name the base does not have (a new file) is checked as before
+  const e = scaffold({ fresh: true });
+  wr(e, `${RUN}/PLAN.md`, `${['---', 'scope:', '  - path: şığçö.txt', '    new: true', '    criteria: [AC-1]', '---', '# Plan', '', '## Assumptions', 'none', '', '## Architecture', 'one storage map; no new module'].join('\n')}\n`);
+  commitAll(e, 'the project at the run base');
+  must(e, ['classify', 'LC', 'COMPLEX']); must(e, ['baseline', 'LC']);
+  appendFileSync(path.join(e, RUN, 'EVIDENCE.md'), 'discovered\n'); appendFileSync(path.join(e, RUN, 'PLAN.md'), 'planned\n');
+  const g = A(e, ['freeze', 'LC'], { bind: true });
+  assert.notEqual(g.status, 0, 'a name the base does not have was exempted');
+  assert.match(g.text, /language: run artifacts are English/, g.text);
+});
+
+test('A475 fix round 1 (S2): a committed name with a line break is refused by the -z readers (a delivered run\'s base comparison), a Turkish one is carried', { skip: !POSIX ? 'Windows cannot create a file name with a line break' : false }, () => {
+  const d = tmp('z-');
+  try {
+    const env = { PATH: process.env.PATH ?? '', HOME: d, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid', LC_ALL: 'C' };
+    const g = (/** @type {string[]} */ ...a) => { const r = spawnSync('git', ['-C', d, ...a], { env, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+    g('init', '-q', '-b', 'main'); writeFileSync(path.join(d, 'a.txt'), 'a\n'); g('add', '.'); g('commit', '-q', '-m', 'base');
+    const base = g('rev-parse', 'HEAD');
+    const ctx = /** @type {any} */ ({ cwd: d, root: d, env, gitBlank: [], ctpBase: base, childEnv: () => env, once: (/** @type {string} */ _k, /** @type {() => unknown} */ f) => f(), sharedMain: () => d });
+    writeFileSync(path.join(d, 'menü.txt'), 'm\n'); g('add', '.'); g('commit', '-q', '-m', 'turkish');
+    assert.deepEqual(trackedPaths(ctx), [bytes('menü.txt')], 'a Turkish name is carried as its bytes');
+    assert.deepEqual(diffNames(ctx, base), [bytes('menü.txt')]);
+    writeFileSync(path.join(d, 'a\nb'), 'x\n'); g('add', '.'); g('commit', '-q', '-m', 'newline');
+    assert.throws(() => trackedPaths(ctx), /input not supported \(a changed path git would c-quote\)/, 'trackedPaths against the base');
+    assert.throws(() => diffNames(ctx, base), /input not supported/, 'diffNames');
+    assert.throws(() => zNames('ok.txt\0a"b\0'), /input not supported/, 'a double quote');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('A475 fix round 1 (security 5): a changed path git still has a file for, which the file system cannot find, is lost (SECRETS stops); a deletion is not', () => {
+  assert.deepEqual(lostPaths(['gone.txt', 'lost-new.txt', 'lost-tracked.txt'], new Set(['lost-new.txt']), new Set(['gone.txt', 'lost-tracked.txt']), new Set(['gone.txt'])), ['lost-new.txt', 'lost-tracked.txt']);
+  assert.deepEqual(lostPaths(['gone.txt'], new Set(), new Set(), new Set()), [], 'a path committed as deleted since the base is neither untracked nor indexed');
+});
+
+test('A475 fix round 1 (S3): the REVIEW_TESTS scan reads a changed code file with a Turkish name (no NOT SCANNED)', () => {
+  const file = 'lib/çizim.js';
+  const d = project({ topology: 'orchestrated', scopeNamed: file, scopeExtra: 'AC-1' });
+  wr(d, file, `const t = ${'Date'}.now();\n`);   // the file's text, not a clock read of this test
+  const r = A(d, ['build-record', 'LC', 'scan'], { role: 'reviewer' });
+  assert.match(r.out, /^candidate: lib\/çizim\.js:1 clock_read Date\.now /m, r.text);
+  assert.doesNotMatch(r.text, /NOT SCANNED/, r.text);
+});
+
+test('A475 fix round 1: a user command with a non-ASCII argument reaches the program as that text (argText in runUserCommand)', { skip: !POSIX ? 'the command is a POSIX shell line' : false }, () => {
+  const r = runUserCommand(bytes("printf %s 'menü ş.txt'"), { stdio: ['ignore', 'pipe', 'ignore'] });
+  assert.deepEqual(r.stdout, Buffer.from('menü ş.txt', 'utf8'), 'the bytes arrive once, not encoded twice');
+});
+
+test('A475 fix round 1: an NFD scope name through verify-scope and handoff IMPLEMENTED follows what git reports on this platform', () => {
+  const d = run([NFD]);
+  const w = wopen(d);
+  accepted(ev(d, 'RED', NFD), 'RED');
+  appendFileSync(path.join(d, NFD), 'fixed\n');
+  accepted(ev(d, 'GREEN', NFD), 'GREEN');
+  wclose(d, w);
+  const st = spawnSync('git', ['-C', d, 'status', '--porcelain', '-z'], { encoding: 'latin1' }).stdout;
+  const v = A(d, ['verify-scope', 'LC']);
+  if (st.includes(bytes(NFD))) {
+    accepted(v, 'git reports the NFD spelling the plan names: the scope check passes');
+    wr(d, `${RUN}/reports/001-impl.md`, '# implementation\n\nthe change is in the scope file\n');
+    accepted(AS(d, 'implementer', ['submit', 'LC', '--result', 'DONE', '--confidence', 'high', '--artifact', 'reports/001-impl.md']), 'implementer DONE');
+    accepted(A(d, ['handoff', 'LC', 'IMPLEMENTED']), 'handoff IMPLEMENTED');
+  } else {
+    // git reports another spelling (macOS: core.precomposeunicode gives NFC): the core does not normalize, so the NFD plan path is not the changed path (docs/limits.md A475.1)
+    assert.ok(st.includes(bytes(NFC)), `premise: git reports the NFC spelling: ${JSON.stringify(st)}`);
+    assert.notEqual(v.status, 0);
+    assert.match(v.text, /unexpected or unmapped task-introduced paths/, v.text);
   }
 });

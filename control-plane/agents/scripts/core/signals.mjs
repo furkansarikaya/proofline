@@ -21,7 +21,7 @@ import * as proc from './proc.mjs';
 import { COPIED } from './ctlcheck.mjs';
 import { WS, authorizedPath, fileText, gatesEnforced, planDestructive, planScope, planSectionPresent, scopePaths, sectionKeyPresent, sectionValue, textLines } from './records.mjs';
 import { blockOnlyText, designSurfaceNames, firstGlob, inKnowledgeScope, installedControlPath, isBlockFile, pathMatches, stripProoflineBlock, words } from './scope.mjs';
-import { argText, fsAt } from './wirebytes.mjs';
+import { fsAt, utf8Text } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -176,8 +176,10 @@ export function knowledgeDocFile(ctx, p, platform = process.platform, real = rea
   } catch { return false; }
   if (!/\.(md|mdx|rst|adoc|html|txt|png|jpg|jpeg|gif|svg|webp)$/.test(p)) return false;
   // the folder must be the one the path names (no link on the way); `realpathSync` answers backslashes on Windows, so both sides are compared in the core's one path form
-  // A475: both sides as text (the folder the path names, its bytes decoded), so a non-ASCII folder is compared as itself
-  const dirText = argText(path.posix.dirname(p));
+  // A475: both sides as text (the folder the path names, its bytes decoded), so a non-ASCII folder is compared as itself; fix round 1: a path that is not valid UTF-8 has no
+  // text spelling that names the same folder as the bytes checked above, so it is no documentation file (false), never compared in another spelling
+  const dirText = utf8Text(path.posix.dirname(p));
+  if (dirText === null || utf8Text(p) === null) return false;
   try { return samePath(real(dirText === '.' ? ctx.root : `${ctx.root}/${dirText}`), `${real(ctx.root)}/${dirText}`.replace(/\/\.$/, ''), platform); } catch { return false; }
 }
 

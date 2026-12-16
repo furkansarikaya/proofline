@@ -20,7 +20,8 @@ export function latin1Buf(s) { return Buffer.isBuffer(s) ? s : Buffer.from(wire(
 // "missing" path decides). An ASCII path, and a string that already holds a char above U+00FF (real text, from argv or a UTF-8 decode), are returned unchanged.
 // NFC and NFD spellings are different byte strings and are kept apart; only a file system that folds them itself (APFS lookups) treats them as one.
 
-const UTF8 = new TextDecoder('utf-8', { fatal: true });
+// ignoreBOM: a leading U+FEFF is part of the name (without it the decoder drops it and `\ufeffkey.js` would name `key.js`, A475 fix round 1)
+const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 /** The real text of a byte string when its bytes are valid UTF-8 (a string that is ASCII or already holds a char above U+00FF is returned as it is), else null. @param {string} s @returns {string | null} */
 export function utf8Text(s) {
