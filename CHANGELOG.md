@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.294 — 2026-12-16
+
 - Chore (A476): the time budget rows of `tests/ci/test-budgets.json` are derived again from CI artifacts after a one-off over-budget of a verifyclaims test (5811.7 ms over 5620 on the main push of 0.0.293); raise only, 33 numbers of 22 rows, no gate loosened.
 
 ## 0.0.293 — 2026-12-16
