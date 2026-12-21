@@ -113,6 +113,15 @@ export function main(argv, o = {}) {
     if (existsSync(a) && existsSync(d) && same(a, d)) pass(`product-assess scripts/${f}`);
     else fail(`product-assess (scripts/${f} differs from skills/product-discovery/scripts/${f}, or one is missing)`);
   }
+  for (const [name, source] of [
+    ['plan-lint-rules.mjs', path.join(root, 'control-plane/agents/scripts/core')],
+    ['scope-classifier.mjs', path.join(sk, 'task-author/scripts')],
+  ]) {
+    const canonical = path.join(source, name);
+    const copy = path.join(sk, 'plan-contract/scripts', name);
+    if (existsSync(canonical) && existsSync(copy) && same(canonical, copy)) pass(`plan-contract ${name}`);
+    else fail(`plan-contract ${name} does not match its shared source`);
+  }
   // Ecosystem definition copies (A173): control-plane/agents holds the canonical ecosystems.json and ecosystems.mjs (A245: the generated tsv and
   // the sh reader are gone); a skill that carries one carries the same bytes (it is installable alone). The definition must pass its schema.
   const eco = path.join(root, 'control-plane/agents');

@@ -65,7 +65,7 @@ directory, never `$TMPDIR`: the runtime hook lets the lead write inside `.agents
 ```
 TASK: <ID>
 ROLE: <role id>
-FOCUS: <plan|rules|tests|data|rules+tests>          reviewer only (REVIEW_RULES = rules, run as proof-review focus rules+bugs)
+FOCUS: <focus from pipeline>          reviewer only (REVIEW_RULES = rules, run as proof-review focus rules+bugs)
 RUN_DIR: .agents/runs/<ID>
 OBJECTIVE: <one sentence: what this step must produce>
 ALLOWED_SCOPE: <space-separated repo paths>          explorer: read scope; implementer: frozen scope or the round's fix_scope; others: omit (role default)
@@ -108,10 +108,28 @@ Rules:
 | designer | `## UI` text / `design/UI.md` / spec complete |
 | qa (plan) | QA scenarios for each AC / `QA_PLAN.md` / every AC covered |
 | implementer | implement the frozen plan / product code in scope / every scope path that needs a cycle (not test code or a manifest, A473) has RED+GREEN or the round's findings are fixed |
-| reviewer | gate `REVIEW_<FOCUS>` / `reviews/proof-review/<dir>/REPORT.md`, `reviews/test-trust/tests/REPORT.md` or `reviews/data-design/REVIEW.md` / gate rule applied |
-| security_reviewer | gate `SECURITY` / `security/REPORT.md` / gate rule applied |
-| qa (gate) | gate `QA` / `QA_REPORT.md` / every frozen scenario run |
+| reviewer | gate `REVIEW_<FOCUS>` / the report path below / gate rule applied |
+| security_reviewer | gate `SECURITY` / `security/REPORT.md` or the focused path below / gate rule applied |
+| qa (gate) | gate `QA` / `QA_REPORT.md` or the visual path below / every frozen scenario run |
 | verifier | gate `VERIFY` / `VERIFY.md` / every AC proven or failed |
+
+Use the WRITE artifact for the dispatched focus from `A pipeline <ID>`.
+
+| Focus | WRITE |
+|---|---|
+| `plan` | `reviews/proof-review/plan/REPORT.md` |
+| `rules` | `reviews/proof-review/rules/REPORT.md` |
+| `rules+tests` | `reviews/proof-review/small/REPORT.md` |
+| `tests` | `reviews/test-trust/tests/REPORT.md` |
+| `data` | `reviews/data-design/REVIEW.md` |
+| `config` | `reviews/proof-review/config/REPORT.md` |
+| `contract` | `reviews/contract-proof/REPORT.md` |
+| `concurrency` | `reviews/concurrency-proof/REPORT.md` |
+| `performance` | `reviews/performance-proof/REPORT.md` |
+| `migration` | `reviews/data-migration/REPORT.md` |
+| `visual` | `reviews/visual-proof/REPORT.md` |
+| `dependencies` | `security/dependencies/REPORT.md` |
+| `logging` | `security/logging/REPORT.md` |
 
 ## 3. Implementer
 

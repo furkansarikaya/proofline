@@ -82,3 +82,5 @@ Details and limits: [night mode](../concepts/night-mode.md).
 - Run `proofline insights` now and then: it reports where cost and repeated failures concentrate and changes nothing.
 
 More prompts: [prompt catalogue](prompt-catalogue.md). Concepts: [workflow](../concepts/workflow.md), [gates](../concepts/gates.md).
+
+A scope-limit refusal lists each counted path and its rule. If a verification command is a simple `&&` chain, the implementer can record GREEN using the exact test segment when every preceding step is a recognized install.

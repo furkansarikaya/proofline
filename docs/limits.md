@@ -188,3 +188,9 @@ The cited line's content is not read here (the tree objects are in that project'
 For what was never tried (Codex workers on Windows, `.cmd` shims, `taskkill /T`, WSL, Git Bash as a shell) see [workflow](concepts/workflow.md#not-tried).
 
 **A479.1** Container budget suggestions use literal source signatures in existing, repo-local test files up to 1 MiB. A match can come from a comment or an unused import. A file that has yet to be written, or code that starts a container through an unlisted wrapper, may produce no suggestion.
+
+### Plan scope and GREEN commands
+
+The scope limit counts ordinary assets outside the document and content globs, including font binaries. Freeze lists the paths that spend the limit and the rule for each. GREEN accepts the first non-install segment of a simple top-level `&&` chain in the frozen plan when every preceding segment is a recognized install. Any non-install step ends the search. Exact full entries and the pinned test command remain available when trusted install-prefix data is missing or the chain uses shell syntax outside the simple parser.
+
+**A482.1** The validator counts front-matter paths. Freeze checks `## Sibling tests` separately. It rejects ineligible siblings before counting and excludes eligible siblings from the limit. A standalone validator with missing ecosystem support uses an approximate count. TypeScript declaration files (`.d.ts`, `.d.mts`, `.d.cts`), including hand-written declarations, do not trigger the persistence requirement by filename alone. A hand-written implementation such as `schema.ts` still triggers it.

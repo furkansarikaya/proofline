@@ -12,7 +12,7 @@ import { before, test } from 'node:test';
 import { Context } from '../../control-plane/agents/scripts/core/context.mjs';
 import { Config, configLines } from '../../control-plane/agents/scripts/core/config.mjs';
 import { ledgerAppend } from '../../control-plane/agents/scripts/core/lock.mjs';
-import { DEFAULTS, KINDS, budgetCheck, budgetTable, doubleRun, durationsExceedWall, greenRecords, kindOf, parseDurations, planKinds, realRunner, testCmdPin, toleranceOf, withinTolerance } from '../../control-plane/agents/scripts/core/testmeasure.mjs';
+import { DEFAULTS, KINDS, budgetCheck, budgetTable, doubleRun, durationsExceedWall, greenCommandRule, greenRecords, kindOf, parseDurations, planKinds, realRunner, testCmdPin, toleranceOf, withinTolerance } from '../../control-plane/agents/scripts/core/testmeasure.mjs';
 import { A, accepted, cached, codeKey, copyOf, gfail, must, plantGreen, project, refused, sha256, tmp, wclose, wev, wopen, worker } from '../lib/harness.mjs';
 import { supersededGreens } from '../../control-plane/agents/scripts/core/testmeasure.mjs';
 import { missingFindings } from '../../control-plane/agents/scripts/core/testreview.mjs';
@@ -754,4 +754,81 @@ test('A336 REVIEW_TESTS: the superseded narrow command is shown as such and is n
   mutate('a superseding record whose result is not pass', (x) => { const f = path.join(x, '.agents/runs/LC/worker-evidence/GREEN-2.yaml'); writeFileSync(f, readFileSync(f, 'utf8').replace('result: "pass"', 'result: "fail"')); });
   mutate('a superseding record that no longer gives the duration of the claimed test', (x) => { const f = path.join(x, '.agents/runs/LC/worker-evidence/GREEN-2.yaml'); writeFileSync(f, readFileSync(f, 'utf8').replace('lookup=1', 'other=1')); });
   mutate('no later record at all', (x) => rmSync(path.join(x, '.agents/runs/LC/worker-evidence/GREEN-2.yaml')));
+});
+
+/** @param {string} d */
+function installedGreenRule(d) {
+  const scriptPath = path.join(d, '.agents', 'scripts', 'agent.sh');
+  const ctx = new Context({ env: {}, cwd: d, stdout: { write: () => true }, stderr: { write: () => true }, scriptPath }, scriptPath);
+  return greenCommandRule(ctx, 'LC');
+}
+
+test('GREEN accepts only the first non-install segment of a simple listed chain', () => {
+  const browser = 'npx playwright test';
+  const chain = `npm ci && ${browser}`;
+  const build = 'npm run build:e2e';
+  const stateful = 'cd web && npm test';
+  const installs = [
+    'npm ci --foo', 'env FOO=1 npm ci', '/usr/bin/env npm ci', 'ENV npm ci', 'sudo npm ci',
+    'command npm ci', 'timeout 60 npm ci', 'npx runner npm ci', 'pnpm dlx runner npm ci',
+    'npm --prefix web ci', 'pnpm -C web --silent install', 'npm -s ci',
+    ...['clean-install', 'ic', 'install-clean', 'in', 'it', 'cit', 'update'].map((verb) => `npm ${verb}`),
+    'yarn', 'yarn --frozen-lockfile', 'bundle', 'bun install', 'uv pip install', 'poetry add pkg',
+    'pipenv install', 'npm add pkg', 'pnpm add pkg', 'yarn add pkg', 'go get pkg', 'node setup.mjs', 'corepack pnpm install',
+  ];
+  const unknown = [
+    'X=1 cd web', 'builtin cd web', 'command cd web', 'eval cd web',
+    'declare -x', 'shopt', 'umask', 'trap', 'nvm use', 'conda activate', 'export X=1', 'X="two words"',
+  ];
+  const opaque = ['sh -c "npm ci"', 'cmd /c npm ci', 'npm ci;', 'npm ci || true', 'echo $(npm ci)',
+    "echo $'text'", 'echo "x && npm ci"'];
+  const entries = [
+    ...installs.map((command, i) => `${command} && node --test install-${i}.test.mjs`),
+    ...[...unknown, ...opaque].flatMap((command, i) => [
+      `${command} && node --test blocked-${i}.test.mjs`,
+      `true && ${command} && node --test blocked-${i}.test.mjs`,
+    ]),
+    `npm ci && ${build} && npx playwright test e2e`,
+  ];
+  const extra = entries.map((entry) => `- \`${entry}\`\n`).join('');
+  const s = seeded({ scaffold: { planExtra: verif(stateful) + extra } });
+  setCmd(s.d, 'install', 'node setup.mjs');
+  const durations = 'test_durations: lookup=1\n';
+  const blocked = [...unknown, ...opaque].map((_, i) => `node --test blocked-${i}.test.mjs`);
+  const rule = installedGreenRule(s.d);
+  for (const command of [...installs, ...opaque, ...blocked, 'npm test', 'cd web', 'npx playwright test e2e']) {
+    assert.equal(rule.allowed(command), false, command);
+  }
+  for (let i = 0; i < installs.length; i++) {
+    assert.equal(rule.allowed(`node --test install-${i}.test.mjs`), true, installs[i]);
+  }
+  const before = evidenceFiles(s.d);
+  refused(green(s.d, 'npx playwright test e2e', durations), 'test after a build', 'nothing was recorded');
+  assert.deepEqual(evidenceFiles(s.d), before);
+  accepted(green(s.d, stateful, durations), 'the entire stateful entry');
+  accepted(green(s.d, build, durations), 'the first non-install step after an install');
+  const independent = seeded({ scaffold: { planExtra: verif(chain) } });
+  accepted(green(independent.d, chain, durations), 'the full install and test entry');
+  accepted(green(independent.d, browser, durations), 'the exact browser test segment');
+});
+
+test('GREEN requires a full verification entry or pinned test when install data is absent', () => {
+  const chain = 'npm ci && npx playwright test';
+  const pinned = 'npm test';
+  const durations = 'test_durations: lookup=1\n';
+  const { d } = seeded({ scaffold: { planExtra: verif(chain) }, testCmd: pinned });
+  const data = path.join(d, '.agents', 'ecosystems.json');
+  const definition = JSON.parse(readFileSync(data, 'utf8'));
+  const { install_command_prefixes, ...global } = definition.global;
+  writeFileSync(data, JSON.stringify({ ...definition, global }));
+  refused(green(d, 'npx playwright test', durations), 'missing install data');
+  accepted(green(d, chain, durations), 'the exact full entry');
+  accepted(green(d, pinned, durations), 'the pinned test command');
+
+  // Missing ecosystem rows also affect the freeze risk hash, so exercise the command rule directly.
+  writeFileSync(data, '{}');
+  const rule = installedGreenRule(d);
+  assert.equal(rule.allowed('npx playwright test'), false);
+  assert.equal(rule.allowed(chain), true);
+  assert.equal(rule.allowed(pinned), true);
 });
