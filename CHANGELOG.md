@@ -2,10 +2,13 @@
 
 ## Unreleased
 
+## 0.0.298 — 2026-12-21
+
+- Fix (A481, issue 527): load path-based test imports on Windows and recognize Windows-style test paths in container budget warnings.
+
 ## 0.0.297 — 2026-12-21
 
 - Fix (A480, issue 421). REVIEW_TESTS waivers follow the same test and finding category across reworded or renumbered reviews. A named rule still carries across rewording when the row has no leading category or code.
-- Fix (A481, issue 527): load path-based test imports on Windows and recognize Windows-style test paths in container budget warnings.
 
 ## 0.0.296 — 2026-12-21
 
