@@ -471,7 +471,7 @@ test("A343 round 2: every Tests line that declares a test_kind must be a bullet 
   const bad = ["- **AC-1**:", "- [ ] AC-1:", "+ AC-1:", "- AC-1.1:", "-\u00a0AC-1:", "\u00a0- AC-1:", "\u3000- AC-1:", "\ufeff- AC-1:", "1) AC-1:"];
   for (const head of bad) { try { has(errs(plan({ body: T(head + tail) })), "not a plan test bullet the control plane reads"); } catch (e) { throw new Error(JSON.stringify(head) + " " + JSON.stringify(errs(plan({ body: T(head + tail) })))); } }
   // the same bytes through the control plane's parser: it reads none of these lines either (no name, so nothing would be measured)
-  const { planKinds } = await import("../../control-plane/agents/scripts/core/testmeasure.mjs");
+  const { planKinds, DEFAULTS } = await import("../../control-plane/agents/scripts/core/testmeasure.mjs");
   for (const head of bad) assert.deepEqual(planKinds(Buffer.from(`## Tests\n${head}${tail}\n`, "utf8").toString("latin1")).names, [], head);
   assert.deepEqual(errs(plan({ body: T("- AC-1:" + tail) })), []);
   assert.deepEqual(planKinds("## Tests\n- AC-1:" + tail + "\n").names.map((x) => x.name), ["zero at threshold"]);
@@ -504,4 +504,53 @@ test("Sibling tests (A362): an existing test file or none is valid; a missing fi
   has(errs(withSib(["- `test/gone.test.js`: asserts the old output"])), "test/gone.test.js does not exist");
   has(errs(withSib(["- `test/*.test.js`: all of them"])), "no glob");
   has(errs(withSib(["- the receipt tests"])), 'expected "- `<existing test file>`');
+});
+
+
+test("container libraries in listed test files suggest a parseable integration budget", async () => {
+  const { planKinds, DEFAULTS } = await import("../../control-plane/agents/scripts/core/testmeasure.mjs");
+  const warnings = (file, source, kind = "integration", budget = "default", config) => {
+    writeFileSync(join(repo, "test", file), source);
+    const text = plan({ body: { ...BODY,
+      Tests: [`- AC-1: \`test/${file}\` "shipping works" — checks shipping (test_kind: ${kind})`],
+      "Test budgets": [`- ${kind}: ${budget}`],
+    } });
+    const filePath = join(base, "PLAN-container.md");
+    writeFileSync(filePath, text);
+    const args = [script, filePath, join(repo, "TASK.md"), "--repo", repo];
+    if (config) args.push("--config", config);
+    const result = spawnSync(process.execPath, args, { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    return result.stdout.split(/\r?\n/).filter((line) => line.includes("Container startup"));
+  };
+  const [suggestion] = warnings("container.test.js", 'import { GenericContainer } from "testcontainers";');
+  assert.match(suggestion, new RegExp(`container\\.test\\.js.*${DEFAULTS.integration.test_ms} ms`));
+  assert.match(suggestion, /approved through plan approval in supervised mode/);
+  const bullet = suggestion.slice(suggestion.indexOf("- integration:"));
+  assert.deepEqual(planKinds(`## Test budgets\n${bullet}\n`).budgets.get("integration"), { test: 60000, suite: DEFAULTS.integration.suite_ms });
+  assert.deepEqual(warnings("plain.test.js", "test('shipping works', () => {});", "unit"), []);
+  assert.deepEqual(warnings("shipping_test.swift", 'let library = "testcontainers"'), []);
+  assert.deepEqual(warnings("container.test.js", 'import { GenericContainer } from "testcontainers";', "integration", "test 60000 ms; suite 120000 ms"), []);
+  const config = join(base, "container-config.yaml");
+  const container = 'import { GenericContainer } from "testcontainers";';
+  writeFileSync(config, "test_budgets:\r\n  integration:\r\n    test_ms: 40000 # startup\r\n    suite_ms: 180000\r\n  e2e:\r\n    test_ms: 70000\r\n");
+  const [configured] = warnings("container.test.js", container, "integration", "default", config);
+  assert.match(configured, /40000 ms.*- integration: test 60000 ms; suite 180000 ms$/);
+  writeFileSync(config, "test_budgets:\n  integration:\n    test_ms: 60000\n");
+  assert.deepEqual(warnings("container.test.js", container, "integration", "default", config), []);
+  assert.match(warnings("container.test.js", container, "integration", "test 40000 ms; suite 80000 ms", config)[0], /40000 ms.*suite 80000 ms$/);
+  writeFileSync(config, "test_budgets:\n  integration:\n    test_ms: invalid\n");
+  assert.equal(warnings("container.test.js", container, "integration", "default", config)[0], suggestion);
+});
+
+test("AC coverage diagnostics survive a missing optional ecosystem module", () => {
+  const isolated = join(base, "validate-plan.mjs");
+  writeFileSync(isolated, readFileSync(script));
+  const bad = join(base, "PLAN-missing-ecosystem.md");
+  const text = readFileSync(join(fixture, "bad/PLAN.md"), "utf8");
+  writeFileSync(bad, text.replace("## Tests", '## Tests\n\n- AC-1: `test/receipt.test.js` "checks receipt"'));
+  const result = spawnSync(process.execPath, [isolated, bad, join(repo, "TASK.md"), "--repo", repo], { encoding: "utf8" });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stdout, /^AC-4: maps to no scope path and no explicit test$/m);
+  assert.doesNotMatch(result.stdout, /Container startup/);
 });

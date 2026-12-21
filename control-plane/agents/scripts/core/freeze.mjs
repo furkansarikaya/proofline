@@ -10,7 +10,7 @@ import { fail } from './errors.mjs';
 import { approvedBatchTask, findApproval, latestRequest } from './approvals.mjs';
 import { lintWarning } from './commandsprop.mjs';
 import { batchAnswerRow } from './knownissues.mjs';
-import { approvalBound, consumeApproval, mutantNeedFor, mutationBudget, planTestAcs, requestApproval, requestApprovals, requireOpenRun, runLanguage, scopeTriggers } from './approve.mjs';
+import { approvalBound, consumeApproval, mutantNeedFor, mutationBudget, planTestAcs, requestApproval, requestApprovals, requireOpenRun, runLanguage, scopeExceptionRows, scopeTriggers } from './approve.mjs';
 import { applyApprovedBudget } from './gatecmd.mjs';
 import { dbGuardCheck } from './dbguard.mjs';
 import { hashFile } from './fingerprint.mjs';
@@ -427,18 +427,20 @@ function freezeApprovals(ctx, id, mode, inClass = false) {
   const dir = runDir(ctx, id);
   const plan = hashFile(`${dir}/PLAN.md`);
   requireTaskDefects(ctx, id);
+  const exceptionChange = mode === 'refreeze' && exceptionsChanged(ctx, dir);
   /** @type {string[]} */ const out = [];
   if (runAutonomy(ctx, dir) === 'supervised' && !inClass) {
     const a = findApproval(ctx, id, 'plan', plan);
     // A424 (issue 428 AC-1): the scope approval this freeze also needs is named in the same refusal, to be asked in the same question turn as the plan approval
     if (a === null && scopeRequired(ctx, id, dir, mode, inClass) && findApproval(ctx, id, 'scope', plan) === null) {
       const why = scopeTriggers(ctx, id).map((x) => x[0]).join('; ');
-      if (mode === 'refreeze' && addedScopePaths(ctx, dir) !== '') {
+      const rows = exceptionChange ? scopeExceptionRows(ctx, id, fileText(ctx, `${dir}/PLAN.md`) ?? '') : '';
+      if (exceptionChange || (mode === 'refreeze' && addedScopePaths(ctx, dir) !== '')) {
         // A403: the refusal writes the requests (once per plan content), so a batch parks on them and the lead relays them; here both, in one question
         const open = ['plan', 'scope'].filter((k) => { const r = latestRequest(ctx, id, k); return !(r !== null && gateField(ctx, r, 'bound') === approvalBound(ctx, id, k)); });
-        if (open.length > 0) requestApprovals(ctx, id, ['plan', 'scope']);
+        if (open.length > 0) requestApprovals(ctx, id, open);
       }
-      fail(`supervised freeze requires the plan approval and the scope approval for this PLAN.md (${why}): ask both in one question turn: 'agent.sh request-approval ${id} plan scope', relay it; the user answers both in one message ("approve plan, approve scope")`);
+      fail(`supervised freeze requires the plan approval and the scope approval for this PLAN.md (${why}): ask both in one question turn: 'agent.sh request-approval ${id} plan scope', relay it; the user answers both in one message ("approve plan, approve scope")${rows === '' ? '' : `\n${rows}`}`);
     }
     if (a === null) fail(`supervised freeze requires a plan approval for this PLAN.md: run 'agent.sh request-approval ${id} plan', relay it, then 'agent.sh approve ${id} plan'`);
     out.push(a);
@@ -463,10 +465,15 @@ function freezeApprovals(ctx, id, mode, inClass = false) {
     // #265 package C (A276): the plan's `## Test exceptions` is the only thing that clears a real wait, a test over budget or a test that was not measured. Adding, changing or
     // removing a line after the freeze would let the implementer's side justify its own finding (Core invariant 3), so such a refreeze is REFUSED unless the USER approved it
     // (A284): the user's `scope` approval for this exact PLAN.md (its hash covers every character of the section), recorded from the prompt hook and consumed once, like any other
-    // approval of a refreeze. Without it the refusal is the one of A276.
-    if (exceptionsChanged(ctx, dir)) {
+    // approval of a refreeze. Without it refreeze requests approval for the changed section.
+    if (exceptionChange) {
       const a = findApproval(ctx, id, 'scope', plan);
-      if (a === null) fail(`the amendment adds or changes a line of PLAN.md ## Test exceptions: that section justifies a real wait, a test over its budget or an unmeasured test and is frozen with the first plan; an amendment cannot change it (awaiting the owner's decision whether the user may approve such a change). Remove the change to the section`);
+      if (a === null) {
+        const rows = scopeExceptionRows(ctx, id, fileText(ctx, `${dir}/PLAN.md`) ?? '');
+        const r = latestRequest(ctx, id, 'scope');
+        if (!(r !== null && gateField(ctx, r, 'bound') === approvalBound(ctx, id, 'scope'))) requestApproval(ctx, id, 'scope');
+        fail(`the amendment changes PLAN.md ## Test exceptions: a scope approval for this PLAN.md is required ('agent.sh request-approval ${id} scope')${rows === '' ? '' : `\n${rows}`}`);
+      }
       if (!out.includes(a)) out.push(a);
     }
   }

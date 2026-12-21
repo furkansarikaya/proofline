@@ -158,8 +158,14 @@ test('pe-7 (c): an exception added by an amendment is refused at the refreeze wi
   mkdirSync(path.join(d, RUN, 'amendments'), { recursive: true }); writeFileSync(path.join(d, RUN, 'amendments/001.md'), '# amendment 001: exceptions\n');
   appendFileSync(plan(d), SECTION(LINE));
   const r = A(d, ['refreeze', 'LC', '001.md'], { bind: true });
-  refused(r, 'amendment adding an exception', ''); assert.match(r.text, /adds or changes a line of PLAN\.md ## Test exceptions/);
+  refused(r, 'amendment adding an exception', ''); assert.match(r.text, /changes PLAN\.md ## Test exceptions/);
   tests(d, LINE); blocks(submit(d), 'the unapproved addition cleared a finding');
+  say(d, 'approve scope');
+  accepted(A(d, ['approve', 'LC', 'scope']), 'approve the amendment request');
+  accepted(A(d, ['refreeze', 'LC', '001.md'], { bind: true }), 'refreeze with the approved exception');
+  implementing(d);
+  tests(d, LINE);
+  clears(submit(d), 'the approved amendment clears the wait finding');
 });
 
 // ---- (e) no exceptions -----------------------------------------------------------------------------------------------------------------------------

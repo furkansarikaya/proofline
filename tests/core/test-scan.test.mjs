@@ -158,7 +158,7 @@ test('S4e: a refreeze that adds or changes a ## Test exceptions line is refused;
   appendFileSync(path.join(d, '.agents/runs/LC/PLAN.md'), '- wait: `tests/other.test.js` -- a real child process signal is awaited here, nothing fakes it\n');
   const r = A(d, ['refreeze', 'LC', '001.md'], { bind: true });
   assert.notEqual(r.status, 0);
-  assert.match(r.text, /adds or changes a line of PLAN\.md ## Test exceptions/);
+  assert.match(r.text, /changes PLAN\.md ## Test exceptions/);
   d = frozen();
   mkdirSync(path.join(d, '.agents/runs/LC/amendments'), { recursive: true });
   writeFileSync(path.join(d, '.agents/runs/LC/amendments/001.md'), '# amendment 001: a note\n');

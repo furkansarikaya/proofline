@@ -111,7 +111,7 @@ Every command ends with `Next step: ...` ([details](docs/concepts/workflow.md#th
 
 ## Documentation
 
-- Concepts: [workflow](docs/concepts/workflow.md), [roles](docs/concepts/roles.md), [gates](docs/concepts/gates.md), [evidence](docs/concepts/evidence.md), [metrics](docs/concepts/metrics.md), [failover](docs/concepts/failover.md), [enforcement layers](docs/concepts/enforcement-layers.md), [testing](docs/concepts/testing.md)
+- Concepts: [workflow](docs/concepts/workflow.md), [roles](docs/concepts/roles.md), [gates](docs/concepts/gates.md), [evidence](docs/concepts/evidence.md), [metrics](docs/concepts/metrics.md), [failover](docs/concepts/failover.md), [enforcement layers](docs/concepts/enforcement-layers.md), [testing and budgets](docs/concepts/testing.md)
 - Guides: [daily use](docs/guides/daily-use.md), [existing project](docs/guides/existing-project.md), [writing an adapter](docs/guides/writing-an-adapter.md), [prompt catalogue](docs/guides/prompt-catalogue.md); Turkish translations: [daily use](docs/guides/tr/gunluk-kullanim.md), [prompt catalogue](docs/guides/tr/prompt-katalogu.md)
 - Evidence: [proof, not promises](docs/proof.md); real output of a run: [workflow](docs/concepts/workflow.md#real-output); end-to-end results: [tests/e2e/README.md](tests/e2e/README.md)
 - Reference: [skills](docs/reference/skills.md), [roles](docs/reference/roles.md), [design decisions](docs/decisions.md)

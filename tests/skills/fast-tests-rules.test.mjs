@@ -78,3 +78,21 @@ test("the flat form of the data carries the facts, so the core can read them wit
 test("the copy of ecosystems.json in the package stays byte-identical to the control plane's", () => {
   assert.equal(read("skills/tdd-proof/references/ecosystems.json"), read("control-plane/agents/ecosystems.json"));
 });
+
+test("validate rejects malformed test budget hints", async () => {
+  const { DEFAULTS } = await import("../../control-plane/agents/scripts/core/testmeasure.mjs");
+  for (const fields of [
+    { container_libraries: [] },
+    { container_libraries: ["bad\u0007signature"] },
+    { integration_test_ms: DEFAULTS.integration.test_ms },
+    { extra: true },
+  ]) {
+    const d = data();
+    const ecosystem = d.ecosystems.find((e) => e.test_budget_hints);
+    ecosystem.test_budget_hints = { ...ecosystem.test_budget_hints, ...fields };
+    has(validate(d), "test_budget_hints");
+  }
+  const d = data();
+  d.ecosystems.find((e) => e.test_budget_hints).test_budget_hints.integration_test_ms = DEFAULTS.integration.test_ms + 1;
+  assert.deepEqual(validate(d), []);
+});

@@ -418,6 +418,70 @@ export function siblingTestProblems(lines, root) {
   return errors;
 }
 
+// The standalone skill's fallback is pinned to core/testmeasure.mjs by plan-contract.test.mjs.
+const INTEGRATION_DEFAULT = { test: 10000, suite: 120000 };
+function integrationBudget(root) {
+  try {
+    const config = readFileSync(configFileOf(root), "utf8");
+    const block = (lines, heading, indent) => {
+      const start = lines.findIndex((line) => heading.test(line));
+      if (start === -1) return [];
+      const body = lines.slice(start + 1);
+      const end = body.findIndex((line) => !/^\s*(?:#|$)/.test(line) && !line.startsWith(indent));
+      return end === -1 ? body : body.slice(0, end);
+    };
+    const budgets = block(config.split(/\r?\n/), /^test_budgets:\s*(?:#.*)?$/, "  ");
+    const integration = block(budgets, /^  integration:\s*(?:#.*)?$/, "    ").join("\n");
+    const ms = (key, fallback) => {
+      const match = new RegExp(`^    ${key}:[ \\t]*(?:"(\\d+)"|(\\d+))[ \\t]*(?:#[^\\r\\n]*)?\\r?$`, "m").exec(integration);
+      const value = Number(match?.[1] ?? match?.[2]);
+      return Number.isSafeInteger(value) && value > 0 ? value : fallback;
+    };
+    return { test: ms("test_ms", INTEGRATION_DEFAULT.test), suite: ms("suite_ms", INTEGRATION_DEFAULT.suite) };
+  } catch { return INTEGRATION_DEFAULT; }
+}
+
+// A479: inspect existing repo-local test files only. Library signatures are literal ecosystem data.
+async function containerBudgetWarnings(plan, root) {
+  const fm = parseFrontMatter(plan);
+  const secs = sections(plan.split(/\r?\n/).slice(fm.bodyStart || 0));
+  const lines = secs.get("Tests") ?? [];
+  const budgets = secs.get("Test budgets") ?? [];
+  const paths = new Set(lines.map((line) => /^\s*[-*]\s+AC-\d+:\s*`([^`]+)`/i.exec(line)?.[1]).filter(Boolean));
+  if (paths.size === 0) return [];
+  let ecosystems;
+  try {
+    const { loadEcosystems, validate: validateEcosystems } = await import("./ecosystems.mjs");
+    const data = loadEcosystems(fileURLToPath(new URL("../references/ecosystems.json", import.meta.url)));
+    if (validateEcosystems(data).length !== 0) return [];
+    ({ ecosystems } = data);
+  } catch { return []; }
+  const current = budgets.map((line) => /^\s*-\s*integration:\s*test (\d+) ms; suite (\d+) ms\s*$/.exec(line)).filter(Boolean).at(-1);
+  const effective = current ? { test: Number(current[1]), suite: Number(current[2]) } : integrationBudget(root);
+  let repo;
+  try { repo = realpathSync(root); } catch { return []; }
+  const out = [];
+  for (const path of paths) {
+    if (isAbsolute(path) || path.split(/[\\/]/).includes("..")) continue;
+    const hints = ecosystems.filter((e) => e.test_budget_hints && e.fast_tests.files.some((glob) => path.endsWith(glob.slice(1))));
+    if (hints.length === 0) continue;
+    let source;
+    try {
+      const file = realpathSync(resolve(repo, path));
+      if (!file.startsWith(repo.endsWith(sep) ? repo : repo + sep)) continue;
+      const info = statSync(file);
+      if (!info.isFile() || info.size > 1024 * 1024) continue;
+      source = readFileSync(file, "utf8");
+    } catch { continue; }
+    const suggestion = Math.max(0, ...hints.filter((e) => e.test_budget_hints.container_libraries.some((marker) => source.includes(marker)))
+      .map((e) => e.test_budget_hints.integration_test_ms));
+    if (suggestion <= effective.test) continue;
+    const suite = Math.max(effective.suite, suggestion);
+    out.push(`Tests: ${path} uses a container library. Container startup can exceed the integration budget of ${effective.test} ms per test. If it starts a container, consider this ## Test budgets entry, which is approved through plan approval in supervised mode: - integration: test ${suggestion} ms; suite ${suite} ms`);
+  }
+  return out;
+}
+
 export function lint(planMd, taskMd, { root, cls } = {}) {
   const out = [];
   const fm = parseFrontMatter(planMd);
@@ -589,7 +653,7 @@ export function validate(planMd, taskMd, { root, cls, entryWords } = {}) {
   return errors;
 }
 
-function main(argv) {
+async function main(argv) {
   const args = argv.slice(2);
   const opt = (name) => {
     const i = args.indexOf(name);
@@ -608,9 +672,10 @@ function main(argv) {
   try { plan = readFileSync(args[0], "utf8"); task = readFileSync(args[1], "utf8"); realpathSync(root); } catch (e) { console.error(`error: ${e.message}`); return 2; }
   const errors = validate(plan, task, { root, cls, entryWords });
   for (const w of lint(plan, task, { root, cls })) console.log(`warning: ${w}`);
+  for (const w of await containerBudgetWarnings(plan, root)) console.log(`warning: ${w}`);
   for (const e of errors) console.log(e);
   if (errors.length === 0) console.log("valid");
   return errors.length ? 1 : 0;
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = main(process.argv);
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv);

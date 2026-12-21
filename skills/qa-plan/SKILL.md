@@ -58,6 +58,8 @@ Standalone use: `plan` on a task or a list of criteria the user gives; `report` 
 6. **Validate**: `node <skill-dir>/scripts/validate-qa.mjs plan QA_PLAN.md --task TASK.md --plan PLAN.md` must exit 0 (inside a run; standalone without `--plan`). It checks the cited plan hash, that every plan criterion has an acceptance scenario and no scenario names a criterion the plan lacks, and that no scenario expects a term the plan's `## Contracts` removes or renames, and that every entry point listed there has an `[invalid-input]` scenario. When PLAN.md has `## Test budgets` (test kinds unit, integration, e2e), the QA plan restates each kind and its budget line unchanged in `## Test kinds and budgets` (template); a differing line is refused. Fix and re-run. `agent.sh freeze` and `refreeze` repeat the same checks.
 7. **Return** (see Output).
 
+For integration tests that start a container, plan for startup within the test budget. When an existing file listed in `## Tests` matches a container-library signature, the validator suggests a `## Test budgets` entry if the hint exceeds the effective integration budget. Only plan approval in supervised mode approves numbers in `## Test budgets`. Only the user’s scope approval approves lines in `## Test exceptions`.
+
 ## Flow - report
 
 1. **Verify freeze.** `validate-qa.mjs plan QA_PLAN.md` exits 0 and `validate-qa.mjs hash QA_PLAN.md` is the hash you will cite. In a run, the plan's freeze is checked by the lead's script; a plan changed since freeze is BLOCKED.

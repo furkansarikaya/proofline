@@ -268,6 +268,13 @@ export function validate(data = loadEcosystems()) {
     // A185: git-ignored dependency folders a run worktree gets its own copy of (never a link into the main tree)
     need(Array.isArray(e.worktree_deps?.folders), `${w}: worktree_deps.folders must be an array`);
     for (const x of e.worktree_deps?.folders ?? []) need(/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(x) && !x.split("/").some((q) => q === "." || q === ".." || q === ".git" || q === ".agents"), `${w}: worktree_deps.folders entry ${x} must be a plain relative folder name`);
+    if (e.test_budget_hints !== undefined) {
+      const h = e.test_budget_hints;
+      need(h && Object.keys(h).length === 2 && Array.isArray(h.container_libraries) && h.container_libraries.length > 0 &&
+        h.container_libraries.every((x) => typeof x === "string" && x.trim() !== "" && !/[\u0000-\u001f\u007f]/.test(x)) &&
+        Number.isSafeInteger(h.integration_test_ms) && h.integration_test_ms > 10000,
+      `${w}: test_budget_hints needs literal container_libraries and an integration_test_ms above 10000`);
+    }
     // #265 (A273): the facts the rules for fast, deterministic tests rest on. A missing fake-clock facility is "unsupported", never a gap.
     const ft = e.fast_tests ?? {};
     need(["supported", "unsupported"].includes(ft.fake_clock?.status), `${w}: fast_tests.fake_clock.status must be supported or unsupported`);

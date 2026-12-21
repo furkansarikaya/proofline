@@ -5,6 +5,8 @@
 ## 0.0.295 — 2026-12-21
 
 - Fix (A477, issue 525). Proofline removes each task-author draft body after a built-in tracker confirms creation and the creation record is saved. Shared folders and path files stay until the last draft is created. Cleanup also works through a linked project root.
+- Fix (A478, issue 526): refreeze requests scope approval for changed test exceptions and quotes the affected lines.
+- Added (A479, issue 527): the plan validator suggests a budget for listed tests that reference a known container library when the hint exceeds the effective integration budget.
 
 ## 0.0.294 — 2026-12-16
 

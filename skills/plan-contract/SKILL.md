@@ -33,6 +33,8 @@ Talk to the user in their language. `PLAN.md` is English; identifiers, paths, co
 8. **Never invents requirements.** Behavior comes from TASK.md, INTENT.md and EVIDENCE.md. A gap that changes scope or behavior is a question (NEEDS_INPUT in team mode); a fact the plan must take as true without evidence is a row in `## Assumptions`, never a silent assumption. A pre-existing defect the task lists as `decision: report`, or that the request does not ask for, stays unchanged: no scope entry, criterion or test for its fix (A105); a fix needs TASK `decision: fix` and the user's own `scope` approval, which a blanket "use your recommended option" never is.
 9. **Self-validated.** `node <skill-dir>/scripts/validate-plan.mjs <PLAN.md> <TASK.md> --class <C> --repo <repo>` exits 0 before the plan is presented or frozen. Fix the plan, never the task, to make it pass; when the task itself is wrong (no criteria, an untestable criterion), stop and say so.
 
+For integration tests that start a container, plan for startup within the test budget. When an existing file listed in `## Tests` matches a container-library signature, the validator suggests a `## Test budgets` entry if the hint exceeds the effective integration budget. Only plan approval in supervised mode approves numbers in `## Test budgets`. Only the user’s scope approval approves lines in `## Test exceptions`.
+
 ## Modes
 
 - **Standalone** (no `.agents/local/ACTIVE_RUN`): input a TASK.md path (or text, saved first to `.agents/local/plan-contract/<TASK-ID>/TASK.md`); output `.agents/local/plan-contract/<TASK-ID>/PLAN.md`. The PLAN is working evidence, not a project document. Finish with the `PLAN.md` path, the plan summary and the question "Approve this plan, or change scope?".

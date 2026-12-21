@@ -85,3 +85,5 @@ Ayrıntılar ve sınırlar: [night mode](../../concepts/night-mode.md).
 - Ara sıra `proofline insights` çalıştır: maliyetin ve tekrar eden başarısızlıkların nerede toplandığını gösterir, hiçbir şeyi değiştirmez.
 
 Daha fazla örnek: [prompt-katalogu.md](prompt-katalogu.md). Kavramlar: [workflow](../../concepts/workflow.md), [gates](../../concepts/gates.md).
+
+Bir refreeze `## Test exceptions` bölümünü değiştirirse, proofline değişen satırları gösteren ve yeni PLAN.md içeriğine bağlı bir `scope` onay isteği açar. Aynı planla tekrar denemek ikinci bir istek açmaz. Planda belirtilen mevcut bir test dosyasında konteyner kütüphanesi tespit edilirse, plan doğrulayıcısı, önerilen süre geçerli entegrasyon testi bütçesini aşıyorsa bir `## Test budgets` satırı önerir. `## Test budgets` değerleri yalnızca denetimli modda plan onayıyla, `## Test exceptions` satırları ise yalnızca kullanıcının kapsam onayıyla onaylanır.

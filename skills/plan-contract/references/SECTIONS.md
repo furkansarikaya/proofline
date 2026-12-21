@@ -47,3 +47,5 @@ The validator detects Data and UI from scope paths. When the task changes stored
 ## 3. Size
 
 A STANDARD plan typically fits in 40–80 lines. A plan that needs more than 15 scope paths, or several pages of Behavior, is a sign the task should be split; say so instead of writing it.
+
+A refreeze that changes `## Test exceptions` requests a `scope` approval for the amended PLAN.md and shows the changed text. A second attempt on the same plan reuses the request.
