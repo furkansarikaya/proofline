@@ -622,11 +622,11 @@ export function greenCommandRule(ctx, id) {
   const chains = [...listed].map(verificationSegments).filter((parts) => parts.length > 0);
   const rows = chains.length === 0 ? [] : (ecosystemRows(ctx) ?? []);
   const prefixesFor = (/** @type {string} */ key) => rows.filter(([, field]) => field === key)
-    .map(([, , value]) => shellWords(value.toLowerCase())).filter((words) => words.length > 0);
+    .map(([, , value]) => shellWords(asciiLower(value))).filter((words) => words.length > 0);
   const launcherPrefixes = prefixesFor('install_command_launchers');
   const installPrefixes = prefixesFor('install_command_prefixes');
   const configuredInstall = installPrefixes.length === 0 ? [] : ctx.config().cmds('commands.install')
-    .filter(Boolean).map((command) => shellWords(command.toLowerCase()));
+    .filter(Boolean).map((command) => shellWords(asciiLower(command)));
   const installSegment = (/** @type {string[]} */ words) => {
     const direct = (/** @type {string[]} */ candidate) =>
       configuredInstall.some((prefix) => prefix.length === candidate.length && prefix.every((word, i) => word === candidate[i])) ||
@@ -639,10 +639,10 @@ export function greenCommandRule(ctx, id) {
   };
   const segments = new Set();
   if (installPrefixes.length > 0) for (const chain of chains) {
-    const at = chain.findIndex((part) => !installSegment(shellWords(part.toLowerCase())));
+    const at = chain.findIndex((part) => !installSegment(shellWords(asciiLower(part))));
     const candidate = at > 0 ? chain[at] : undefined;   // a segment counts only after at least one install step: the first step of a chain is the whole entry's business
     if (!candidate || candidate.includes('&&')) continue;
-    const words = unwrapInstall(shellWords(candidate.toLowerCase()));
+    const words = unwrapInstall(shellWords(asciiLower(candidate)));
     const executable = words[0]?.split(/[\\/]/).at(-1);
     if (executable && !SHELL_INTERPRETERS.test(executable)) segments.add(candidate);
   }

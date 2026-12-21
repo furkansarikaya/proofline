@@ -1,3 +1,4 @@
+// @ts-check
 const WS = '[ \\t\\n\\v\\f\\r]';
 export const RISK_PLAN_FLAGS = 'contract_change concurrency performance_critical';
 
