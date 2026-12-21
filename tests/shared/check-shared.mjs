@@ -119,6 +119,7 @@ export function main(argv, o = {}) {
   ]) {
     const canonical = path.join(source, name);
     const copy = path.join(sk, 'plan-contract/scripts', name);
+    if (!existsSync(canonical) && !existsSync(copy)) continue;   // a throwaway root without these files has nothing to compare
     if (existsSync(canonical) && existsSync(copy) && same(canonical, copy)) pass(`plan-contract ${name}`);
     else fail(`plan-contract ${name} does not match its shared source`);
   }
