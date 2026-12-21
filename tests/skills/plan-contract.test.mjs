@@ -1,17 +1,16 @@
 import { tempDir } from '../lib/tempdir.mjs';
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const skill = join(here, "../../skills/plan-contract");
 const fixture = join(here, "../../fixtures/plan-contract");
 const script = join(skill, "scripts/validate-plan.mjs");
-const { validate, lint, pathKinds, exemptionProblem, CLASSES, SCOPE_KEYS } = await import(script);
+const { validate, lint, pathKinds, exemptionProblem, CLASSES, SCOPE_KEYS } = await import(pathToFileURL(script).href);
 const SCHEMA = JSON.parse(readFileSync(join(skill, "schema/plan.schema.json"), "utf8"));
 const TASK = readFileSync(join(fixture, "TASK.md"), "utf8");
 
@@ -288,7 +287,7 @@ test("design documents of the config are in scope when the plan changes the data
 // A141: the plan the data architect wrote in the CRITICAL e2e run (drop as a contract step, destructive: yes) is accepted;
 // single_step with it and a destructive step without the header are still refused.
 test("CRITICAL e2e data plan shape is accepted; single_step and a missing destructive header are not (A141)", () => {
-  const data = readFileSync(join(fixture, "critical-data-section.md"), "utf8").trimEnd().split("\n");
+  const data = readFileSync(join(fixture, "critical-data-section.md"), "utf8").trimEnd().split(/\r?\n/);
   const crit = (Data) => errs(plan({ body: { Architecture: ["- one module"], ...BODY, Data } }), { cls: "CRITICAL" });
   assert.deepEqual(crit(data), []);
   const MSG = "needs expand/contract steps";
@@ -309,7 +308,7 @@ test("entry point in ## Contracts: no validation line is refused, a complete lin
   assert.deepEqual(errs(withContracts(["- `lookup` returns nil for an empty key"]), { cls: "STANDARD" }), []);
 });
 test("entry-point name is the first backticked token, else the text before the first colon; --entry-words overrides (A162)", async () => {
-  const m = await import(script);
+  const m = await import(pathToFileURL(script).href);
   assert.deepEqual(m.entryPoints(["- `POST /orders` creates", "- webhook: accepts stripe events"]), ["POST /orders", "webhook"]);
   assert.deepEqual(m.entryPoints(["- `POST /orders` creates"], "nomatch"), []);
   assert.deepEqual(m.validationMissing(["- `POST /orders` creates"], [VAL]), []);
@@ -322,7 +321,7 @@ test("entry-point name is the first backticked token, else the text before the f
 });
 test("the default entry word list equals the config value (A162)", async () => {
   const cfg = readFileSync(join(here, "../../control-plane/agents/config.yaml"), "utf8").match(/^  entry_words: "(.*)"$/m)[1];
-  assert.equal((await import(script)).ENTRY_WORDS, cfg);
+  assert.equal((await import(pathToFileURL(script).href)).ENTRY_WORDS, cfg);
 });
 // A162: validation.entry_words of the project's .agents/config.yaml is honoured without a flag; --entry-words overrides it.
 test("a project-tuned validation.entry_words is read from <repo>/.agents/config.yaml; --entry-words overrides it (A162)", () => {
@@ -338,7 +337,7 @@ test("a project-tuned validation.entry_words is read from <repo>/.agents/config.
   assert.doesNotMatch(run(r2, "--entry-words", "nomatch").stdout, /entry point/); // scope errors of the bare tmp repo are unrelated
 });
 test("entryConfig reads validation.* from the first config and the override wins (A162)", async () => {
-  const m = await import(script);
+  const m = await import(pathToFileURL(script).href);
   const d = join(base, "cfgdir"); mkdirSync(join(d, ".agents"), { recursive: true });
   writeFileSync(join(d, ".agents/config.yaml"), 'validation:\n  entry_words: "jobs?"\n  entry_skip: "frozen"\n');
   const c = m.entryConfig([d]);
@@ -509,10 +508,10 @@ test("Sibling tests (A362): an existing test file or none is valid; a missing fi
 
 test("container libraries in listed test files suggest a parseable integration budget", async () => {
   const { planKinds, DEFAULTS } = await import("../../control-plane/agents/scripts/core/testmeasure.mjs");
-  const warnings = (file, source, kind = "integration", budget = "default", config) => {
+  const warnings = (file, source, kind = "integration", budget = "default", config, listed = `test/${file}`) => {
     writeFileSync(join(repo, "test", file), source);
     const text = plan({ body: { ...BODY,
-      Tests: [`- AC-1: \`test/${file}\` "shipping works" — checks shipping (test_kind: ${kind})`],
+      Tests: [`- AC-1: \`${listed}\` "shipping works" — checks shipping alongside \`test/receipt.test.js\` (test_kind: ${kind})`],
       "Test budgets": [`- ${kind}: ${budget}`],
     } });
     const filePath = join(base, "PLAN-container.md");
@@ -533,6 +532,18 @@ test("container libraries in listed test files suggest a parseable integration b
   assert.deepEqual(warnings("container.test.js", 'import { GenericContainer } from "testcontainers";', "integration", "test 60000 ms; suite 120000 ms"), []);
   const config = join(base, "container-config.yaml");
   const container = 'import { GenericContainer } from "testcontainers";';
+  const backslash = warnings("container.test.js", container, "integration", "default", undefined, "test\\container.test.js");
+  assert.equal(backslash[0], suggestion.replace("test/container.test.js", "test\\container.test.js"));
+  if (process.platform === "win32") {
+    const mixedCase = warnings("container.test.js", container, "integration", "default", undefined, "TEST/container.test.js");
+    assert.equal(mixedCase[0], suggestion.replace("test/container.test.js", "TEST/container.test.js"));
+  }
+  const drive = process.platform === "win32" ? repo.slice(0, 2) : "C:";
+  if (process.platform !== "win32") {
+    mkdirSync(join(repo, "C:test"));
+    writeFileSync(join(repo, "C:test", "container.test.js"), container);
+  }
+  assert.deepEqual(warnings("container.test.js", container, "integration", "default", undefined, drive + "test/container.test.js"), []);
   writeFileSync(config, "test_budgets:\r\n  integration:\r\n    test_ms: 40000 # startup\r\n    suite_ms: 180000\r\n  e2e:\r\n    test_ms: 70000\r\n");
   const [configured] = warnings("container.test.js", container, "integration", "default", config);
   assert.match(configured, /40000 ms.*- integration: test 60000 ms; suite 180000 ms$/);
