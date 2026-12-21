@@ -49,8 +49,10 @@ function codeLines() {
 function spawnedScripts() {
   /** @type {string[]} */ const out = [];
   for (const [f, l] of codeLines()) for (const m of l.matchAll(/skillScript\([^,()]+(?:\([^()]*\))?,\s*'([a-z-]+)',\s*'([a-z-]+\.mjs)'\)/g)) out.push(`${f} ${m[1]}/scripts/${m[2]}`);
-  return [...new Set(out)].sort();
+  return [...new Set(out)].filter((s) => !IN_PROCESS.includes(s)).sort();
 }
+/** Skill scripts a core file loads IN PROCESS (createRequire on the real path from skillScript), not as a child: the main-module trap of the spawn rule does not apply to them. */
+const IN_PROCESS = ['approve.mjs test-trust/scripts/gate.mjs'];
 
 /**
  * A458 (fix round 1, R2): the core files that may spell a skill path (`.agents/skills`, `skills/<name>/scripts`) in code, each with its reason. Every other file reaches a skill only
