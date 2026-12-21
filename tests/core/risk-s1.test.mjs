@@ -3,7 +3,7 @@
 // input and message of the shell scenario is kept. The control plane under test is the real one; the fixture is the harness's; the capability-probe PATH is the
 // one tests/core/risk-s1-lib.mjs builds (A102, A214). A scenario that needs "no browser" is skipped, with the stated reason, on a host that has one installed.
 import assert from 'node:assert/strict';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { artifactAllowed } from '../../control-plane/agents/scripts/core/resultutil.mjs';
@@ -497,4 +497,39 @@ test('freeze refuses with every counted path and agrees with the validator count
   for (const file of excluded) assert.ok(!result.text.includes(`\n- ${file}: `), result.text);
   assert.match(result.text, /font\.woff2: defaults to code/);
   assert.match(result.text, /fixtures\/setup\.js: matches review\.executable_code/);
+});
+
+test('A483: specialist report files and explicit findings for report tables', () => {
+  const d = rrun('COMPLEX', 'api/openapi.yaml', lines('', '## Risk', '', 'contract_change: yes')); frozen(d); implement(d, 'api/openapi.yaml', 'openapi: 3.0.0');
+  const report = `${RUN}/scratch/report.md`;
+  const rows = `${RUN}/scratch/rows.txt`;
+  mkdirSync(path.join(d, RUN, 'scratch'), { recursive: true });
+  const artifact = 'reviews/contract-proof/REPORT.md';
+  const submit = (result, ...args) => AS(d, 'reviewer', ['submit', 'LC', '--focus', 'contract', '--artifact', artifact, '--confidence', 'high', '--result', result, ...args]);
+  wr(d, report, '# Contract review\n\n| Severity | Location | Finding |\n| --- | --- | --- |\n| info | api/openapi.yaml | Checked |\n');
+  expectMsg('PASS with inline findings', '--findings -', submit('PASS', '--report', report));
+  expectMsg('FAIL with inline findings', '--findings -', submit('FAIL', '--report', report));
+  expectMsg('explicit none with inline findings', '--findings -', submit('PASS', '--report', report, '--findings', 'none'));
+  wr(d, report, '# Contract review\n\n| Sev | File | Line | Finding |\n|-|-|-|-|\n| info | api/openapi.yaml | 1 | Checked |\n');
+  expectMsg('reworded findings table', '--findings -', submit('PASS', '--report', report));
+  wr(d, report, '# Contract review\n\n| id | severity | path:line | finding | evidence |\n|---|---|---|---|---|\n| I1 | info | api/openapi.yaml:1 | Checked | Compared |\n');
+  expectMsg('documented table with a row', '--findings -', submit('PASS', '--report', report));
+  expectMsg('repository input outside the run', 'inside the run', submit('PASS', '--report-file', 'api/openapi.yaml'));
+  wr(d, rows, 'x'.repeat(1024 * 1024 + 1));
+  expectMsg('oversized input', '1 MiB', submit('PASS', '--report-file', report, '--findings-file', rows));
+  const link = path.join(d, RUN, 'scratch/linked.md');
+  linkSync(path.join(d, report), link);
+  expectMsg('linked input', 'without links', submit('PASS', '--report-file', link));
+  rmSync(link);
+  wr(d, rows, 'info|api/openapi.yaml|Checked|Compared the contract\n');
+  const withRows = submit('PASS', '--report-file', report, '--findings-file', rows);
+  accepted(withRows, 'file-based specialist PASS');
+  assert.match(withRows.out, /reviewer PASS gate=REVIEW_RULES/);
+  const legacyRows = submit('PASS', '--report-file', report, '--findings', rows);
+  accepted(legacyRows, 'specialist PASS with --findings');
+  assert.match(legacyRows.out, /reviewer PASS gate=REVIEW_RULES/);
+  wr(d, report, '# Contract review\n\n| id | severity | path:line | finding | evidence |\n|---|---|---|---|---|\n');
+  const clean = submit('PASS', '--report-file', report);
+  accepted(clean, 'clean PASS with the documented empty findings table');
+  assert.match(clean.out, /reviewer PASS gate=REVIEW_RULES/);
 });

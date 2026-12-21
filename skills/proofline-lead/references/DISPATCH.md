@@ -85,6 +85,7 @@ STOP: <one sentence: when to stop and return>
 
 Rules:
 
+- For an Agent-path tests reviewer, copy `test_trust.mutation_budget` and `mutation_slots_used` from the `decide --agent-path` output into the assignment. The shell dispatcher supplies both automatically. Point the reviewer to `build-record <ID> mutant-list` for recorded results. For file-based submission, give the reviewer a scratch path and use `submit --report-file <path> --findings-file <path>`.
 - Never include: the lead's conversation, another specialist's result body or transcript, raw logs, a
   diff, file contents, or an opinion about the expected verdict. Artifacts are named, not pasted.
 - `FINDINGS` carries only table rows (never a reviewer's prose). A re-run gate role gets its own previous

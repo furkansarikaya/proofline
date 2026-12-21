@@ -29,7 +29,8 @@ import { lessonBound, lessonText as candidateText } from './lessons.mjs';
 import * as proc from './proc.mjs';
 import { Context } from './context.mjs';
 import { LockSet, takeCommandLocks } from './lock.mjs';
-import { isDir, isFile } from './paths.mjs';
+import { createRequire } from 'node:module';
+import { isDir, isFile, skillFile, skillScript, skillsHome } from './paths.mjs';
 import { mutantNeed, parseReviewBudget, reviewEstimateLine } from './testreviewbudget.mjs';
 import { greenRecords } from './testmeasure.mjs';
 import path from 'node:path';
@@ -595,6 +596,16 @@ export function mutationBudget(ctx, id) {
   const raised = new RegExp(`^test_trust\\.mutation_budget ${o} for this run, approval `);
   if (!ledgerRows(ctx, runDir(ctx, id), 'raise-budget').some((r) => raised.test(r.detail))) o = '0';
   return BigInt(o) > BigInt(b) ? o : b;
+}
+
+const requireSkill = createRequire(import.meta.url);
+
+/** The running counter's cap. Approval checks use mutationBudget before applying the criteria floor. @param {Context} ctx @param {string} id */
+export function effectiveMutationBudget(ctx, id) {
+  const home = skillsHome(ctx);
+  if (!isFile(skillFile(home, 'test-trust', 'gate.mjs'))) return mutationBudget(ctx, id);
+  const { effectiveThresholds } = requireSkill(skillScript(home, 'test-trust', 'gate.mjs'));
+  return String(effectiveThresholds(ctx.configFile, runDir(ctx, id)).mutation_budget);
 }
 
 /**

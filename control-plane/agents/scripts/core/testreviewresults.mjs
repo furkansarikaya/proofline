@@ -8,7 +8,7 @@
 // A record is a row of the run's SEALED ledger (event `mutant-result`, role as the control plane saw it); a plain file is never read. The KEY of a result is the sha256 of
 //   (the product file's bytes, EVERY file the task owns, product and test, as `path|fingerprint` lines): changing the product file or any owned file of the task (a helper the test also runs, weakening or adding the killing test) is
 // a new key (conservative: a test that exercises another file of a multi-file unit is covered too), so a recorded kill is never trusted for different code or different tests, and a survivor is re-evaluated once the tests changed. A row counts only with role reviewer.
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fail } from './errors.mjs';
 import { taskOwnedPaths, testReviewClock, testReviewMinutesCap } from './gates.mjs';
@@ -290,4 +290,12 @@ export function mutantCommand(ctx, id, op, args) {
   led(ctx, id, 'mutant-result', '-', '-', `key=${key} id=${pos[1]} unit=${unit} result=${pos[2]} class=${cls} file=${pos[0]}${d === '' ? '' : ` diff=${d}`}`);
   ctx.out(`recorded ${pos[2]} ${pos[1]} (unit ${unit})${d === '' ? '' : `, diff ${d.split('@')[0]}`}\n`);
   return 0;
+}
+
+/** The counter's reserved slots include interrupted attempts. @param {string} dir */
+export function spentMutationSlots(dir) {
+  try {
+    const text = readFileSync(path.join(dir, 'reviews/test-trust/tests/mutants.count'), 'utf8').trim();
+    return /^\d+$/.test(text) ? BigInt(text) : 0n;
+  } catch { return 0n; }
 }

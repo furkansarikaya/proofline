@@ -47,3 +47,5 @@ The designer does not derive candidate directions from its own habits: `skills/u
 A cheap model can follow the route poorly, most of all as lead. Give the lead a base-level model. `cli exec-policy check-lead` of the Node core and the end-to-end harness refuse a Codex lead below the base model or without a model. `proofline doctor` fails on a resolved model below base, and only warns when it cannot resolve the model. No other runtime has a base model, so choose the lead model yourself.
 
 Role source format: [roles/README.md](../../roles/README.md). Related: [workflow](workflow.md), [gates](gates.md).
+
+Specialists can use `submit --report-file <path>` and `--findings-file <path>` with unlinked regular files up to 1 MiB inside the run. Use structured findings whenever a PASS or FAIL report table has data rows.

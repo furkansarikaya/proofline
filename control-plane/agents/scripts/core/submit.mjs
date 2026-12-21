@@ -7,10 +7,10 @@ import { asciiLower } from './shellglob.mjs';
 import { FINDING_RULE_IDS, findingRuleId } from './findingrules.mjs';
 import { latin1Buf, fsAt } from './wirebytes.mjs';
 import { takeCommandLocks } from './lock.mjs';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, copyFileSync, fstatSync, openSync, readSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { forgetFiles } from './approve.mjs';
+import { forgetFiles, effectiveMutationBudget } from './approve.mjs';
 import { ProoflineError, fail } from './errors.mjs';
 import { gateFingerprint, hashFile } from './fingerprint.mjs';
 import { languageFailText, languageScanFiles } from './language.mjs';
@@ -19,6 +19,7 @@ import { evidenceExemptNotes, pipelineClass, riskFocusRole } from './signals.mjs
 import { recordText } from './record.mjs';
 import { fileText, gateField, ledgerRows, textLines } from './records.mjs';
 import { NOT_MUTATED_EVIDENCE, NOT_MUTATED_TEXT, carriedWaiversForRows, gatesDir, taskPatchFingerprint, testReviewClock, testReviewMinutesCap } from './gates.mjs';
+import { spentMutationSlots } from './testreviewresults.mjs';
 import { narrowClaimsDispatched, reviewMinutesUsed } from './testreviewbudget.mjs';
 import { listNames } from './ledger.mjs';
 import {
@@ -28,7 +29,7 @@ import {
 import { gateDefaultArtifact } from './gatewrite.mjs';
 import { evidenceGapNotice, workerEvidenceHowTo, workerEvidenceMissing } from './commands/verify.mjs';
 import * as proc from './proc.mjs';
-import { notRunRelative, reportNamesAgent } from './pathin.mjs';
+import { inside, notRunRelative, posixForm, reportNamesAgent } from './pathin.mjs';
 import { requireRun, runDir } from './runs.mjs';
 import { inKnowledgeScope } from './scope.mjs';
 import { now } from './clock.mjs';
@@ -39,7 +40,7 @@ import { correctQaScenario } from './qacorrect.mjs';
 /** @typedef {import('./context.mjs').Context} Context */
 
 const WSC = '[ \\t\\n\\v\\f\\r]';
-const USAGE = 'usage: agent.sh submit <ID> [--result R] --confidence C [--focus F] [--artifact P] [--findings FILE|-] [--reason T] [--evidence P[@SHA256]]... [--validator-result PASS|FAIL] [--questions FILE] [--agent TOKEN] | submit <ID> --correct-scenario QA-<n> --report FILE|- --reason T [--agent TOKEN] (role qa, A408)';
+const USAGE = 'usage: agent.sh submit <ID> [--result R] --confidence C [--focus F] [--artifact P] [--findings FILE|-|--findings-file PATH] [--report FILE|-|--report-file PATH] [--reason T] [--evidence P[@SHA256]]... [--validator-result PASS|FAIL] [--questions FILE] [--agent TOKEN] | submit <ID> --correct-scenario QA-<n> --report FILE|- --reason T [--agent TOKEN] (role qa, A408)';
 
 /** `[ -f F ]` (links followed) @param {string | Buffer} f */
 function isFileFollow(f) { try { return statSync(f).isFile(); } catch { return false; } }
@@ -245,6 +246,7 @@ export function submitResult(ctx, id, args) {
   const role = ctx.role;
   const sd = `${ctx.agents}/local/submissions`;
   let res = ''; let conf = ''; let focus = ctx.env.PROOFLINE_FOCUS ?? ''; let art = ''; let findingsSrc = ''; let reason = ''; let questionsSrc = ''; let report = '';
+  let reportFile = false; let findingsFile = false; let findingsGiven = false;
   let evidence = ''; let evlist = ''; let vres = ''; let agent = ctx.env.PROOFLINE_AGENT ?? ''; let correct = '';
   const a = [...args];
   while (a.length > 0) {
@@ -255,8 +257,14 @@ export function submitResult(ctx, id, args) {
       case '--confidence': conf = v; break;
       case '--focus': focus = v; break;
       case '--artifact': art = v; break;
-      case '--findings': findingsSrc = v; break;
-      case '--report': report = v; break;
+      case '--findings':
+      case '--findings-file':
+        if (findingsGiven) fail('submit: use only one of --findings and --findings-file');
+        findingsGiven = true; findingsFile = k === '--findings-file'; findingsSrc = v; break;
+      case '--report':
+      case '--report-file':
+        if (report !== '' || reportFile) fail('submit: use only one of --report and --report-file');
+        reportFile = k === '--report-file'; report = v; break;
       case '--reason': reason = v; break;
       case '--evidence': evidence = v; evlist = `${evlist}\n${v}`; break;
       case '--validator-result': vres = v; break;
@@ -280,17 +288,102 @@ export function submitResult(ctx, id, args) {
     rmSync(tmp, { recursive: true, force: true });
     throw new ProoflineError(`submit rejected: ${msg}`, 1);
   };
+  const findingsNone = !findingsFile && /^(none|NONE|None)$/.test(findingsSrc);
   try {
     return submitBody();
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 
+  /** @param {string} input @param {string} option */
+  function checkedInput(input, option) {
+    const f = diskPath(ctx, input);
+    const root = posixForm(path.resolve(d));
+    const source = posixForm(f);
+    let rel = inside(root, source);
+    // The caller can spell the project root through an OS alias such as /var on macOS.
+    // Resolve only that prefix so a link below it is still checked by inspect.
+    if (rel === null) {
+      const marker = `/.agents/runs/${id}/`;
+      const offset = source.indexOf(marker);
+      if (offset > 0) {
+        try {
+          if (realpathSync.native(source.slice(0, offset)) === realpathSync.native(ctx.root)) {
+            rel = source.slice(offset + marker.length);
+          }
+        } catch { /* the prefix cannot identify this project */ }
+      }
+    }
+    if (input === '-' || !rel) submitFail(`${option} needs a file inside the run: ${input}`);
+    const limit = 1024 * 1024;
+    let fd;
+    let bytes;
+    try {
+      const inspect = () => {
+        let current = path.resolve(ctx.root);
+        for (const part of ['.agents', 'runs', id, ...rel.split('/')]) {
+          current = path.join(current, part);
+          const st = lstatSync(current);
+          if (st.isSymbolicLink()) throw new Error('linked input');
+        }
+        const st = lstatSync(f);
+        if (!st.isFile() || st.nlink !== 1) throw new Error('invalid input');
+        return st;
+      };
+      const before = inspect();
+      fd = openSync(f, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+      const st = fstatSync(fd);
+      const after = inspect();
+      if (!st.isFile() || st.nlink !== 1 || [before, after].some((entry) => entry.dev !== st.dev || entry.ino !== st.ino)) throw new Error('replaced input');
+      if (st.size > limit) bytes = null;
+      else {
+        const buffer = Buffer.allocUnsafe(limit + 1);
+        let size = 0;
+        while (size < buffer.length) {
+          const count = readSync(fd, buffer, size, buffer.length - size, null);
+          if (count === 0) break;
+          size += count;
+        }
+        bytes = size > limit ? null : buffer.subarray(0, size);
+      }
+    } catch {
+      return submitFail(`${option} needs an existing regular file without links: ${input}`);
+    } finally {
+      if (fd !== undefined) closeSync(fd);
+    }
+    if (bytes === null) submitFail(`${option} accepts files up to 1 MiB: ${input}`);
+    return bytes;
+  }
+
+  /** @param {string} file */
+  function checkReportFindings(file) {
+    if ((findingsGiven && !findingsNone) || (res !== 'PASS' && res !== 'FAIL')) return;
+    const lines = textLines(readFileSync(file, 'latin1'));
+    const cells = (/** @type {string} */ line) => line.trim().replace(/^\||\|$/g, '').split('|').map((cell) => asciiLower(cell.trim()));
+    const dash = /^:?-+:?$/;
+    if (lines.some((line, i) => {
+      const header = cells(line);
+      const separator = cells(lines[i + 1] ?? '');
+      const next = lines[i + 2] ?? '';
+      const row = cells(next);
+      return header.some((cell) => /^(severity|sev\.?|level)$/.test(cell))
+        && header.some((cell) => /^(location|path(?::line)?|file(?::line)?|line)$/.test(cell))
+        && header.length === separator.length && separator.every((cell) => dash.test(cell))
+        && next.includes('|') && row.some((cell) => cell !== '' && !dash.test(cell));
+    })) {
+      const clean = findingsNone ? '' : ', or use --findings none for a report without findings';
+      submitFail(`the report contains findings rows: submit the rows with --findings - or --findings-file <path>${clean}`);
+    }
+  }
+
   function submitBody() {
+    const reportBytes = reportFile ? checkedInput(report, '--report-file') : null;
+    const findingsBytes = findingsFile ? checkedInput(findingsSrc, '--findings-file') : null;
     // A408: the qa role corrects one scenario of the frozen QA plan after a QA FAIL that names it (qacorrect.mjs); no result is recorded, one ledger row is
     if (correct !== '') {
       if (report === '') submitFail('--correct-scenario needs --report <the whole corrected QA_PLAN.md> (or --report - on stdin)');
       if (findingsSrc !== '' || questionsSrc !== '' || res !== '') submitFail('--correct-scenario takes only --report, --reason and --agent');
       let text;
-      if (report === '-') text = readStdin();
+      if (reportBytes !== null) text = reportBytes.toString('latin1');
+      else if (report === '-') text = readStdin();
       else { const f = diskPath(ctx, report); if (!isFileFollow(f)) submitFail(`report file not found: ${report}`); text = readFileSync(f, 'latin1'); }
       let r;
       try {
@@ -321,13 +414,14 @@ export function submitResult(ctx, id, args) {
         submitFail("only one of --report/--findings/--questions may read stdin (-); write the others to a file under the run's scratch or reports dir (e.g. printf '%s\\n' 'info|-|answer|<one line>' > <scratch>/rows, then --findings <scratch>/rows --report -)");
       }
     }
-    if (findingsSrc === 'none' || findingsSrc === 'NONE' || findingsSrc === 'None') findingsSrc = '';
+    if (findingsNone) findingsSrc = '';
     if (!['high', 'medium', 'low'].includes(conf)) submitFail('--confidence must be high, medium or low');
     const gaterole = isGateRole(role);
     /** @type {string[]} */ let rows = [];
     if (findingsSrc !== '') {
       let text;
-      if (findingsSrc === '-') text = readStdin();
+      if (findingsBytes !== null) text = findingsBytes.toString('latin1');
+      else if (findingsSrc === '-') text = readStdin();
       else {
         const f = diskPath(ctx, findingsSrc);
         if (!isFileFollow(f)) submitFail(`findings file not found: ${findingsSrc}`);
@@ -336,6 +430,17 @@ export function submitResult(ctx, id, args) {
       const parsed = parseFindingRows(text, role);
       if (parsed.error !== '') submitFail(parsed.error);
       rows = parsed.rows;
+    }
+    // A483: exhausted mutation slots limit measurement without changing the verdict.
+    if (role === 'reviewer' && focus === 'tests' && res !== 'NEEDS_INPUT') {
+      const budget = Number(effectiveMutationBudget(ctx, id));
+      const used = spentMutationSlots(d);
+      if (budget > 0 && used >= budget) {
+        if (res === 'BLOCKED' && /\bmutation[ _-]+budget\b/i.test(reason)) submitFail('the mutation budget is spent: submit PASS or FAIL with the completed evidence and an info row not measured: budget');
+        if (res !== 'BLOCKED' && !rows.some((row) => row.startsWith('info|') && row.split('|')[2]?.trim() === 'not measured: budget')) {
+          rows.push(`info|reviews/test-trust/tests/mutants.count|not measured: budget|${used} of ${budget} mutation slots used`);
+        }
+      }
     }
     // A402: the not-mutated list of a tests review is one blocking row of the control plane's (before the result is derived from the rows)
     if (role === 'reviewer' && focus === 'tests' && res !== 'BLOCKED' && res !== 'NEEDS_INPUT') {
@@ -363,7 +468,7 @@ export function submitResult(ctx, id, args) {
       switch (res) {
         case '': res = blocking > 0 ? 'FAIL' : 'PASS'; break;
         case 'PASS': if (blocking !== 0) submitFail(`--result PASS contradicts ${blocking} blocking finding(s); the result of a gate follows from the findings`); break;
-        case 'FAIL': if (!(blocking > 0)) submitFail('--result FAIL needs at least one blocking finding'); break;
+        case 'FAIL': break;
         case 'BLOCKED': break;
         case 'UNSUPPORTED':
           if (blocking !== 0) submitFail('--result UNSUPPORTED cannot carry blocking findings (a check that found a defect is FAIL; its UNSUPPORTED rows still block and are listed)');
@@ -388,15 +493,17 @@ export function submitResult(ctx, id, args) {
       if (report === '-') writeFileSync(`${tmp}/report.in`, latin1Buf(readStdin()));
       else {
         const f = diskPath(ctx, report);
-        if (!isFileFollow(f) && !isFileFollow(report)) submitFail(`report file not found: ${report}`);
+        if (reportBytes === null && !isFileFollow(f) && !isFileFollow(report)) submitFail(`report file not found: ${report}`);
         const real = isFileFollow(f) ? f : report;
         if (role === 'explorer' && agent !== '') {
-          const ok = reportNamesAgent(report, agent, tmp);
+          const ok = reportNamesAgent(reportFile ? f : report, agent, tmp);
           if (!ok) submitFail(`an explorer's report file name carries its own agent token, so a parallel explorer cannot overwrite it: write it to .agents/runs/${id}/scratch/${agent}-report.md (or pass --report - with the text on stdin); refused: ${report}`);
         }
-        writeFileSync(`${tmp}/report.in`, readFileSync(real));
+        writeFileSync(`${tmp}/report.in`, reportBytes ?? readFileSync(real));
       }
       if (statSync(`${tmp}/report.in`).size === 0) submitFail('the report is empty (--report - reads stdin; give the report text on stdin, one stdin source per submit, or --report <file>)');
+      checkReportFindings(`${tmp}/report.in`);
+      if (derive && res === 'FAIL' && blocking === 0) submitFail('--result FAIL needs at least one blocking finding');
       let rp;
       if (role === 'explorer') { allocExplorer(); rp = alloc.p; }
       else {
@@ -426,6 +533,8 @@ export function submitResult(ctx, id, args) {
       writeFileSync(`${d}/${norm}`, latin1Buf(`# BLOCKED\n\n${reason === '' ? 'no reason given' : reason}\n`));
     } else if (nr.code === 1) submitFail(`--artifact must be a path inside the run directory: ${art}`);
     else submitFail(`artifact not found in the run: ${art} (write the report there first; expected location for your role: ${artifactPaths(role, gaterole ? 'gate' : 'task', focus)})`);
+    if (report === '') checkReportFindings(`${d}/${norm}`);
+    if (derive && res === 'FAIL' && blocking === 0) submitFail('--result FAIL needs at least one blocking finding');
     let questions = '';
     if (questionsSrc !== '') {
       if (questionsSrc === '-') questions = readStdin();

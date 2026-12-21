@@ -650,9 +650,9 @@ async function checkOne(ctx, cmd, folded = false) {
   // ADR 0001 sections 5.3 and 7 (tripwires, not the boundary): this model Bash command text in an installed project with an open run
   if (act !== '') {
     for (const t of [tx, txNorm]) {
-      if (twCoreNode(t)) deny('a model command never starts Node on the control plane (the core under .agents/scripts, proofline-core.mjs): run it only through sh .agents/scripts/agent.sh <command>, which applies the role gate, the locks and the ledger. The whole command text is read, so a here-document body that a program may run and names node and .agents/scripts together is refused too: write that text to a file under the scratch folder with the Write tool and pass the path (agent.sh submit ... --report <file>)');
+      if (twCoreNode(t)) deny('a model command never starts Node on the control plane (the core under .agents/scripts, proofline-core.mjs): run it only through sh .agents/scripts/agent.sh <command>, which applies the role gate, the locks and the ledger. The whole command text is read, so a here-document body that a program may run and names node and .agents/scripts together is refused too: write that text to a file under the scratch folder with the Write tool and pass the path (agent.sh submit ... --report-file <path>)');
       if (grepq(NODE_OPTIONS_PRELOAD, t)) deny('a model command never sets NODE_OPTIONS with --require, --import, -r or --loader: it would run a file before any node script, outside what the hook can read');
-      if (twNodeOperand(t)) deny('a model command runs node only on a script path written out literally (no variable, substitution, glob, tilde, brace or quote splicing, and no script fed by xargs, find -exec or stdin): the hook cannot read the file such a command starts, and the control plane is reached only through sh .agents/scripts/agent.sh <command>');
+      if (twNodeOperand(t)) deny('a model command runs node only on a script path written out literally (no variable, substitution, glob, tilde, brace or quote splicing, and no script fed by xargs, find -exec or stdin): the hook cannot read the file such a command starts, and the control plane is reached only through sh .agents/scripts/agent.sh <command>. For a specialist report, give submit a literal --report-file <path>');
     }
   }
   const specialist = ctx.sub || role !== 'lead';

@@ -22,7 +22,8 @@ import { ledgerAppend } from './lock.mjs';
 import { isFile } from './paths.mjs';
 import * as proc from './proc.mjs';
 import { fileText, gateField, gatesEnforced, ledgerRows as ledgerRowsOf, sectionValue, textLines } from './records.mjs';
-import { requireOpenRun, requireLead, nextNum } from './approve.mjs';
+import { spentMutationSlots } from './testreviewresults.mjs';
+import { requireOpenRun, requireLead, nextNum, effectiveMutationBudget } from './approve.mjs';
 import { metricsJson } from './runend.mjs';
 import { gateOf } from './resultutil.mjs';
 import { requireRun, runProfile } from './runs.mjs';
@@ -319,6 +320,9 @@ export function decide(ctx, args) {
     }
   }
   let body = `${resOut}\nrole=${role}\nfocus=${bytes(focus)}\nclass=${cls}\ntier=${tier}\nprofile=${prof}\nsignals=${sig.join(',')}\ndecided_at=${now().epoch}`;
+  if (ap && role === 'reviewer' && focus === 'tests') {
+    body += `\ntest_trust.mutation_budget=${effectiveMutationBudget(ctx, id)}\nmutation_slots_used=${spentMutationSlots(dir)}`;
+  }
   if (ap) body += `\nvia=agent-path\nresults_n=${roleResultsCount(ctx, dir, role, focus)}`;
   const bl = body.split('\n');
   const sum = `decision: role=${val('role', bl)} runtime=${val('runtime', bl)} model=${val('model', bl)} effort=${val('effort', bl)} reason=${val('model_reason', bl)}`;
