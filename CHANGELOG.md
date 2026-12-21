@@ -2,10 +2,13 @@
 
 ## Unreleased
 
+## 0.0.300 — 2026-12-22
+
+- Fix (A483, issue 524). Tests reviewers see their mutation cap and usage, and capped reviews record a measurement-limit note. Specialists can submit reports and findings from files. Report tables with data rows require explicit findings input. The file options accept up to 1 MiB per file inside the run.
+
 ## 0.0.299 — 2026-12-22
 
 - Fix (A482, issue 524). Plan validation uses the freeze's Risk grammar and scope count. Freeze refusals identify each counted path. TypeScript declarations alone no longer require a Data section. Reviewer assignments give the accepted report paths, and GREEN accepts the first non-install segment after zero or more recognized installs in listed verification chains.
-- Fix (A483, issue 524). Tests reviewers see their mutation cap and usage, and capped reviews record a measurement-limit note. Specialists can submit reports and findings from files. Report tables with data rows require explicit findings input. The file options accept up to 1 MiB per file inside the run.
 
 ## 0.0.298 — 2026-12-21
 
