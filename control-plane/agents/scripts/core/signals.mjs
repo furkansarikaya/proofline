@@ -22,6 +22,9 @@ import { COPIED } from './ctlcheck.mjs';
 import { WS, authorizedPath, fileText, gatesEnforced, planDestructive, planScope, planSectionPresent, scopePaths, sectionKeyPresent, sectionValue, textLines } from './records.mjs';
 import { blockOnlyText, designSurfaceNames, firstGlob, inKnowledgeScope, installedControlPath, isBlockFile, pathMatches, stripProoflineBlock, words } from './scope.mjs';
 import { fsAt, utf8Text } from './wirebytes.mjs';
+import { RISK_PLAN_FLAGS } from './plan-lint-rules.mjs';
+
+export { RISK_PLAN_FLAGS };
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -323,7 +326,6 @@ export function tierEffective(ctx, dir) {
 
 // ---- risk signals (A78) ---------------------------------------------------------------------------------------------------------
 
-export const RISK_PLAN_FLAGS = 'contract_change concurrency performance_critical';
 const RISK_FLAGS = `${RISK_PLAN_FLAGS} data_change destructive ui`;
 
 /** `risk_focus_role FOCUS` @param {string} f */

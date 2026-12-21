@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { artifactAllowed } from '../../control-plane/agents/scripts/core/resultutil.mjs';
+import { lint } from '../../skills/plan-contract/scripts/validate-plan.mjs';
 import { flattenDefinition } from '../../control-plane/agents/scripts/core/ecodata.mjs';
 import { A, AS, accepted, agentsSrc, commitAll, expectMsg, git, gpass, must, passAll, rv, scripts, writeReport } from '../lib/harness.mjs';
 import { NO_BROWSER_SKIP, RUN, SKD, Z, approve, focusSt, frozen, gateSt, has, hasnt, implement, lastFile, lastGate, lines, node, probeBin, pv, rd, rebase, rrun, scratch, snap, ueMove, ueRun, ueSubmit, unsReport, unsRun, unsVisual, wr } from './risk-s1-lib.mjs';
@@ -453,4 +455,46 @@ test("sc_probe_drift: visual probe lists equal measure.mjs's", { skip: SKD && ex
     // a browser name is listed in the probe itself; a project test tool is DATA the probe reads (ecosystems.json browser_test.names, A185)
     assert.ok(probes.includes(n) || eco.some((r) => r[1] === 'browser_test.names' && r[2] === n), `core/probes.mjs and ecosystems.json browser_test.names lack ${n} from measure.mjs`);
   }
+});
+
+test('every pipeline focus has a lead WRITE path accepted by submit', () => {
+  const d = rrun('CRITICAL', '', lines('', '## Risk', 'contract_change: yes', 'concurrency: yes',
+    'performance_critical: yes', '## Data', 'destructive: yes', '## UI', 'one status badge'));
+  for (const [file, content] of [['package.json', '{}'], ['.env.example', 'KEY=']]) wr(d, file, content);
+  mkdirSync(path.join(d, 'src'), { recursive: true });
+  wr(d, 'src/log.js', 'console.log("auth", req.headers.authorization);\n');
+
+  const output = snap(d);
+  const guide = readFileSync(new URL('../../skills/proofline-lead/references/DISPATCH.md', import.meta.url), 'utf8');
+  const paths = new Map([...guide.matchAll(/^\| `([\w+]+)` \| `([^\x60]+)` \|$/gm)].map(([, focus, write]) => [focus, write]));
+  const focuses = [...output.matchAll(/^focus\.([A-Z_]+)\.(\w+)=/gm)];
+  focuses.push(
+    ['', 'REVIEW_PLAN', 'plan'],
+    ['', 'REVIEW_RULES', 'rules'],
+    ['', 'REVIEW_SMALL', 'rules+tests'],
+    ['', 'REVIEW_TESTS', 'tests'],
+    ['', 'REVIEW_DATA', 'data'],
+  );
+  assert.deepEqual(focuses.map(([, , focus]) => focus).sort(), [...paths.keys()].sort(), output);
+  for (const [, gate, focus] of focuses) {
+    const role = gate === 'QA' ? 'qa' : gate === 'SECURITY' ? 'security_reviewer' : 'reviewer';
+    assert.ok(paths.has(focus), `missing WRITE path for ${gate}.${focus}`);
+    assert.ok(artifactAllowed(role, 'gate', focus, paths.get(focus) ?? ''), `submit refuses ${focus}: ${paths.get(focus)}`);
+  }
+});
+
+test('freeze refuses with every counted path and agrees with the validator count', () => {
+  const sources = Array.from({ length: 13 }, (_, i) => `src/scope-${i}.js`);
+  const counted = ['impl.txt', 'assets/font.woff2', 'fixtures/setup.js', ...sources];
+  const excluded = ['impl_test.txt', 'tests/cart.test.js', 'fixtures/cart.json', 'Migrations/CartModelSnapshot.cs'];
+  const d = rrun('STANDARD', [...counted.slice(1), ...excluded.slice(1)].join(' '));
+  const plan = rd(d, `${RUN}/PLAN.md`);
+  const warnings = lint(plan, rd(d, `${RUN}/TASK.md`), { root: d, cls: 'STANDARD' });
+  assert.ok(warnings.some((warning) => warning.includes(`scope: ${counted.length} code paths`)), warnings.join('\n'));
+  const result = Z(d, ['freeze', 'LC']);
+  expectMsg('scope too large', `this plan has ${counted.length} code paths`, result);
+  for (const file of counted) assert.ok(result.text.includes(`\n- ${file}: `), result.text);
+  for (const file of excluded) assert.ok(!result.text.includes(`\n- ${file}: `), result.text);
+  assert.match(result.text, /font\.woff2: defaults to code/);
+  assert.match(result.text, /fixtures\/setup\.js: matches review\.executable_code/);
 });

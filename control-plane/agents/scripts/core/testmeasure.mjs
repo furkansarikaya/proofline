@@ -549,10 +549,62 @@ export function recordedTestPin(ctx, id) {
   return m ? m[1] : null;
 }
 
+/** Split a simple shell AND list at top-level operators, preserving the literal segment text. @param {string} command */
+function verificationSegments(command) {
+  const parts = [];
+  let quote = '';
+  let start = 0;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (c === '\\' && quote !== "'") { i++; continue; }
+    if (c === quote) { quote = ''; continue; }
+    if (quote === '' && (c === "'" || c === '"')) { quote = c; continue; }
+    if (quote !== "'" && (c === '`' || (command.startsWith('$(', i) || command.startsWith("$'", i)))) return [];
+    if (quote !== '') continue;
+    if (command.startsWith('&&', i)) {
+      parts.push(command.slice(start, i).trim());
+      start = ++i + 1;
+    } else if (/[;&|(){}<>#\r\n]/.test(c)) return [];
+  }
+  parts.push(command.slice(start).trim());
+  return quote === '' && parts.length > 1 && parts.every(Boolean) ? parts : [];
+}
+
+/** @param {string} command */
+function shellWords(command) {
+  const words = command.match(/(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|[^ \t'"\\])+/g) ?? [];
+  return words.map((word) => word.replace(/['"\\]/g, ''));
+}
+
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const SHELL_WRAPPERS = new Set(['env', 'sudo', 'doas', 'command', 'timeout', 'xargs', 'exec', 'time', 'nice', 'nohup', '!']);
+const SHELL_INTERPRETERS = /^(?:sh|bash|dash|zsh|ksh|fish|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)$/;
+
+/** @param {string[]} words */
+function unwrapInstall(words) {
+  const wrapper = words[0]?.split(/[\\/]/).at(-1);
+  if (!wrapper || !SHELL_WRAPPERS.has(wrapper)) return words;
+  let start = wrapper === 'timeout' && /^\d/.test(words[1] ?? '') ? 2 : 1;
+  if (wrapper === 'env') while (ASSIGNMENT.test(words[start] ?? '')) start++;
+  return words.slice(start);
+}
+
+/** @param {string[]} words @param {string[]} prefix */
+function matchesInstall(words, prefix) {
+  if (words[0] !== prefix[0]) return false;
+  if (prefix.length === 1) return words.slice(1).every((word) => word.startsWith('-'));
+  if (prefix.every((word, i) => words[i] === word)) return true;
+  let start = 1;
+  while (words[start]?.startsWith('-') && words[start] !== '--') {
+    start += /^(?:--prefix|-c)$/.test(words[start]) ? 2 : 1;
+  }
+  return prefix.slice(1).every((word, i) => words[start + i] === word);
+}
+
 /**
  * THE rule of the GREEN command (A275, A336, A392), shared by the recorder (`worker-evidence GREEN pass` refuses at record time) and the IMPLEMENTED handoff (`measureRun` blocks a record that still
  * carries such a command: one an older version wrote, or a file written by hand), so the two cannot disagree. In a run that carries the measurement stamp a GREEN command is allowed only when it is the
- * project test command the run started with (its hash is on the sealed `test-cmd-pin` row) or an entry of the frozen plan's `## Verification commands`; a configured build or lint command never counts.
+ * project test command the run started with (its hash is on the sealed `test-cmd-pin` row) or an entry of the frozen plan's `## Verification commands` (including an exact non-install segment after only recognized installs in a simple `&&` list); a configured build or lint command never counts.
  * A run without the stamp accepts what `reproduceAllowed` names; there the handoff only notes another command and the recorder refuses nothing.
  * @param {Context} ctx @param {string} id
  * @returns {{ stamped: boolean, allowed: (command: string) => boolean, refusal: (command: string, tail?: string, lead?: string) => string }}
@@ -567,7 +619,34 @@ export function greenCommandRule(ctx, id) {
   const configuredTests = changed || pin === null ? [] : live; // a run without a pin accepts plan-listed commands only, so it must not be told to use the project test command; a message names the project test command only while it is still the pinned one
   const listed = new Set(stamped ? planVerificationCommands(ctx, id) : []);
   const legacy = new Set(stamped ? [] : reproduceAllowed(ctx, id));
-  const allowed = (/** @type {string} */ c) => (stamped ? pinned.has(cmdHash(c)) || listed.has(c) : legacy.has(c));
+  const chains = [...listed].map(verificationSegments).filter((parts) => parts.length > 0);
+  const rows = chains.length === 0 ? [] : (ecosystemRows(ctx) ?? []);
+  const prefixesFor = (/** @type {string} */ key) => rows.filter(([, field]) => field === key)
+    .map(([, , value]) => shellWords(asciiLower(value))).filter((words) => words.length > 0);
+  const launcherPrefixes = prefixesFor('install_command_launchers');
+  const installPrefixes = prefixesFor('install_command_prefixes');
+  const configuredInstall = installPrefixes.length === 0 ? [] : ctx.config().cmds('commands.install')
+    .filter(Boolean).map((command) => shellWords(asciiLower(command)));
+  const installSegment = (/** @type {string[]} */ words) => {
+    const direct = (/** @type {string[]} */ candidate) =>
+      configuredInstall.some((prefix) => prefix.length === candidate.length && prefix.every((word, i) => word === candidate[i])) ||
+      installPrefixes.some((prefix) => matchesInstall(candidate, prefix));
+    if (direct(words)) return true;
+    const unwrapped = unwrapInstall(words);
+    return direct(unwrapped) || launcherPrefixes.some((prefix) =>
+      prefix.every((word, i) => unwrapped[i] === word) &&
+      unwrapped.slice(prefix.length).some((_, i) => direct(unwrapped.slice(prefix.length + i))));
+  };
+  const segments = new Set();
+  if (installPrefixes.length > 0) for (const chain of chains) {
+    const at = chain.findIndex((part) => !installSegment(shellWords(asciiLower(part))));
+    const candidate = at > 0 ? chain[at] : undefined;   // a segment counts only after at least one install step: the first step of a chain is the whole entry's business
+    if (!candidate || candidate.includes('&&')) continue;
+    const words = unwrapInstall(shellWords(asciiLower(candidate)));
+    const executable = words[0]?.split(/[\\/]/).at(-1);
+    if (executable && !SHELL_INTERPRETERS.test(executable)) segments.add(candidate);
+  }
+  const allowed = (/** @type {string} */ c) => (stamped ? pinned.has(cmdHash(c)) || listed.has(c) || segments.has(c) : legacy.has(c));
   const refusal = (/** @type {string} */ c, tail = '', lead = '') => {
     const doThis = lead + (configuredTests.length > 0 || (pinned.size > 0 && !changed && pin !== null)
       ? `re-record GREEN with the project test command (${configuredTests.length > 0 ? configuredTests.map((t) => `\`${t}\``).join(' or ') : 'the commands.test the run started with'}) or a command the plan lists under ## Verification commands; no plan amendment is needed for that`

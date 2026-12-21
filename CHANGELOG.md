@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.299 — 2026-12-22
+
+- Fix (A482, issue 524). Plan validation uses the freeze's Risk grammar and scope count. Freeze refusals identify each counted path. TypeScript declarations alone no longer require a Data section. Reviewer assignments give the accepted report paths, and GREEN accepts the first non-install segment after zero or more recognized installs in listed verification chains.
+
 ## 0.0.298 — 2026-12-21
 
 - Fix (A481, issue 527): load path-based test imports on Windows and recognize Windows-style test paths in container budget warnings.

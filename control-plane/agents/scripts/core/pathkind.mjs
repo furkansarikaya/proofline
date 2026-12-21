@@ -91,9 +91,12 @@ export class PathKinds {
   /** `path_kind PATH` -> content | code @param {string} p */
   pathKind(p) {
     if (p.includes('\n')) throw unsupported('newline in a path');
-    if (p !== '' && pathMatches(p, this.cfg.get('review.executable_code', EXECUTABLE_CODE_DEFAULT))) return 'code';
+    if (this.executable(p)) return 'code';
     return this.isDocPath(p) ? 'content' : 'code';
   }
+
+  /** @param {string} p */
+  executable(p) { return p !== '' && pathMatches(p, this.cfg.get('review.executable_code', EXECUTABLE_CODE_DEFAULT)); }
 
   /** `test_code_path PATH`: the ONE rule of testpaths.mjs (A456). @param {string} p */
   testCodePath(p) { return testCodePath(this.ctx, p); }

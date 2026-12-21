@@ -3,6 +3,7 @@
 // demand from the worktree's own `.agents/`: both come from the confirmed main tree (A454), so a task cannot rewrite the validators and the data that judge it. A security
 // boundary: every layout is a real `git worktree` of an installed project (tests/lib/harness.mjs newRepo), the worktree's tracked copies are tampered the way a role with shell
 // access could, and the control plane's own functions are asked in a context rooted in the worktree (the way the hook and a worktree's agent.sh name the root).
+import { loadEcosystems, validate } from '../../control-plane/agents/ecosystems.mjs';
 import assert from 'node:assert/strict';
 import { appendFileSync, cpSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -185,6 +186,7 @@ describe('AC-3, AC-4: every reader of ecosystems.json in the core and the hook i
    */
   const READERS = /** @type {Record<string, [string, 'adds' | 'removes' | 'text', string]>} */ ({
     'adapters/claude/hooks/guards/write.mjs generatedPath rowsBesideScripts': ['generated_paths (a hand edit of a generated file is refused)', 'adds', 'main'],
+    'core/testmeasure.mjs greenCommandRule ecosystemRows': ['install_command_prefixes, install_command_launchers', 'removes', 'trusted'],
     'core/advisory.mjs advisoryDefs ecosystemRowsOwn': ['advisory', 'removes', 'trusted'],
     'core/commandenv.mjs contextCommandEnvInfo coreDefinition': ['command_env', 'removes', 'core'],
     'core/commandenv.mjs contextCommandEnvInfo trustedDefinition': ['command_env', 'removes', 'trusted'],
@@ -368,4 +370,14 @@ describe('A458 fix round 1', () => {
     });
     withSkills(wt, ['verify-proof'], () => assert.equal(verifierReproduces(ctxAt(wt)), false, 'a worktree copy alone asks nothing more of the main tree (the skill is not installed there)'));
   });
+});
+
+test('ecosystem validation rejects malformed install command lists', () => {
+  const data = loadEcosystems();
+  for (const key of ['install_command_prefixes', 'install_command_launchers']) {
+    for (const value of [undefined, 'npm ci', [42], [''], ['  '], ['npm\nci'], ['npm\tci'], ['npm\u0085ci'], ['npm\u2028ci']]) {
+      const invalid = { ...data, global: { ...data.global, [key]: value } };
+      assert.ok(validate(invalid).some((error) => error.startsWith(`global.${key} must be`)), JSON.stringify(value));
+    }
+  }
 });

@@ -3,6 +3,7 @@
 // check (A129), the pipeline artifact contract with the split question (A171), the scope-existence rule, the mutation budget, the approvals the freeze
 // consumes and the hashes it records. Messages and the order of the checks and of the writes are those of agent.sh 0.0.47: the freeze consumes
 // approvals, so nothing is consumed before the last check has passed.
+import { countedScope, planRiskProblem } from './plan-lint-rules.mjs';
 import { runtimeScope } from './ctlcheck.mjs';
 import { appendFileSync, existsSync, lstatSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { SPLIT_PREF_RULE, docPreference, docPreferenceCovers, splitPreferenceBound } from './standing.mjs';
@@ -28,7 +29,7 @@ import * as proc from './proc.mjs';
 import { askQuestion, verifyAssumptions } from './questions.mjs';
 import { fileLines, fileText, gateField, ledgerRows, gatesEnforced, ledgerLines, planDestructive, planScope, planSectionPresent, scopePaths, siblingTestPaths, sectionKeyPresent, sectionValue, textLines } from './records.mjs';
 import { requireRun, runDir } from './runs.mjs';
-import { planEntries, pipelineClass, pipelineClassValid, pipelineDeclared, pipelineNeeds, pipelineValue, riskConfigHash, runAutonomy, validationCandidates, planValidationMissing, RISK_PLAN_FLAGS } from './signals.mjs';
+import { planEntries, pipelineClass, pipelineClassValid, pipelineDeclared, pipelineNeeds, pipelineValue, riskConfigHash, runAutonomy, validationCandidates, planValidationMissing } from './signals.mjs';
 import { asciiLower } from './shellglob.mjs';
 import { normRelPath, scopeBad, scopeEntries, scopeEntryCovers, sectionLines, taskType } from './taskfile.mjs';
 import { taskDefectFixes } from './plancheck.mjs';
@@ -150,21 +151,6 @@ export function requireTaskBoundaries(ctx, id) {
 
 // ---- the pipeline artifact contract and the split question (A171) --------------------------------------------------------------
 
-/** `plan_risk_invalid PLAN`: the first `## Risk` line that is not a flag line or the rollback note. @param {string} text */
-function planRiskInvalid(text) {
-  let inside = false; let rb = false;
-  for (const line of textLines(text)) {
-    if (line.startsWith('## ')) { inside = new RegExp(`^## Risk${WS}*$`).test(line); rb = false; continue; }
-    if (!inside || !new RegExp(`[^ \\t\\n\\v\\f\\r]`).test(line)) continue;
-    const l = line.replace(/^[-*][ \t\n\v\f\r]*/, '');
-    if (new RegExp(`^rollback:${WS}*[^ \\t\\n\\v\\f\\r]`).test(l)) { rb = true; continue; }
-    if (rb && new RegExp(`^${WS}+[^ \\t\\n\\v\\f\\r]`).test(line)) continue;
-    rb = false;
-    if (!new RegExp(`^(contract_change|concurrency|performance_critical):${WS}*(yes|no)(${WS}.*)?$`).test(l)) return line;
-  }
-  return '';
-}
-
 /** `plan_rollback_present PLAN` @param {string} text */
 function planRollbackPresent(text) {
   let inside = false;
@@ -214,8 +200,8 @@ function splitState(ctx, dir, tok) {
   return 'none';
 }
 
-/** `split_check ID CLASS COUNT MAX` @param {Context} ctx @param {string} id @param {string} cls @param {number} n @param {number} max */
-function splitCheck(ctx, id, cls, n, max) {
+/** `split_check ID CLASS COUNT MAX` @param {Context} ctx @param {string} id @param {string} cls @param {number} n @param {number} max @param {string} detail */
+function splitCheck(ctx, id, cls, n, max, detail) {
   const dir = runDir(ctx, id);
   const tok = splitToken(ctx, dir, n);
   const st = splitState(ctx, dir, tok);
@@ -237,13 +223,13 @@ function splitCheck(ctx, id, cls, n, max) {
     led(ctx, id, 'split_override', '-', '-', `scope_paths=${n} max=${max} class=${cls} answer=${st.slice('accepted '.length)}`);
     return;
   }
-  if (st.startsWith('pending')) fail(`this plan has ${n} code paths (content, document, test, fixture and generated paths are not counted); the ${cls} pipeline allows at most ${max}. The split question ${st.slice('pending '.length)} is unanswered (relay it: 'agent.sh questions ${id}'): the user splits the task or answers 'proceed without splitting'`);
+  if (st.startsWith('pending')) fail(`this plan has ${n} code paths (content, document, test, fixture and generated paths are not counted); the ${cls} pipeline allows at most ${max}. The split question ${st.slice('pending '.length)} is unanswered (relay it: 'agent.sh questions ${id}'): the user splits the task or answers 'proceed without splitting'${detail}`);
   const parts = Math.floor((n + max - 1) / max);
   const q = runLanguage(ctx, id) === 'tr'
     ? `1. Plan ${n} kapsam yolu içeriyor; ${cls} hattı en fazla ${max} yola izin verir. Görev bölünsün mü? Önerim: her biri en fazla ${max} yol içeren en az ${parts} göreve bölmek (task-author bölme akışı).\n   SPLIT: ${tok}\n   seçenekler: "böl" (task-author görevi böler, bu koşu daralır) | "proceed without splitting" (bölmeden devam; cevabınızla kayda geçer)\n   önerilen: böl\n   neden: büyük kapsam gözden geçirmeyi ve geri almayı zorlaştırır; bölmeden devam yalnızca sizin açık cevabınızla olur\n`
     : `1. The plan has ${n} scope paths; the ${cls} pipeline allows at most ${max}. Split the task? Proposal: split it into at least ${parts} tasks of at most ${max} scope paths each (the task-author split flow).\n   SPLIT: ${tok}\n   options: "split" (task-author splits the task, this run is narrowed) | "proceed without splitting" (the phrase is part of the answer; recorded as the user's override)\n   recommended: split\n   why: a wide scope is hard to review and to roll back; continuing unsplit happens only on your explicit answer\n`;
   if (st === 'none' || st.startsWith('declined')) askQuestion(ctx, id, Buffer.from(q, 'utf8').toString('latin1'));
-  fail(`this plan has ${n} code paths (content, document, test, fixture and generated paths are not counted); the ${cls} pipeline allows at most ${max}. Propose the split to the user: at least ${parts} tasks of at most ${max} paths each (task-author split flow). Question recorded (relay it: 'agent.sh questions ${id}'); the user answers 'proceed without splitting' to continue unsplit, which is recorded`);
+  fail(`this plan has ${n} code paths (content, document, test, fixture and generated paths are not counted); the ${cls} pipeline allows at most ${max}. Propose the split to the user: at least ${parts} tasks of at most ${max} paths each (task-author split flow). Question recorded (relay it: 'agent.sh questions ${id}'); the user answers 'proceed without splitting' to continue unsplit, which is recorded${detail}`);
 }
 
 /** `pipeline_check ID`: required artifacts exist, unrequired ones do not, class plan rules hold. @param {Context} ctx @param {string} id */
@@ -260,8 +246,8 @@ export function pipelineCheck(ctx, id) {
   const plan = fileText(ctx, `${dir}/PLAN.md`);
   if (pipelineNeeds(ctx, dir, 'architect') === 'yes' && !planSectionPresent(plan, 'Architecture')) fail(`the ${cls} pipeline requires an '## Architecture' section in PLAN.md (the Architect's contribution)`);
   if (planDestructive(plan) === 'invalid') fail("PLAN.md '## Data' must start with 'destructive: yes' or 'destructive: no'");
-  const bad = planRiskInvalid(plan ?? '');
-  if (bad !== '') fail(`PLAN.md '## Risk' holds only flag lines '<flag>: yes|no' (flags: ${RISK_PLAN_FLAGS}); not one: ${bad}`);
+  const bad = planRiskProblem(plan ?? '');
+  if (bad !== '') fail(bad);
   let maxText = pipelineValue(ctx, cls, 'max_scope_paths');
   if (maxText === '' && cls !== '') maxText = '15';
   if (maxText !== '') {
@@ -272,11 +258,13 @@ export function pipelineCheck(ctx, id) {
     // A364: a test or fixture path is not counted either, unless the plan claims another kind for it (a stricter claim is honoured, as everywhere: the path counts as code)
     // A455: nor a generated path (ecosystems.json `generated_paths`: the files a migration tool writes beside the migration), unless the plan claims a kind other than code for it
     const claims = new Map(planKindClaims(fileText(ctx, `${dir}/PLAN.md`) ?? '').map((l) => [l.slice(0, l.lastIndexOf('|')), l.slice(l.lastIndexOf('|') + 1)]));
-    const n = scopePaths(planScope(ctx, dir).rows.filter(([p, c]) => c !== 'SIBLING' || !pk.siblingOk(p))).filter((p) => pk.pathKind(p) === 'code' && !(pk.testOrFixture(p) && ['', 'test'].includes(claims.get(p) ?? '')) && !(pk.generated(p) && ['', 'code'].includes(claims.get(p) ?? ''))).length;
+    const counted = countedScope(scopePaths(planScope(ctx, dir).rows.filter(([p, c]) => c !== 'SIBLING' || !pk.siblingOk(p))), claims, pk);
+    const n = counted.length;
+    const detail = counted.map(({ path, rule }) => `\n- ${path}: ${rule}`).join('');
     const max = Number(maxText);
     if (n > max) {
-      if (cls === 'TRIVIAL') fail(`the ${cls} pipeline allows at most ${maxText} code paths (content, document, test, fixture and generated paths are not counted); this plan has ${n} ${bytes('—')} reclassify`);
-      splitCheck(ctx, id, cls, n, max);
+      if (cls === 'TRIVIAL') fail(`the ${cls} pipeline allows at most ${maxText} code paths (content, document, test, fixture and generated paths are not counted); this plan has ${n} ${bytes('—')} reclassify${detail}`);
+      splitCheck(ctx, id, cls, n, max, detail);
     }
   }
   if (cls === 'TRIVIAL') {

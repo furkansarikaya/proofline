@@ -1,6 +1,6 @@
 # Günlük kullanım
 
-<!-- translated-from: docs/guides/daily-use.md; blob: dd0733f2af048211dfb205a869c1024621295393 -->
+<!-- translated-from: docs/guides/daily-use.md; blob: 2beb8deb4b0c9a7b3c381de1b43d5e5c19fe469e -->
 
 Bu belge, [daily-use.md](../daily-use.md) İngilizce sayfasının Türkçe çevirisidir; çevirinin izlediği İngilizce metnin git blob kimliği dosya başındaki `translated-from` satırındadır. İngilizce sürüm esastır, çeviri geride kalabilir (CI bunu uyarı olarak bildirir).
 
@@ -88,3 +88,5 @@ Ayrıntılar ve sınırlar: [night mode](../../concepts/night-mode.md).
 Daha fazla örnek: [prompt-katalogu.md](prompt-katalogu.md). Kavramlar: [workflow](../../concepts/workflow.md), [gates](../../concepts/gates.md).
 
 Bir refreeze `## Test exceptions` bölümünü değiştirirse, proofline değişen satırları gösteren ve yeni PLAN.md içeriğine bağlı bir `scope` onay isteği açar. Aynı planla tekrar denemek ikinci bir istek açmaz. Planda belirtilen mevcut bir test dosyasında konteyner kütüphanesi tespit edilirse, plan doğrulayıcısı, önerilen süre geçerli entegrasyon testi bütçesini aşıyorsa bir `## Test budgets` satırı önerir. `## Test budgets` değerleri yalnızca denetimli modda plan onayıyla, `## Test exceptions` satırları ise yalnızca kullanıcının kapsam onayıyla onaylanır.
+
+Kapsam sınırı nedeniyle plan dondurulamazsa, freeze sayılan her yolu ve sayılma gerekçesini listeler. Doğrulama komutu basit bir `&&` zinciriyse ve test adımından önceki tüm adımlar tanınan kurulum komutlarıysa uygulayıcı, test adımını aynen kullanarak GREEN kaydı oluşturabilir.

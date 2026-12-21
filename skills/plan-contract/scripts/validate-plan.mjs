@@ -11,6 +11,7 @@
 import { readFileSync, realpathSync, statSync, existsSync } from "node:fs";
 import { resolve, sep, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { countedScope, planRiskProblem } from "./plan-lint-rules.mjs";
 
 // A172: ids compare by key (case-insensitive, leading zeros ignored); every message and record keeps the spelling its author wrote.
 const idKey = (s) => String(s).toUpperCase().replace(/-0+(?=\d)/g, "-");
@@ -152,6 +153,8 @@ const entryHas = (words, t) => { if (!words) return false; try { return new RegE
 const entryRemoved = (t) => new RegExp(ENTRY_REMOVED, "i").test(t);
 // The config file named by --config (A468), else null: then <root>/.agents/config.yaml is read.
 let CONFIG_FILE = null;
+// An incomplete standalone install can still report structural plan errors.
+const scopeRules = await import("./scope-classifier.mjs").catch(() => null);
 const configFileOf = (root) => CONFIG_FILE ?? resolve(root || process.cwd(), ".agents/config.yaml");
 export function entryConfig(configDirs, wordsOverride) {
   const cfg = { ...ENTRY };
@@ -387,12 +390,6 @@ function globHit(path, globs) {
   }
   return false;
 }
-const TEST_DIRS = new Set(["test", "tests", "__tests__", "fixtures", "testdata", "__snapshots__", "__fixtures__"]);
-function testOrFixturePath(p) {
-  const parts = p.split("/");
-  const base = parts.pop();
-  return parts.some((d) => TEST_DIRS.has(d)) || /(_test|\.test|\.spec)\.[^.]+$/.test(base) || /^test_.+\.[^.]+$/.test(base) || /Tests?\.[^.]+$/.test(base);
-}
 export function pathKinds(paths, root) {
   const exec = cfgValue(root, "review", "executable_code") || EXECUTABLE_CODE;
   const docs = cfgValue(root, "verification", "doc_paths") || DOC_PATHS;
@@ -484,17 +481,44 @@ async function containerBudgetWarnings(plan, root) {
   return out;
 }
 
+const TEST_DIRS = new Set(["test", "tests", "__tests__", "fixtures", "testdata", "__snapshots__", "__fixtures__"]);
+function testOrFixturePath(p) {
+  const parts = p.split("/");
+  const base = parts.pop();
+  return parts.some((d) => TEST_DIRS.has(d)) || /(_test|\.test|\.spec)\.[^.]+$/.test(base) || /^test_.+\.[^.]+$/.test(base) || /Tests?\.[^.]+$/.test(base);
+}
+
+function scopeCount(scope, kinds, root, config) {
+  if (scopeRules) {
+    try {
+      const scopeKinds = scopeRules.classifier({ root: root || process.cwd(), config });
+      const claims = new Map(scope.map((e) => [e.path, e.kind]));
+      return { count: countedScope(scope.map((e) => e.path), claims, scopeKinds).length, note: "" };
+    } catch { /* An incomplete standalone installation can still estimate the scope. */ }
+  }
+  return {
+    count: scope.filter((e) => kinds.get(e.path) === "code" && !testOrFixturePath(e.path)).length,
+    note: " (this validator cannot read the ecosystem data and counts a generated file, which the freeze does not, A455)",
+  };
+}
+
 export function lint(planMd, taskMd, { root, cls } = {}) {
   const out = [];
   const fm = parseFrontMatter(planMd);
   const task = parseTask(taskMd);
   const klass = cls || task.cls;
   const kinds = pathKinds(fm.scope.map((e) => e.path), root);
-  // A364 (issue 338 C4): a test or fixture file is not counted by max_scope_paths (the control plane derives the kind; this is the same rule by name, a warning only)
-  const code = fm.scope.filter((e) => kinds.get(e.path) === "code" && !testOrFixturePath(e.path));
   const content = fm.scope.filter((e) => kinds.get(e.path) === "content");
-  const max = (() => { try { const f = configFileOf(root); if (existsSync(f)) { const m = new RegExp(`^  ${klass}:\\s*$[\\s\\S]*?^    max_scope_paths:\\s*(\\d+)`, "m").exec(readFileSync(f, "utf8")); if (m) return Number(m[1]); } } catch { /* optional */ } return MAX_PATHS_DEFAULT[klass]; })();
-  if (max && klass !== "TRIVIAL" && code.length > max) out.push(`scope: ${code.length} code paths (${content.length} content or document paths are not counted) exceed the ${klass} limit of ${max} (this validator cannot read the ecosystem data and counts a generated file, which the freeze does not, A455); the freeze stops and asks to split. Split the task now, or ask the user for "proceed without splitting" (a batch pre-flight answer covers it)`);
+  let config = "";
+  try { config = readFileSync(configFileOf(root), "utf8"); } catch { /* optional */ }
+  const configMap = scopeRules?.configValues(config);
+  const approximateMax = new RegExp(`^  ${klass}:\\s*$[\\s\\S]*?^    max_scope_paths:\\s*(\\d+)`, "m").exec(config)?.[1];
+  const max = Number(configMap?.get(`pipelines.${klass}.max_scope_paths`, MAX_PATHS_DEFAULT[klass] ?? "") ??
+    approximateMax ?? MAX_PATHS_DEFAULT[klass]);
+  if (max && klass !== "TRIVIAL" && fm.scope.length > max) {
+    const { count, note } = scopeCount(fm.scope, kinds, root, configMap);
+    if (count > max) out.push(`scope: ${count} code paths (${content.length} content or document paths are not counted) exceed the ${klass} limit of ${max}${note}; the freeze stops and asks to split. Split the task now, or ask the user for "proceed without splitting" (a batch pre-flight answer covers it)`);
+  }
   // A202: the kind column is a claim; the script derives the kind (pathKinds, and agent.sh test_code_path for a test) and a path it does
   // not agree on counts as code, so a mislabelled path neither lowers the bound nor skips a gate.
   const wrong = fm.scope.filter((e) => e.kind && e.kind !== "code" && e.kind !== "test" && kinds.get(e.path) !== "content").map((e) => `${e.path} (claimed ${e.kind}, derived code)`);
@@ -567,11 +591,13 @@ export function validate(planMd, taskMd, { root, cls, entryWords } = {}) {
   }
 
   const body = sections(planMd.split(/\r?\n/).slice(fm.bodyStart || 0));
+  const riskProblem = planRiskProblem(planMd);
+  if (riskProblem) errors.push(riskProblem);
   for (const [name, content] of body) if (content === null) errors.push(`section "## ${name}" appears more than once`);
   const scopePaths = fm.scope.map((e) => e.path);
   const required = [...BASE_SECTIONS];
   if (ARCHITECTURE_CLASSES.includes(klass)) required.push("Architecture");
-  if (scopePaths.some((p) => DATA_PATH.test(p))) required.push("Data");
+  if (scopePaths.some((p) => !/\.d\.[mc]?ts$/i.test(p) && DATA_PATH.test(p))) required.push("Data");
   // A TRIVIAL change is text or configuration: a copy edit in a UI file needs no `## UI` section (and no designer).
   if (klass !== "TRIVIAL" && scopePaths.some((p) => UI_PATH.test(p))) required.push("UI");
   for (const s of required) if (!body.has(s)) errors.push(`section "## ${s}" is required${s === "Architecture" ? ` for ${klass}` : s === "Data" ? " (scope touches persistence)" : s === "UI" ? " (scope touches UI)" : ""}`);

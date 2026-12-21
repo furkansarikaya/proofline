@@ -1,7 +1,7 @@
 import { tempDir } from '../lib/tempdir.mjs';
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -557,6 +557,9 @@ test("container libraries in listed test files suggest a parseable integration b
 test("AC coverage diagnostics survive a missing optional ecosystem module", () => {
   const isolated = join(base, "validate-plan.mjs");
   writeFileSync(isolated, readFileSync(script));
+  for (const helper of ["plan-lint-rules.mjs", "scope-classifier.mjs"]) {
+    writeFileSync(join(base, helper), readFileSync(join(skill, "scripts", helper)));
+  }
   const bad = join(base, "PLAN-missing-ecosystem.md");
   const text = readFileSync(join(fixture, "bad/PLAN.md"), "utf8");
   writeFileSync(bad, text.replace("## Tests", '## Tests\n\n- AC-1: `test/receipt.test.js` "checks receipt"'));
@@ -564,4 +567,49 @@ test("AC coverage diagnostics survive a missing optional ecosystem module", () =
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stdout, /^AC-4: maps to no scope path and no explicit test$/m);
   assert.doesNotMatch(result.stdout, /Container startup/);
+});
+
+test("Risk accepts rollback and flag notes but rejects a loose note", () => {
+  const risk = ["- concurrency: no because execution is serial", "- rollback: revert the change", "  then rerun the tests"];
+  assert.deepEqual(errs(plan({ body: { ...BODY, Risk: risk } })), []);
+  const file = join(base, "PLAN-risk.md");
+  writeFileSync(file, plan({ body: { ...BODY, Risk: [...risk, "loose note"] } }).replaceAll("\n", "\r\n"));
+  const result = spawnSync(process.execPath, [script, file, join(repo, "TASK.md"), "--repo", repo], { encoding: "utf8" });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /PLAN\.md '## Risk' holds only flag lines.*not one: loose note/);
+});
+
+test("TypeScript declarations do not require Data, while schema.ts does", () => {
+  for (const [path, required] of [["src/schema.d.ts", false], ["src/schema.d.mts", false], ["src/schema.d.cts", false], ["src/schema.ts", true]]) {
+    const scope = [...SCOPE, `  - path: ${path}`, "    new: true", "    criteria: [AC-1]"];
+    assert.equal(errs(plan({ scope })).some((e) => e.includes('## Data')), required);
+  }
+});
+
+test("scope warning counts a font and fixture script, excluding test, fixture data and generated source", () => {
+  const paths = ["assets/font.woff2", "tests/cart.test.js", "fixtures/cart.json", "fixtures/setup.js", "Migrations/CartModelSnapshot.cs", "Migrations/Cart.Designer.cs"];
+  const scope = paths.flatMap((path) => [`  - path: ${path}`, "    new: true", "    criteria: [AC-1]"]);
+  const many = Array.from({ length: 14 }, (_, i) => [`  - path: src/file-${i}.js`, "    new: true", "    criteria: [AC-1]"]).flat();
+  has(lint(plan({ scope: [...scope, ...many] }), TASK, { root: repo, cls: "COMPLEX" }), "scope: 16 code paths");
+});
+
+test("standalone scope warning falls back when the classifier or ecosystem data is missing", async () => {
+  const standalone = join(base, "standalone");
+  mkdirSync(standalone);
+  const scope = Array.from({ length: 16 }, (_, i) => [
+    `  - path: src/fallback-${i}.js`, "    new: true", "    criteria: [AC-1]",
+  ]).flat();
+  for (const [file, dependencies] of [
+    ["without-classifier.mjs", []],
+    ["without-data.mjs", ["scope-classifier.mjs", "ecosystems.mjs"]],
+  ]) {
+    const entry = join(standalone, file);
+    copyFileSync(script, entry);
+    for (const name of ["plan-lint-rules.mjs", ...dependencies]) {
+      copyFileSync(join(skill, "scripts", name), join(standalone, name));
+    }
+    const isolated = await import(pathToFileURL(entry).href);
+    has(isolated.lint(plan({ scope }), TASK, { root: repo, cls: "STANDARD" }),
+      'scope: 16 code paths (0 content or document paths are not counted) exceed the STANDARD limit of 15 (this validator cannot read the ecosystem data and counts a generated file, which the freeze does not, A455)');
+  }
 });
