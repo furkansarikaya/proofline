@@ -8,12 +8,13 @@
 // A project's own adapter script and the markdown adapter are never sent these operations (their contract is unchanged).
 // A393 (issue #378): `cli task-op` (taskOpCommand) sends the other operations a tracker task needs (create, edit, comments, cancel, reopen) through the same guarded door.
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { runTaskAdapter, userScript } from './adapters/index.mjs';
 import { STATUS_STATES, adapterArgs, bodyLabels, editByRecord, recordCreated, recordedKey, recordedSource, statusMapOf } from './adapters/lib.mjs';
 import { ledgerAppend } from './lock.mjs';
 import { isMcp, mcpSync, mcpTaskOp } from './mcpsource.mjs';
+import { samePath } from './pathin.mjs';
 import { runDir } from './runs.mjs';
 import { tmScaled } from './timeouts.mjs';
 
@@ -147,6 +148,49 @@ export function trackerSync(ctx, id, event, opt = {}) {
 export const TASK_OPS = Object.freeze(['create', 'edit', 'comments', 'cancel', 'reopen']);
 const TASK_OP_USAGE = 'usage: proofline-core cli task-op create <title> <body-file> [label,label...] | edit <ID> <title|-> <body-file|-> | comments <ID> | cancel <ID> | reopen <ID> [state]';
 
+/** Remove a recorded issue's draft only when its body names a direct file in a real slug directory. @param {Context} ctx @param {string} bodyFile @param {string} ref */
+function cleanupCreatedDraft(ctx, bodyFile, ref) {
+  const body = path.resolve(ctx.cwd, bodyFile);
+  const portable = body.split(path.sep).join('/');
+  const candidate = /^(.*)\/\.agents\/local\/task-author\/(.+)$/i.exec(portable);
+  if (!candidate) return;
+  const warn = () => ctx.err(`warning: ${ref}: the task-author draft could not be removed (linked, mismatched or inaccessible path)\n`);
+  const [slug, file, ...rest] = candidate[2].split('/');
+  if (bodyFile.split(/[/\\]/).includes('..') ||
+      !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(slug) || !file || rest.length > 0) {
+    warn();
+    return;
+  }
+
+  const draft = path.dirname(body);
+  try {
+    const main = ctx.sharedMain();
+    const dirs = ['.agents', '.agents/local', '.agents/local/task-author'];
+    const suppliedRoot = path.resolve(draft, '../../../..');
+    const expected = path.join(main, dirs[2], slug);
+    // The root may be reached by an alias. Every directory below it must be real.
+    if (![main, suppliedRoot].every((root) => dirs.every((dir) => lstatSync(path.join(root, dir)).isDirectory())) ||
+        !lstatSync(expected).isDirectory() || !lstatSync(draft).isDirectory() || !lstatSync(body).isFile() ||
+        !samePath(realpathSync.native(draft), realpathSync.native(expected)) ||
+        !samePath(realpathSync.native(body), path.join(realpathSync.native(expected), file))) {
+      warn();
+      return;
+    }
+
+    const hasSibling = readdirSync(draft, { recursive: true, withFileTypes: true }).some((entry) =>
+      entry.isFile() && entry.name.endsWith('.md') && entry.name !== 'check.md' &&
+      !samePath(path.join(entry.parentPath, entry.name), body));
+    if (hasSibling) {
+      rmSync(body);
+      ctx.err(`note: ${ref}: task-author draft folder kept for remaining draft bodies\n`);
+    } else {
+      rmSync(draft, { recursive: true });
+    }
+  } catch {
+    warn();
+  }
+}
+
 /**
  * `cli task-op` (A393, issue #378 AC-8, AC-9): the tracker operations a task needs beyond the lifecycle's, for a project whose tasks.adapter is github, gitlab, jira or
  * linear. `create` makes a new issue from the task author's text and prints `created <ID>` (no run exists yet: a failure exits 1 and names the cause); `edit`, `comments`,
@@ -191,6 +235,7 @@ export function taskOpCommand(ctx, args, opt = {}) {
     // A442: the issue proofline made here may be edited with no run (requireRunOrCreated); a record that cannot be written only costs that
     const local = ctx.config().get('local_state', 'on') !== 'off';
     if (!recordCreated(ctx.root, ctx.env, adapter, ref, local)) ctx.err(`warning: ${ref}: the record of the issues created here (.agents/local/tracker/created.tsv) was not written${local ? '' : ' (local_state is off)'}; an edit of ${ref} needs its run\n`);
+    else cleanupCreatedDraft(ctx, args[2], ref);
     ctx.out(`created ${ref}\n`);
     return 0;
   }

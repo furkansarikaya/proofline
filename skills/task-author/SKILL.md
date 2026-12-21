@@ -4,7 +4,7 @@ description: Turns a one-sentence request or an external issue (GitHub, Jira, Li
 license: MIT
 disable-model-invocation: true
 metadata:
-  version: "0.0.294"
+  version: "0.0.295"
 ---
 
 # task-author
@@ -46,7 +46,7 @@ Targets: `markdown` (default), `github`, `gitlab`, `jira`, `linear` (the last th
 
 ### 1. Resolve context
 
-Standalone: working files go to `.agents/local/task-author/<slug>/` (git-ignored; created on demand; nothing is written there when config `local_state: off`). The approved task itself is written to config `tasks.dir` (default `.agents/tasks`; for `github`, `jira`, `linear` the adapter decides, this skill only produces the text) - see step 6. In a run: the assignment names the file, normally `.agents/runs/<TASK-ID>/TASK.md`. Config `tasks.adapter` is the default target. Task id: from the assignment, the imported issue key, or `T-<slug>` standalone.
+Standalone: working files go to `.agents/local/task-author/<slug>/` (git-ignored; nothing is written there when config `local_state: off`). The approved task itself is written to config `tasks.dir` (default `.agents/tasks`; for `github`, `jira`, `linear` the adapter decides) - see step 6. In a run: the assignment names the file, normally `.agents/runs/<TASK-ID>/TASK.md`. Config `tasks.adapter` is the default target. Proofline deletes the draft once the issue exists. Task id: from the assignment, the imported issue key, or `T-<slug>` standalone.
 
 Resolve the template: `node <skill-dir>/scripts/validate-task.mjs --resolve-template <target> --root <project>` prints `.agents/templates/tasks/<target>.md` when it exists, else the bundled `assets/templates/<target>.md`.
 

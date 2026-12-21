@@ -29,6 +29,13 @@ test('agent.sh issue-create: allowed to the lead, refused to the task author, a 
   }
 });
 
+test('A477: the lead can create an issue from a task-author draft during a run', async () => {
+  const d = copyProject(withRun, base);
+  for (const command of ['issue-create', 'cli task-op create']) {
+    assert.equal(await pre(d, `sh .agents/scripts/agent.sh ${command} "Draft task" .agents/local/task-author/draft/body.md`, {}), null);
+  }
+});
+
 test('A442 (issue #460): the record of the issues proofline created is the control plane\'s; the hook refuses the lead\'s and a task author\'s write to it, with a run active and without', async () => {
   const d = copyProject(withRun, base);
   const f = '.agents/local/tracker/created.tsv';
