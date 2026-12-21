@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix (A477, issue 525). Proofline removes each task-author draft body after a built-in tracker confirms creation and the creation record is saved. Shared folders and path files stay until the last draft is created. Cleanup also works through a linked project root.
+
 ## 0.0.294 — 2026-12-16
 
 - Chore (A476): the time budget rows of `tests/ci/test-budgets.json` are derived again from CI artifacts after a one-off over-budget of a verifyclaims test (5811.7 ms over 5620 on the main push of 0.0.293); raise only, 33 numbers of 22 rows, no gate loosened.
