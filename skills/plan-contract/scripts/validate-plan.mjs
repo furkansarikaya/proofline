@@ -459,15 +459,17 @@ async function containerBudgetWarnings(plan, root) {
   const current = budgets.map((line) => /^\s*-\s*integration:\s*test (\d+) ms; suite (\d+) ms\s*$/.exec(line)).filter(Boolean).at(-1);
   const effective = current ? { test: Number(current[1]), suite: Number(current[2]) } : integrationBudget(root);
   let repo;
-  try { repo = realpathSync(root); } catch { return []; }
+  // Native realpaths use the filesystem's casing for both sides of the containment check.
+  try { repo = realpathSync.native(root); } catch { return []; }
   const out = [];
   for (const path of paths) {
-    if (isAbsolute(path) || path.split(/[\\/]/).includes("..")) continue;
-    const hints = ecosystems.filter((e) => e.test_budget_hints && e.fast_tests.files.some((glob) => path.endsWith(glob.slice(1))));
+    const normalized = path.replace(/\\/g, "/");
+    if (isAbsolute(normalized) || /^[A-Za-z]:/.test(normalized) || normalized.split("/").includes("..")) continue;
+    const hints = ecosystems.filter((e) => e.test_budget_hints && e.fast_tests.files.some((glob) => normalized.endsWith(glob.slice(1))));
     if (hints.length === 0) continue;
     let source;
     try {
-      const file = realpathSync(resolve(repo, path));
+      const file = realpathSync.native(resolve(repo, normalized));
       if (!file.startsWith(repo.endsWith(sep) ? repo : repo + sep)) continue;
       const info = statSync(file);
       if (!info.isFile() || info.size > 1024 * 1024) continue;
