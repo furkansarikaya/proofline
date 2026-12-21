@@ -29,7 +29,7 @@ Every number below has its source on [docs/proof.md](docs/proof.md), with what i
 
 ## Status
 
-Version 0.0.296 is an early release.
+Version 0.0.297 is an early release.
 It is not yet proven on real projects. In the newest end-to-end team runs (2026-11-16 to 18) no scenario passes in every run (TRIVIAL passed once and failed once on `900c2852`): one COMPLEX run reached DONE on `98f49400` (a single sample, FAIL 37/38 invariants, C-22 only) and STANDARD reached DONE with one unmet item (36 of 37); the other four scenarios were last run on `900c2852`, and the unmet items are recorded as accepted limits ([tests/e2e/README.md](tests/e2e/README.md)).
 Codex in real use: implementer (2026-10-23 to 25), reviewer plan, rules, tests (2026-11-29 to 30); security reviewer ran 2026-11-29 to 30, recorded only BLOCKED results; others not yet tried ([records](tests/e2e/README.md#codex-roles-in-real-use)). Codex roles run without the OS sandbox, like Claude; hooks are the guard, a tripwire not a boundary ([limits](docs/limits.md)).
 A cheap model follows the route poorly, most of all as lead; give it a base-level model ([roles](docs/concepts/roles.md#the-lead-model)).
@@ -107,7 +107,7 @@ clean, merge, insights                clean up, the only allowed merge, cost, fa
 retro [<batch-id|run-id>] [--since DATE]  read-only report of finished runs from their records and run archives (time, tokens, fix rounds, gate minutes, waits, approvals, resumed runs)
 ```
 
-Every command ends with `Next step: ...` ([details](docs/concepts/workflow.md#the-next-step)). More: [night mode](docs/concepts/night-mode.md), [task model and types](docs/guides/task-templates.md), [known issues and waivers](docs/concepts/gates.md#approvals), [risk signals](docs/concepts/gates.md#risk-signals) and [what tests each check](docs/concepts/testing.md), [UI craft](docs/concepts/design-surfaces.md#craft-by-visitor-mode), [product skills](docs/concepts/product.md), [configuration](docs/concepts/configuration.md), [project layout and ecosystems](docs/concepts/ecosystems.md), [process rules](docs/concepts/enforcement-layers.md#process-rules).
+Every command ends with `Next step: ...` ([details](docs/concepts/workflow.md#the-next-step)). More: [night mode](docs/concepts/night-mode.md), [task model and types](docs/guides/task-templates.md), [known issues and test waivers](docs/concepts/gates.md#approvals), [risk signals](docs/concepts/gates.md#risk-signals) and [what tests each check](docs/concepts/testing.md), [UI craft](docs/concepts/design-surfaces.md#craft-by-visitor-mode), [product skills](docs/concepts/product.md), [configuration](docs/concepts/configuration.md), [project layout and ecosystems](docs/concepts/ecosystems.md), [process rules](docs/concepts/enforcement-layers.md#process-rules).
 
 ## Documentation
 
@@ -118,6 +118,6 @@ Every command ends with `Next step: ...` ([details](docs/concepts/workflow.md#th
 
 ## Versioning and license
 
-Version **0.0.296**: full scope, not yet proven on real projects. Until 1.0.0, 0.0.x is fixes and 0.x.0 is new features or behaviour changes. See [CHANGELOG.md](CHANGELOG.md).
+Version **0.0.297**: full scope, not yet proven on real projects. Until 1.0.0, 0.0.x is fixes and 0.x.0 is new features or behaviour changes. See [CHANGELOG.md](CHANGELOG.md).
 
 MIT License, 2026 Furkan SARIKAYA. See [LICENSE](LICENSE). See [CONTRIBUTING.md](CONTRIBUTING.md) to contribute and [SECURITY.md](SECURITY.md) to report a vulnerability.

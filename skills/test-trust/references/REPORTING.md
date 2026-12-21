@@ -55,7 +55,7 @@ Must conform to [the schema](../schema/findings.schema.json). Shape:
 
 Rules:
 
-- `id`s are `F001`, `F002`, ... and stay stable across re-runs for the same finding.
+- `id`s are `F001`, `F002`, ... . In REVIEW_TESTS, lead with the category after the id (and any parenthesized remark). Waivers follow the cited test line, rule and category across wording and numbering changes.
 - `evidence[].path` and `diff_path` are relative to the output folder (`.agents/runs/<TASK-ID>/reviews/test-trust/tests/` or `.../qa/` in a run, `.agents/local/test-trust/<scope-slug>/` outside one) and must stay inside it (no absolute paths, no `..`). Every file cited must exist when the file is validated; once the raw evidence is deleted (`SKILL.md` "Output folder and lifetime") `"evidence_pruned": true` is set and the paths are history.
 - `observed` by kind:
   - flaky: `passes`, `fails`, `runs`, `stage` (`suite` or `isolated`), optional `timeouts` (counted in `fails`) and `seeds` (`passing`, `failing`).

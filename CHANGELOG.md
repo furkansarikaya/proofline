@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.297 — 2026-12-21
+
+- Fix (A480, issue 421). REVIEW_TESTS waivers follow the same test and finding category across reworded or renumbered reviews. A named rule still carries across rewording when the row has no leading category or code.
+
 ## 0.0.296 — 2026-12-21
 
 - Fix (A478, issue 526): refreeze requests scope approval for changed test exceptions and quotes the affected lines.
