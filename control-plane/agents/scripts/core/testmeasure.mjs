@@ -619,6 +619,24 @@ export function greenCommandRule(ctx, id) {
   const configuredTests = changed || pin === null ? [] : live; // a run without a pin accepts plan-listed commands only, so it must not be told to use the project test command; a message names the project test command only while it is still the pinned one
   const listed = new Set(stamped ? planVerificationCommands(ctx, id) : []);
   const legacy = new Set(stamped ? [] : reproduceAllowed(ctx, id));
+  const segments = greenChainSegments(ctx, listed);
+  const allowed = (/** @type {string} */ c) => (stamped ? pinned.has(cmdHash(c)) || listed.has(c) || segments.has(c) : legacy.has(c));
+  const refusal = (/** @type {string} */ c, tail = '', lead = '') => {
+    const doThis = lead + (configuredTests.length > 0 || (pinned.size > 0 && !changed && pin !== null)
+      ? `re-record GREEN with the project test command (${configuredTests.length > 0 ? configuredTests.map((t) => `\`${t}\``).join(' or ') : 'the commands.test the run started with'}) or a command the plan lists under ## Verification commands; no plan amendment is needed for that`
+      : "no test command is configured (commands.test) and the plan lists none for this command, so a plan amendment and a refreeze must list the narrow command that runs the new or changed tests in ## Verification commands");
+    const note = changed ? ` (commands.test changed since the run started${live.length > 0 ? ` to \`${live.join('` or `')}\`` : ''}; only the command the run started with counts)` : '';
+    return `the GREEN command \`${c}\` is neither an entry of the plan's ## Verification commands nor the configured test command (a configured build or lint command does not count: it does not run the new tests)${tail}${note}: ${doThis}`;
+  };
+  return { stamped, allowed, refusal };
+}
+
+// ---- the control plane's own GREEN (A358, issue 338 B9) ---------------------------------------------------------------------------------
+
+/** GREEN commands already admitted as standalone segments of listed chains.
+ * @param {Context} ctx @param {Iterable<string>} listed
+ */
+export function greenChainSegments(ctx, listed) {
   const chains = [...listed].map(verificationSegments).filter((parts) => parts.length > 0);
   const rows = chains.length === 0 ? [] : (ecosystemRows(ctx) ?? []);
   const prefixesFor = (/** @type {string} */ key) => rows.filter(([, field]) => field === key)
@@ -646,18 +664,8 @@ export function greenCommandRule(ctx, id) {
     const executable = words[0]?.split(/[\\/]/).at(-1);
     if (executable && !SHELL_INTERPRETERS.test(executable)) segments.add(candidate);
   }
-  const allowed = (/** @type {string} */ c) => (stamped ? pinned.has(cmdHash(c)) || listed.has(c) || segments.has(c) : legacy.has(c));
-  const refusal = (/** @type {string} */ c, tail = '', lead = '') => {
-    const doThis = lead + (configuredTests.length > 0 || (pinned.size > 0 && !changed && pin !== null)
-      ? `re-record GREEN with the project test command (${configuredTests.length > 0 ? configuredTests.map((t) => `\`${t}\``).join(' or ') : 'the commands.test the run started with'}) or a command the plan lists under ## Verification commands; no plan amendment is needed for that`
-      : "no test command is configured (commands.test) and the plan lists none for this command, so a plan amendment and a refreeze must list the narrow command that runs the new or changed tests in ## Verification commands");
-    const note = changed ? ` (commands.test changed since the run started${live.length > 0 ? ` to \`${live.join('` or `')}\`` : ''}; only the command the run started with counts)` : '';
-    return `the GREEN command \`${c}\` is neither an entry of the plan's ## Verification commands nor the configured test command (a configured build or lint command does not count: it does not run the new tests)${tail}${note}: ${doThis}`;
-  };
-  return { stamped, allowed, refusal };
+  return segments;
 }
-
-// ---- the control plane's own GREEN (A358, issue 338 B9) ---------------------------------------------------------------------------------
 
 /** The token of one content and one plan: the task patch, the plan-listed Verification commands and the plan-named tests (sorted). A `green-control` row of the sealed ledger carries it. @param {Context} ctx @param {string} id @param {string} patch */
 export function controlGreenToken(ctx, id, patch) {

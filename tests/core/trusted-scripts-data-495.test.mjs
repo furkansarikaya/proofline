@@ -186,7 +186,7 @@ describe('AC-3, AC-4: every reader of ecosystems.json in the core and the hook i
    */
   const READERS = /** @type {Record<string, [string, 'adds' | 'removes' | 'text', string]>} */ ({
     'adapters/claude/hooks/guards/write.mjs generatedPath rowsBesideScripts': ['generated_paths (a hand edit of a generated file is refused)', 'adds', 'main'],
-    'core/testmeasure.mjs greenCommandRule ecosystemRows': ['install_command_prefixes, install_command_launchers', 'removes', 'trusted'],
+    'core/testmeasure.mjs greenChainSegments ecosystemRows': ['install_command_prefixes, install_command_launchers', 'removes', 'trusted'],
     'core/advisory.mjs advisoryDefs ecosystemRowsOwn': ['advisory', 'removes', 'trusted'],
     'core/commandenv.mjs contextCommandEnvInfo coreDefinition': ['command_env', 'removes', 'core'],
     'core/commandenv.mjs contextCommandEnvInfo trustedDefinition': ['command_env', 'removes', 'trusted'],

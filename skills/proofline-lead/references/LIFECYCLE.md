@@ -126,7 +126,8 @@ One exception, by script (A392): an amendment that changes only free text (PLAN.
 Sibling tests, Risk, Assumptions, Test exceptions, Test review budget) is refrozen with
 `A refreeze <ID> <AMENDMENT> --rebind-qa`: the control plane compares TASK.md, the criterion ids and every
 other PLAN.md section with what the last freeze recorded, rewrites only the QA plan's `Plan sha256:` line and
-runs the coverage check above; any other change is refused and `qa` is dispatched again, as before.
+runs the coverage check above.
+For A484 additions only, `--rebind-qa` can keep RED and GREEN when dependency bullets name packages in the manifest diff or verification bullets list an existing GREEN segment after the install steps in a retained chain. Obtain plan approval for the amended hash in supervised runs. Any other change outside the A392 free-text sections is refused and QA is dispatched again, as before.
 Before that, `freeze` refuses a plan whose `## Contracts` lists an entry point that takes external input (HTTP
 endpoint, form handler, CLI argument, queue consumer, webhook) without a `## Validation` line for it:
 `- <entry point>: accepts <what>; limits <limits>; rejected at <where, server side>`.

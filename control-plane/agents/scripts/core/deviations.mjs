@@ -121,7 +121,7 @@ export function deviationCover(ctx, dir, rec, finding) {
       if (n > 0 && here <= n) return { question: d.question, answer: d.answer, reason: d.reason };
     }
   }
-  const loc = ((findingRows(ctx, rec).find((r) => r.split('|')[0] === finding) ?? '').split('|')[2] ?? '').replace(/ /g, '');
+  const loc = ((findingRows(ctx, rec).find((r) => r.split('|')[0] === finding) ?? '').split('|')[2] ?? '').trim();
   if (!loc.includes(':') || !isDesignDocPath(ctx, loc.slice(0, loc.lastIndexOf(':')))) return null;
   const dk = findingDesignKey(ctx, rec, finding);
   if (dk === '') return null;
@@ -180,7 +180,7 @@ export function designGaps(dir) {
       if (c.length < 4 || c[1] !== 'info') continue;
       const g = GAP_TEXT.exec(c[3]);
       if (g === null) continue;
-      out.push({ id: c[0].replace(/[^A-Za-z0-9_-]/g, ''), source: `results/${last}`, at: c[2].replace(/ /g, ''), what: oneLine(g[1]).slice(0, 200), reason: oneLine(g[2]).slice(0, 200) });
+      out.push({ id: c[0].replace(/[^A-Za-z0-9_-]/g, ''), source: `results/${last}`, at: c[2], what: oneLine(g[1]).slice(0, 200), reason: oneLine(g[2]).slice(0, 200) });
     }
   }
   return out;

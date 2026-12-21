@@ -21,6 +21,7 @@ const SITES = [
   ['issuecreate.mjs', 'task-author/scripts/validate-task.mjs', [BAD]],
   ['knowledge.mjs', 'llm-wiki/scripts/validate-wiki.mjs', [BAD]],
   ['qacorrect.mjs', 'qa-plan/scripts/validate-qa.mjs', [BAD]],
+  ['qarebind.mjs', 'exploit-proof/scripts/diff-manifests.mjs', [BAD]],
   ['record.mjs', 'visual-proof/scripts/lint-source.mjs', [BAD]],
   ['record.mjs', 'visual-proof/scripts/validate-visual.mjs', [BAD]],
   ['resultutil.mjs', 'proof-review/scripts/gate.mjs', [BAD]],

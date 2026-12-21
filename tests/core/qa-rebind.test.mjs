@@ -3,12 +3,14 @@
 // is not dispatched again only to change that line. The coverage check of verify-qa-plan still runs on the rebound file; a changed criterion or contract line, or a run with no record of what the QA plan
 // was derived from, is refused and the QA plan stays byte for byte as it was (Core invariant 6). Every case drives the real control plane in a copied project; no clock, no wait.
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { before, test } from 'node:test';
+import { run as runCore } from '../../control-plane/agents/scripts/proofline-core.mjs';
 import { ledgerAppend } from '../../control-plane/agents/scripts/core/lock.mjs';
-import { A, accepted, project, refused, rv, tsha } from '../lib/harness.mjs';
+import { A, accepted, approveAsUser, buildState, copyOf, newRepo, project, refused, rv, scaffold, tsha, useCoreRun, wclose, wev, wopen } from '../lib/harness.mjs';
 
+useCoreRun(runCore);
 const RUN = '.agents/runs/LC';
 const read = (/** @type {string} */ d, /** @type {string} */ f) => readFileSync(path.join(d, RUN, f), 'utf8');
 const ledger = (/** @type {string} */ d) => read(d, 'LEDGER.log');
@@ -43,6 +45,7 @@ test('A392: an amendment that changes only free text (Architecture, Risk) is ref
   assert.match(qaAfter, new RegExp(`^Plan sha256: ${plan}$`, 'm'));
   assert.equal(rv(d, 'freeze', 'qa_plan_sha256'), tsha(path.join(d, RUN, 'QA_PLAN.md')), 'the refreeze froze the rebound QA plan');
   assert.match(ledger(d), /event=qa-rebind .* detail=from=[0-9a-f]{64} to=[0-9a-f]{64}$/m);
+  assert.doesNotMatch(ledger(d), /event=qa-evidence-carry /, 'Risk changes do not carry worker evidence');
   assert.match(ledger(d), new RegExp(`event=qa-bind .* detail=plan=${plan} `), 'the refreeze records the new plan for a later rebind');
 });
 
@@ -120,4 +123,132 @@ test('A392: a QA plan that cites a plan no freeze recorded (a run frozen before 
   assert.deepEqual(readFileSync(q), ob);
   refused(A(d, ['refreeze', 'LC', '001.md', '--rebind']), 'an unknown flag', 'usage: agent.sh refreeze <ID> <AMENDMENT-FILE> [--rebind-qa]');
   refused(A(d, ['refreeze', 'LC', '001.md', '--rebind-qa'], { role: 'qa' }), 'a role that is not the lead', /lead|denied|requires/);
+});
+
+test('A484: manifest names and a standalone GREEN segment preserve the QA plan and worker evidence', () => {
+  const root = newRepo();
+  writeFileSync(path.join(root, 'package.json'), '{}\n');
+  cpSync(new URL('../../skills/exploit-proof', import.meta.url), path.join(root, '.agents/skills/exploit-proof'), { recursive: true });
+  const d = scaffold({ dir: root, cls: 'STANDARD', autonomy: 'supervised', scopeNamed: 'package.json',
+    planExtra: '\n## Verification commands\n- `npm ci && npm test`' });
+  ledgerAppend(path.join(d, RUN), 'lead', 'start', '-', 'PLANNED', 'task=tasks/LC.md adapter=markdown measure=1');
+  refused(A(d, ['freeze', 'LC'], { bind: true }), 'first supervised freeze needs approval', 'requires a plan approval');
+  approveAsUser(d, 'plan', 'approve plan');
+  accepted(A(d, ['freeze', 'LC']), 'first supervised freeze');
+  accepted(A(d, ['handoff', 'LC', 'IMPLEMENTING']), 'start implementation');
+  buildState(() => {
+    let w = wopen(d);
+    appendFileSync(path.join(d, 'impl_test.txt'), 'test: return the stored value\n');
+    wev(d, 'RED', 'fail');
+    wclose(d, w);
+    w = wopen(d);
+    appendFileSync(path.join(d, 'impl.txt'), 'return the stored value\n');
+    writeFileSync(path.join(d, 'package.json'), '{"dependencies":{"fixture-package":"1.0.0"}}\n');
+    accepted(A(d, ['worker-evidence', 'LC', 'GREEN', 'pass'], { role: 'implementer',
+      input: 'command: npm test\ntarget: impl.txt,impl_test.txt\ntest_durations: lookup returns the stored value=1\n' }), 'the frozen chain admits npm test');
+    wclose(d, w);
+  });
+  mkdirSync(path.join(d, RUN, 'amendments'), { recursive: true });
+  writeFileSync(path.join(d, RUN, 'amendments/001.md'), 'List the existing dependency and test step.\n');
+  const qa = read(d, 'QA_PLAN.md').replace(/^Plan sha256: .*$/m, '');
+  const planFile = path.join(d, RUN, 'PLAN.md');
+  const old = read(d, 'PLAN.md');
+  approveAsUser(d, 'plan', 'approve plan'); // leave an unused approval for the old bytes
+  const amendment = ['refreeze', 'LC', '001.md', '--rebind-qa'];
+  const narrow = old + '- `npm test`\n\n## Dependencies\n- fixture-package@1.0.0 — AC-1\n';
+  writeFileSync(planFile, narrow);
+  refused(A(d, amendment), 'old approval cannot cover the amended plan', 'requires a plan approval for this PLAN.md');
+  assert.equal(read(d, 'QA_PLAN.md').replace(/^Plan sha256: .*$/m, ''), qa);
+  assert.doesNotMatch(ledger(d), /event=qa-evidence-carry /);
+  const crlf = (/** @type {string} */ plan) => plan.replace('one storage map; no new module\n', 'one storage map; no new module\r\n');
+  for (const [label, changed, parts] of [
+    ...['npm run different', 'npm ci', 'npm test && npm run different'].map((cmd) =>
+      [cmd, old + '- `' + cmd + '`\n', 'PLAN.md ## Verification commands']),
+    ['package absent from manifest diff', old + '\n## Dependencies\n- other-package\n', 'PLAN.md ## Dependencies'],
+    ['package version differs from manifest diff', old + '\n## Dependencies\n- fixture-package@2.0.0 — AC-1\n', 'PLAN.md ## Dependencies'],
+    ['scope', narrow.replace('  - path: impl.txt', '  - path: new.txt\n    new: true'), 'PLAN.md ## Verification commands, PLAN.md ## Dependencies'],
+    ['criterion', narrow.replace('criteria: [AC-1]', 'criteria: [AC-2]'), 'the criterion ids of the PLAN.md scope, PLAN.md ## Verification commands, PLAN.md ## Dependencies'],
+    ['risk', narrow + '\n## Risk\n- rollback: revert\n', 'PLAN.md ## Verification commands, PLAN.md ## Dependencies'],
+    ['exception', narrow + '\n## Test exceptions\n- wait: impl_test.txt -- required for the test\n', 'PLAN.md ## Verification commands, PLAN.md ## Dependencies'],
+    ['tests', narrow + '\n## Tests\n- test the lookup\n', 'PLAN.md ## Verification commands, PLAN.md ## Dependencies'],
+    ['unknown section', narrow + '\n## Extra\n- additional requirements\n', 'PLAN.md ## Verification commands, PLAN.md ## Dependencies, PLAN.md ## Extra'],
+    ['CRLF in Architecture', crlf(narrow), 'PLAN.md ## Verification commands, PLAN.md ## Dependencies'],
+  ]) {
+    const run = copyOf(d);
+    writeFileSync(path.join(run, RUN, 'PLAN.md'), changed);
+    buildState(() => approveAsUser(run, 'plan', 'approve plan LC'));
+    refused(A(run, amendment), label, `qa rebind refused (A392): the amendment changes ${parts};`);
+    assert.equal(read(run, 'QA_PLAN.md'), read(d, 'QA_PLAN.md'), label);
+    assert.doesNotMatch(ledger(run), /event=qa-evidence-carry /, label);
+  }
+
+  const taskRun = copyOf(d);
+  writeFileSync(path.join(taskRun, RUN, 'PLAN.md'), narrow);
+  appendFileSync(path.join(taskRun, RUN, 'TASK.md'), '\nClarify the lookup task.\n');
+  approveAsUser(taskRun, 'plan', 'approve plan LC');
+  refused(A(taskRun, amendment), 'TASK.md change', 'qa rebind refused (A392): the amendment changes TASK.md;');
+
+  for (const [label, plan] of [['EVIDENCE.md change', narrow], ['CRLF-only change', crlf(old)]]) {
+    const run = copyOf(d);
+    writeFileSync(path.join(run, RUN, 'PLAN.md'), plan);
+    if (label === 'EVIDENCE.md change') {
+      const evidence = path.join(run, RUN, 'EVIDENCE.md');
+      writeFileSync(evidence, read(run, 'EVIDENCE.md').replace('# Evidence', '# Lookup evidence'));
+    }
+    approveAsUser(run, 'plan', 'approve plan LC');
+    accepted(A(run, amendment), label);
+    assert.doesNotMatch(ledger(run), /event=qa-evidence-carry /, label);
+    refused(A(run, ['verify-worker-evidence', 'LC']), label, 'missing valid RED+GREEN implementation evidence');
+  }
+
+  const later = copyOf(d);
+  const laterPlan = path.join(later, RUN, 'PLAN.md');
+  const previousQa = read(later, 'QA_PLAN.md');
+  writeFileSync(laterPlan, old.replace('one storage map; no new module', 'one storage map keyed by lookup'));
+  approveAsUser(later, 'plan', 'approve plan LC');
+  accepted(A(later, amendment), 'intervening architecture refreeze');
+  writeFileSync(path.join(later, RUN, 'QA_PLAN.md'), previousQa);
+  writeFileSync(laterPlan, narrow);
+  approveAsUser(later, 'plan', 'approve plan LC');
+  writeFileSync(path.join(later, RUN, 'amendments/002.md'), 'List the dependency and test step.\n');
+  refused(A(later, ['refreeze', 'LC', '002.md', '--rebind-qa']), 'QA cites a frozen plan older than the immediately previous one',
+    'qa rebind refused (A392): the amendment changes PLAN.md ## Verification commands, PLAN.md ## Dependencies;');
+
+  writeFileSync(planFile, narrow);
+  approveAsUser(d, 'plan', 'approve plan');
+  accepted(A(d, amendment), 'narrow additions with QA rebind');
+  assert.equal(read(d, 'QA_PLAN.md').replace(/^Plan sha256: .*$/m, ''), qa);
+  assert.match(ledger(d), /event=qa-evidence-carry /);
+  accepted(A(d, ['verify-worker-evidence', 'LC']), 'prior RED and GREEN still satisfy the handoff evidence check');
+});
+
+test('A484: an unstamped run cannot add a verification segment from a listed chain', () => {
+  const d = scaffold({ cls: 'STANDARD', planExtra: '\n## Verification commands\n- `npm ci && npm test`' });
+  assert.doesNotMatch(ledger(d), /event=start .*measure=1/);
+  mkdirSync(path.join(d, RUN, 'amendments'), { recursive: true });
+  writeFileSync(path.join(d, RUN, 'amendments/001.md'), 'List the test step.\n');
+  appendFileSync(path.join(d, RUN, 'PLAN.md'), '- `npm test`\n');
+  refused(A(d, ['refreeze', 'LC', '001.md', '--rebind-qa']), 'unstamped verification addition',
+    'qa rebind refused (A392): the amendment changes PLAN.md ## Verification commands;');
+  assert.doesNotMatch(ledger(d), /event=qa-evidence-carry /);
+});
+
+test('A484: a frozen QA binding without a narrow baseline requires QA for new verification steps', () => {
+  const d = scaffold({ cls: 'STANDARD', autonomy: 'supervised',
+    planExtra: '\n## Verification commands\n- `npm ci && npm test`\n## Verification commands' });
+  ledgerAppend(path.join(d, RUN), 'lead', 'start', '-', 'PLANNED', 'task=tasks/LC.md adapter=markdown measure=1');
+  refused(A(d, ['freeze', 'LC'], { bind: true }), 'first supervised freeze needs approval', 'requires a plan approval');
+  approveAsUser(d, 'plan', 'approve plan');
+  accepted(A(d, ['freeze', 'LC']), 'freeze the plan with duplicate headings');
+  accepted(A(d, ['handoff', 'LC', 'IMPLEMENTING']), 'start implementation');
+  assert.match(ledger(d), /event=qa-bind /);
+  assert.doesNotMatch(ledger(d), /event=qa-amend-base /, 'duplicate headings prevent recording a narrow baseline');
+  mkdirSync(path.join(d, RUN, 'amendments'), { recursive: true });
+  writeFileSync(path.join(d, RUN, 'amendments/001.md'), 'Consolidate the verification notes and list the test step.\n');
+  const consolidated = read(d, 'PLAN.md').replace('\n## Verification commands\nplanned\n', '\nplanned\n');
+  writeFileSync(path.join(d, RUN, 'PLAN.md'), consolidated + '- `npm test`\n');
+  approveAsUser(d, 'plan', 'approve plan LC');
+  refused(A(d, ['refreeze', 'LC', '001.md', '--rebind-qa']), 'missing narrow baseline',
+    'qa rebind refused (A392): the amendment changes PLAN.md ## Verification commands;');
+  assert.doesNotMatch(ledger(d), /event=qa-evidence-carry /);
 });

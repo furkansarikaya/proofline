@@ -6,13 +6,15 @@
 // SECRETS or SECURITY finding, an answer the user did not give, a question the control plane did not write or that was edited.
 import assert from 'node:assert/strict';
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { A, accepted, approveAsUser, buildState, cached, cleanEnv, codeKey, copyOf, gateStatus, must, rec, refused, say, scaffold, useCoreRun, wclose, wev, wopen } from '../lib/harness.mjs';
 import { frozen, implement, rrun } from './risk-s2-lib.mjs';
 import { run as runCore } from '../../control-plane/agents/scripts/proofline-core.mjs';
 
 import { Context } from '../../control-plane/agents/scripts/core/context.mjs';
-import { carriedWaiversForRows, findingWaiverKey } from '../../control-plane/agents/scripts/core/gates.mjs';
+import { carriedWaiversForRows, designLineKey, findingWaiverKey } from '../../control-plane/agents/scripts/core/gates.mjs';
 
 useCoreRun(runCore);
 const RUN = '.agents/runs/LC';
@@ -446,12 +448,12 @@ const DESIGNER = `${HEAD('designer')}| designer-3 | info | ${DOC}:2 | DESIGN GAP
 | designer-4 | info | design/UI.md:S2 | DESIGN GAP: the shortcut opens the panel below 820px; reason: needs a script | DESIGN.md rule 8 |
 | designer-5 | blocking | ${DOC}:2 | DESIGN GAP: not an info row; reason: never listed | - |\n`;
 /** A CRITICAL run at IMPLEMENTED whose scope holds the design document (written in the implementation window) next to impl.txt, built once per code and copied. */
-function designRun() {
-  return copyOf(cached(`a417-doc-${codeKey()}`, (work) => {
+function designRun(planted = false) {
+  return copyOf(cached(`a417-doc-${codeKey()}-${planted}`, (work) => {
     const d = scaffold({ cls: 'CRITICAL', scopeNamed: DOC });
     buildState(() => {
       let w = wopen(d); appendFileSync(`${d}/impl_test.txt`, 'test: lookup returns the stored value\n'); wev(d, 'RED', 'fail'); wclose(d, w);
-      w = wopen(d); appendFileSync(`${d}/impl.txt`, `${IMPL.join('\n')}\n`); writeFileSync(`${d}/${DOC}`, `${DOC_LINES.join('\n')}\n`); wev(d, 'GREEN', 'pass'); wclose(d, w);
+      w = wopen(d); appendFileSync(`${d}/impl.txt`, `${IMPL.join('\n')}\n`); writeFileSync(`${d}/${DOC}`, `${DOC_LINES.map((line, i) => planted && i === 1 ? 'PLANTED_SECRET=abc' : line).join('\n')}\n`); wev(d, 'GREEN', 'pass'); wclose(d, w);
       must(d, ['handoff', 'LC', 'IMPLEMENTED']);
     });
     cpSync(d, work, { recursive: true });
@@ -459,8 +461,8 @@ function designRun() {
   }));
 }
 /** The run with the two results written (they stand in the results folder as the record step writes them). */
-function gapRun() {
-  const d = designRun();
+function gapRun(planted = false) {
+  const d = designRun(planted);
   mkdirSync(`${d}/${RUN}/results`, { recursive: true });
   writeFileSync(`${d}/${RUN}/results/091-architect.result.md`, ARCH);
   writeFileSync(`${d}/${RUN}/results/092-designer.result.md`, DESIGNER);
@@ -536,4 +538,64 @@ test('A424 review round 2: a row filed as rule: security is never covered by an 
   refused(A(d, ['waive', 'LC', 'REVIEW_PLAN-1']), 'a rule: security row at an accepted design line', 'waive requires a specific --reason');
   assert.match(accepted(A(d, ['waive', 'LC', 'REVIEW_PLAN-2']), 'the design-mismatch row at the accepted line').out, /no approval was asked/);
   refused(A(d, ['ask', 'LC', '--deviations', 'REVIEW_PLAN-1', '--reason', REASON], { env: { CLAUDE_CODE_SESSION_ID: 's1' } }), 'a rule: security row asked as a deviation', 'is filed as rule: security: it is never a known deviation');
+});
+
+test('A484: a design deviation requires the captured acceptance and the accepted line content', () => {
+  for (const changed of [false, true]) {
+    const d = gapRun();
+    planRequest(d);
+    const finding = { REVIEW_PLAN: [`REVIEW_PLAN-1|blocking|${DOC}:2|C003: the no-result line is absent|traced`] };
+    if (changed) userAnswers(d, 'accept deviations');
+    record(d, finding);
+    if (changed) {
+      const lines = DOC_LINES.map((line, i) => i === 1 ? 'The updated design uses a different empty-state message.' : line);
+      buildState(() => {
+        must(d, ['handoff', 'LC', 'IMPLEMENTING']);
+        const w = wopen(d);
+        writeFileSync(`${d}/${DOC}`, `${lines.join('\n')}\n`);
+        wev(d, 'FIX', 'pass', { target: DOC });
+        wclose(d, w);
+        must(d, ['handoff', 'LC', 'IMPLEMENTED']);
+      });
+      record(d, finding);
+    }
+    refused(A(d, ['waive', 'LC', 'REVIEW_PLAN-1', '--reason', REASON]), 'no matching accepted design deviation', "needs the user's approval");
+  }
+  const d = gapRun(true);
+  planRequest(d);
+  userAnswers(d, 'accept deviations');
+  const scan = accepted(A(d, ['secret-scan', 'LC']), 'scan the accepted design line');
+  assert.ok(scan.out.includes(`SECRETS-1|blocking|${DOC}:2|`));
+  refused(A(d, ['request-approval', 'LC', 'waive:SECRETS-1']), 'an accepted design line cannot cover SECRETS', 'never waivable');
+});
+
+test('A484: a design path with spaces has its own line key', () => {
+  const line = 'Return focus to the visible trigger.';
+  const spaced = designLineKey('docs/design/Focus order.md:1', line);
+  assert.match(spaced, /^[0-9a-f]{40}$/);
+  assert.equal(spaced, designLineKey(' docs/design/Focus order.md:1 ', line));
+  assert.notEqual(spaced, designLineKey('docs/design/Focusorder.md:1', line));
+});
+
+test('A484: an open deviations question needs a reply separate from plan approval', (t) => {
+  const d = gapRun();
+  // The real hook uses the current second. Timestamp both fixture records earlier without waiting.
+  const date = t.mock.method(Date, 'now', () => 1_000_000);
+  try {
+    assert.match(buildState(() => planRequest(d)).out, /question 001: answer it apart from the plan approval/);
+  } finally {
+    date.mock.restore();
+  }
+  const answer = `${d}/${RUN}/questions/001.answer.md`;
+  const hook = fileURLToPath(new URL('../../adapters/claude/hooks/proofline-hook.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [hook, 'prompt', 'claude'], {
+    input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's1', cwd: d, prompt: 'approve plan, accept deviations' }),
+    env: cleanEnv({ CLAUDE_PROJECT_DIR: d, PROOFLINE_HOOK_APPROVE_BUDGET: '120' }), encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /approval recorded: LC plan/);
+  assert.match(result.stdout, /ignored approval reply segment: accept deviations \(the open question needs its own separate reply\)/);
+  assert.ok(!existsSync(answer));
+  userAnswers(d, 'accept deviations');
+  assert.ok(existsSync(answer));
 });

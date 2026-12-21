@@ -59,18 +59,21 @@ function kv(detail) {
 }
 
 /**
- * The plan hashes whose worker evidence still counts for the frozen plan (A403): the frozen one and every plan a chain of `sibling-scope` rows leads from to it. An empty set when the run is not frozen.
- * @param {Context} ctx @param {string} dir @returns {Set<string>}
+ * The plan hashes whose worker evidence still counts for the frozen plan (A403, A484): the frozen one and every plan a chain of `sibling-scope` rows leads from to it. An empty set when the run is not frozen.
+ * @param {Context} ctx @param {string} dir @param {boolean} [workerEvidence] include A484 evidence-only links @returns {Set<string>}
  */
-export function acceptedPlanHashes(ctx, dir) {
+export function acceptedPlanHashes(ctx, dir, workerEvidence = true) {
   const frozen = sectionValue(ctx, dir, 'freeze', 'plan_sha256');
   if (!/^[0-9a-f]{64}$/.test(frozen)) return new Set();
-  const rows = ledgerRows(ctx, dir, 'sibling-scope').map((r) => kv(r.detail));
+  const task = sectionValue(ctx, dir, 'freeze', 'task_sha256');
+  const rows = ledgerRows(ctx, dir, workerEvidence ? /^(sibling-scope|qa-evidence-carry)$/ : 'sibling-scope')
+    .map((r) => ({ event: r.event, fields: kv(r.detail) })).reverse();
   const out = new Set([frozen]);
   let cur = frozen;
   for (;;) {
-    const r = [...rows].reverse().find((x) => x.get('to') === cur);
-    const from = r?.get('from') ?? '';
+    const r = rows.find((x) => x.fields.get('to') === cur);
+    if (r?.event === 'qa-evidence-carry' && r.fields.get('task') !== task) break;
+    const from = r?.fields.get('from') ?? '';
     if (!/^[0-9a-f]{64}$/.test(from) || out.has(from)) break;
     out.add(from);
     cur = from;
@@ -91,7 +94,7 @@ export function siblingCover(ctx, id) {
     const summary = readBytes(`${sharedDirOf(ctx, 'batch')}/SUMMARY.md`) ?? '';
     if (tk.why === '' && tk.cls !== 'CRITICAL' && textLines(summary).includes(BATCH_SIBLING_COVER)) return `batch:${hashFile(`${sharedDirOf(ctx, 'batch')}/SUMMARY.md`).slice(0, 12)}`;
   }
-  const plans = acceptedPlanHashes(ctx, dir);
+  const plans = acceptedPlanHashes(ctx, dir, false);
   /** @type {Set<string>} */ const covered = new Set();
   let file = '';
   for (const r of ledgerRows(ctx, dir, /^approval(-request)?$/)) {
