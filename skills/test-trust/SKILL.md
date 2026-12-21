@@ -4,7 +4,7 @@ description: Audits how far a test suite can be trusted, using runnable evidence
 license: MIT
 disable-model-invocation: true
 metadata:
-  version: "0.0.295"
+  version: "0.0.296"
 ---
 
 # test-trust
@@ -99,6 +99,8 @@ These are stricter or more specific than the shared floor above; they stay.
 8. **The project's own test commands win** over ecosystem defaults. Record the file that proves each one.
 9. **Update the ledger after every step.** The ledger is the resume point and the audit trail. Every command goes into its Commands log with exit code and evidence path.
 10. **Never widen the scope on your own.** Audit only what the user chose (full mode) or what the diff determines (diff mode).
+
+For integration tests that start a container, plan for startup within the test budget. When an existing file listed in `## Tests` matches a container-library signature, the validator suggests a `## Test budgets` entry if the hint exceeds the effective integration budget. Only plan approval in supervised mode approves numbers in `## Test budgets`. Only the user’s scope approval approves lines in `## Test exceptions`.
 
 ## Before starting
 

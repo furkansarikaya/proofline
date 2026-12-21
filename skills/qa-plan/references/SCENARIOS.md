@@ -54,3 +54,7 @@ Rules: no scenario without a criterion; no category listed "for completeness"; i
 ## Regression surface
 
 Existing behaviour adjacent to the change that must keep working, each with the test or command that shows it today (run once in the baseline).
+
+## Container-backed integration tests
+
+For integration tests that start a container, plan for startup within the test budget. When an existing file listed in `## Tests` matches a container-library signature, the validator suggests a `## Test budgets` entry if the hint exceeds the effective integration budget. Only plan approval in supervised mode approves numbers in `## Test budgets`. Only the user’s scope approval approves lines in `## Test exceptions`.

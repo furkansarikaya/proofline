@@ -888,7 +888,7 @@ export function shown(line) {
  * section an explicit line. A line over the bound is refused (the request would not show it in full); the baseline text is display only (the ledger hash decides).
  * @param {Context} ctx @param {string} id @param {string} plan
  */
-function scopeExceptionRows(ctx, id, plan) {
+export function scopeExceptionRows(ctx, id, plan) {
   const now_ = exceptionLines(plan);
   if (now_.length > EXC_SHOW_LINES || now_.some((x) => x.length > EXC_SHOW_LINE)) fail(`PLAN ## Test exceptions has more than ${EXC_SHOW_LINES} lines or a line longer than ${EXC_SHOW_LINE} characters: the request could not show it in full, so none is made; shorten the section`);
   const base = exceptionsBaseLines(ctx, runDir(ctx, id));

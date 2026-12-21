@@ -7,12 +7,14 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
 import { A, accepted, approveAsUser, project, refused, say, toCodeDone, tsha } from '../lib/harness.mjs';
+import { Context } from '../../control-plane/agents/scripts/core/context.mjs';
+import { approvedMeasureTargets } from '../../control-plane/agents/scripts/core/evidencerepair.mjs';
 import { IMPLEMENTED, buildState, copyOf, project as legacyProject, scaffolded, stage } from './legacy-lib.mjs';
 
 const PLAN = '\n## Tests\n\n- AC-1: `impl_test.txt` "retries after the delay" — it retries (test_kind: unit)\n\n## Test budgets\n\n- unit: test 100 ms; suite 1000 ms\n\n## Test exceptions\n\n- wait: `tests/sleepy.test.js` -- a real child process signal is awaited here, no clock can fake it\n';
 const NEW = '- wait: `tests/other.test.js` -- a real child process signal is awaited here, nothing fakes it\n';
 const MEASURE = '- measure: "slow one" -- the runner reports no duration for this test, checked by hand\n';
-const REFUSAL = /adds or changes a line of PLAN\.md ## Test exceptions: that section justifies a real wait, a test over its budget or an unmeasured test and is frozen with the first plan; an amendment cannot change it \(awaiting the owner's decision whether the user may approve such a change\)\. Remove the change to the section/;
+const REFUSAL = /changes PLAN\.md ## Test exceptions: a scope approval for this PLAN\.md is required \('agent\.sh request-approval LC scope'\)/;
 const RUN = '.agents/runs/LC';
 
 const MANUAL = /** @type {const} */ ({ topology: 'orchestrated', cls: 'STANDARD', autonomy: 'manual', planExtra: PLAN });
@@ -30,7 +32,7 @@ const approved = (/** @type {string} */ d) => approveAsUser(d, 'scope', 'approve
 /** The PLAN.md text without its `## Test exceptions` section. @param {string} t */
 const withoutSection = (t) => t.replace(/\n## Test exceptions\n[^]*$/, '\n');
 
-test('a: an unapproved change (add, edit, removal) at a refreeze is refused with the A276 message', () => {
+test('a: an unapproved change (add, edit, removal) at a refreeze is refused with the scope approval route', () => {
   for (const edit of [(/** @type {string} */ t) => t + NEW, (/** @type {string} */ t) => t.replace('no clock', 'a clock'), withoutSection]) {
     const d = frozen(); amend(d);
     writeFileSync(plan(d), edit(readFileSync(plan(d), 'utf8')));
@@ -39,11 +41,28 @@ test('a: an unapproved change (add, edit, removal) at a refreeze is refused with
   }
 });
 
-test('b: a change approved by the user message is accepted, recorded with the approval, and consumed', () => {
+test('b: refreeze requests scope once and the approved amendment applies at measurement', () => {
   const d = frozen(); amend(d);
-  appendFileSync(plan(d), NEW);
-  approved(d);
+  const measurement = () => {
+    const launcher = path.join(d, '.agents/scripts/agent.sh');
+    const ctx = new Context({ env: { PATH: process.env.PATH ?? '' }, cwd: d, stdout: { write: () => true }, stderr: { write: () => true }, scriptPath: launcher }, launcher);
+    return approvedMeasureTargets(ctx, 'LC');
+  };
+  const exception = MEASURE.replace('"slow one"', '"retries after the delay"');
+  appendFileSync(plan(d), exception);
+  const refusedFreeze = refreeze(d);
+  refused(refusedFreeze, 'first attempt', '');
+  assert.match(refusedFreeze.text, REFUSAL);
+  assert.ok(refusedFreeze.out.includes(exception.trim()), refusedFreeze.text);
+  assert.deepEqual(measurement(), []);
+  refused(refreeze(d), 'same plan before approval', '');
+  const requests = readdirSync(path.join(d, RUN, 'approvals')).filter((n) => /^\d{3}-request-scope\.yaml$/.test(n));
+  assert.equal(requests.length, 1);
+  assert.ok(readFileSync(path.join(d, RUN, 'approvals', requests[0]), 'utf8').includes(tsha(plan(d))));
+  say(d, 'approve scope');
+  accepted(A(d, ['approve', 'LC', 'scope']), 'approve the refreeze request');
   accepted(refreeze(d), 'approved change');
+  assert.deepEqual(measurement(), ['retries after the delay']);
   assert.match(ledger(d), / event=test-exceptions [^\n]* detail=sha=[0-9a-f]{64} approval=\d{3}-scope\.yaml\n/);
   assert.match(readFileSync(path.join(d, RUN, 'approvals', approvals(d)[0]), 'utf8'), /consumed: "true"/);
   // the approved section is the new baseline: a later refreeze that leaves it alone needs no approval; a change again needs a new one
@@ -51,6 +70,21 @@ test('b: a change approved by the user message is accepted, recorded with the ap
   accepted(refreeze(d, '002.md'), 'a refreeze that leaves the approved section alone');
   amend(d, '003.md'); addLine(d, MEASURE);
   const r = refreeze(d, '003.md'); refused(r, 'second change without a new approval', ''); assert.match(r.text, REFUSAL);
+});
+
+test('supervised refreeze requests plan and scope together for an exceptions-only amendment', () => {
+  const d = project({ ...MANUAL, autonomy: 'supervised' });
+  approveAsUser(d, 'plan', 'approve plan');
+  accepted(A(d, ['freeze', 'LC'], { bind: true }), 'supervised freeze');
+  amend(d);
+  appendFileSync(plan(d), NEW);
+  const r = refreeze(d);
+  refused(r, 'supervised amendment without approvals', 'plan approval and the scope approval');
+  assert.ok(r.out.includes(NEW.trim()), r.text);
+  assert.match(r.out, /approve plan, approve scope/);
+  refused(refreeze(d), 'supervised retry without approvals', '');
+  const requests = readdirSync(path.join(d, RUN, 'approvals')).filter((n) => /^\d{3}-request-(plan|scope)\.yaml$/.test(n));
+  assert.equal(requests.filter((n) => readFileSync(path.join(d, RUN, 'approvals', n), 'utf8').includes(tsha(plan(d)))).length, 2);
 });
 
 test('e: removing the whole section is a change; with the user\'s approval it is accepted and the new baseline is empty', () => {
