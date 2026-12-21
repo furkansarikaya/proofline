@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.295 — 2026-12-21
+
 - Fix (A477, issue 525). Proofline removes each task-author draft body after a built-in tracker confirms creation and the creation record is saved. Shared folders and path files stay until the last draft is created. Cleanup also works through a linked project root.
 
 ## 0.0.294 — 2026-12-16
