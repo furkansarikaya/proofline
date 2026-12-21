@@ -1,9 +1,9 @@
 // @ts-check
 // A424 (issue 421 AC-4, AC-5): the shipped list of finding rule ids. A reviewer, security reviewer or QA result writes one id from this list on every blocking row, as the evidence
 // segment `rule: <id>` (beside `scan:`, `instances:` and the edge-case marks of A423); `submit` refuses a blocking row without one. The id is the mechanical part of a finding's waiver key
-// (gates.mjs findingWaiverKey): a reworded finding with the same gate, file, cited line content and rule id keeps the user's waiver; another rule id on the same line is a new finding.
+// (gates.mjs findingWaiverKey): a reworded finding with the same gate, file, cited line content, rule id and any recognized code keeps the user's waiver. A different rule id makes it a new finding. A `security` row has no key.
 // `other` is allowed but carries nothing (the key then keeps the finding's words, as before). The list is small on purpose: an id names a CLASS of problem, so two different problems on
-// one line rarely share one; when they do, the count rule of A414 still asks again for the extra one.
+// one line rarely share one; when they do, the count rule of A414 asks again for the entire group if more findings share the key than were waived.
 
 /** id -> what a finding of it says. */
 export const FINDING_RULES = /** @type {const} */ ({

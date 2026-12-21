@@ -11,6 +11,9 @@ import { A, accepted, approveAsUser, buildState, cached, cleanEnv, codeKey, copy
 import { frozen, implement, rrun } from './risk-s2-lib.mjs';
 import { run as runCore } from '../../control-plane/agents/scripts/proofline-core.mjs';
 
+import { Context } from '../../control-plane/agents/scripts/core/context.mjs';
+import { carriedWaiversForRows, findingWaiverKey } from '../../control-plane/agents/scripts/core/gates.mjs';
+
 useCoreRun(runCore);
 const RUN = '.agents/runs/LC';
 // The lines the GH-48 findings cite, one per line of the fixture file (DocsSearch.astro:22/36/37/44 and docs.css:814/842/966 of proofline-site), and the test lines (guards.test.mjs:489,
@@ -293,6 +296,78 @@ test('review round 2 probe: a sequential finding id is no rule code, so a waiver
   assert.equal(gateStatus(d, 'REVIEW_TESTS'), 'fail', 'another category under the same sequential id took the waiver');
   buildState(() => rec(d, 'REVIEW_TESTS', 'FAIL', ['REVIEW_TESTS-1|blocking|impl_test.txt:2|F004 over_budget, confirmed (waived by the user): 2377.392 ms|e']));
   assert.equal(gateStatus(d, 'REVIEW_TESTS'), 'waived', 'the same id and category, reworded, lost the waiver');
+});
+
+test('A480: REVIEW_TESTS waiver follows the same test and category through rewording and renumbering', () => {
+  const d = implemented();
+  const row = (id, line, wording, rule = 'test-slow') =>
+    `REVIEW_TESTS-${id}|blocking|impl_test.txt:${line}|${wording}|e${rule ? `; rule: ${rule}` : ''}`;
+  record(d, { REVIEW_TESTS: [row(5, 2, 'F005: over_budget: measured above budget')] });
+  waiveByUser(d, ['REVIEW_TESTS-5']);
+  const asked = requests(d);
+  const script = `${d}/.agents/scripts/proofline-core.mjs`;
+  const ctx = new Context({ env: cleanEnv(), cwd: d, scriptPath: script, stdout: { write() {} }, stderr: { write() {} } }, script);
+  const dir = `${d}/${RUN}`;
+  const recordPath = () => `${dir}/gates/${readdirSync(`${dir}/gates`).filter((name) => name.endsWith('-REVIEW_TESTS.yaml')).sort().at(-1)}`;
+  const originalKey = findingWaiverKey(ctx, recordPath(), 'REVIEW_TESTS-5');
+  assert.ok(originalKey);
+  for (const prefix of ['F005 (the earlier REVIEW_TESTS-5, same row, not a new defect):', 'F003:']) {
+    record(d, { REVIEW_TESTS: [row(3, 2, `${prefix} over_budget: still exceeds the limit`)] });
+    assert.equal(findingWaiverKey(ctx, recordPath(), 'REVIEW_TESTS-3'), originalKey, prefix);
+    assert.equal(gateStatus(d, 'REVIEW_TESTS'), 'waived', prefix);
+    refused(A(d, ['request-approval', 'LC', 'waive:REVIEW_TESTS-3']), prefix, 'no open blocking finding');
+  }
+  assert.equal(requests(d), asked);
+  for (const negative of [
+    row(3, 2, 'F003: real_wait: timer delay'),
+    row(3, 3, 'F003: over_budget: a different test'),
+    row(3, 2, 'F003: exceeds the limit (over_budget)'),
+    row(3, 2, 'F003: over_budget: security finding', 'security'),
+  ]) {
+    record(d, { REVIEW_TESTS: [negative] });
+    assert.equal(gateStatus(d, 'REVIEW_TESTS'), 'fail', negative);
+  }
+  assert.equal(findingWaiverKey(ctx, recordPath(), 'REVIEW_TESTS-3'), '', 'security rule has no key');
+
+  const fp = must(d, ['fingerprint', 'LC']).out.trim();
+  const rows = [row(3, 2, 'F003: over_budget: the same issue').split('|').slice(1).join('|')];
+  assert.ok(carriedWaiversForRows(ctx, dir, 'REVIEW_TESTS', 'tests', fp, rows)[0]);
+  assert.deepEqual(carriedWaiversForRows(ctx, dir, 'REVIEW_TESTS', 'rules', fp, rows), ['']);
+  for (const gate of ['REVIEW_RULES', 'SECRETS', 'SECURITY']) {
+    assert.deepEqual(carriedWaiversForRows(ctx, dir, gate, 'tests', fp, rows), ['']);
+  }
+
+  record(d, { REVIEW_TESTS: [row(6, 2, 'F005: a unit mutant survived: lookup returned an empty value (hollow)', 'test-weak')] });
+  waiveByUser(d, ['REVIEW_TESTS-6']);
+  const survivorKey = findingWaiverKey(ctx, recordPath(), 'REVIEW_TESTS-6');
+  assert.ok(survivorKey);
+  const repeat = 'F003: a unit mutant survived: the test ignored the returned value (hollow)';
+  record(d, { REVIEW_TESTS: [row(7, 2, repeat, 'test-weak')] });
+  assert.equal(gateStatus(d, 'REVIEW_TESTS'), 'waived', 'reworded survivor keeps its waiver');
+  record(d, { REVIEW_TESTS: [row(7, 2, repeat, 'test-slow')] });
+  assert.equal(gateStatus(d, 'REVIEW_TESTS'), 'fail', 'a different rule does not inherit the survivor waiver');
+
+  const keyFor = (wording, rule) => {
+    record(d, { REVIEW_TESTS: [row(8, 2, wording, rule)] });
+    return findingWaiverKey(ctx, recordPath(), 'REVIEW_TESTS-8');
+  };
+  const codeKey = keyFor('R002: original wording', 'test-weak');
+  assert.ok(codeKey);
+  assert.equal(keyFor('R002: revised wording', 'test-weak'), codeKey);
+  assert.notEqual(keyFor('C003: revised wording', 'test-weak'), codeKey);
+
+  for (const prefix of ['F005 (x:', 'F005 (a (b)):', 'F005 (a) (b)']) {
+    const wording = `${prefix} over_budget`;
+    assert.equal(keyFor(wording, 'test-weak'), survivorKey, prefix);
+    const wordsKey = keyFor(wording, '');
+    assert.ok(wordsKey, prefix);
+    assert.notEqual(wordsKey, keyFor(`${wording}: revised wording`, ''), prefix);
+  }
+
+  record(d, { REVIEW_TESTS: [row(6, 2, 'over_budget: exceeded the CI limit', 'other')] });
+  waiveByUser(d, ['REVIEW_TESTS-6']);
+  record(d, { REVIEW_TESTS: [row(7, 2, 'over_budget: over the CI limit', 'other')] });
+  assert.equal(gateStatus(d, 'REVIEW_TESTS'), 'fail', 'other depends on wording');
 });
 
 // ---- issue 410 AC-3: a visual-proof entry waived at the QA gate is carried to the VERIFY gate (A417) -----------------------------------------------------------------

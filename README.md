@@ -107,7 +107,7 @@ clean, merge, insights                clean up, the only allowed merge, cost, fa
 retro [<batch-id|run-id>] [--since DATE]  read-only report of finished runs from their records and run archives (time, tokens, fix rounds, gate minutes, waits, approvals, resumed runs)
 ```
 
-Every command ends with `Next step: ...` ([details](docs/concepts/workflow.md#the-next-step)). More: [night mode](docs/concepts/night-mode.md), [task model and types](docs/guides/task-templates.md), [known issues and waivers](docs/concepts/gates.md#approvals), [risk signals](docs/concepts/gates.md#risk-signals) and [what tests each check](docs/concepts/testing.md), [UI craft](docs/concepts/design-surfaces.md#craft-by-visitor-mode), [product skills](docs/concepts/product.md), [configuration](docs/concepts/configuration.md), [project layout and ecosystems](docs/concepts/ecosystems.md), [process rules](docs/concepts/enforcement-layers.md#process-rules).
+Every command ends with `Next step: ...` ([details](docs/concepts/workflow.md#the-next-step)). More: [night mode](docs/concepts/night-mode.md), [task model and types](docs/guides/task-templates.md), [known issues and test waivers](docs/concepts/gates.md#approvals), [risk signals](docs/concepts/gates.md#risk-signals) and [what tests each check](docs/concepts/testing.md), [UI craft](docs/concepts/design-surfaces.md#craft-by-visitor-mode), [product skills](docs/concepts/product.md), [configuration](docs/concepts/configuration.md), [project layout and ecosystems](docs/concepts/ecosystems.md), [process rules](docs/concepts/enforcement-layers.md#process-rules).
 
 ## Documentation
 

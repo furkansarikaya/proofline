@@ -107,6 +107,11 @@ design line (asked by name every round); SECRETS and SECURITY are never carried.
 performance, contract, visual, config, and exploit-proof's findings and dependency tables) write the id on the rows
 they print.
 
+For REVIEW_TESTS (A480), lead with the category after any sequential id and parenthesized remark.
+The key uses the category with the rule id and ignores the sequential number. Without a category
+or recognized code, a shipped rule id stands alone. The wording decides for `other` or when
+both the rule id and recognized code are absent.
+
 ### Narrower edge cases and sufficiency lines (A423)
 
 In a fix round a reviewer may mark a blocking row in its evidence with `edge_of: <ID>; data_loss: no` (a narrower

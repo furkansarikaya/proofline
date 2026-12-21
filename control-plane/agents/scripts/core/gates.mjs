@@ -569,11 +569,22 @@ export function findingKey(ctx, fp, loc0, txt) {
   return `${path0}~${blobId(wordsOf(txt)).slice(0, 12)}`;
 }
 
-/** The leading rule or category code of a finding's text (A414): the first `R002`, `C003`, `F004`, `N3` (one to three capitals and one to four digits, the first of a `C003/C004` list), else a leading test-trust category (`over_budget`, `real_wait`, ...); '' when the text starts with neither. @param {string} txt */
-export function findingCode(txt) {
+/**
+ * Return a leading rule or criterion code such as `R002` or `C003` (the first of a slash-separated list),
+ * a leading test-trust category, or an empty string. Outside REVIEW_TESTS a sequential id forms a
+ * code with the category immediately after it. REVIEW_TESTS drops that id and skips separators and
+ * at most one flat parenthesized remark before reading the category (A480).
+ * @param {string} txt @param {boolean} [testReview]
+ */
+export function findingCode(txt, testReview = false) {
   const t = txt.replace(/^[ \t]+/, '');
   const cat = /^(over_budget|real_wait|clock_not_injected|not_measured|hollow|slow|flaky_[a-z_]+)(?![A-Za-z0-9_])/;
   const m = /^([A-Z]{1,3})([0-9]{1,4})(?![A-Za-z0-9])/.exec(t);
+  if (testReview) {
+    if (m && !SEQUENTIAL_ID.test(m[1])) return m[0];
+    const clause = t.slice(m?.[0].length ?? 0).replace(/^[ \t:,-]*(?:\([^()\r\n]*\)[ \t:,-]*)?/, '');
+    return cat.exec(clause)?.[1] ?? '';
+  }
   if (m) {
     // review round 2: F, S and N ids are a review's own sequential finding numbers (they restart at F001 every review, test-trust DIFF.md), not rules: such an id is a code
     // only together with the category word right after it (`F004 over_budget`); without one there is no code
@@ -591,9 +602,10 @@ const SEQUENTIAL_ID = /^[FSN]$/;
  * `finding_waiver_key RECORD FINDING-ID`: the persistent identity of a finding, so that a waiver follows the finding and not the gate record; empty when
  * no order can be told (the waiver then binds the record only, the safe side). A414 (issues 409 and 410): the gate, its focus, the file, the content of the cited
  * line or of every line of a cited range (trimmed; not its number: an edit above it keeps the key), the place of that content among equal (trimmed) contents of the file,
- * and the finding's leading rule or category code (`findingCode`): the reviewer's wording and the finding id change between rounds, its code does not. A finding with no
- * code keeps its words in the key (as before A414), so a reworded finding without a code is asked again; text only narrows a match, never widens it. A finding with no
- * readable, non-blank line or range of a file has no key. @param {Context} ctx @param {string} rec @param {string} fid
+ * and the shipped rule id and any leading code. For REVIEW_TESTS, `other` uses the finding's words.
+ * Words also supply the fallback when the finding has neither a shipped rule id nor a recognizable
+ * code. A finding filed as `security` or without a readable, non-blank line or range has no key.
+ * @param {Context} ctx @param {string} rec @param {string} fid
  */
 export function findingWaiverKey(ctx, rec, fid) {
   return ctx.once(`waiver-key:${rec}:${hashOnce(ctx, rec)}:${fid}`, () => {
@@ -629,8 +641,12 @@ function rowWaiverKey(ctx, gate, fc, fp, row) {
   // (`F004 over_budget` and `F004 real_wait` are both test-slow); `other` carries nothing (the words decide); `security` has no key: such a row is asked every round
   const rule = findingRuleId(cols.slice(4).join('|')).id;
   if (rule === 'security') return '';
-  const code = findingCode(cols[3] ?? '');
-  const what = rule !== '' && rule !== 'other' ? `rule ${rule}${code !== '' ? ` code ${code}` : ''}` : code !== '' ? `code ${code}` : `words ${wordsOf(cols[3] ?? '')}`;
+  const testReview = gate === 'REVIEW_TESTS';
+  const code = testReview && rule === 'other' ? '' : findingCode(cols[3] ?? '', testReview);
+  const detail = code !== '' ? `code ${code}` : `words ${wordsOf(cols[3] ?? '')}`;
+  const what = rule !== '' && rule !== 'other'
+    ? `rule ${rule}${code !== '' ? ` ${detail}` : ''}`
+    : detail;
   return blobId(`${gate}\t${fc === '' ? '-' : fc}\t${p}@${blobId(content).slice(0, 12)}\t${ord}\t${what}\n`);
 }
 

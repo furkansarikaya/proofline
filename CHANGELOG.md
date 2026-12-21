@@ -6,6 +6,7 @@
 
 - Fix (A478, issue 526): refreeze requests scope approval for changed test exceptions and quotes the affected lines.
 - Added (A479, issue 527): the plan validator suggests a budget for listed tests that reference a known container library when the hint exceeds the effective integration budget.
+- Fix (A480, issue 421). REVIEW_TESTS waivers follow the same test and finding category across reworded or renumbered reviews. A named rule still carries across rewording when the row has no leading category or code.
 
 ## 0.0.295 — 2026-12-21
 
