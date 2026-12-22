@@ -132,6 +132,15 @@ test('A416 (issue 408 AC-6): the lead\'s Write under .agents/local/scratch/ in a
     const r = await runHook('node', d, 'pretool', { hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: `${d}/${rel}`, content: 'x\n' } }, { env: { TMPDIR: PINNED_TMPDIR } });
     return r.stdout === '' ? null : /** @type {string} */ (JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason);
   };
+  for (const runtime of /** @type {const} */ (['claude', 'codex'])) {
+    const delivery = await runHook('node', d, 'pretool', {
+      hook_event_name: 'PreToolUse', tool_name: 'Write',
+      tool_input: { file_path: `${d}/.agents/local/deliver/LC/COMMIT_MSG`, content: 'x\n' },
+    }, { runtime, env: { TMPDIR: PINNED_TMPDIR } });
+    const verdict = JSON.parse(delivery.stdout).hookSpecificOutput;
+    assert.equal(verdict.permissionDecision, 'deny');
+    assert.match(verdict.permissionDecisionReason, /A trailer rule needs no action \(A224\).*agent.sh deliver-plan LC --message <one line>/);
+  }
   const why = await write('.agents/local/scratch/plan-head.md');
   assert.ok(why, 'refused');
   const m = /Instead: scratch files go to (\S+); PLAN\.md is written with one Write call on its literal path (\S+)$/.exec(why);

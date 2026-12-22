@@ -79,3 +79,6 @@ export function trailerFromConfig(config) {
 export function composeCommitMessage(line, trailers) {
   return trailers.length === 0 ? `${line}\n` : `${line}\n\n${trailers.join('\n')}\n`;
 }
+
+export const TRAILER_SETTLED_SHORT = 'Trailer settled by A224 (no edit, question or park).';
+export const TRAILER_SETTLED = 'The trailer is settled (A224) and is no separate question. The delivery approval still applies. Commit exactly this message. If a session or project rule asks for another trailer or for none, do not edit, ask or park for it. Name the difference in the final report. The user changes git.commit_trailer.';

@@ -2,6 +2,7 @@
 // `next`: the deterministic next step of a run (agent.sh 6878-7062). The state machine reads the records once (RUN.yaml, the gate records,
 // the ledger, the plan), asks the shared library for the gate states and prints the `task=`, `state=`, `handoff=`, `next=`, `reason=`,
 // `note=`, `missing_step=`, `finding=` and `fix_path=` lines the lead and the hooks parse. It removes stale dispatch markers like the shell.
+import { TRAILER_SETTLED_SHORT } from './committrailer.mjs';
 import { worktreeConfigNote } from './configmain.mjs';
 import { advisoryDue } from './advisory.mjs';
 import { buildRecord } from './buildrecord.mjs';
@@ -265,7 +266,7 @@ export function batchMember(ctx, id) {
 /** `batch_continue_note` after `batch_member`. @param {Context} ctx @param {string} id */
 function batchContinueNote(ctx, id) {
   if (!batchMember(ctx, id)) return '';
-  return `note=BATCH (A200): ${id} belongs to the approved batch. Do NOT stop at this state and do NOT hand the user a "Next step"; write ONE status line ("${id}: <state>, <what runs now>, next: <task>") and go on: finish the knowledge step (never ask where a note goes: agent.sh knowledge-done ${id} with no page records the safe default and a suggestion to the user, A291), the report and DONE, then agent.sh batch-next (its NEXT: deliver covers the delivery with batch-cover, never a question). During a wait of a minute or more (a CI run, a dispatch) write one status line, then wait.\n`;
+  return `note=BATCH (A200): ${id} belongs to the approved batch. Do NOT stop at this state and do NOT hand the user a "Next step"; write ONE status line ("${id}: <state>, <what runs now>, next: <task>") and go on: finish the knowledge step (never ask where a note goes: agent.sh knowledge-done ${id} with no page records the safe default and a suggestion to the user, A291), the report and DONE, then agent.sh batch-next (its NEXT: deliver covers the delivery with batch-cover, never a question). ${TRAILER_SETTLED_SHORT} During a wait of a minute or more (a CI run, a dispatch) write one status line, then wait.\n`;
 }
 
 /** The first open question of a run as `<N>: <its first line>` (backticks dropped, 120 bytes at most), or ''. @param {Context} ctx @param {string} d */

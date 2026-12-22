@@ -14,7 +14,7 @@ import { now } from './clock.mjs';
 import { ProoflineError, fail } from './errors.mjs';
 import { approvalExample, approvalsDirOf, findApproval, kindSlug, safeStateFile } from './approvals.mjs';
 import { approvalTarget, consumeApproval, forgetFiles, nextNum, requireLead } from './approve.mjs';
-import { MAX_TRAILER_LINES, composeCommitMessage, trailerFromConfig } from './committrailer.mjs';
+import { MAX_TRAILER_LINES, TRAILER_SETTLED, composeCommitMessage, trailerFromConfig } from './committrailer.mjs';
 import { CI_WARN, ciAbsent, ciCheckResult, ciTaskCommandText } from './commands/checks.mjs';
 import { tmScaled } from './timeouts.mjs';
 import { lessonText } from './lessons.mjs';
@@ -59,7 +59,7 @@ const batchDir = (ctx) => `${ctx.sharedMain()}/.agents/local/batch`;
 const isDirP = (/** @type {string} */ p) => existsSync(p);
 
 /** The first `KEY: ` line of a summary, without the key (`sed -n "s/^KEY: //p" | head -1`). @param {string[]} lines @param {string} key */
-function sumVal(lines, key) {
+export function sumVal(lines, key) {
   const pre = `${key}: `;
   for (const l of lines) if (l.startsWith(pre)) return l.slice(pre.length);
   return '';
@@ -479,6 +479,7 @@ export function deliverPlan(ctx, id, rest) {
   // the whole message, as git commit -F records it; message_sha256 above covers every line of it, and this summary is what the approval hash covers
   s += `trailers: ${trailer.source}${trailer.lines.length > 0 ? ` (${trailer.lines.length} line${trailer.lines.length === 1 ? '' : 's'}, added by the control plane from git.commit_trailer or its default)` : ' (none)'}\n`;
   s += `commit message, exactly as committed:\n${fullMessage.replace(/\n$/, '').split('\n').map((l) => (l === '' ? '  |' : `  | ${l}`)).join('\n')}\n`;
+  const messageEnd = s.length;
   s += `\nchanged paths (the commit):\n${(paths.length > 0 ? paths : ['  none (nothing to commit; HEAD is pushed as it is)']).map((l) => `  ${l}`).join('\n')}\n`;
   if (td !== '') s += `task file: the commit step moves it to done/ (${tdOld} -> ${tdNew}) and sets its Status to done, inside the commit and so inside the pull request\n`;
   s += `changed by the knowledge step:\n${(kn !== '' ? kn.split('\n') : ['none']).map((l) => `  ${l}`).join('\n')}\n`;
@@ -524,7 +525,8 @@ export function deliverPlan(ctx, id, rest) {
     ctx.forget('file:');
     ledgerIf(ctx, id, 'approval-request', '-', '-', `${k} bound=${fp} delivery=${h}`);
   }
-  ctx.out(s);
+  // The guidance is for the lead. The persisted summary is the approval record.
+  ctx.out(`${s.slice(0, messageEnd)}${TRAILER_SETTLED}\n${s.slice(messageEnd)}`);
   ctx.out(`\nQUESTIONS:\n1. Approve the delivery of ${id} exactly as shown above (${steps})?\n   options: approve | reject\n   accepted answers: "approve delivery" | ${approvalExample('delivery')} (no other word: anything else approves nothing and the question is asked again)\n   recommended: none (the user decides)\n   why: the one reply records one approval per step, each bound to content ${fp} and this summary (sha256 ${h}); if anything changes before a step the chain stops and the summary is asked again\n`);
   return 0;
 }
@@ -1342,6 +1344,7 @@ export function deliverStep(ctx, id, step, prArg) {
   const pv = pvOf(ctx);
   switch (step) {
     case 'commit':
+      ctx.out(`${TRAILER_SETTLED}\n`);
       if (v('task_done') !== '') ctx.out(`run: sh .agents/scripts/agent.sh task-source-done ${id}\n`);
       ctx.out(`run: git add -A\nrun: git commit -F ${rel}/COMMIT_MSG\nthen: agent.sh deliver-step ${id} push\n`);
       return 0;

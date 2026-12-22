@@ -9,6 +9,7 @@
 // accept.tsv, owner (pid epoch of the session that works the batch), awake.pid / awake (the sleep inhibitor), history/<batch id>/.
 // Test seams (PROOFLINE_TEST=1 only): PROOFLINE_UNAME replaces the system name, PROOFLINE_BATCH_INHIBIT=none says no sleep inhibitor is installed,
 // PROOFLINE_SESSION_PID names the session process.
+import { TRAILER_SETTLED_SHORT, trailerFromConfig } from './committrailer.mjs';
 import { unapprovedNote } from './exceptionsapproval.mjs';
 import { frictionShowText } from './friction.mjs';
 import { realpathPosix, relUnder } from './pathin.mjs';
@@ -18,10 +19,11 @@ import path from 'node:path';
 import { approvedBatchTask, batchApproval, pendingRequest, sharedDirOf } from './approvals.mjs';
 import { approvalBound, mutantNeedFor, nextNum, requireLead, requireOpenRun, rationaleLine, rationaleSource } from './approve.mjs';
 import { bytes } from './config.mjs';
-import { prView, deliverDir } from './deliver.mjs';
+import { prView, deliverDir, sumVal } from './deliver.mjs';
 import { ProoflineError, fail } from './errors.mjs';
 import { asciiLower } from './shellglob.mjs';
 import { hashFile } from './fingerprint.mjs';
+import { git } from './git.mjs';
 import { ledgerToken } from './questions.mjs';
 import { ledgerIf } from './lifecycle.mjs';
 import { shellChild } from './lifeutil.mjs';
@@ -534,7 +536,7 @@ export function nextReport(ctx, tsv = false) {
     } else if (act.startsWith('cover ')) ctx.keep(`NEXT: cover ${id} ${act.slice(6)}   (agent.sh batch-cover ${id} ${act.slice(6)})\n`);
     else if (act === 'deliver cleanup') ctx.keep(`NEXT: deliver ${id} cleanup ${open.question}   (pull request ${open.question} is merged but not recorded: agent.sh deliver-step ${id} cleanup ${open.question} records the merge and cleans up)\n`);
     else if (act === 'deliver merged') ctx.keep(`NEXT: deliver ${id} merged   (the user merged it on origin: agent.sh deliver-merged ${id} proves that from git, records the merge and cleans up the run and its worktree)\n`);
-    else if (act === 'deliver') ctx.keep(`NEXT: deliver ${id}   (the whole delivery of the lead skill; the approval is covered by batch-cover ${id} delivery. If the user committed and merged it by hand (deliver-plan says stale plan): agent.sh deliver-merged ${id} <PR-NUMBER> proves the merge and cleans up, A409)\n`);
+    else if (act === 'deliver') ctx.keep(`NEXT: deliver ${id}   (the whole delivery of the lead skill; the approval is covered by batch-cover ${id} delivery. ${TRAILER_SETTLED_SHORT} If the user committed and merged it by hand (deliver-plan says stale plan): agent.sh deliver-merged ${id} <PR-NUMBER> proves the merge and cleans up, A409)\n`);
   } else if (state === 'finished-parked') {
     // A358: a parked task with a recorded question is a wait for the user's answer, named on one line (the Stop hook and a goal read it)
     const wq = rs.find((r) => r.state === 'parked' && r.question !== '' && r.detail !== 'awaiting merge');
@@ -769,6 +771,29 @@ export function batchAwake(ctx) {
   return 0;
 }
 
+/** @param {string} reason */
+function attributionParkReason(reason) {
+  return /\b(?:co-?author(?:ed)?(?:[\s-]+by)?|commit[\s_-]+(?:message[\s-]+)?trailers?|commit[\s-]+attribution|commit_trailer)\b/i.test(reason)
+    || (/\battribution\b/i.test(reason) && /\b(?:commit|session|harness|project(?:'s)?[\s-]+rules?|AGENTS\.md|trailers?)\b/i.test(reason));
+}
+
+/** @param {Context} ctx @param {string} id */
+function plannedCommitDue(ctx, id) {
+  try {
+    if (rsec(ctx, id, 'execution', 'state') !== 'CODE_DONE' || rsec(ctx, id, 'handoff', 'state') !== 'DONE') return false;
+    const root = rroot(ctx, id);
+    const summary = `${root}/.agents/local/deliver/${id}/SUMMARY.md`;
+    if (!isFile(summary)) return false;
+    const lines = textLines(rd(summary));
+    const head = sumVal(lines, 'head');
+    if (!head || !sumVal(lines, 'steps').split(/\s+/).includes('commit')) return false;
+    const current = git(ctx, ['rev-parse', 'HEAD'], { tree: root });
+    return current.status === 0 && current.out.trim() === head && trailerFromConfig(ctx.config()).problems.length === 0;
+  } catch {
+    return false;
+  }
+}
+
 /** `batch-park ID REASON | ID --clear`: the lead's own park of a task that has no run to carry a question (state.tsv). @param {Context} ctx @param {string[]} args */
 export function batchPark(ctx, args) {
   requireLead(ctx);
@@ -776,6 +801,9 @@ export function batchPark(ctx, args) {
   if (id === '' || reason === '') fail('usage: agent.sh batch-park <ID> <reason>|--clear');
   const bd = bdOf(ctx);
   if (!(isFile(`${bd}/order.tsv`) && rows(`${bd}/order.tsv`).some((f) => f[0] === id))) fail(`batch: ${id} is not in the batch`);
+  if (attributionParkReason(reason) && plannedCommitDue(ctx, id)) {
+    fail(`batch: ${id}'s commit attribution is settled by A224. Continue with agent.sh deliver-step ${id} commit after agent.sh batch-cover ${id} delivery if needed. If a hook, server or command refused the commit, park with its error alone. Park another issue with that reason alone.`);
+  }
   const keep = rows(`${bd}/state.tsv`).filter((f) => f[0] !== id).map((f) => f.join('\t'));
   if (reason !== '--clear') keep.push(`${id}\tparked\t${tsvText(reason)}\t`);
   writeFileSync(`${bd}/state.tsv.tmp`, keep.length > 0 ? `${keep.join('\n')}\n` : '');

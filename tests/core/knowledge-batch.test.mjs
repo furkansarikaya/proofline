@@ -33,6 +33,7 @@ const outsideAgents = (/** @type {string} */ d) => git(d, ['status', '--porcelai
 
 test('a run of the approved batch finishes the knowledge step without a question, without a page, with a suggestion to the user in the report and the batch status', () => {
   const d = batchRun();
+  assert.match(A(d, ['next', 'LC']).out, /^note=BATCH \(A200\):.*Trailer settled by A224/m);
   const before = outsideAgents(d);
   const r = A(d, ['knowledge-done', 'LC']);
   accepted(r, 'knowledge-done in the approved batch');
