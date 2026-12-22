@@ -152,6 +152,8 @@ the plan stays frozen and its scope is checked again, gate records whose read-se
 runs again, the fix round may open from the findings recorded before the reopen (`handoff <ID> IMPLEMENTING`), a same-tree review is `handoff <ID> IMPLEMENTED --re-review` (reason on stdin, once per finding), the fix-round allowance restarts, and the knowledge step starts over. When the gates pass the run is
 CODE_DONE and delivery works (A152).
 
+A485: When all findings on the unchanged tree are waived, `next` offers `handoff <ID> IMPLEMENTED` without dispatching an implementer. The ledger names the waived finding record.
+
 Night mode (A157): `agent.sh batch-plan <ID...|all>` writes one summary and requests the `batch` approval; after the user's "approve batch" the lead works through the tasks in the same session, one at a time (run, deliver, and only when merged the next), each task in a git worktree of its own (A169: `.agents/local/worktrees/<ID>`; a parked task or one waiting for its merge blocks no independent task, the main working tree stays clean, a task starts only when the tasks it depends on are merged). `agent.sh batch-next` prints the state from records and the next action before every task; in each task the lead calls `agent.sh batch-cover <ID> plan|delivery|mutation_budget` instead of waiting, and `agent.sh batch-ci <ID>` checks the CI of the merge commit. Nothing else is covered (waiver, scope, reopen, destructive, rule, report, fix-round budget; CRITICAL tasks are not in a batch); those park the task with a question. An interruption just stops the batch; `/proofline batch` continues the same approved batch. `proofline batch status` is the morning table.
 
 ## Task-source contract

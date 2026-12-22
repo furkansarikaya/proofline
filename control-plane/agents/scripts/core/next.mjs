@@ -18,6 +18,7 @@ import { gateFingerprint, hashFile } from './fingerprint.mjs';
 import {
   findingWaived, fixRoundsSpent, fixRoundsUsed, gateBlockingRows, gateDeps, gateFocus, gateFocusStatus, gateLatestFile, gateNames, gateOwner, gateSatisfied, gateStatus, gatesDirOf, maxSecretsFixRounds, reReviewRows, reopenedFindings, secretsFixRoundsUsed,
   perfMeasurementCarried, requiredGates, currentGateRecord, brokenResultRecords, gateRecordWay, gateResultFileNotes, resultFileAmendWay, resultFileNote, reviewBudgetAboveDefaults, riskNotRerun, riskUnsupported, taskPatchFingerprint, unsupportedLabel, gateBoundToContract, validGateFile,
+  unchangedFindingsWaived,
 } from './gates.mjs';
 import { inRanges, readSetDelta, recordCellLines, visualRerunScope } from './rerunscope.mjs';
 import { followupNext, survivorsNext } from './edgecases.mjs';
@@ -478,8 +479,13 @@ function implementing(ctx, id, d, o, r, emit) {
     }
     o(`agent.sh handoff ${id} IMPLEMENTED`); r("the implementer's DONE result is recorded: record IMPLEMENTED now, do not wait and do not dispatch it again"); return;
   }
-  // A434: after an artifact-only amend nothing is implemented: IMPLEMENTED on the unchanged tree, then the gates it names run again
   const f = latestFindingFile(ctx, d);
+  if (f !== '' && gatesEnforced(ctx, d) && unchangedFindingsWaived(ctx, d, f, taskPatchFingerprint(ctx, d)) !== '') {
+    o(`agent.sh handoff ${id} IMPLEMENTED`);
+    r('all open findings are waived on the unchanged tree');
+    return;
+  }
+  // A434: after an artifact-only amend nothing is implemented: IMPLEMENTED on the unchanged tree, then the gates it names run again
   if (f !== '' && gateField(ctx, f, 'result') === 'reopen' && gateField(ctx, f, 'artifact_only') === 'yes' && gateField(ctx, f, 'patch_sha256') === taskPatchFingerprint(ctx, d)) {
     const n = f.slice(f.lastIndexOf('/') + 1, f.lastIndexOf('/') + 4);
     // A451 (issue 487): a run report or a worker-evidence record the amend named is written again by its owner first, while it still holds the refused text

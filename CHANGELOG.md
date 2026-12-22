@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.302 — 2026-12-22
+
+- Fix (A485, issue 535). Close an open fix round on the unchanged tree once all blocking findings for it are waived, without spending another round.
+
 ## 0.0.301 — 2026-12-22
 
 - Fix (A484, issue 524). Keep RED and GREEN evidence through narrow QA rebinds when line endings outside the amendable sections are unchanged, report extra phrases in replies to a single approval request, and show both timestamps when a reply is stale.

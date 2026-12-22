@@ -229,10 +229,11 @@ After CODE_DONE the knowledge step and the report publication change the tree, s
   cited that line's text (the reviewer missed this example of the class; the implementer did not leave a cited one
   unfixed). Deterministic: the script compares the trees of the two records' fingerprints. A new or changed line,
   or one already cited, counts as before.
-- The fix MUST change the tree and stay inside the union `fix_scope` of the failing content's records
+- A fix for an open finding must change the tree and stay inside the union `fix_scope` of the failing content's records
   (finding paths; a finding without a path allows any frozen scope path). An entry `path:line`, `path:line-line`
   or `path:symbol` scopes to its path part; comparison uses the path. The fix may also touch any path of the frozen
   plan `## Scope` that shares an acceptance criterion (`criteria:`) with a plan-scope path of a failing finding (A123); a path outside the plan scope, or sharing no criterion, needs the user's scope approval, a PLAN.md amendment and `refreeze` (`amend` works from CODE_DONE only). `next` and the refusal print the allowed paths, never a control artifact (A127). A failing gate whose blocking rows are all about the plan (row path PLAN.md or another control artifact of the run) gets no fix round: `next` prints the amendment route (amendment file, edit PLAN.md, `refreeze`; a `scope` approval only if the amendment adds scope paths). The new plan hash voids worker evidence and every gate: the implementer re-records RED and GREEN (a path with a `tdd_exemption` needs none), then `handoff IMPLEMENTED` and every gate again; a commands-only amendment on a non-exempt path has no honest RED, so complete `## Verification commands` before freeze. A107 rows (a cited command that cannot be re-run) get a verifier re-dispatch hint instead. A plan whose scope entries all list one criterion makes every plan path fixable.
+- A485: On the unchanged patch, the latest finding must be a FAIL. Use the latest record per gate and focus. At least one must be a FAIL on that patch, and all such failures must be fully waived to record IMPLEMENTED without spending a round. This includes findings from before a terminal reopen.
 - Round 2 sets `escalation=yes` in `pipeline` and the `fix_round_2` signal in `decide`.
 - After the last round with open findings: only `terminate <ID> FAILED` (stdin `reason`, `evidence`).
   Commit and push stay locked because the gates never pass. Nothing resets the budget on the lead's
