@@ -198,7 +198,14 @@ export function replayer(tr) {
         if (shipped && existsSync(shipped)) cpSync(shipped, path.join(root, rel)); else rmSync(path.join(root, rel), { force: true });
       }
       for (const rel of eraDeleted(st.deleted)) rmSync(path.join(root, rel), { recursive: true, force: true });
-      for (const [rel, k] of Object.entries(st.files)) put(path.join(root, rel), tr.blobs[k]);
+      for (const [rel, k] of Object.entries(st.files)) {
+        const file = tr.blobs[k];
+        // The recorder's PID can be reused by a live process on the replay host.
+        const text = /^\.agents\/runs\/[^/]+\/dispatch\/[^/]+\.running$/.test(rel)
+          ? file.text?.replace(/^pid=\d+$/m, 'pid=999999999')
+          : file.text;
+        put(path.join(root, rel), { ...file, text });
+      }
       { // a recording that EDITED the tsv (appended rows) edits the json the same way: extra `id TAB key TAB value` rows are pushed onto that ecosystem's array
         const tk = st.files['.agents/ecosystems.tsv'];
         const jp = path.join(root, '.agents/ecosystems.json');
