@@ -120,6 +120,8 @@ classifier's JSON follows [classification.schema.json](schema/classification.sch
 
 ## Gate rule (review mode only)
 
+The review compares only up-path statements against the plan unless a file could not be analyzed. The classifier reports destructive rollback actions as `down_destructive`.
+
 `REVIEW_DATA` result = `validate-data.mjs <run>/PLAN.md --migrations <changed migration files> --context
 <unchanged migration files>`: exit 0 -> PASS; exit 1 -> FAIL, one finding per `FAIL` line (undeclared or
 mis-declared statement, missing rollback or lock, planned step missing, deferred step present, plan/diff

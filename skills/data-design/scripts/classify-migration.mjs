@@ -737,11 +737,26 @@ function changelogOps(src, file = "") {
   return null;
 }
 
+function downCall(src, file, down) {
+  const masked = maskCode(src);
+  const calls = /\.rb$/i.test(file)
+    ? /(?<!\bdef\s+)(?:\b[\w]+(?:\.[\w]+)*\s*\.\s*down\b(?!\s*(?:do\b|\{))|\brevert(?:[ \t]+|[ \t]*\([ \t]*)[A-Z]\w*(?:::[A-Z]\w*)*)/g
+    : /(?:\.|->|::)\s*(?:down|downgrade|Down)\s*(?=\()/g;
+  for (const m of masked.matchAll(calls)) {
+    const line = masked.slice(0, m.index).split("\n").length;
+    if (inRanges(down, line)) continue;
+    return `${m[0].trim()} (line ${line}) can run another migration's down path`;
+  }
+  return null;
+}
+
 export function unanalyzedReason(src, actions, file = "") {
   const code = stripCodeComments(src);
   const down = downRanges(src, file);
   const log = changelogOps(src, file);
   if (!log) {
+    const call = downCall(src, file, down);
+    if (call) return call;
     for (const m of code.matchAll(EXEC_CALL)) {
       const name = m[1] || m[2];
       const paren = /\($|\(\s*$/.test(m[0]);
@@ -806,7 +821,8 @@ export function isModelDescription(src) {
 // makes the file code; a real generated file that uses an unlisted name is then read by a reviewer, the safe side.
 const EXT_CALLS = new Set(["NpgsqlModelBuilderExtensions.HasPostgresExtension", "NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns", "NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn",
   "SqlServerModelBuilderExtensions.UseIdentityColumns", "SqlServerPropertyBuilderExtensions.UseIdentityColumn"]);
-const BUILDER_NAMES = new Set(("Property HasColumnType IsRequired Entity ValueGeneratedOnAdd ValueGeneratedOnAddOrUpdate ValueGeneratedOnUpdate ValueGeneratedNever ToTable ToView Navigation " +
+// A486 adds HasColumnName, which EF Core emits for configured column names.
+const BUILDER_NAMES = new Set(("Property HasColumnType HasColumnName IsRequired Entity ValueGeneratedOnAdd ValueGeneratedOnAddOrUpdate ValueGeneratedOnUpdate ValueGeneratedNever ToTable ToView Navigation " +
   "HasKey HasIndex HasForeignKey HasAnnotation HasData WithMany WithOne OnDelete IsUnique HasOne HasMany HasDefaultSchema WithOwner OwnsOne OwnsMany StartsAt IncrementsBy " +
   "HasSequence HasPrecision HasMaxLength HasFilter HasDefaultValueSql HasDefaultValue HasComputedColumnSql HasCheckConstraint IsConcurrencyToken HasDiscriminator HasValue " +
   "HasBaseType HasDatabaseName HasComment IsUnicode IsFixedLength HasConstraintName HasPrincipalKey HasName IsDescending ToJson").split(" "));

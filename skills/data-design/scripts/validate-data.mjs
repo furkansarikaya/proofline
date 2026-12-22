@@ -128,13 +128,13 @@ export function checkPlanDoc(md) {
 // Plan object vs statement object: equal, unnamed ("" / "?"), column-only token match, or table vs table.x.
 const objMatch = (p, a) => a === "" || a === "?" || a === p || p.endsWith("." + a) || a.startsWith(p + ".") || p.startsWith(a + ".");
 
-// REVIEW_DATA gate rule: the diff's statements against the frozen steps table.
+// REVIEW_DATA skips down-path statements only when every file was analyzed (A486).
 export function checkDiff(rows, planDestructive, classification) {
   const errors = [];
   const fail = (code, msg) => errors.push(`${code}: ${msg}`);
   const sqlRows = rows.filter((r) => SQL_OPS.includes(r.operation)).map((r) => ({ ...r, object: r.object.toLowerCase(), hits: 0 }));
   for (const a of classification.actions) {
-    if (a.kind === "other") continue;
+    if ((a.path === "down" && !classification.unanalyzed) || a.kind === "other") continue;
     const at = `${a.file}:${a.line} ${a.kind} ${a.object || ""}`.trim();
     const matches = sqlRows.filter((r) => r.operation === a.kind && objMatch(r.object, a.object));
     for (const r of matches) r.hits++;

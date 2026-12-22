@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix (A486, issue 536). Match only up-path migration statements against the data plan and recognise generated EF Core column name mappings.
+
 ## 0.0.302 — 2026-12-22
 
 - Fix (A485, issue 535). Close an open fix round on the unchanged tree once all blocking findings for it are waived, without spending another round.

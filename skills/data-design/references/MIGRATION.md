@@ -24,7 +24,8 @@ function, and a changelog in JSON are in this class). Each action gets a `kind`,
 | unknown | anything not recognised (`DO` blocks, `CALL`/`EXEC`, `DELIMITER` scripts, unknown ALTER actions) |
 
 Only the up path decides `destructive`; an action of the down path carries `path: down` and is reported as
-`down_destructive`. The down path is recognised only where the format is certain; anything in doubt is the
+`down_destructive` when destructive or unknown. The plan comparison uses only up-path actions unless a file could not be analyzed.
+The down path is recognised only where the format is certain. Anything in doubt is the
 up path. By the file's type: Python, a module-level `def downgrade` / `def down` or one of a top-level class,
 and a `reverse_sql=` or `reverse_code=` argument; Ruby and Elixir, `def down` of the migration class or
 module and `<dir>.down` of a `reversible do |dir|` block (by indentation); C#, an `override ... Down(`

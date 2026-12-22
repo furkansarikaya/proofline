@@ -28,7 +28,8 @@ node <skill-dir>/scripts/validate-data.mjs <run>/PLAN.md --migrations <changed..
 | 1 | FAIL: one finding per `FAIL <code>: ...` line |
 | 2 | BLOCKED (usage or unreadable file); BLOCKED_REASON quotes stderr |
 
-What the codes mean (the plan table rules apply to the frozen plan, the `M` rules to the diff):
+The D rules check the frozen plan. M1 through M4 match only up-path statements against it unless a file could not be analyzed.
+M5 uses the classifier's `destructive` result. Destructive rollback actions are reported as `down_destructive`.
 
 | code | rule |
 |---|---|
