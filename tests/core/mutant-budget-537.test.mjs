@@ -106,7 +106,8 @@ test('A487: long source paths survive the ledger and the copied diff', () => {
   refused(recordMutant('impl.txt', 'i'.repeat(101)), 'mutant id length', '100 characters (actual length: 101)');
   refused(recordMutant('impl.txt', 'long', 'u'.repeat(101)), 'unit length', '100 characters (actual length: 101)');
   refused(recordMutant('src/../impl.txt'), 'traversal', 'inside the repository');
-  refused(recordMutant(path.join(d, 'impl.txt').replaceAll('\\', '/')), 'absolute path', 'inside the repository');
+  refused(recordMutant('/outside/impl.txt'), 'absolute POSIX path', 'inside the repository');
+  refused(recordMutant('C:/outside/impl.txt'), 'absolute Windows path', 'inside the repository');
   refused(recordMutant('space here.cs'), 'space', 'invalid characters');
   refused(recordMutant('missing.cs'), 'missing source', 'does not exist');
   symlinkSync(path.join(d, 'src'), path.join(d, 'linked'), 'junction');
