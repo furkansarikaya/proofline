@@ -4,7 +4,8 @@
 // (tests/fixtures/port-t2/trace/<suite>__<scenario>.json.gz). Here the Node core answers the same call on the same project and must give the recorded
 // stdout, stderr and exit status. Nothing runs or compares with the shell at test time. The recorded text is the expected value.
 import assert from 'node:assert/strict';
-import { readdirSync, realpathSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync } from 'node:fs';
+import path from 'node:path';
 import { describe, test } from 'node:test';
 import { T3_TRACES, loadTrace, node, replayer, traceDir } from './port-t2-lib.mjs';
 import { posix } from '../lib/winpath.mjs';
@@ -35,6 +36,16 @@ const maskRoot = (s, root) => {
 const CHANGED = {
   'batch-test__sc_park_skip_continue call 4': /^proofline: <ROOT>\/\.agents\/local\/worktrees\/T-1 lies in a run worktree folder .*its main tree could not be confirmed: git in <ROOT> does not list/,
 };
+
+test('restored dispatch markers use a PID outside the Linux allocation range', () => {
+  const tr = loadTrace('timeouts-test__warn_line');
+  const marker = '.agents/runs/LC/dispatch/001-reviewer-claude.running';
+  const state = Object.keys(tr.states).find((key) => marker in tr.states[key].files);
+  assert.ok(state, 'recording contains a dispatch marker');
+  const root = replayer(tr).state(state);
+  const pid = Number(/^pid=(\d+)$/m.exec(readFileSync(path.join(root, marker), 'latin1'))?.[1]);
+  assert.ok(pid > 4194304 && pid <= 2147483647, `restored PID ${pid}`);
+});
 
 // No describe concurrency: a test body is synchronous (spawnSync), so concurrency 4 only queued the stamped starts of 4 tests behind each other and a reported duration was up to 4 tests long (A304, A311, A345).
 describe('T3 legacy scenarios, texts and navigation', () => {
