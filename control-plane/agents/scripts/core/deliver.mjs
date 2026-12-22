@@ -293,6 +293,13 @@ const pvOf = (ctx) => /** @type {string} */ (ctx.memo.get('deliver_pv') ?? 'unre
 
 // ---- the platform-dependent texts ------------------------------------------------------------------------------------------------------
 
+/** @param {Context} ctx @param {string} id */
+function deliveryFolder(ctx, id) {
+  if (ctx.sharedMain() !== ctx.root) {
+    ctx.out(`folder: ${bytes(JSON.stringify(ctx.root))} (the worktree of ${id}: cd there first; the lines below are wrong in the main folder)\n`);
+  }
+}
+
 /** `deliver_create_cmd BASE BRANCH TITLE BODYFILE` @param {Context} ctx @param {string} base @param {string} br @param {string} title @param {string} bodyFile */
 function createCmd(ctx, base, br, title, bodyFile) {
   const info = detectPlatform(ctx);
@@ -1229,6 +1236,7 @@ function ciFixCommit(ctx, s) {
     recSet(ctx, last, 'commit_approval', ca); recSet(ctx, last, 'grant_content', fp); recSet(ctx, last, 'state', 'granted');
     recLedger(ctx, id, 'ci-fix-grant', last, `attempt=${n} pr=${pr} commit_approval=${ca} content=${fp} via_delivery=${h}`);
   }
+  deliveryFolder(ctx, id);
   ctx.out(`run: git add -A\nrun: git commit -F .agents/local/deliver/${id}/ci-fix-${num}.msg\nthen: agent.sh deliver-step ${id} ci-push ${pr}\n`);
   return 0;
 }
@@ -1256,6 +1264,7 @@ function ciFixPush(ctx, s) {
     recSet(ctx, last, 'push_approval', pa);
     recLedger(ctx, id, 'ci-fix-grant', last, `attempt=${n} pr=${pr} push_approval=${pa} commit=${head} ref=refs/heads/${br} via_delivery=${h}`);
   }
+  deliveryFolder(ctx, id);
   ctx.out(`run: git push origin ${br}\nthen: agent.sh deliver-step ${id} ci-merge ${pr}\n`);
   return 0;
 }
@@ -1275,6 +1284,7 @@ function ciFixMerge(ctx, s) {
     recSet(ctx, last, 'pushed_head', head); recSet(ctx, last, 'state', 'pushed');
     recLedger(ctx, id, 'ci-fix-push', last, `attempt=${n} pr=${pr} ci_run=${gateField(ctx, last, 'ci_run')} from=${gateField(ctx, last, 'failing_head')} to=${head} branch=${br} push_approval=${pa}`);
   }
+  deliveryFolder(ctx, id);
   ctx.out(`run: ${watchCmd(ctx, pr)}\nrun: proofline merge ${pr}\nif a check is red again: agent.sh deliver-step ${id} ci-fix ${pr} (attempt ${n + 1} of ${CI_FIX_MAX} is the last); if proofline merge refuses: STOP, no cleanup\nthen: agent.sh deliver-step ${id} cleanup ${pr}\n`);
   return 0;
 }
@@ -1344,6 +1354,7 @@ export function deliverStep(ctx, id, step, prArg) {
   const pv = pvOf(ctx);
   switch (step) {
     case 'commit':
+      deliveryFolder(ctx, id);
       ctx.out(`${TRAILER_SETTLED}\n`);
       if (v('task_done') !== '') ctx.out(`run: sh .agents/scripts/agent.sh task-source-done ${id}\n`);
       ctx.out(`run: git add -A\nrun: git commit -F ${rel}/COMMIT_MSG\nthen: agent.sh deliver-step ${id} push\n`);
@@ -1367,8 +1378,11 @@ export function deliverStep(ctx, id, step, prArg) {
         if (pushed.status !== 0) stop(`git push to ${ou} failed: ${(pushed.stderr.toString('latin1') + pushed.stdout.toString('latin1')).trim().split('\n').slice(0, 3).join(' ')}`);
         git(ctx, ['update-ref', `refs/remotes/${v('remote')}/${br}`, head]);
         ctx.out(`pushed: ${br} -> ${ou}\nthen: agent.sh deliver-step ${id} pr\n`);
-      } else if (v('remote') === 'origin') ctx.out(`run: ${originPushCmd(ctx, br)}\nthen: agent.sh deliver-step ${id} pr\n`);
-      else ctx.out(`run: git push -u ${v('remote')} ${br}\nthen: agent.sh deliver-step ${id} pr\n`);
+      } else {
+        deliveryFolder(ctx, id);
+        const cmd = v('remote') === 'origin' ? originPushCmd(ctx, br) : `git push -u ${v('remote')} ${br}`;
+        ctx.out(`run: ${cmd}\nthen: agent.sh deliver-step ${id} pr\n`);
+      }
       return 0;
     }
     case 'pr': {
@@ -1384,7 +1398,9 @@ export function deliverStep(ctx, id, step, prArg) {
         writeFileSync(`${ddir}/${DELIVERY_BRANCH}`, `${br}\n`);
       }
       consumeApproval(ctx, id, /** @type {string} */ (app));
-      ctx.out(createCmd(ctx, v('base'), br, v('title'), `${rel}/PR_BODY.md`));
+      const cmd = createCmd(ctx, v('base'), br, v('title'), `${rel}/PR_BODY.md`);
+      if (cmd.startsWith('run:') || cmd.startsWith('origin is a local repository:')) deliveryFolder(ctx, id);
+      ctx.out(cmd);
       statusBlockUpdate(ctx, id, 'pr-opened');
       trackerSync(ctx, id, 'review'); // A390: only with tasks.status_map
       if (v('merge_by') === 'user') {
@@ -1400,6 +1416,7 @@ export function deliverStep(ctx, id, step, prArg) {
       consumeApproval(ctx, id, /** @type {string} */ (app));
       writeFileSync(`${ddir}/PR`, `${prArg}\n`);
       statusBlockUpdate(ctx, id, 'pr-opened', prArg);
+      deliveryFolder(ctx, id);
       ctx.out(v('ci') === 'verified locally, no CI' ? 'no CI here: nothing to watch\n' : `run: ${watchCmd(ctx, prArg)}\n`);
       ctx.out(`run: proofline merge ${prArg}\nif a check fails or proofline merge refuses: STOP here, no cleanup; report the state (the pull request stays open)\n`);
       if (v('task_done') !== '') ctx.out(`on that STOP also report: the task file was moved to done/ only in the unmerged pull request branch, so the task is still not done on ${v('base')}\n`);
