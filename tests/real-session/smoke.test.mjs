@@ -3,7 +3,7 @@
 // exit semantics with a stub `claude` that starts no session: the setup rows are real (init of a fixture project), every model step FAILS, the exit status is 1.
 import { tempDir } from '../lib/tempdir.mjs';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -130,7 +130,7 @@ test('codexDispatchSeen reads a real signal: a claude-only batch is not a Codex 
   assert.equal(codexDispatchSeen(claudeOnly), true, 'a dispatch file of a Codex implementer');
 });
 
-test('codexConfigCommit puts the Codex config on the origin main and on the project main with the task branch checked out and a dirty tree; idempotent; fast-forwards from main', () => {
+test('codexConfigCommit puts the Codex config on the origin main and in the dirty project working copy; preserves an up-to-date config; fast-forwards from main', () => {
   const t = path.join(base, 'cc'); mkdirSync(path.join(t, 'bin'), { recursive: true });
   writeFileSync(path.join(t, 'bin/codex'), '#!/bin/sh\nexit 0\n'); chmodSync(path.join(t, 'bin/codex'), 0o755);
   const O = path.join(t, 'origin.git'); const P = path.join(t, 'p2');
@@ -150,11 +150,19 @@ test('codexConfigCommit puts the Codex config on the origin main and on the proj
     assert.match(g(P, ['show', 'main:.agents/config.yaml']).stdout, /^ {4}implementer: codex/m, 'the project main did not learn the Codex config');
     assert.equal(g(P, ['symbolic-ref', '--short', 'HEAD']).stdout.trim(), 'proofline/T-1-x'); assert.equal(readFileSync(path.join(P, '.agents/T-1.md'), 'utf8'), 'c\n', "the project's tree was touched");
     assert.doesNotMatch(g(P, ['show', 'proofline/T-1-x:.agents/config.yaml']).stdout, /implementer: codex/, 'the Codex config landed on the task branch');
+    const config = path.join(P, '.agents/config.yaml');
+    const expected = 'runtime:\n  lead: claude\n  roles:\n    implementer: codex\n';
+    assert.equal(readFileSync(config, 'utf8'), expected);
+    utimesSync(config, 1, 1);
+    const before = statSync(config).mtimeMs;
     assert.equal(codexConfigCommit(), true, 'not idempotent');
+    assert.equal(statSync(config).mtimeMs, before, 'the up-to-date config was rewritten');
+    assert.equal(readFileSync(config, 'utf8'), expected);
     g(t, ['clone', '-q', O, 'user2']); writeFileSync(path.join(t, 'user2/more.txt'), 'more\n'); g(path.join(t, 'user2'), ['add', '-A']); g(path.join(t, 'user2'), ['commit', '-q', '-m', 'more']); g(path.join(t, 'user2'), ['push', '-q', 'origin', 'main']);
     g(P, ['checkout', '-q', '-f', 'main']);
     assert.equal(codexConfigCommit(), true, 'failed on main');
     assert.ok(existsSync(path.join(P, 'more.txt')), 'the project main was not fast-forwarded');
+    assert.equal(g(P, ['status', '--porcelain']).stdout, '', 'fast-forward left working copy edits');
   } finally { process.env.PATH = oldPath; }
 });
 
