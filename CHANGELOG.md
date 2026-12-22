@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.305 — 2026-12-22
+
 - Fix (A488). Make dispatch marker replays independent of PID reuse on the test runner.
 
 ## 0.0.304 — 2026-12-22
