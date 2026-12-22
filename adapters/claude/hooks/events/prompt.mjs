@@ -70,6 +70,8 @@ function approvalMessages(out, prev) {
   // issue 448 (AC-1): the approval step met a busy lock after its retries: the user sends the approval again (nothing retries it later)
   const rs = prefixed(out, 'resend: ', 3, 240);
   if (rs.length) msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: approval NOT recorded: ${rs.join('; ')} (log: .agents/local/approve.log).`;
+  const ignored = prefixed(out, 'ignored approval reply segment: ', 1, 200);
+  if (ignored.length) msgs += ` proofline: ignored approval reply segment: ${ignored[0]}`;
   const mu = prefixed(out, 'multi: ', 11, 200);
   if (mu.length) msgs = `${msgs !== '' ? `${msgs} ` : ''}proofline: several approvals in one message: ${mu.join(';')}`;
   // A410: a segment refused because several runs wait, with the run names to type; each run's step names it alike, so it is said once
@@ -122,6 +124,7 @@ export async function handle(ctx) {
   // kind word, single-use) becomes an approval. The lead never runs `agent.sh approve`; a prompt that approves nothing changes nothing.
   // Fast path: agent.sh starts only when an approval request is open; a marker left behind means a timeout.
   let msgs = '';
+  let ignoredReply = false;
   const budgetMs = ctx.approveBudget * 1000;
   let used = 0; // milliseconds of the approval budget spent so far
   const requestOpen = [`${ctx.sroot}/.agents/runs/${ctx.act}/approvals`, `${ctx.sharedLocal}/approvals`].some(hasOpenRequest);
@@ -142,6 +145,7 @@ export async function handle(ctx) {
       msgs = timeoutMsg(ctx.act, ctx.sroot);
     } else {
       ctx.step('approve', a0);
+      ignoredReply = prefixed(r.stdout, 'ignored approval reply segment: ', 1).length > 0;
       msgs = approvalMessages(r.stdout + r.stderr, msgs);
     }
   }
@@ -193,6 +197,7 @@ export async function handle(ctx) {
       all += r.stdout + r.stderr;
     }
     ctx.step('approve', a2);
+    ignoredReply ||= prefixed(all, 'ignored approval reply segment: ', 1).length > 0;
     msgs = approvalMessages(all, msgs);
   }
   rmf(marker);
@@ -200,10 +205,10 @@ export async function handle(ctx) {
   // issue 448 (review): a lock an answer step met busy is not waited for again by this message: the questions that need it are not tried (one lock wait, not one per question),
   // the questions of trees and runs whose locks are free still are
   const answerState = { busy: /** @type {Set<string>} */ (new Set()), sharedLocal: ctx.sharedLocal };
-  if (ctx.act !== '' && ctx.act !== 'INVALID') hint = await recordAcceptances(ctx, promptCapture, ctx.sroot, ctx.act, {}, answerState);
+  if (!ignoredReply && ctx.act !== '' && ctx.act !== 'INVALID') hint = await recordAcceptances(ctx, promptCapture, ctx.sroot, ctx.act, {}, answerState);
   // A410 (issue 402): the open questions of a run in a worktree (night mode) are answered from the user's message too, by THAT worktree's agent.sh after
   // agent.sh worktree-root confirmed the folder (as for its approvals); the core refuses an answer that does not name its run while another run asks too
-  if (ctx.act !== 'INVALID') {
+  if (!ignoredReply && ctx.act !== 'INVALID') {
     for (const d of names(`${ctx.sharedLocal}/worktrees`)) {
       const wlD = `${ctx.sharedLocal}/worktrees/${d}`;
       if (wlD === ctx.sroot) continue;

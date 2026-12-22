@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.301 — 2026-12-22
+
+- Fix (A484, issue 524). Keep RED and GREEN evidence through narrow QA rebinds when line endings outside the amendable sections are unchanged, report extra phrases in replies to a single approval request, and show both timestamps when a reply is stale.
+
 ## 0.0.300 — 2026-12-22
 
 - Fix (A483, issue 524). Tests reviewers see their mutation cap and usage, and capped reviews record a measurement-limit note. Specialists can submit reports and findings from files. Report tables with data rows require explicit findings input. The file options accept up to 1 MiB per file inside the run.

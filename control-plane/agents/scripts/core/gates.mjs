@@ -656,7 +656,7 @@ function rowWaiverKey(ctx, gate, fc, fp, row) {
  * when LOC is not a readable, non-blank line or range of TEXT. @param {string} loc `path:N` or `path:N-M` @param {string | null} text the file's content
  */
 export function designLineKey(loc, text) {
-  const l = loc.replace(/ /g, '');
+  const l = loc.trim();
   if (!l.includes(':') || text === null) return '';
   const p = l.slice(0, l.lastIndexOf(':'));
   const m = /^([0-9]+)(?:-([0-9]+))?$/.exec(l.slice(l.lastIndexOf(':') + 1));
@@ -676,7 +676,7 @@ export function designLineKey(loc, text) {
 export function findingDesignKey(ctx, rec, fid) {
   const row = findingRows(ctx, rec).find((r) => r.split('|')[0] === fid);
   if (row === undefined) return '';
-  const loc = (row.split('|')[2] ?? '').replace(/ /g, '');
+  const loc = (row.split('|')[2] ?? '').trim();
   if (!loc.includes(':')) return '';
   return designLineKey(loc, treeText(ctx, `${gateField(ctx, rec, 'fingerprint')}:${loc.slice(0, loc.lastIndexOf(':'))}`));
 }

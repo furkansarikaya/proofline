@@ -2,7 +2,7 @@
 // The decision helpers of the e2e harness (tests/e2e/run.mjs), the Node form of pending-kind.sh, question-open.sh and reply-decision.sh (176-C2).
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { APPROVAL_FILLERS, APPROVAL_PHRASES_DEFAULT, approvalNorm, approvalPendingPairs, approvalWords, kindSlug, kindWords, latestRequest, textHasApproval, validApprovalKind } from '../../control-plane/agents/scripts/core/approvals.mjs';
+import { APPROVAL_FILLERS, APPROVAL_PHRASES_DEFAULT, approvalNorm, approvalPendingPairs, approvalWords, kindSlug, kindWords, latestRequest, PLAIN_APPROVAL_KINDS, textHasApproval, validApprovalKind } from '../../control-plane/agents/scripts/core/approvals.mjs';
 import { fieldOf, readBytes, textLines } from '../../control-plane/agents/scripts/core/records.mjs';
 
 const KINDS = 'plan|destructive|single_step|scope|budget|commit|push|waive:[^ ]+';
@@ -186,10 +186,9 @@ const FAMILIES = (() => {
   const g = /\/\^\((waive(?:\|[a-z]+)+)\):/.exec(src);
   return g ? (g[1] ?? '').split('|') : [];
 })();
-/** The plain kinds of the product (read from the source of `validApprovalKind`, not written here) and the extra word sets `kindWords` knows (`delivery`, `known-issue`, ...). */
+/** The plain kinds of the product (its own table `PLAIN_APPROVAL_KINDS`, the one `validApprovalKind` checks, not written here) and the extra word sets `kindWords` knows (`delivery`, `known-issue`, ...). */
 export const PRODUCT_KINDS = (() => {
-  const g = /\/\^\(([a-z_|-]+)\)\$\/\.test\(k\)/.exec(validApprovalKind.toString());
-  const base = g ? (g[1] ?? '').split('|') : [];
+  const base = [...PLAIN_APPROVAL_KINDS];
   const extra = [...kindWords.toString().matchAll(/case '([^']+)'/g)].map((m) => m[1] ?? '');
   return [...new Set([...base, ...extra])];
 })();

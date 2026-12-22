@@ -5,13 +5,15 @@
 // the scope's criterion ids and every PLAN.md section but the free-text ones), the rebind finds the row of the plan the QA plan cites and compares. A changed part, or no row of this
 // version at all (a run frozen before it), is refused:
 // the QA plan is re-derived as before (Core invariant 6). The coverage check of `verify-qa-plan` runs on the rebound file; when it fails, the file is put back byte for byte.
+import { greenChainSegments, measureRequired } from './testmeasure.mjs';
+import * as proc from './proc.mjs';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { verifyQaPlanBound } from './commands/verify.mjs';
 import { fail } from './errors.mjs';
 import { hashFile } from './fingerprint.mjs';
 import { sha256 } from './hash.mjs';
 import { led } from './lifeutil.mjs';
-import { isFile } from './paths.mjs';
+import { isFile, skillFile, skillScript, skillsHome } from './paths.mjs';
 import { fileText, gatesEnforced, ledgerRows, sectionValue, textLines } from './records.mjs';
 import { runDir } from './runs.mjs';
 import { asciiUpper } from './shellglob.mjs';
@@ -65,6 +67,104 @@ export function qaDigest(ctx, dir) {
   return out;
 }
 
+const AMENDABLE = ['Dependencies', 'Verification commands'];
+/** @param {string[]} lines */
+const listedCommands = (lines) => lines.flatMap((line) => /^[^`]*`([^`]+)`/.exec(line)?.[1] ?? []);
+/** @param {string[]} lines */
+const restDigest = (lines) => sha256(lines.join(''));
+
+/** Separate the two amendable sections, retaining every other plan line. @param {string} plan */
+function amendmentParts(plan) {
+  const rest = [];
+  /** @type {Map<string, string[]>} */ const sections = new Map();
+  let heading = '';
+  for (const raw of plan.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
+    const line = raw.replace(/\r?\n$/, '');
+    if (line.startsWith('## ')) {
+      heading = line.slice(3);
+      if (AMENDABLE.includes(heading.trim()) && heading !== heading.trim()) return null;
+      if (AMENDABLE.includes(heading)) {
+        if (sections.has(heading)) return null;
+        sections.set(heading, []);
+        continue;
+      }
+    }
+    const body = sections.get(heading);
+    if (body === undefined) rest.push(raw);
+    else if (line.trim() !== '') body.push(line);
+  }
+  return { rest, sections };
+}
+
+/** A package-only bullet or the plan-contract package@version and criterion form. @param {string} line */
+function dependencyBullet(line) {
+  const text = Buffer.from(line, 'latin1').toString('utf8');
+  const m = /^-[ \t]+(?:`([^` \t]+)`|([^` \t]+))(?:[ \t]+(?:—|--)[ \t]+AC-[0-9]+(?:[ \t]*,[ \t]*AC-[0-9]+)*)?[ \t]*$/.exec(text);
+  const token = /^(@?[A-Za-z0-9_./-]+)(?:@([^@]+))?$/.exec(m?.[1] ?? m?.[2] ?? '');
+  return token === null ? null : { name: token[1], version: token[2] };
+}
+
+/** @param {Context} ctx @param {string} dir @param {Array<{name: string, version?: string} | null>} packages */
+function packagesInDiff(ctx, dir, packages) {
+  if (packages.length === 0) return true;
+  if (packages.some((p) => p === null)) return false;
+  const base = sectionValue(ctx, dir, 'repository', 'base_sha');
+  if (!/^[a-f0-9]{40,64}$/.test(base)) return false;
+  const home = skillsHome(ctx);
+  if (!isFile(skillFile(home, 'exploit-proof', 'diff-manifests.mjs'))) return false;
+  const result = proc.run(process.execPath, [skillScript(home, 'exploit-proof', 'diff-manifests.mjs'), '--base', base, '--repo', ctx.root, '--config', ctx.configFile], { cwd: ctx.root, env: ctx.childEnv(), timeoutMs: 10000 });
+  if (result.status !== 0) return false;
+  try {
+    const { changes, manifests } = JSON.parse(result.stdout.toString('utf8'));
+    return packages.every((p) => p !== null && changes.some((/** @type {any} */ c) => c.name === p.name && c.role === 'manifest'
+      && (p.version === undefined || c.to.includes(p.version))
+      && c.direct && c.kind !== 'removed' && !/^(scripts|index)([.:]|$)/.test(c.name)
+      && manifests.some((/** @type {any} */ m) => m.file === c.file && m.parsed && !m.partial)));
+  } catch { return false; }
+}
+
+/** Record the baseline for additions only. @param {Context} ctx @param {string} id @param {string} dir */
+function recordAmendmentParts(ctx, id, dir) {
+  const parts = amendmentParts(fileText(ctx, `${dir}/PLAN.md`) ?? '');
+  if (parts === null) return;
+  const segments = measureRequired(ctx, id)
+    ? greenChainSegments(ctx, listedCommands(parts.sections.get('Verification commands') ?? []))
+    : [];
+  const fields = AMENDABLE.map((name) => (parts.sections.get(name) ?? []).map((line) => sha256(line)).join(','));
+  led(ctx, id, 'qa-amend-base', '-', '-', `plan=${hashFile(`${dir}/PLAN.md`)} rest=${restDigest(parts.rest)} deps=${fields[0]} verify=${fields[1]} segments=${[...segments].map(sha256).join(',')}`);
+}
+
+/** Prove an additions-only amendment against the immediately preceding frozen plan. @param {Context} ctx @param {string} dir @param {string} cited */
+function narrowAmendment(ctx, dir, cited) {
+  if (sectionValue(ctx, dir, 'freeze', 'plan_sha256') !== cited) return false;
+  const row = ledgerRows(ctx, dir, 'qa-amend-base').filter((r) => r.detail.startsWith(`plan=${cited} `)).pop();
+  const parts = amendmentParts(fileText(ctx, `${dir}/PLAN.md`) ?? '');
+  if (row === undefined || parts === null) return false;
+  const base = Object.fromEntries(row.detail.split(' ').map((field) => field.split('=')));
+  if (base.rest !== restDigest(parts.rest)) return false;
+  const added = [];
+  for (const [i, name] of AMENDABLE.entries()) {
+    const before = (i === 0 ? base.deps : base.verify).split(',').filter(Boolean);
+    const extra = [];
+    const lines = parts.sections.get(name) ?? [];
+    const replacesNone = i === 0 && before.length === 1 && before[0] === sha256('none') && lines.length > 0 && !lines.includes('none');
+    let at = replacesNone ? 1 : 0;
+    for (const line of lines) {
+      if (before[at] === sha256(line)) at++;
+      else extra.push(line);
+    }
+    if (at !== before.length) return false;
+    added.push(extra);
+  }
+  if (added[0].length + added[1].length === 0) return false;
+  const segments = new Set((base.segments ?? '').split(','));
+  if (!added[1].every((line) => {
+    const command = /^-[ \t]+`([^`]+)`[ \t]*$/.exec(line)?.[1];
+    return command !== undefined && segments.has(sha256(command));
+  })) return false;
+  return packagesInDiff(ctx, dir, added[0].map(dependencyBullet));
+}
+
 /** A part key as text for a refusal. @param {string} k */
 const partText = (k) => (k === 'task' ? 'TASK.md' : k === 'criteria' ? 'the criterion ids of the PLAN.md scope' : k === 'sec:_preamble' ? 'the PLAN.md text before its first section' : `PLAN.md ## ${k.slice(4).replace(/_/g, ' ')}`);
 
@@ -72,6 +172,7 @@ const partText = (k) => (k === 'task' ? 'TASK.md' : k === 'criteria' ? 'the crit
 export function recordQaBind(ctx, id) {
   const dir = runDir(ctx, id);
   if (!gatesEnforced(ctx, dir) || pipelineNeeds(ctx, dir, 'qa') !== 'yes' || !isFile(`${dir}/PLAN.md`)) return;
+  recordAmendmentParts(ctx, id, dir);
   const d = qaDigest(ctx, dir);
   led(ctx, id, 'qa-bind', '-', '-', `plan=${hashFile(`${dir}/PLAN.md`)} v=${BIND_VERSION} ${[...d].map(([k, v]) => `${k}=${v}`).join(' ')}`);
 }
@@ -80,7 +181,7 @@ export function recordQaBind(ctx, id) {
  * `refreeze ID AMENDMENT --rebind-qa` (lead; called by the refreeze before it checks the QA plan's binding): rebind QA_PLAN.md's `Plan sha256:` line to the amended PLAN.md when no
  * part the QA plan rests on changed (qaDigest), then run the coverage check of `verify-qa-plan` on it. Every refusal leaves QA_PLAN.md as it was. The refreeze calls `restore` when a later
  * check of its own fails and `commit` (the `qa-rebind` row) only once it has succeeded, so a failed refreeze leaves neither the rebound file nor the row.
- * @param {Context} ctx @param {string} id @returns {{ restore: () => void, commit: () => void } | null} null when the QA plan already cites the current plan
+ * @param {Context} ctx @param {string} id @returns {{ retainEvidence: boolean, restore: () => void, commit: () => void } | null} null when the QA plan already cites the current plan
  */
 export function rebindQaPlan(ctx, id) {
   const dir = runDir(ctx, id);
@@ -102,7 +203,8 @@ export function rebindQaPlan(ctx, id) {
   if (want.get('v') !== BIND_VERSION) fail(`qa rebind refused (A392): the qa-bind record of the cited plan is of an older version that did not fingerprint every section the QA plan rests on; ${redo}`);
   want.delete('plan'); want.delete('v');
   const have = qaDigest(ctx, dir);
-  const changed = [...new Set([...want.keys(), ...have.keys()])].filter((k) => want.get(k) !== have.get(k));
+  const retainEvidence = narrowAmendment(ctx, dir, cited);
+  const changed = [...new Set([...want.keys(), ...have.keys()])].filter((k) => want.get(k) !== have.get(k) && !(retainEvidence && AMENDABLE.some((name) => secKey(name) === k)));
   if (changed.length > 0) fail(`qa rebind refused (A392): the amendment changes ${changed.map(partText).join(', ')}; the QA scenarios rest on it, so ${redo}`);
   const write = (/** @type {string} */ text) => { writeFileSync(`${qaFile}.tmp`, Buffer.from(text, 'latin1')); renameSync(`${qaFile}.tmp`, qaFile); ctx.forget('file:'); };
   lines[at] = `Plan sha256: ${now}`;
@@ -112,7 +214,7 @@ export function rebindQaPlan(ctx, id) {
     verifyQaPlanBound(ctx, id); // the coverage check of verify-qa-plan, on the rebound file: it is never skipped
   } catch (e) { restore(); throw e; }
   return {
-    restore,
+    restore, retainEvidence,
     /** after the refreeze succeeded: the ledger row and the line for the lead */
     commit() {
       const s = sectionValue(ctx, dir, 'handoff', 'state');

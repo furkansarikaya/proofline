@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { A, accepted, buildState, cached, cleanEnv, codeKey, copyOf, gateStatus, must, rec, refused, say, scaffold, useCoreRun, wclose, wev, wopen } from '../lib/harness.mjs';
 import { run as runCore } from '../../control-plane/agents/scripts/proofline-core.mjs';
 import { exactOption, optionTexts } from '../../control-plane/agents/scripts/core/answerforms.mjs';
+import { approvalScanReport } from '../../control-plane/agents/scripts/core/approve.mjs';
 import { namesRequest } from '../../control-plane/agents/scripts/core/approvals.mjs';
 import { A as BA, AB, bnew, binstall, fakes, mktask, real, wtp } from './batch-lib.mjs';
 
@@ -609,4 +610,29 @@ test('448 AC-3 (boundary table): anything but the exact option text, an ambiguou
   plantQuestion(s, '002', '1. High-risk assumption AS-1 is unverified\n   ASSUMPTION: AS-1@abc123def456\n   options: "accept AS-1" | the corrected fact\n', '');
   const as = hookAnswer(s, '2', 'accept AS-1');
   assert.notEqual(as.status, 0); assert.match(as.text, /no asking session on record/);
+});
+
+test('A484: the single open plan request takes its exact phrase and reports the extra phrase', () => {
+  const d = scaffold({ cls: 'STANDARD' });
+  must(d, ['request-approval', 'LC', 'plan']);
+  const out = userSays(d, 'approve plan, accept deviations');
+  assert.match(out, /approved: LC plan/);
+  assert.match(out, /ignored approval reply segment: accept deviations \(no matching open request\)/);
+  assert.equal(approvals(d).length, 1);
+});
+
+test('A484: a re-request refuses an older capture and names both timestamps', () => {
+  const d = scaffold({ cls: 'STANDARD' });
+  must(d, ['request-approval', 'LC', 'plan']);
+  say(d, 'approve plan', { time: 1 });
+  must(d, ['request-approval', 'LC', 'plan']);
+  refused(A(d, ['approve', 'LC', 'plan']), 'older approval reply',
+    /reply time 1 must be strictly later than request time [0-9]+; the user must type the phrase again after the request/);
+  assert.deepEqual(approvals(d), []);
+});
+
+test('A484: a segment named single does not select the single-request report', () => {
+  const scan = 'S\tok\tplan|plan\tapprove plan\nS\tno\tno approval phrase in it\tsingle\nM\tyes\thash\t\n';
+  assert.match(approvalScanReport(scan, 1), /multi: 1 of 2 segments read as approvals/);
+  assert.match(approvalScanReport(scan, 1), /multi: not recorded: single: no approval phrase in it/);
 });

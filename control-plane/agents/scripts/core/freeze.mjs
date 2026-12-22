@@ -717,6 +717,12 @@ function freezeBody(ctx, id, word, amendment, rebindQa, st) {
   if (mode === 'refreeze' && gatesEnforced(ctx, dir)) {
     if (freezeBlock(textLines(fileText(ctx, `${dir}/RUN.yaml`) ?? '')) === freezeBlock(next)) fail('refreeze changes nothing: an amendment must change the task, evidence, plan, QA plan or classification');
   }
+  if (st.rb?.retainEvidence) {
+    const before = freezeValues(textLines(fileText(ctx, `${dir}/RUN.yaml`) ?? ''));
+    const after = freezeValues(next);
+    st.rb.retainEvidence = [...new Set([...before.keys(), ...after.keys()])]
+      .every((key) => key === 'plan_sha256' || key === 'qa_plan_sha256' || before.get(key) === after.get(key));
+  }
   writeFileSync(`${dir}/RUN.yaml.tmp`, latin1Buf(next.map((l) => `${l}\n`).join('')));
   renameSync(`${dir}/RUN.yaml.tmp`, `${dir}/RUN.yaml`);
   ctx.forget('file:'); ctx.forget('plan-scope:');
@@ -724,6 +730,9 @@ function freezeBody(ctx, id, word, amendment, rebindQa, st) {
   if (gatesEnforced(ctx, dir)) {
     if (mode === 'refreeze') refreezeLifecycle(ctx, id, amendment, oldPlan);
     else { const hs = sectionValue(ctx, dir, 'handoff', 'state'); led(ctx, id, 'freeze', hs, hs, sectionValue(ctx, dir, 'freeze', 'pipeline')); }
+    if (st.rb?.retainEvidence) {
+      led(ctx, id, 'qa-evidence-carry', '-', '-', `from=${oldPlan} to=${sectionValue(ctx, dir, 'freeze', 'plan_sha256')} task=${sectionValue(ctx, dir, 'freeze', 'task_sha256')}`);
+    }
     recordQaBind(ctx, id); // A392: what the QA plan was derived from, for a later `refreeze --rebind-qa`
     recordPlanRest(ctx, id, (ev, detail) => led(ctx, id, ev, '-', '-', detail)); // A403: what a later in-class sibling refreeze compares
     if (sib.ok) {

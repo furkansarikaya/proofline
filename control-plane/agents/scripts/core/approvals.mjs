@@ -212,9 +212,12 @@ export function kindWords(kind) {
 /** `kind_slug` @param {string} kind */
 export function kindSlug(kind) { return kind.replace(/:/g, '-'); }
 
+export const PLAIN_APPROVAL_KINDS = ['plan', 'destructive', 'single_step', 'scope', 'budget', 'mutation_budget', 'tree', 'commit', 'push',
+  'pr', 'merge', 'cleanup', 'report', 'batch', 'commands', 'rename', 'known-issue', 'scale'];
+
 /** `valid_approval_kind` @param {string} k */
 export function validApprovalKind(k) {
-  if (/^(plan|destructive|single_step|scope|budget|mutation_budget|tree|commit|push|pr|merge|cleanup|report|batch|commands|rename|known-issue|scale)$/.test(k)) return true;
+  if (PLAIN_APPROVAL_KINDS.includes(k)) return true;
   const m = /^(waive|rule|reopen|rationale):([^]*)$/.exec(k);
   return m !== null && /^[A-Za-z0-9_.+-]+$/.test(m[2]);
 }

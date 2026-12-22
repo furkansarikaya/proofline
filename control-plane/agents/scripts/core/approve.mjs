@@ -14,7 +14,7 @@ import { contentFingerprint } from './fingerprint.mjs';
 import {
   approvalExample, approvalFiles, approvalNorm, closedFiles, approvalPendingPairs, approvalPhrases, approvalSay, approvalSentences, approvalWords, approvalsDirOf, captureFieldOf,
   findApproval, kindSlug, kindWords, latestCapture, latestRequest, otherWaitingRuns, pendingRequest, anyRunWaiting, projectRuns, promptsDir, safeStateFile, seq3, sharedDirOf, sortedNames, textHasApproval, validApprovalKind,
-  APPROVAL_FILLERS, HEDGE_WORDS, rationaleLineIn, DESIGN_MD_CANDIDATES,
+  APPROVAL_FILLERS, HEDGE_WORDS, PLAIN_APPROVAL_KINDS, rationaleLineIn, DESIGN_MD_CANDIDATES,
 } from './approvals.mjs';
 import { answersOpenQuestion } from './answerforms.mjs';
 import { recordSurvivors } from './survivors.mjs';
@@ -316,6 +316,8 @@ export function approvalMultiScan(ctx, text, runId, sha) {
   const first = pg[0];
   const ex = approvalSay(ctx, first.slice(0, first.indexOf('|')), first.slice(first.lastIndexOf('|') + 1));
   const pl = approvalPhrases(ctx).split(',').map(approvalNorm);
+  const single = !multiRun && pg.length === 1 && text.length <= 8192 && text.split('\n').length <= 64 && seg.length === 2;
+  let ignored = 0;
   let i = 0; let nok = 0; let nnop = 0; let over = 0; let out = ''; let acc = ''; let rj = ''; let veto = false;
   const parse = (/** @type {string} */ p) => { const pt = p.slice(0, p.indexOf('|')); const pr = p.slice(p.indexOf('|') + 1); return { pt, pw: pr.slice(0, pr.indexOf('|')), pk: pr.slice(pr.indexOf('|') + 1) }; };
   // the words of every open kind: a segment may name several of them, each by its own word (never a blanket "approve everything")
@@ -356,6 +358,13 @@ export function approvalMultiScan(ctx, text, runId, sha) {
       if (hit === '' && also.length > 0) { if (hedgedSeg) veto = true; out += `S${TAB}other${TAB}for another run${TAB}${s}\n`; continue; }
     }
     if (hit !== '') { nok++; acc += hit; out += `S${TAB}ok${TAB}${hit.slice(1)}${TAB}${s}\n`; continue; }
+    if (single && ty === 'T' && !hedgedSeg && (approvalNorm(s) === 'accept deviations'
+      || PLAIN_APPROVAL_KINDS.some((kind) => textHasApproval(ctx, `${s}\n`, kind, runId)))) {
+      ignored++;
+      const reason = answersOpenQuestion(ctx, runId, s) ? 'the open question needs its own separate reply' : 'no matching open request';
+      out += `S${TAB}ignored${TAB}${reason}${TAB}${s}\n`;
+      continue;
+    }
     // A350: the answer to a pending user-only question ("böl", "soru 1: a") beside approvals is neither an approval nor a hedge: it is recorded as the user's answer by the hook's own `answer --captured`
     if (ty === 'T' && !s.includes('?') && answersOpenQuestion(ctx, runId, s)) { out += `S${TAB}ans${TAB}answer to a pending question${TAB}${s}\n`; continue; }
     const n = approvalNorm(`${s}\n`);
@@ -384,6 +393,7 @@ export function approvalMultiScan(ctx, text, runId, sha) {
   let mode = 'no'; let quiet = '';
   for (const a of acc.split(/[ \t\n]+/).filter((x) => x !== '')) if (`\n${rj}`.includes(` ${a}`) || `\n${rj}`.includes(`\n${a}`)) veto = true;
   if (veto) { /* no */ } else if (nok >= 2 || (nok >= 1 && nnop === 0)) mode = 'yes';
+  if (mode === 'yes' && ignored > 0) return `${out}M${TAB}yes${TAB}${sha}${TAB}single\n`;
   if (mode === 'yes' && nok <= 1) {
     for (const p of pg) { const { pt, pw } = parse(p); if (textHasApproval(ctx, text, pw, pt)) { quiet = 'quiet'; break; } }
   }
@@ -406,14 +416,19 @@ export function approvalScanLatest(ctx, runId) {
 /** `approval_scan_report SCAN NRECORDED`: the user-facing lines of a multi-approval message. @param {string | null} scan @param {number} nrec */
 export function approvalScanReport(scan, nrec) {
   if (scan === null) return '';
+  const rows = scan.split('\n').map((line) => line.split(TAB));
+  const mode = rows.find((fields) => fields[0] === 'M');
   // A410: a segment refused because several runs wait is always named, with the run names to type (also when nothing else in the message approved)
-  if (!scan.includes(`M${TAB}yes${TAB}`) || scan.includes(`${TAB}quiet`)) {
-    return scan.split('\n').map((l) => l.split(TAB)).filter((f) => f[0] === 'S' && f[1] === 'run').slice(0, 10).map((f) => `runs: not recorded: ${(f[3] ?? '').slice(0, 60)}: ${f[2] ?? ''}\n`).join('');
+  if (mode?.[1] !== 'yes' || mode[3] === 'quiet') {
+    return rows.filter((f) => f[0] === 'S' && f[1] === 'run').slice(0, 10).map((f) => `runs: not recorded: ${(f[3] ?? '').slice(0, 60)}: ${f[2] ?? ''}\n`).join('');
+  }
+  if (mode[3] === 'single') {
+    return nrec === 0 ? '' : rows
+      .filter((f) => f[0] === 'S' && f[1] === 'ignored').map((f) => `ignored approval reply segment: ${f[3]} (${f[2]})\n`).join('');
   }
   let t = 0; let k = 0;
   /** @type {string[]} */ const m = [];
-  for (const l of scan.split('\n')) {
-    const f = l.split(TAB);
+  for (const f of rows) {
     if (f[0] !== 'S' || f[1] === 'ans' || f[1] === 'other') continue;
     t++;
     if (f[1] === 'ok') k++; else m.push(`multi: not recorded: ${(f[3] ?? '').slice(0, 60)}: ${f[2] ?? ''}`);
@@ -1013,7 +1028,10 @@ export function approveOne(ctx, id, kind0, st) {
     if (t === null) fail('approval refused: capture has no text');
     text = t;
     if (sha256(text) !== (captureField(buf, 'sha256') ?? '')) fail('approval refused: capture sha256 does not match its text');
-    if (!(BigInt(time) > BigInt(/^[0-9]+$/.test(gateField(ctx, req, 'requested_at')) ? gateField(ctx, req, 'requested_at') : '0'))) fail('approval refused: the latest user prompt is older than the approval request (stale capture)');
+    const requested = gateField(ctx, req, 'requested_at');
+    if (BigInt(time) <= BigInt(/^[0-9]+$/.test(requested) ? requested : '0')) {
+      fail(`approval refused (stale capture): reply time ${time} must be strictly later than request time ${requested}; the user must type the phrase again after the request`);
+    }
     if (kind.startsWith('waive:')) {
       const rec = bound.slice(0, bound.indexOf('@'));
       let ge = gateField(ctx, `${runDir(ctx, id)}/gates/${rec}`, 'epoch');
