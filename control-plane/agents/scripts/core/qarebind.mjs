@@ -6,7 +6,7 @@
 // version at all (a run frozen before it), is refused:
 // the QA plan is re-derived as before (Core invariant 6). The coverage check of `verify-qa-plan` runs on the rebound file; when it fails, the file is put back byte for byte.
 import { greenChainSegments, measureRequired } from './testmeasure.mjs';
-import { run } from './proc.mjs';
+import * as proc from './proc.mjs';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { verifyQaPlanBound } from './commands/verify.mjs';
 import { fail } from './errors.mjs';
@@ -112,8 +112,7 @@ function packagesInDiff(ctx, dir, packages) {
   if (!/^[a-f0-9]{40,64}$/.test(base)) return false;
   const home = skillsHome(ctx);
   if (!isFile(skillFile(home, 'exploit-proof', 'diff-manifests.mjs'))) return false;
-  const script = skillScript(home, 'exploit-proof', 'diff-manifests.mjs');
-  const result = run(process.execPath, [script, '--base', base, '--repo', ctx.root], { cwd: ctx.root, env: ctx.childEnv(), timeoutMs: 10000 });
+  const result = proc.run(process.execPath, [skillScript(home, 'exploit-proof', 'diff-manifests.mjs'), '--base', base, '--repo', ctx.root, '--config', ctx.configFile], { cwd: ctx.root, env: ctx.childEnv(), timeoutMs: 10000 });
   if (result.status !== 0) return false;
   try {
     const { changes, manifests } = JSON.parse(result.stdout.toString('utf8'));

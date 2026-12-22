@@ -359,7 +359,7 @@ describe('AC-2: every config reader goes through the resolver; every key the cor
   const pathLiterals = (line) => [...line.matchAll(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/g)].map((m) => m[0])
     .filter((t) => /config\.yaml/.test(t) && !/\s/.test(t.replace(/\$\{[^}]*\}/g, '')));
   /** The control-plane-started skill scripts that read a project config: they take `--config` and fall back to the project's own file only when a role runs them. */
-  const STARTED = ['skills/plan-contract/scripts/validate-plan.mjs', 'skills/qa-plan/scripts/validate-qa.mjs', 'skills/design-sync/scripts/design-sync.mjs'];
+  const STARTED = ['skills/plan-contract/scripts/validate-plan.mjs', 'skills/qa-plan/scripts/validate-qa.mjs', 'skills/design-sync/scripts/design-sync.mjs', 'skills/exploit-proof/scripts/diff-manifests.mjs'];
   /** Every code line of the core, the hook, bin/ and the started skill scripts: [file, line]. */
   const allCode = () => [...files(SCRIPTS), ...files(HOOK), path.join(repo, 'bin', 'proofline'), ...STARTED.map((f) => path.join(repo, f))]
     .flatMap((f) => readFileSync(f, 'utf8').split(/\r?\n/).filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).map((l) => /** @type {[string, string]} */ ([rel(f), l])));
@@ -372,6 +372,7 @@ describe('AC-2: every config reader goes through the resolver; every key the cor
     'skills/plan-contract/scripts/validate-plan.mjs': 'the project file only without --config (a role\'s run); the control plane passes --config (the test below)',
     'skills/qa-plan/scripts/validate-qa.mjs': 'the project file only without --config (a role\'s run); the control plane passes --config (the test below)',
     'skills/design-sync/scripts/design-sync.mjs': 'the project file only without --config (a role\'s run); the control plane passes --config (the test below)',
+    'skills/exploit-proof/scripts/diff-manifests.mjs': 'the project file only without --config (a role\'s run); the control plane passes --config (the test below)',
   };
   test('the path matcher catches every form of a config path and leaves a sentence that names the file alone (self-test)', () => {
     const MUST = ['const f = `${ctx.root}/.agents/config.yaml`;', "const f = ctx.root + '/.agents/config.yaml';", "const CFG = '.agents/config.yaml'; read(path.join(root, CFG));",
