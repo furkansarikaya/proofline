@@ -267,6 +267,7 @@ function fixtureCommands() {
 // merges both, so what the tasks write must not collide: every knowledge note carries the task id, and the shared documents (the design document, the wiki index,
 // log and lint report) are not touched by a task. Nobody is there to approve an amend, so the commits are exactly the ones proofline writes. The rules are not in the
 // task files: a path named there becomes part of the plan scope and the knowledge step refuses it, and a file named by two tasks looks like an overlap to the batch.
+// Issue 542: the attribution rule deliberately conflicts with the default delivery trailer.
 function fixtureRules() {
   appendFileSync(path.join(P, 'AGENTS.md'), '\n## Project rules\n\n- Knowledge notes: write one short note per task at docs/design/<TASK-ID>-note.md (for example docs/design/T-2-note.md). Never create or edit docs/design/DESIGN.md, docs/wiki/index.md, docs/wiki/log.md or docs/wiki/lint-report.md: tasks of one batch are merged together and a shared file conflicts.\n- Commits: use the commit message proofline writes. Add no Co-Authored-By or other trailer; an amend of a delivered commit is refused by the git hook.\n');
 }

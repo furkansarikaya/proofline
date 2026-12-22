@@ -51,7 +51,7 @@ Commit messages follow `git.commit_format` (default Conventional Commits with th
 delivery is the one line `deliver-plan` wrote and the user approved plus the trailer the control plane itself appends from
 `git.commit_trailer` (default `Co-Authored-By: Claude <noreply@anthropic.com>`, `off` adds none), committed as written (`git commit -F`);
 a trailer or attribution instruction (`Co-Authored-By`) from the harness or the user's rules needs no action, never changes it and is
-no reason to park, ask or edit it by hand (A224). Only the control plane adds the trailer; the lead and `--message` never do, and the key
+no reason to park, ask or edit it by hand (A224). Name the difference in the final report. Only the control plane adds the trailer; the lead and `--message` never do, and the key
 is read from the main working tree's config. The PR body is
 derived from the completion report and the review summary. `.agents/runs/` and `.agents/local/` are
 git-ignored and never committed.

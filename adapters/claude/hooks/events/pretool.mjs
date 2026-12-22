@@ -45,6 +45,8 @@ export function altHint(m, scratch = '.agents/local/scratch/') {
   if (has('a subagent never approves')) return 'Instead: put the question to the lead; the user answers and the runtime records it from the reply';
   if (has('read-only agent.sh') || has('runs only agent.sh worker-evidence')) return 'Instead: submit your result with AGENT_ROLE=<role> sh .agents/scripts/agent.sh submit <ID> --agent <token> ...';
   if (has('cannot be resolved') || has('cannot be read from the command text')) return `Instead: write the path literally, or use the Write tool on an allowed path (${scratch} for scratch files)`;
+  const deliveryId = /\.agents\/local\/deliver\/([A-Za-z0-9_-]+)\/COMMIT_MSG is written only by agent\.sh and the runtime hooks/.exec(m)?.[1];
+  if (deliveryId) return `Instead: commit the message written by deliver-plan as it is. A trailer rule needs no action (A224). To correct the message line, run agent.sh deliver-plan ${deliveryId} --message <one line>`;
   // A416 (issue 408 AC-6): the lead assembled PLAN.md from files under .agents/local/scratch/, which a run refuses
   if (has('.agents/local/') && has('is written only by agent.sh and the runtime hooks')) return `Instead: scratch files go to ${scratch}; PLAN.md is written with one Write call on its literal path .agents/runs/<ID>/PLAN.md`;
   if (has('destructive SQL') || has('database client') || has('migration, seed or schema') || has('names the database file')) return 'Instead: run the project test command (it builds its own throwaway database) and record what you could not check as an open point';

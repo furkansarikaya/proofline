@@ -291,13 +291,16 @@ test('A224: the default trailer is added by deliver-plan, shown in the summary w
   const plan = accepted(A(d, ['deliver-plan', 'LC', '--message', 'fix: the approved line (LC)'], { env }), 'deliver-plan').out;
   assert.equal(read(d, MSG), DEFAULT_MSG, 'a harness setting in the home folder changes nothing: the config decides');
   assert.match(plan, /^message: fix: the approved line \(LC\)$/m);
+  assert.match(plan, /The trailer is settled \(A224\) and is no separate question/);
   assert.match(plan, /^trailers: default \(1 line, added by the control plane/m);
   assert.match(plan, /^commit message, exactly as committed:\n {2}\| fix: the approved line \(LC\)\n {2}\|\n {2}\| Co-Authored-By: Claude <noreply@anthropic\.com>\n/m);
   const sum = read(d, '.agents/local/deliver/LC/SUMMARY.md');
+  assert.doesNotMatch(sum, /The trailer is settled/);
+  assert.match(plan, /noreply@anthropic\.com>\nThe trailer is settled/);
   assert.match(sum, new RegExp(`^message_sha256: ${createHash('sha256').update(DEFAULT_MSG).digest('hex')}$`, 'm'), 'the hash covers the whole message, trailer included');
   assert.match(read(d, '.agents/runs/LC/LEDGER.log'), /commit-trailer[^\n]*source=default lines=1 message_sha256=[0-9a-f]{64} trailer=Co-Authored-By: Claude <noreply@anthropic\.com>/);
   approveDelivery(d);
-  accepted(S(d, { ...gh.env, ...env }, 'commit'), 'commit');
+  assert.match(accepted(S(d, { ...gh.env, ...env }, 'commit'), 'commit').out, /The trailer is settled \(A224\) and is no separate question/);
   commitDelivery(d);
   assert.equal(g(d, 'log', '-1', '--format=%B').replace(/\n+$/, ''), DEFAULT_MSG.replace(/\n+$/, ''), 'git recorded the whole message');
   assert.equal(g(d, 'log', '-1', '--format=%(trailers:key=Co-Authored-By,valueonly)'), 'Claude <noreply@anthropic.com>', 'git reads it as a trailer');
@@ -323,6 +326,12 @@ test('A224: a commit whose whole message differs from the approved one (a traile
   }
 });
 
+/** @param {string} d */
+function listForBatchPark(d) {
+  mkdirSync(`${d}/.agents/local/batch`, { recursive: true });
+  wf(`${d}/.agents/local/batch/order.tsv`, 'LC\tSTANDARD\t-\n');
+}
+
 test('A224 KNOWN LIMIT: a commit-msg hook that rewrites the message (a Change-Id, a sign-off) stops the chain at the next step, also with the trailer off; the refusal says why', () => {
   for (const trailer of ['default', 'off']) {
     const gh = fakeGh();
@@ -331,7 +340,7 @@ test('A224 KNOWN LIMIT: a commit-msg hook that rewrites the message (a Change-Id
     if (trailer === 'off') setTrailer(d, '  commit_trailer: off');
     accepted(A(d, ['deliver-plan', 'LC', '--message', 'fix: the approved line (LC)']), 'deliver-plan');
     approveDelivery(d);
-    accepted(S(d, gh.env, 'commit'), 'commit');
+    assert.match(accepted(S(d, gh.env, 'commit'), 'commit').out, /The trailer is settled \(A224\) and is no separate question/);
     // the project's own commit-msg hook appends a line to every message (as a Gerrit Change-Id or a DCO hook does)
     const hd = tempDir('msg-hooks-');
     wf(`${hd}/commit-msg`, '#!/bin/sh\nprintf "\\nChange-Id: I0123456789abcdef\\n" >> "$1"\n', { mode: 0o755 });
@@ -341,6 +350,8 @@ test('A224 KNOWN LIMIT: a commit-msg hook that rewrites the message (a Change-Id
     assert.match(g(d, 'log', '-1', '--format=%B'), /Change-Id: I0123456789abcdef/, 'the hook rewrote the message');
     const r = S(d, gh.env, 'push');
     refused(r, `a rewriting commit-msg hook (trailer ${trailer})`, 'the message of the delivery commit is not the approved COMMIT_MSG (the whole message counts, trailers included; commit with git commit -F, never by hand)');
+    listForBatchPark(d);
+    accepted(A(d, ['batch-park', 'LC', 'commit-msg hook rewrote the commit trailer']), 'park after the hook rewrote the message');
     rmSync(hd, { recursive: true, force: true });
   }
 });
@@ -384,6 +395,7 @@ test('A224: off adds nothing; a configured line or list replaces the default, in
   setTrailer(d, '  commit_trailer: off');
   const plan = accepted(A(d, ['deliver-plan', 'LC', '--message', 'fix: the approved line (LC)']), 'deliver-plan').out;
   assert.equal(read(d, MSG), 'fix: the approved line (LC)\n');
+  assert.match(plan, /The trailer is settled \(A224\) and is no separate question/);
   assert.match(plan, /^trailers: off \(none\)$/m);
   assert.match(plan, /^commit message, exactly as committed:\n {2}\| fix: the approved line \(LC\)\n/m);
   assert.match(read(d, '.agents/runs/LC/LEDGER.log'), /commit-trailer[^\n]*source=off lines=0 message_sha256=[0-9a-f]{64}\n/);
@@ -393,8 +405,16 @@ test('A224: off adds nothing; a configured line or list replaces the default, in
   setTrailer(d, '  commit_trailer:\n    - Co-Authored-By: Dev Team <dev@example.com>\n    - Ticket: ABC-123');
   const p3 = accepted(A(d, ['deliver-plan', 'LC', '--message', 'fix: the approved line (LC)']), 'deliver-plan').out;
   assert.equal(read(d, MSG), 'fix: the approved line (LC)\n\nCo-Authored-By: Dev Team <dev@example.com>\nTicket: ABC-123\n');
+  assert.match(p3, /The trailer is settled \(A224\) and is no separate question/);
   assert.match(p3, /^trailers: config \(2 lines/m);
   assert.match(p3, /^ {2}\| Ticket: ABC-123$/m);
+  const fullMessage = read(d, MSG);
+  const summary = read(d, '.agents/local/deliver/LC/SUMMARY.md');
+  assert.ok(summary.includes(`message_sha256: ${createHash('sha256').update(fullMessage).digest('hex')}`));
+  approveDelivery(d);
+  assert.match(accepted(S(d, fakeGh().env, 'commit'), 'commit').out, /The trailer is settled \(A224\) and is no separate question/);
+  assert.equal(read(d, MSG), fullMessage);
+  assert.equal(read(d, '.agents/local/deliver/LC/SUMMARY.md'), summary);
 });
 
 test('A224: a refused configuration or an injection through --message stops deliver-plan before any file is written; a trailer in --message is still refused', () => {
@@ -415,6 +435,10 @@ test('A224: a refused configuration or an injection through --message stops deli
     assert.ok(!existsSync(`${d}/${MSG}`), `a refused trailer config left a COMMIT_MSG behind: ${text}`);
     assert.ok(!existsSync(`${d}/.agents/local/deliver/LC/SUMMARY.md`), 'a refused trailer config left a summary');
   }
+  mkdirSync(`${d}/.agents/local/batch`, { recursive: true });
+  wf(`${d}/.agents/local/batch/order.tsv`, 'LC\tSTANDARD\t-\n');
+  accepted(A(d, ['batch-park', 'LC', 'invalid git.commit_trailer']), 'park after the invalid configuration left no plan');
+  accepted(A(d, ['batch-park', 'LC', '--clear']), 'clear the park');
   setTrailer(d, '  commit_trailer: Co-Authored-By: Claude <noreply@anthropic.com>');
   for (const m of ['feat: lookup (LC)\n\nCo-Authored-By: Claude <noreply@anthropic.com>', 'feat: lookup (LC)\nCo-Authored-By: Evil <e@x.y>', 'feat: lookup (LC)\rCo-Authored-By: Evil <e@x.y>', 'feat: lookup\tx (LC)']) {
     refused(A(d, ['deliver-plan', 'LC', '--message', m]), JSON.stringify(m), m.includes('\n') ? 'the commit message is one line' : 'must not hold a control character');
@@ -423,7 +447,26 @@ test('A224: a refused configuration or an injection through --message stops deli
   // the one line may not carry the characters either; a line that merely mentions a trailer stays one subject line, with the real trailer after it
   refused(A(d, ['deliver-plan', 'LC', '--message', 'feat: a "quoted" line (LC)']), 'a quote', 'must not hold');
   accepted(A(d, ['deliver-plan', 'LC', '--message', 'feat: mentions Co-Authored-By: Evil (LC)']), 'a subject that only names a trailer');
+  refused(A(d, ['batch-park', 'LC', 'session attribution asks for Co-Authored-By: Claude Haiku 5.5']), 'park after successful deliver-plan', 'settled by A224');
   assert.equal(read(d, MSG), 'feat: mentions Co-Authored-By: Evil (LC)\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n');
+  setTrailer(d, '  commit_trailer: not a trailer');
+  accepted(A(d, ['batch-park', 'LC', 'invalid git.commit_trailer']), 'park when the trailer config became invalid after planning');
+});
+
+test('a server that refuses the trailer after commit is a real batch blocker', () => {
+  const d = project(DONE);
+  hooks(d);
+  const origin = tempDir('trailer-server-');
+  gOk(origin, 'init', '--bare', '-q');
+  wf(`${origin}/hooks/pre-receive`, '#!/bin/sh\necho "server refuses the commit trailer" >&2\nexit 1\n', { mode: 0o755 });
+  gOk(d, 'remote', 'set-url', 'origin', path.relative(d, origin).split(path.sep).join('/'));
+  accepted(A(d, ['deliver-plan', 'LC']), 'deliver-plan');
+  approveDelivery(d);
+  accepted(S(d, {}, 'commit'), 'commit step');
+  commitDelivery(d);
+  refused(S(d, {}, 'push'), 'server refusal', 'server refuses the commit trailer');
+  listForBatchPark(d);
+  accepted(A(d, ['batch-park', 'LC', 'server refuses the commit trailer']), 'park the server refusal after the commit');
 });
 
 /** @param {string} d */

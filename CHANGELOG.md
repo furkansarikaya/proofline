@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.306 — 2026-12-22
+
+- Fix (A489, issue 542). Show settled commit attribution at delivery and refuse park reasons that cite commit attribution only while the planned commit is still due.
+
 ## 0.0.305 — 2026-12-22
 
 - Fix (A488). Make dispatch marker replays independent of PID reuse on the test runner.

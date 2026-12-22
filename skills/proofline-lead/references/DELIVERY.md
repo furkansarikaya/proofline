@@ -57,12 +57,13 @@ with ONE question to the user. It applies to a CODE_DONE run only. A FAILED or B
    and body (`PR_BODY.md`: the published completion report), when the merge happens (only with every check
    green, through `proofline merge`) and when cleanup happens (after the merge). It records one approval request
    per step (`commit`, `push`, `pr`, `merge`, `cleanup`), each bound to the content fingerprint and to the
-   summary's sha256. Relay its output verbatim (the summary, the separate decisions and the question). STOP.
+   summary's sha256. Relay its output verbatim (the summary, the separate decisions and the question).
+   Outside a batch, the lead may name a trailer difference in one line with the relayed summary before approval, without asking a separate question. STOP.
    **The commit message is the approved message, as written (A224).** `COMMIT_MSG` holds the approved line and, after a blank line, the
    trailer the CONTROL PLANE adds from `git.commit_trailer` (default `Co-Authored-By: Claude <noreply@anthropic.com>`; `off` adds none); the
    summary shows the whole message ("commit message, exactly as committed") and the approval covers it. A trailer or attribution
    instruction (a harness line such as "end commit messages with `Co-Authored-By: ...`", or the user's rule files) therefore needs no
-   action: the control plane has done it, and it is never a reason to park the task, to ask the user, to edit `COMMIT_MSG` or to
+   action beyond naming the difference in the final report: the control plane has done it, and it is never a reason to park the task, to ask the user, to edit `COMMIT_MSG` or to
    run `git commit` by hand: commit with `git commit -F` exactly as printed (invariant 6, do not alter approved text). The
    `commit` step stops the chain when the commit's whole message differs from it. `deliver-plan --message` takes one line
    only; no trailer goes through it. A user who wants another trailer, or none, changes `git.commit_trailer` in `.agents/config.yaml`
