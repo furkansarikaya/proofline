@@ -332,7 +332,9 @@ export function submitResult(ctx, id, args) {
       fd = openSync(f, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
       const st = fstatSync(fd);
       const after = inspect();
-      if (!st.isFile() || st.nlink !== 1 || [before, after].some((entry) => entry.dev !== st.dev || entry.ino !== st.ino)) throw new Error('replaced input');
+      // the path must name the same file before and after the open; the open handle is compared too off Windows (there lstat and fstat can report another dev/ino for one file)
+      const sameAs = (/** @type {import('node:fs').Stats} */ a, /** @type {import('node:fs').Stats} */ b) => a.dev === b.dev && a.ino === b.ino;
+      if (!st.isFile() || st.nlink !== 1 || !sameAs(before, after) || (process.platform !== 'win32' && !sameAs(before, st))) throw new Error('replaced input');
       if (st.size > limit) bytes = null;
       else {
         const buffer = Buffer.allocUnsafe(limit + 1);
