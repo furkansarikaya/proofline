@@ -772,7 +772,7 @@ export function batchAwake(ctx) {
 }
 
 /** @param {string} reason */
-function attributionParkReason(reason) {
+export function attributionParkReason(reason) {
   return /\b(?:co-?author(?:ed)?(?:[\s-]+by)?|commit[\s_-]+(?:message[\s-]+)?trailers?|commit[\s-]+attribution|commit_trailer)\b/i.test(reason)
     || (/\battribution\b/i.test(reason) && /\b(?:commit|session|harness|project(?:'s)?[\s-]+rules?|AGENTS\.md|trailers?)\b/i.test(reason));
 }
