@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.303 — 2026-12-22
+
 - Fix (A486, issue 536). Match only up-path migration statements against the data plan and recognise generated EF Core column name mappings.
 
 ## 0.0.302 — 2026-12-22
