@@ -256,7 +256,7 @@ export function planTestNames(planText) {
 }
 
 // Claim mutants (A59). A claim that is not killed-by-assertion must leave the gate FAIL; with the plan, every
-// AC of "## Tests" needs a claim, or (A402) a `not_mutated` entry with the reason `time cap`.
+// AC of "## Tests" needs a claim, or (A402) a `not_mutated` entry with the reason `time cap` or `budget`.
 // A402: a claim runs only the files the plan maps to its criterion (`files`, named by `command`), and it is killed only by a test in those files (a `killed_by`
 // entry that starts with one of them); a criterion whose file cannot be resolved runs the whole test command with `scope: "full-suite"` and a `reason`.
 export function checkClaims(doc, planText, narrow = false) {
@@ -305,13 +305,13 @@ export function checkClaims(doc, planText, narrow = false) {
     if (claims.some((c) => idKey(c.ac) === k)) errors.push(`${n.ac}: has a claim and is listed in not_mutated: a criterion is either mutated or not`);
     if (planText !== undefined && !mapped.has(k)) errors.push(`${n.ac}: is not a criterion of PLAN ## Tests, so it cannot be listed as not mutated`);
   }
-  if (notMutated.length > 0 && claims.length === 0) errors.push(`scope.diff.not_mutated lists ${notMutated.length} criteria but no claim mutant was recorded: a result with 0 claims is refused (the time cap never stands for the whole review; run the claim mutants first)`);
+  if (claims.length === 0 && notMutated.some((entry) => entry?.reason !== "budget")) errors.push(`scope.diff.not_mutated lists ${notMutated.length} criteria but no claim mutant was recorded: a result with 0 claims is refused (the time cap never stands for the whole review; run the claim mutants first)`);
   if (planText !== undefined && (doc.scope?.diff?.tests ?? []).length > 0) {
     const m = /^## Tests[^\n]*\n([\s\S]*?)(?=^## |\s*$(?![\s\S]))/m.exec(planText);
     const acs = [...(m ? m[1] : "").matchAll(/^\s*[-*]\s+(AC-\d+):/gim)].map((x) => x[1]);
     const budget = doc.scope.diff.thresholds?.mutation_budget;
     if (budget < minMutants(planText)) errors.push(`scope.diff.thresholds.mutation_budget ${budget} is below the ${minMutants(planText)} criteria of PLAN ## Tests (one claim mutant each): raise it (the user approves, 'agent.sh raise-budget')`);
-    for (const ac of new Set(acs.map(idKey))) if (!claims.some((c) => idKey(c.ac) === ac) && !nmKeys.has(ac)) errors.push(`${ac}: PLAN ## Tests names a test for it but findings.json has no claim mutant for it (scope.diff.claims), and it is not listed in scope.diff.not_mutated with the reason time cap`);
+    for (const ac of new Set(acs.map(idKey))) if (!claims.some((c) => idKey(c.ac) === ac) && !nmKeys.has(ac)) errors.push(`${ac}: PLAN ## Tests names a test for it but findings.json has no claim mutant for it (scope.diff.claims), and it is not listed in scope.diff.not_mutated with the reason time cap or budget`);
   }
   return errors;
 }

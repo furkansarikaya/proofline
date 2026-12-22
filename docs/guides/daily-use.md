@@ -85,3 +85,5 @@ Details and limits: [night mode](../concepts/night-mode.md).
 More prompts: [prompt catalogue](prompt-catalogue.md). Concepts: [workflow](../concepts/workflow.md), [gates](../concepts/gates.md).
 
 A scope-limit refusal lists each counted path and its rule. If a verification command is a simple `&&` chain, the implementer can record GREEN using the exact test segment when every preceding step is a recognized install.
+
+If the tests review uses every mutation slot, the result includes a `not measured: budget` info row. The control plane checks the slot counter when criteria without a claim go in `scope.diff.not_mutated` with reason `budget`. You can waive the resulting blocking row once or approve a larger budget for another review.

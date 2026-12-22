@@ -2,7 +2,7 @@
 // Deterministic helpers for test-trust diff mode. No dependencies.
 //   node gate.mjs thresholds [path-to-.agents/config.yaml] [run-dir]   prints repeat=, mutation_budget=, slow_ratio=
 //     with a run dir, mutation_budget is never below the run's approved override or one mutant per PLAN "## Tests" criterion
-//   node gate.mjs gate <path-to-findings.json>               prints PASS, or FAIL and the failing ids (and "N of M criteria not mutated (time cap)", A402)
+//   node gate.mjs gate <path-to-findings.json>               prints PASS, or FAIL and the failing ids (and "N of M criteria not mutated (time cap, mutation budget, or both)", A402)
 //   node gate.mjs mutant <count-file> [config.yaml] [run-dir] the mutation budget as a cap: run it BEFORE every mutant. It counts the call in
 //     <count-file> and prints `OK n/budget`, or `REFUSED n/budget` with exit 1 once the budget is spent (the count does not move): run no mutant then.
 //     With a run dir the counter lives INSIDE it: a relative name that is not already below the run dir is taken relative to the run dir (never to the working directory, which
@@ -78,7 +78,7 @@ export const planMutantNeed = (planText) => {
 export const FAST_KINDS = ["real_wait", "clock_not_injected", "over_budget", "not_measured"];
 export const isBlocking = (f) => f?.verdict === "confirmed" && (String(f.kind).startsWith("flaky_") || f.kind === "hollow" || FAST_KINDS.includes(f.kind));
 
-// A402: criteria the minutes cap left without a claim mutant (`scope.diff.not_mutated`) also fail the gate, with no finding id of their own: the control plane adds one
+// A402: criteria a review cap left without a claim mutant (`scope.diff.not_mutated`) also fail the gate, with no finding id of their own: the control plane adds one
 // blocking row for the whole list, which the user may accept once (a waiver); `failing` stays the blocking findings.
 export function computeGate(findings, notMutated = []) {
   const failing = (findings ?? []).filter(isBlocking).map((f) => f.id);
@@ -87,8 +87,12 @@ export function computeGate(findings, notMutated = []) {
 
 // A402: "N of M criteria not mutated" ('' when none is): N not-mutated criteria of M = the claims plus the not-mutated list.
 export function notMutatedLine(doc) {
-  const n = (doc?.scope?.diff?.not_mutated ?? []).length;
-  return n === 0 ? "" : `${n} of ${n + (doc?.scope?.diff?.claims ?? []).length} criteria not mutated (time cap)`;
+  const list = doc?.scope?.diff?.not_mutated ?? [];
+  if (list.length === 0) return "";
+  const reasons = [];
+  if (list.some((entry) => entry.reason === "time cap")) reasons.push("time cap");
+  if (list.some((entry) => entry.reason === "budget")) reasons.push("mutation budget");
+  return `${list.length} of ${list.length + (doc?.scope?.diff?.claims ?? []).length} criteria not mutated (${reasons.join(" and ")})`;
 }
 
 // The caps of the tests review loop (A359): the plan's `## Test review budget` `rounds` and `minutes`, else `test_trust.review_rounds` and `review_minutes` of the config, else 4 and 120.
@@ -175,7 +179,7 @@ function main(argv) {
       const file = countFile(counter, run);
       let used = 0;
       try { used = Number(readFileSync(file, "utf8").trim()) || 0; } catch { /* first mutant */ }
-      if (used >= budget) { console.log(`REFUSED ${used}/${budget}: the mutation budget is spent, run no more mutants (units left over go to not_examined with reason "mutation budget")`); return 1; }
+      if (used >= budget) { console.log(`REFUSED ${used}/${budget}: the mutation budget is spent, run no more mutants (list remaining criteria in scope.diff.not_mutated with reason "budget" and remaining units in not_examined with reason "mutation budget")`); return 1; }
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, `${used + 1}\n`);
       console.log(`OK ${used + 1}/${budget}`);

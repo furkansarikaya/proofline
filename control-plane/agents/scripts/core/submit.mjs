@@ -19,7 +19,7 @@ import { evidenceExemptNotes, pipelineClass, riskFocusRole } from './signals.mjs
 import { recordText } from './record.mjs';
 import { fileText, gateField, ledgerRows, textLines } from './records.mjs';
 import { NOT_MUTATED_EVIDENCE, NOT_MUTATED_TEXT, carriedWaiversForRows, gatesDir, taskPatchFingerprint, testReviewClock, testReviewMinutesCap } from './gates.mjs';
-import { spentMutationSlots } from './testreviewresults.mjs';
+import { readMutationSlots, spentMutationSlots } from './testreviewresults.mjs';
 import { narrowClaimsDispatched, reviewMinutesUsed } from './testreviewbudget.mjs';
 import { listNames } from './ledger.mjs';
 import {
@@ -102,10 +102,9 @@ function verifyDesignSync(ctx, id) {
 }
 
 /**
- * A402 (issue 394): the blocking row of the criteria a tests review left without a claim mutant (`scope.diff.not_mutated` of findings.json, reason `time cap`), written by the control
+ * A402 (issue 394): the blocking row of the criteria a tests review left without a claim mutant (`scope.diff.not_mutated` of findings.json, reason `time cap` or `budget`), written by the control
  * plane so that the gate shows "N of M criteria not mutated" and the user can accept the list ONCE with a waiver of this one row (Core invariant 3: the waiver is the user's own
- * approval; a survivor or a claim killed only by an error is its own finding and is not covered). The list is refused unless the minutes cap is really reached by the control plane's
- * clock (the mutant work of the reviewer's own dispatches): a time cap the agent only claims is no reason. And the record must carry every failing finding of findings.json as a
+ * approval; a survivor or a claim killed only by an error is its own finding and is not covered). The control plane checks the review clock or slot counter for each reason. And the record must carry every failing finding of findings.json as a
  * blocking row of its own (each id of `gate.failing` named in a distinct blocking row of the reviewer): otherwise the one row a waiver of the list clears would be the record's only
  * blocking row, and that waiver would clear a survivor too (fail closed: an unreadable `gate.failing` refuses). `{ row: '' }` when there is no list; `err` on a refusal.
  * @param {Context} ctx @param {string} id @param {string[]} rows the reviewer's own rows (`severity|path|finding|evidence`) @returns {{ row: string, err: string }}
@@ -125,11 +124,24 @@ function notMutatedRow(ctx, id, rows) {
     if (i < 0) missing.push(f); else left.splice(i, 1);
   }
   if (missing.length > 0) return { row: '', err: `scope.diff.not_mutated sits next to failing finding(s) ${missing.join(', ')} that the result does not carry: give each id of gate.failing its own blocking row whose finding text starts with that id ("${missing[0]}: ..."), so the user's acceptance of the not-mutated list never clears it` };
-  const acs = list.map((n) => String(n?.ac ?? '')).filter((a) => /^AC-[0-9]+$/.test(a));
+  if (!list.every((n) => /^AC-[0-9]+$/.test(n?.ac ?? '') && ['time cap', 'budget'].includes(n?.reason))) return { row: '', err: 'scope.diff.not_mutated needs criterion ids and a reason of time cap or budget' };
+  const acs = list.map((n) => n.ac);
   const claims = Array.isArray(doc?.scope?.diff?.claims) ? doc.scope.diff.claims.length : 0;
-  const clock = testReviewClock(ctx, dir, now().epoch); const cap = testReviewMinutesCap(ctx, dir);
-  if (!reviewMinutesUsed(clock, cap)) return { row: '', err: `scope.diff.not_mutated lists ${acs.length} criteria with the reason time cap, but the minutes cap is not reached (${Math.floor(clock.seconds / 60)} of ${cap} minutes of mutant work by the control plane's clock, 'agent.sh build-record ${id} mutant-summary'): run their claim mutants` };
-  return { row: `blocking|reviews/test-trust/tests/findings.json|${NOT_MUTATED_TEXT}${acs.length} of ${acs.length + claims} criteria not mutated (time cap): ${acs.join(' ')}|${NOT_MUTATED_EVIDENCE}`, err: '' };
+  const reasons = [];
+  if (list.some((n) => n.reason === 'time cap')) {
+    if (claims === 0) return { row: '', err: 'scope.diff.not_mutated with the reason time cap: a result with 0 claims is refused' };
+    const clock = testReviewClock(ctx, dir, now().epoch); const cap = testReviewMinutesCap(ctx, dir);
+    if (!reviewMinutesUsed(clock, cap)) return { row: '', err: `scope.diff.not_mutated lists ${acs.length} criteria with the reason time cap, but the minutes cap is not reached (${Math.floor(clock.seconds / 60)} of ${cap} minutes of mutant work by the control plane's clock, 'agent.sh build-record ${id} mutant-summary'): run their claim mutants` };
+    reasons.push('time cap');
+  }
+  if (list.some((n) => n.reason === 'budget')) {
+    const used = readMutationSlots(dir);
+    if (used === null) return { row: '', err: 'scope.diff.not_mutated with the reason budget needs a readable mutation slot counter (mutants.count)' };
+    const budget = BigInt(effectiveMutationBudget(ctx, id));
+    if (used < budget) return { row: '', err: `scope.diff.not_mutated with the reason budget is refused: ${budget - used} mutation slots left` };
+    reasons.push('mutation budget');
+  }
+  return { row: `blocking|reviews/test-trust/tests/findings.json|${NOT_MUTATED_TEXT}${acs.length} of ${acs.length + claims} criteria not mutated (${reasons.join(' and ')}): ${acs.join(' ')}|${NOT_MUTATED_EVIDENCE}`, err: '' };
 }
 
 /** Does a verifier PASS need reproduced evidence (A107)? When the verify-proof skill is installed in the main tree (A458: never the run worktree's copy). @param {Context} ctx */
@@ -438,7 +450,7 @@ export function submitResult(ctx, id, args) {
       const budget = Number(effectiveMutationBudget(ctx, id));
       const used = spentMutationSlots(d);
       if (budget > 0 && used >= budget) {
-        if (res === 'BLOCKED' && /\bmutation[ _-]+budget\b/i.test(reason)) submitFail('the mutation budget is spent: submit PASS or FAIL with the completed evidence and an info row not measured: budget');
+        if (res === 'BLOCKED' && /\bmutation[ _-]+budget\b/i.test(reason)) submitFail('the mutation budget is spent: submit PASS or FAIL with the completed evidence and an info row not measured: budget; list any criteria left without a claim in scope.diff.not_mutated with the reason budget');
         if (res !== 'BLOCKED' && !rows.some((row) => row.startsWith('info|') && row.split('|')[2]?.trim() === 'not measured: budget')) {
           rows.push(`info|reviews/test-trust/tests/mutants.count|not measured: budget|${used} of ${budget} mutation slots used`);
         }
