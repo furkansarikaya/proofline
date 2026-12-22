@@ -38,6 +38,8 @@ import { fileURLToPath } from 'node:url';
 import { codexConfigDir, codexTrust, sandboxBlockLines, sandboxPermission, trustStep, workerHookArgs, workerSandboxArgs } from './codexsandbox.mjs';
 import { limitActive, limitFile, limitWindow, isoOf, readLimit, writeLimit } from './codexlimit.mjs';
 import { bytes } from './config.mjs';
+import { effectiveMutationBudget } from './approve.mjs';
+import { spentMutationSlots } from './testreviewresults.mjs';
 import { Context } from './context.mjs';
 import { dispatcherIo } from './decide.mjs';
 import * as dt from './dispatchtext.mjs';
@@ -615,6 +617,9 @@ class Dispatcher {
     let suffix = `TASK: ${id}\nROLE: ${role}\n`;
     if (this.focus !== '') suffix += `FOCUS: ${this.focus}\n`;
     suffix += `RUN_DIR: .agents/runs/${id}\nReport your result with: AGENT_ROLE=${role} sh .agents/scripts/agent.sh submit ${id} --confidence <high|medium|low> [--focus F] [--artifact <path of your report>] [--findings FILE|none] [--report FILE|-] [--reason T] [--questions FILE]\nOnly one of --report/--findings may read stdin (-): use a file for the other, or one stdin document: report, a line "=== FINDINGS ===", then rows (severity|path:line|finding|evidence; answer-only: --findings none or info|-|answer|<one line>).\nThe script builds the header, fingerprint and hashes and returns any rejection to you: fix what it names and submit again. Your final message is not parsed.\n`;
+    if (role === 'reviewer' && this.focus === 'tests') {
+      suffix += `test_trust.mutation_budget: ${effectiveMutationBudget(this.ctx(), id)}\nMutation slots already used: ${spentMutationSlots(this.run)} (including interrupted attempts). Read recorded results with agent.sh build-record ${id} mutant-list. At the cap, stop mutating and submit your result as described in test-trust references/DIFF.md.\n`;
+    }
     if (role === 'explorer') {
       suffix += `Explorer: write your report to EXACTLY .agents/runs/${id}/scratch/${this.token}-report.md (never a generic name such as r.md: a parallel explorer would overwrite it) and pass it with --report that path (or --report - on stdin; no --artifact); the script assigns the numbered reports/NNN-explorer.md name (A113, A132).\nExplorer report format: the report is a claims table, never prose: | id | severity | path:line | finding | evidence | one row per verified claim, for example | - | info | src/order.js:submitOrder | caller of applyDiscount, rounds to two decimals | grep -n applyDiscount src: one call |. Prose is sent back to you to redo as the table.\n`;
     }

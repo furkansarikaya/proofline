@@ -69,8 +69,7 @@ ARTIFACT: <run-relative path, e.g. design/UI.md> <sha256>
 | id | severity | path:line | finding | evidence |
 |---|---|---|---|---|
 
-`--report -` writes the report from stdin (heredoc) to `--artifact`; use it instead of the Write tool, which a
-subagent runtime may refuse for report files, and `--findings -` instead of a scratch file.
+Submit scratch files with `--report-file` and `--findings-file`, or read stdin with `--report -` or `--findings -`.
 
 `--findings` is a file with one row per line, `blocking|path:line|finding|evidence` or `info|path:line|finding|evidence`
 (no numbering, no header, no table). Zero rows is a clean result: pass `--findings none`; rows are required only for defects and observations, and an answer-only task uses `--findings none` or one `info|-|answer|<one line>` row. Only one of `--report`/`--findings` may read stdin (`-`): put the other in a file, or send ONE stdin document with the report, then a line `=== FINDINGS ===`, then the rows.

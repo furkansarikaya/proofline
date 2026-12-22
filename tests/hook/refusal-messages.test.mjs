@@ -108,8 +108,8 @@ test('a here-document body a program reads that names node and .agents/scripts i
   assert.equal(await pre(d, body, REVIEWER), null, 'A386: the report body is data for agent.sh, no program runs it');
   const why = await pre(d, "python3 - <<'EOF'\nI ran node -e on .agents/scripts/core\nEOF", REVIEWER);
   assert.ok(why, 'refused');
-  assert.match(why, /write that text to a file under the scratch folder with the Write tool and pass the path \(agent\.sh submit \.\.\. --report <file>\)/);
-  assert.equal(await pre(d, 'AGENT_ROLE=reviewer sh .agents/scripts/agent.sh submit LC --agent a1 --confidence high --report .agents/runs/LC/scratch/a1-report.md', REVIEWER), null);
+  assert.match(why, /write that text to a file under the scratch folder with the Write tool and pass the path \(agent\.sh submit \.\.\. --report-file <path>\)/);
+  assert.equal(await pre(d, 'AGENT_ROLE=reviewer sh .agents/scripts/agent.sh submit LC --agent a1 --confidence high --report-file .agents/runs/LC/scratch/a1-report.md', REVIEWER), null);
 });
 
 test('a variable command word is refused; the message shows the argument form that passes', async () => {

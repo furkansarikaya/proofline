@@ -201,8 +201,8 @@ test('A267: the call sites use the platform rules (a revert goes red here, the W
   assert.match(tools, /import \{ onDisk \} from '\.\.\/pathin\.mjs'/);
   assert.match(tools, /return onDisk\(ctx\.cwd, back\)/);
   assert.doesNotMatch(tools, /back\.startsWith\('\/'\)/, 'the leading-slash expression is gone');
-  assert.match(submit, /import \{ notRunRelative, reportNamesAgent \} from '\.\/pathin\.mjs'/);
-  assert.match(submit, /const ok = reportNamesAgent\(report, agent, tmp\)/);
+  assert.match(submit, /import \{[^}]*\bnotRunRelative\b[^}]*\breportNamesAgent\b[^}]*\} from '\.\/pathin\.mjs'/);   // A483 added `inside` and `posixForm` to the same import
+  assert.match(submit, /const ok = reportNamesAgent\((?:reportFile \? f : )?report, agent, tmp\)/);
   assert.doesNotMatch(submit, /report\.includes\(`\/\$\{agent\}-`\)/, 'the slash-only expression is gone');
 });
 
