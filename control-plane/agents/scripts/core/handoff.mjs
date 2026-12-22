@@ -260,7 +260,7 @@ function testReviewCapStop(ctx, id, dir) {
   const mins = Math.floor(testReviewClock(ctx, dir, t).seconds / 60);
   const key = why === 'rounds' ? `rounds=${used}` : `minutes=${mcap} rounds=${used}`;
   const state = why === 'rounds' ? `after ${used} rounds (cap ${cap})` : `after ${mins} minutes of mutant work in the tests reviewer's own dispatches of this loop (cap ${mcap} minutes; ${used} of ${cap} rounds)`;
-  // A402: the not-mutated row of the latest REVIEW_TESTS record (criteria the time cap left without a claim mutant) is accepted with ONE waiver of that row
+  // A402: the not-mutated row of the latest REVIEW_TESTS record (criteria a review cap left without a claim mutant) is accepted with ONE waiver of that row
   const last = gateLatestFile(ctx, dir, 'REVIEW_TESTS', '-');
   const nm = notMutatedFinding(ctx, last);
   // A408: the question lists each surviving mutant of the latest tests review by its finding id and one sentence; one approval of the first id covers exactly them

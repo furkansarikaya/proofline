@@ -11,14 +11,15 @@ import { batchApproval } from './approvals.mjs';
 import { ciProgress } from './deliver.mjs';
 import { knowledgeDrift } from './commands/runcmds.mjs';
 import { evidenceGapNotice, workerEvidenceHowTo, workerEvidenceMissing } from './commands/verify.mjs';
-import { approvalWaitO } from './approve.mjs';
+import { approvalWaitO, effectiveMutationBudget, reviewMutantTarget } from './approve.mjs';
+import { readMutationSlots } from './testreviewresults.mjs';
 import { amendAccepts } from './reopen.mjs';
 import { ProoflineError } from './errors.mjs';
 import { gateFingerprint, hashFile } from './fingerprint.mjs';
 import {
   findingWaived, fixRoundsSpent, fixRoundsUsed, gateBlockingRows, gateDeps, gateFocus, gateFocusStatus, gateLatestFile, gateNames, gateOwner, gateSatisfied, gateStatus, gatesDirOf, maxSecretsFixRounds, reReviewRows, reopenedFindings, secretsFixRoundsUsed,
   perfMeasurementCarried, requiredGates, currentGateRecord, brokenResultRecords, gateRecordWay, gateResultFileNotes, resultFileAmendWay, resultFileNote, reviewBudgetAboveDefaults, riskNotRerun, riskUnsupported, taskPatchFingerprint, unsupportedLabel, gateBoundToContract, validGateFile,
-  unchangedFindingsWaived,
+  unchangedFindingsWaived, notMutatedFinding, testReviewCapReason,
 } from './gates.mjs';
 import { inRanges, readSetDelta, recordCellLines, visualRerunScope } from './rerunscope.mjs';
 import { followupNext, survivorsNext } from './edgecases.mjs';
@@ -552,6 +553,19 @@ function reReviewedGates(ctx, d) {
   return out;
 }
 
+/** @param {Context} ctx @param {string} dir @param {string[]} gates @param {string} record @param {string} id */
+function onlyOpenFinding(ctx, dir, gates, record, id) {
+  return gates.every((gate) => ['-', ...riskGateFocuses(ctx, dir, gate)].every((focus) => {
+    const file = gateLatestFile(ctx, dir, gate, focus);
+    if (file === '' || gateField(ctx, file, 'result') !== 'fail') return true;
+    const rows = fileLines(ctx, file).flatMap((line) => {
+      const finding = /^finding: ([^|]+)\|blocking\|/.exec(line);
+      return finding === null ? [] : [finding[1]];
+    });
+    return rows.length > 0 && rows.every((row) => (file === record && row === id) || findingWaived(ctx, dir, file, row));
+  }));
+}
+
 /** @param {Context} ctx @param {string} id @param {string} d @param {string} fail @param {(t: string) => void} emit @param {(m: string) => void} o @param {(m: string) => void} r */
 function failing(ctx, id, d, fail, emit, o, r) {
   const failed = fail.trim().split(' ');
@@ -582,7 +596,22 @@ function failing(ctx, id, d, fail, emit, o, r) {
       }
     }
   }
-  if (scr > 0 && oth === 0) {
+  const testsRecord = gateLatestFile(ctx, d, 'REVIEW_TESTS', '-');
+  const nm = failed.includes('REVIEW_TESTS') ? notMutatedFinding(ctx, testsRecord) : null;
+  if (nm !== null && !findingWaived(ctx, d, testsRecord, nm.id) && onlyOpenFinding(ctx, d, failed, testsRecord, nm.id)) {
+    const budget = /criteria not mutated \((?:time cap and )?mutation budget\):/.test(nm.text);
+    const time = nm.text.includes('criteria not mutated (time cap');
+    const used = budget ? readMutationSlots(d) : null;
+    if (testReviewCapReason(ctx, d, id) !== '') {
+      o(`agent.sh handoff ${id} IMPLEMENTING (records the tests review cap question)`);
+    } else if (budget && used !== null && used < BigInt(effectiveMutationBudget(ctx, id))) {
+      o(`dispatch.sh ${id} reviewer --focus tests (the mutation budget was raised)`);
+    } else if (reviewMutantTarget(ctx, id) !== null) {
+      o(`agent.sh request-approval ${id} mutation_budget (then raise-budget and dispatch the tests reviewer again)`);
+    }
+    if (time) o(`amend PLAN.md ## Test review budget minutes and refreeze ${id} with scope approval`);
+    o(`agent.sh request-approval ${id} waive:${nm.id} (accept the not-mutated criteria once)`);
+  } else if (scr > 0 && oth === 0) {
     o('the implementer cannot clear these: only UNSUPPORTED or missing-flag findings fail (waive them, or amend PLAN.md and refreeze)');
     o(`agent.sh terminate ${id} BLOCKED (reason and evidence on stdin), if the user declines the waiver and the plan cannot be amended`);
   } else if (vp > 0 && oth <= vp) {

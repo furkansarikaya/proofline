@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.304 — 2026-12-22
+
+- Fix (A487, issues 537 and 524). Record mutants for long source paths and let a spent tests review record its remaining criteria for a user waiver or a budget raise limited to the target shown in the request and stored in the approval.
+
 ## 0.0.303 — 2026-12-22
 
 - Fix (A486, issue 536). Match only up-path migration statements against the data plan and recognise generated EF Core column name mappings.

@@ -296,7 +296,7 @@ Kinds: `plan`, `destructive`, `scope`, `budget`, `mutation_budget` (bound to the
 - `mutation_budget`: `test_trust.mutation_budget` is never below one mutant per criterion of PLAN `## Tests`. Freeze
   records one request when the criteria exceed the budget; after the user approves, `agent.sh raise-budget <ID> <N>`
   writes the per-run override (`.agents/runs/<ID>/mutation_budget`; `.agents/config.yaml` is not edited). The same
-  command resolves a REVIEW_TESTS that is BLOCKED on the budget: raise, then dispatch the reviewer again.
+  command lets REVIEW_TESTS run again after a spent budget. List criteria without a claim in `scope.diff.not_mutated` with reason `budget`. The gate stays FAIL until the user waives that row once or approves a raise and the reviewer records a new result.
 - `batch` (A157): one approval of one summary (`approve batch`) for the tasks in `.agents/local/batch/order.tsv`. It is valid only
   while SUMMARY.md has the hash it is bound to. `agent.sh batch-cover <ID> <KIND>` (lead only) writes an approval file marked
   `source: "batch"` and `via_batch: "<summary hash>"` for a pending request of kind `plan`, a `mutation_budget` within the cap

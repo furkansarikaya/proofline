@@ -4,6 +4,7 @@
 // terminal), only when that message is newer than the request (and, for a waiver, than the failing gate record), only when its words pass the
 // grammar of approvals.mjs, and each captured message grants a kind at most once. Nothing here lets a model produce an approval: a refusal
 // keeps its text, and an input whose shell behaviour is a shell error text throws BridgeToShell before anything is written.
+import { readMutationSlots } from './testreviewresults.mjs';
 import { appendFileSync, mkdirSync, readSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { latin1Buf } from './wirebytes.mjs';
 import { isatty } from 'node:tty';
@@ -18,7 +19,7 @@ import {
 } from './approvals.mjs';
 import { answersOpenQuestion } from './answerforms.mjs';
 import { recordSurvivors } from './survivors.mjs';
-import { blockingFindingIds, carriedWaiver, gateFocusStatus, gateLatestFile, gateNames, notMutatedFinding, requiredGates, reviewBudgetAboveDefaults, taskPatchFingerprint, testReviewConfigCaps } from './gates.mjs';
+import { blockingFindingIds, carriedWaiver, findingWaived, gateFocusStatus, gateLatestFile, gateNames, notMutatedFinding, requiredGates, reviewBudgetAboveDefaults, taskPatchFingerprint, testReviewConfigCaps } from './gates.mjs';
 import { forecastRows, readTail } from './forecast.mjs';
 import { gateFingerprint } from './fingerprint.mjs';
 import { sha256, sha256File } from './hash.mjs';
@@ -478,12 +479,15 @@ function defectSubject(line) {
   return (k > 0 ? t.slice(0, k) : t.replace(/[ \t]+--[ \t]*decision:.*$/i, '')).trim().slice(0, 80);
 }
 
-/** `approval_why KIND BOUND [tr]` @param {Context} ctx @param {string} kind @param {string} bound @param {boolean} turkish @param {string} [id] */
-function approvalWhy(ctx, kind, bound, turkish, id = '-') {
+/** `approval_why KIND BOUND [tr]` @param {Context} ctx @param {string} kind @param {string} bound @param {boolean} turkish @param {string} id @param {bigint | null} mutationTarget */
+function approvalWhy(ctx, kind, bound, turkish, id, mutationTarget) {
   if (kind === 'scope' && id !== '-' && id !== '') {
     const t = scopeTriggers(ctx, id).map((x) => x[turkish ? 1 : 0]);
     if (t.length > 0) return t.join('; ');
   }
+  if (mutationTarget !== null) return turkish
+      ? bs('bu koşunun mutasyon bütçesi tükendi: artış, kalan ölçütleri yeniden incelemek için yalnızca bu koşuda geçerlidir')
+      : 'this run has used all its mutation slots. The increase gives the reviewer slots for the remaining criteria in this run';
   if (turkish) {
     switch (kind) {
       case 'plan': return bs('denetimli özerklik: plan yalnızca kullanıcı onayından sonra dondurulur');
@@ -594,6 +598,22 @@ export function mutantNeedFor(ctx, id) {
   const dir = runDir(ctx, id);
   if (weightProfile(ctx, dir).light) return 0;
   return planMutantNeed(readBytes(`${dir}/PLAN.md`) ?? '');
+}
+
+/** The cap to ask the user for when the latest review has an open, spent-budget row. @param {Context} ctx @param {string} id */
+export function reviewMutantTarget(ctx, id) {
+  const dir = runDir(ctx, id);
+  const record = gateLatestFile(ctx, dir, 'REVIEW_TESTS', '-');
+  const finding = notMutatedFinding(ctx, record);
+  if (finding === null || findingWaived(ctx, dir, record, finding.id)) return null;
+  const remaining = /^([0-9]+) of [0-9]+ criteria not mutated \((?:time cap and )?mutation budget\):/.exec(finding.text);
+  if (remaining === null) return null;
+  const current = BigInt(effectiveMutationBudget(ctx, id));
+  const used = readMutationSlots(dir);
+  if (used === null || used < current) return null;
+  const target = current + BigInt(remaining[1]);
+  const planNeed = BigInt(mutantNeedFor(ctx, id));
+  return target > planNeed ? target : planNeed;
 }
 
 /** `mutation_budget ID` @param {Context} ctx @param {string} id */
@@ -722,13 +742,19 @@ function requestOne(ctx, id, kind, qn, tr, runSfx) {
   const bound = approvalBound(ctx, id, kind);
   // issue 420 (AC-6): a new batch request supersedes an earlier one the user has not answered (an approved one is not open, so a running batch is never touched); the record comes first, so its
   // number is below the new request's and it closes only the earlier one
-  if (kind === 'batch') { const open = pendingRequest(ctx, id, kind); if (open !== null) closeRequest(ctx, id, kind, open, { closed: 'superseded', superseded_by: bound.slice(0, 12) }); }
+  const target = kind === 'mutation_budget' ? reviewMutantTarget(ctx, id) : null;
+  if (kind === 'batch' || kind === 'mutation_budget') {
+    const open = pendingRequest(ctx, id, kind);
+    if (open !== null && (kind === 'batch' || gateField(ctx, open, 'mutation_target') !== (target?.toString() ?? ''))) {
+      closeRequest(ctx, id, kind, open, { closed: 'superseded', superseded_by: bound.slice(0, 12) });
+    }
+  }
   const n = nextNum(ad);
   const { epoch } = now();
-  writeFileSync(`${ad}/${n}-request-${kindSlug(kind)}.yaml`, latin1Buf(`kind: "${kind}"\nbound: "${bound}"\nrequested_at: ${epoch}\n`));
+  writeFileSync(`${ad}/${n}-request-${kindSlug(kind)}.yaml`, latin1Buf(`kind: "${kind}"\nbound: "${bound}"\nrequested_at: ${epoch}\n${target === null ? '' : `mutation_target: "${target}"\n`}`));
   forgetFiles(ctx);
   // A403: a plan request states that its approval also covers an amendment that only adds existing test files to ## Sibling tests; the sealed row carries the mark the refreeze reads
-  ledgerIf(ctx, id, 'approval-request', '-', '-', `${kind} bound=${bound}${kind === 'plan' && id !== '-' ? ` ${COVERS_MARK}` : ''}`);
+  ledgerIf(ctx, id, 'approval-request', '-', '-', `${kind} bound=${bound}${kind === 'plan' && id !== '-' ? ` ${COVERS_MARK}` : ''}${target === null ? '' : ` request=${n} mutation_target=${target}`}`);
   const plan = id === '-' ? null : readBytes(`${runDir(ctx, id)}/PLAN.md`);
   let steps = '';
   let rows = '';
@@ -756,7 +782,7 @@ function requestOne(ctx, id, kind, qn, tr, runSfx) {
       }
       // A402: one waiver of the not-mutated row accepts the whole list, and nothing else
       const nmf = notMutatedFinding(ctx, wr);
-      if (nmf !== null && wg.includes(nmf.id)) rows += `${rows === '' ? '' : '\n'}   this one approval accepts the criteria the minutes cap left without a claim mutant: ${nmf.text}; they are recorded as not mutated, accepted by the user, and the run goes on with the same cap. It does not cover a surviving mutant, a claim killed only by an error, or any SECRETS or SECURITY finding`;
+      if (nmf !== null && wg.includes(nmf.id)) rows += `${rows === '' ? '' : '\n'}   this one approval accepts the criteria the review left without a claim mutant: ${nmf.text}; they are recorded as not mutated, accepted by the user, and the run goes on with the same cap. It does not cover a surviving mutant, a claim killed only by an error, or any SECRETS or SECURITY finding`;
       // A408: the surviving mutants of a tests review: each one listed, and the one approval covers exactly them
       const sv = recordSurvivors(ctx, wr);
       if (sv.some((x) => x.id === kind.slice(6))) {
@@ -768,7 +794,11 @@ function requestOne(ctx, id, kind, qn, tr, runSfx) {
   if (kind === 'scope' && plan !== null && rows === '' && exceptionLines(plan).length > 0 && exceptionsRow(ctx, runDir(ctx, id))?.approval === '') rows = unapprovedExceptionRows(plan);
   if (kind === 'plan' && id !== '-' && plan !== null) rows = planApprovalRows(ctx, id, plan);
   if (kind === 'plan' && id !== '-') rows = `${rows === '' ? '' : `${rows}\n`}${tr ? bs(PLAN_SIBLING_COVER_TR) : PLAN_SIBLING_COVER}`;
-  if (kind === 'mutation_budget') rows = `   mutation budget: ${mutationBudget(ctx, id)}, PLAN ## Tests criteria: ${planTestAcs(plan ?? '')}, needed by the plan (criteria, ## Test review budget): ${planMutantNeed(plan ?? '')}`;
+  if (kind === 'mutation_budget') {
+    const planNeed = planMutantNeed(plan ?? '');
+    rows = `   mutation budget: ${mutationBudget(ctx, id)}, PLAN ## Tests criteria: ${planTestAcs(plan ?? '')}, needed by the plan (criteria, ## Test review budget): ${planNeed}`;
+    if (target !== null) rows += `\n   requested cap (plan and remaining claims): ${target}`;
+  }
   let out = '';
   if (kind === 'batch') out += `QUESTIONS:\n${qn}. Approve the night batch shown above (batch ${bound.slice(0, 12)})?\n`;
   else if (tr) out += bs(`QUESTIONS:\n${qn}. ${id} için ${kind} onaylansın mı?\n`);
@@ -777,9 +807,9 @@ function requestOne(ctx, id, kind, qn, tr, runSfx) {
   if (rows !== '') out += `${rows}\n`;
   const first = `${kindWords(kind).split(' ')[0]}${runSfx}`;
   if (tr) {
-    out += bs(`   seçenekler: approve | reject (onay için "approve ${first}" yazın, vazgeçmek için "reject")\n   kabul edilen onay sözcükleri: ${bytesBack(approvalPhrases(ctx))} (tür sözcüğüyle birlikte, örn. "approve ${first}"; bunlardan başka yalnızca şu sözcükler: ${APPROVAL_FILLERS}); ya da yanıtın tamamı tek bir tam cümle: ${bytesBack(approvalExample(kind))}; başka herhangi bir sözcük yanıtı belirsiz yapar: onay sayılmaz ve soru yeniden sorulur\n   önerilen: yok (karar kullanıcıya ait)\n   neden: ${bytesBack(approvalWhy(ctx, kind, bound, true, id))}\n`);
+    out += bs(`   seçenekler: approve | reject (onay için "approve ${first}" yazın, vazgeçmek için "reject")\n   kabul edilen onay sözcükleri: ${bytesBack(approvalPhrases(ctx))} (tür sözcüğüyle birlikte, örn. "approve ${first}"; bunlardan başka yalnızca şu sözcükler: ${APPROVAL_FILLERS}); ya da yanıtın tamamı tek bir tam cümle: ${bytesBack(approvalExample(kind))}; başka herhangi bir sözcük yanıtı belirsiz yapar: onay sayılmaz ve soru yeniden sorulur\n   önerilen: yok (karar kullanıcıya ait)\n   neden: ${bytesBack(approvalWhy(ctx, kind, bound, true, id, target))}\n`);
   } else {
-    out += `   options: approve | reject\n   accepted answers: ${approvalPhrases(ctx)} (with the kind word, for example "approve ${first}"; besides those only the words: ${bs(APPROVAL_FILLERS)}); or the whole reply as one full sentence: ${approvalExample(kind)}; any other word makes the reply ambiguous: it is not an approval and the question is asked again\n   recommended: none (the user decides)\n   why: ${approvalWhy(ctx, kind, bound, false, id)}\n`;
+    out += `   options: approve | reject\n   accepted answers: ${approvalPhrases(ctx)} (with the kind word, for example "approve ${first}"; besides those only the words: ${bs(APPROVAL_FILLERS)}); or the whole reply as one full sentence: ${approvalExample(kind)}; any other word makes the reply ambiguous: it is not an approval and the question is asked again\n   recommended: none (the user decides)\n   why: ${approvalWhy(ctx, kind, bound, false, id, target)}\n`;
   }
   // A417 (issue 410 AC-6): the design lines the plan cannot meet inside its scope (the architect's and the designer's DESIGN GAP rows) are asked with the plan, as one deviations question
   if (kind === 'plan' && id !== '-') { const gr = planDesignGapRows(ctx, id); if (gr !== '') out += `${gr}\n`; }
@@ -1008,6 +1038,16 @@ export function approveOne(ctx, id, kind0, st) {
   }
   const bound = approvalBound(ctx, id, kind, st.fp ?? '');
   if (bound !== gateField(ctx, req, 'bound')) fail('the content changed since the approval request; request again');
+  const target = kind === 'mutation_budget' ? gateField(ctx, req, 'mutation_target') : '';
+  if (kind === 'mutation_budget') {
+    const sealed = ledgerRows(ctx, runDir(ctx, id), 'approval-request')
+      .filter((row) => row.detail.startsWith('mutation_budget bound=')).at(-1)?.detail ?? '';
+    const hasTarget = fileLines(ctx, req).some((line) => line.startsWith('mutation_target:'));
+    if ((hasTarget || sealed.includes(' mutation_target=')) &&
+        (!/^[0-9]+$/.test(target) || sealed !== `mutation_budget bound=${bound} request=${reqn} mutation_target=${target}`)) {
+      fail(`the mutation target differs from the sealed approval request; ask again with 'agent.sh request-approval ${id} mutation_budget'`);
+    }
+  }
   const dlv = gateField(ctx, req, 'delivery');
   let words = dlv === '' ? kind : 'delivery';
   const jt = gateField(ctx, req, 'joint');
@@ -1066,6 +1106,7 @@ export function approveOne(ctx, id, kind0, st) {
   if (dlv !== '') body += `delivery: "${dlv}"\n`;
   const ref = gateField(ctx, req, 'ref');
   if (ref !== '') body += `ref: "${ref}"\n`;
+  if (target !== '') body += `mutation_target: "${target}"\n`;
   // A171: the user's reply, verbatim, as a quote block (the language check exempts it; the first 20 lines)
   body += `reply: |\n${quoteBlock(text)}`;
   if (ctx.cancelled()) fail('approval refused: the prompt hook stopped waiting for this step (its time budget ended)');

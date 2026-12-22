@@ -1,6 +1,6 @@
 # Günlük kullanım
 
-<!-- translated-from: docs/guides/daily-use.md; blob: d49e64ffe9d06359a30e32777197d876a6ac9f1d -->
+<!-- translated-from: docs/guides/daily-use.md; blob: 625bc72bc56f33c395d6fab57b766e9ca3b4b0a8 -->
 
 Bu belge, [daily-use.md](../daily-use.md) İngilizce sayfasının Türkçe çevirisidir; çevirinin izlediği İngilizce metnin git blob kimliği dosya başındaki `translated-from` satırındadır. İngilizce sürüm esastır, çeviri geride kalabilir (CI bunu uyarı olarak bildirir).
 
@@ -95,3 +95,5 @@ Kapsam sınırı nedeniyle plan dondurulamazsa, freeze sayılan her yolu ve say�
 Uzmanlar raporu `--report-file <yol>`, bulgu satırlarını da `--findings-file <yol>` ile gönderebilir. Bu dosyalar çalışma klasörünün içinde bulunmalı ve her biri en fazla 1 MiB olmalıdır. PASS veya FAIL raporundaki bulgu tablosunda veri satırı varsa bulgular ayrı bir girdi olarak verilmelidir. Test incelemesi mutasyon bütçesine ulaştığında yeni mutasyon çalıştırılmaz ve sonuçta `not measured: budget` bilgi satırı yer alır.
 
 `refreeze --rebind-qa`, bildirge farkında zaten görülen paket adları veya listelenmiş bir kurulum zincirindeki mevcut GREEN komutu eklenirse RED ve GREEN kayıtlarını koruyabilir. Gözetimli çalışmada değişen plan için yeniden onay verin. Tek bir açık onay isteği varsa istenen ifade kaydedilir ve yanındaki tanınan ek ifade yok sayılır. İstekten önce veya istekle aynı saniyede gelen yanıt için onay ifadesini yeniden yazın.
+
+Sonucu değişen testler yüzünden geçersiz olan ölçütler de dahil olmak üzere, mutasyon iddiası bulunmayan ölçütler `scope.diff.not_mutated` listesine `budget` gerekçesiyle yazılır. Kontrol düzlemi bu durumda kullanılan yuva sayacını kontrol eder. Oluşan engelleyici bulguyu bir kez kabul edebilir veya yeni bir inceleme için daha büyük bir bütçeyi onaylayabilirsiniz.

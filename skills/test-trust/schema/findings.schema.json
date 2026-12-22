@@ -241,7 +241,7 @@
             },
             "not_mutated": {
               "type": "array",
-              "description": "Criteria of PLAN ## Tests with no claim mutant because the minutes cap of the tests review was reached (A402). The gate stays FAIL until the user accepts the list once (a waiver of the row the control plane adds).",
+              "description": "Criteria of PLAN ## Tests with no claim mutant because the minutes cap or mutation budget of the tests review was reached (A402, A487). The gate stays FAIL until the user accepts the list once (a waiver of the row the control plane adds).",
               "items": {
                 "type": "object",
                 "required": [
@@ -255,7 +255,7 @@
                     "pattern": "^AC-[0-9]+$"
                   },
                   "reason": {
-                    "const": "time cap"
+                    "enum": ["time cap", "budget"]
                   }
                 }
               }

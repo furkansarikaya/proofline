@@ -22,15 +22,22 @@ import { runDir } from './runs.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
-const NAME = /^[A-Za-z0-9_.:/@#+-]{1,100}$/;
+const INVALID_MUTANT_CHAR = /[^A-Za-z0-9_.:/@#+-]/;
+
+/** @param {string} value @param {string} label @param {number} limit */
+function checkMutantField(value, label, limit) {
+  if (value.length < 1 || value.length > limit) fail(`mutant: ${label} length must be 1 to ${limit} characters (actual length: ${value.length})`);
+  if (INVALID_MUTANT_CHAR.test(value)) fail(`mutant: ${label} has invalid characters (allowed: letters, digits and . _ : / @ # + -)`);
+}
 
 /** The key of a result for a source file now: its bytes and the task's test files. @param {Context} ctx @param {string} id @param {string} file repository-relative */
 export function mutantKey(ctx, id, file) {
-  if (file === '' || path.isAbsolute(file) || file.split('/').includes('..') || !NAME.test(file)) fail(`mutant: ${file === '' ? 'a source file' : file} must be a path inside the repository (letters, digits and . _ : / @ # + -)`);
-  const full = `${ctx.root}/${file}`;
+  checkMutantField(file, 'source path', 4096);
+  if (path.posix.isAbsolute(file) || path.win32.isAbsolute(file) || /^[A-Za-z]:/.test(file) || file.split('/').includes('..')) fail(`mutant: ${file} must be a path inside the repository`);
+  const full = path.join(ctx.root, file);
   let st;
   try { st = lstatSync(full); } catch { fail(`mutant: ${file} does not exist`); }
-  if (!st.isFile()) fail(`mutant: ${file} is not a regular file (a link or a folder is not a unit's source)`);
+  if (!st.isFile() || realpathSync(full) !== path.join(realpathSync(ctx.root), file)) fail(`mutant: ${file} is not a regular file reached without links`);
   const dir = runDir(ctx, id);
   const tests = taskOwnedPaths(ctx, dir).map(([p, h]) => `${p}|${h}`).sort().join('\n');
   return sha256(`${sha256File(full)}\n${tests}`).slice(0, 32);
@@ -267,6 +274,7 @@ export function mutantCommand(ctx, id, op, args) {
   }
   if (op === 'mutant-known') {
     if (args.length !== 2) fail('usage: agent.sh build-record <ID> mutant-known <file> <mutant-id>');
+    checkMutantField(args[1], 'mutant id', 100);
     const key = mutantKey(ctx, id, args[0]);
     const have = results(ctx, id).filter((r) => r.key === key && r.id === args[1]).pop();
     ctx.out(have ? `KNOWN ${have.result} ${have.unit}: this product file and these tests already ran this mutant, run nothing and spend no budget\n` : 'NEW\n');
@@ -278,7 +286,9 @@ export function mutantCommand(ctx, id, op, args) {
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--unit') unit = args[++i] ?? ''; else if (args[i] === '--class') cls = args[++i] ?? ''; else if (args[i] === '--diff') diff = args[++i] ?? ''; else pos.push(args[i]);
   }
-  if (pos.length !== 3 || !['killed', 'survived'].includes(pos[2]) || !['base', 'new'].includes(cls) || !NAME.test(pos[1]) || !(unit === '-' || NAME.test(unit)) || diff === '') fail('usage: agent.sh build-record <ID> mutant-record <file> <mutant-id> killed|survived [--unit U] [--class base|new] [--diff PATH]');
+  if (pos.length !== 3 || !['killed', 'survived'].includes(pos[2]) || !['base', 'new'].includes(cls) || diff === '') fail('usage: agent.sh build-record <ID> mutant-record <file> <mutant-id> killed|survived [--unit U] [--class base|new] [--diff PATH]');
+  checkMutantField(pos[1], 'mutant id', 100);
+  checkMutantField(unit, 'unit', 100);
   const key = mutantKey(ctx, id, pos[0]);
   // A433 (issue 447 AC-1): the plan's per-unit cap of the whole-unit sweep, counted by the control plane over the distinct mutants recorded for the unit (a re-run of one is no new mutant)
   const pu = perUnitCap(ctx, dir);
@@ -294,8 +304,15 @@ export function mutantCommand(ctx, id, op, args) {
 
 /** The counter's reserved slots include interrupted attempts. @param {string} dir */
 export function spentMutationSlots(dir) {
+  return readMutationSlots(dir) ?? 0n;
+}
+
+/** @param {string} dir @returns {bigint | null} */
+export function readMutationSlots(dir) {
   try {
-    const text = readFileSync(path.join(dir, 'reviews/test-trust/tests/mutants.count'), 'utf8').trim();
-    return /^\d+$/.test(text) ? BigInt(text) : 0n;
-  } catch { return 0n; }
+    const file = path.join(dir, 'reviews/test-trust/tests/mutants.count');
+    if (!lstatSync(file).isFile() || realpathSync(file) !== path.join(realpathSync(dir), 'reviews', 'test-trust', 'tests', 'mutants.count')) return null;
+    const text = readFileSync(file, 'utf8').trim();
+    return /^\d+$/.test(text) ? BigInt(text) : null;
+  } catch { return null; }
 }

@@ -45,15 +45,15 @@ export function passAllButTests(d, alsoFail = []) {
 }
 
 /** The run at the start of a fix round that only has an evidence finding (also: more gates that failed on the same content). @param {string[]} [also] @returns {string} a fresh copy of the project */
-export function template(also = /** @type {string[]} */ ([]), exception = '', scope = '') {
-  const key = `er-${codeKey()}-${sha256(PLAN + also.join(',') + exception + scope).slice(0, 10)}`;
+export function template(also = /** @type {string[]} */ ([]), exception = '', scope = '', plan = PLAN) {
+  const key = `er-${codeKey()}-${sha256(plan + also.join(',') + exception + scope).slice(0, 10)}`;
   return cached(key, (work) => {
     // exception: 'approved' | 'unapproved' puts a `- measure:` line for "fast one" in the plan, frozen after the user's scope approval (or without it)
     // scope: 'clean' | 'new' adds other.txt to the plan scope (a previously clean in-scope file; 'new': not tracked, so a command that writes it creates a new in-scope file)
     const wide = scope === '' ? {} : { scopeExtra: 'AC-1' };
     const b = exception === ''
-      ? project({ topology: 'orchestrated', cls: 'CRITICAL', ...wide, planExtra: PLAN })
-      : project({ topology: 'orchestrated', cls: 'CRITICAL', ...wide, autonomy: 'manual', planExtra: `${PLAN}\n## Test exceptions\n\n- measure: \`fast one\` -- the project runner prints no duration for this test\n` });
+      ? project({ topology: 'orchestrated', cls: 'CRITICAL', ...wide, planExtra: plan })
+      : project({ topology: 'orchestrated', cls: 'CRITICAL', ...wide, autonomy: 'manual', planExtra: `${plan}\n## Test exceptions\n\n- measure: \`fast one\` -- the project runner prints no duration for this test\n` });
     if (exception !== '') {
       if (exception === 'approved') approveAsUser(b, 'scope', 'approve scope');
       approveAsUser(b, 'plan', 'approve plan');
@@ -84,7 +84,7 @@ export function template(also = /** @type {string[]} */ ([]), exception = '', sc
 }
 
 /** A fresh copy of the project of a variant (see `template`). @param {string[]} [also] @param {string} [exception] @param {string} [scope] */
-export function reopened(also = /** @type {string[]} */ ([]), exception = '', scope = '') { return copyOf(template(also, exception, scope)); }
+export function reopened(also = /** @type {string[]} */ ([]), exception = '', scope = '', plan = PLAN) { return copyOf(template(also, exception, scope, plan)); }
 
 /** Build the templates of some variants in a `before` hook: the cold build is paid once, outside any test (the per-test budget is for the scenario, as in the port rig, A311). @param {Array<[string[]?, string?, string?]>} variants */
 export function warm(variants) { for (const v of variants) template(v[0] ?? [], v[1] ?? '', v[2] ?? ''); }

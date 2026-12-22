@@ -409,11 +409,21 @@ test("A402 AC-2: the minutes cap after 9 of 28 claims: the 19 others listed not 
   assert.match(diffErrors({ ...d, gate: { result: "PASS", failing: [] } }), /gate\.result is PASS but the rule computes FAIL/);
   const none = JSON.parse(JSON.stringify(d)); none.scope.diff.claims = []; none.scope.diff.not_mutated = Array.from({ length: 28 }, (_, i) => ({ ac: `AC-${i + 1}`, reason: "time cap" }));
   assert.match(checkClaims(none, plan).join("\n"), /no claim mutant was recorded: a result with 0 claims is refused/);
+  const spent = JSON.parse(JSON.stringify(none));
+  spent.scope.diff.not_mutated = spent.scope.diff.not_mutated.map((entry) => ({ ...entry, reason: "budget" }));
+  assert.deepEqual(validate(schema, spent), []);
+  assert.deepEqual(checkClaims(spent, plan), []);
+  writeFileSync(file, JSON.stringify(spent));
+  const capped = spawnSync("node", [GATE, "gate", file], { encoding: "utf8" });
+  assert.equal(capped.status, 1);
+  assert.equal(capped.stdout.trim(), "FAIL 28 of 28 criteria not mutated (mutation budget)");
+  spent.scope.diff.not_mutated[0].reason = "time cap";
+  assert.match(checkClaims(spent, plan).join("\n"), /0 claims is refused/);
   const twice = JSON.parse(JSON.stringify(d)); twice.scope.diff.not_mutated.push({ ac: "AC-1", reason: "time cap" });
   assert.match(checkClaims(twice, plan).join("\n"), /AC-1: has a claim and is listed in not_mutated/);
   const other = JSON.parse(JSON.stringify(d)); other.scope.diff.not_mutated[0] = { ac: "AC-99", reason: "time cap" };
   assert.match(checkClaims(other, plan).join("\n"), /AC-99: is not a criterion of PLAN ## Tests/);
-  assert.match(validate(schema, { ...d, scope: { ...d.scope, diff: { ...d.scope.diff, not_mutated: [{ ac: "AC-10", reason: "slow" }] } } }).join("\n"), /reason: must be time cap/);
+  assert.match(validate(schema, { ...d, scope: { ...d.scope, diff: { ...d.scope.diff, not_mutated: [{ ac: "AC-10", reason: "slow" }] } } }).join("\n"), /reason:.*budget/);
   // a claim that survived next to the list needs its own blocking finding: the acceptance of the list never covers it
   const surv = JSON.parse(JSON.stringify(d)); surv.scope.diff.claims[0] = claim("AC-1", { outcome: "survived", failure: "none", killed_by: [] });
   assert.match(checkClaims(surv, plan).join("\n"), /AC-1: the claim is not proven \(survived, none\) and no finding fails the gate/);

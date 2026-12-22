@@ -406,8 +406,10 @@ export function raiseBudgetCommand(ctx, args) {
   if (!(n >= BigInt(acs))) fail(`N must cover the ${acs} mutants the plan needs (PLAN ## Tests criteria, ## Test review budget)`);
   const app = findApproval(ctx, id, 'mutation_budget', hashFile(`${dir}/PLAN.md`));
   if (app === null) fail(`raising the mutation budget needs the user's approval: 'agent.sh request-approval ${id} mutation_budget', relay it, then run this again`);
+  const target = gateField(ctx, app, 'mutation_target');
+  if (target !== '' && n > BigInt(target)) fail(`${n} is above the approved target ${target}`);
   applyRaise(ctx, id, n, app);
-  ctx.out(`mutation budget raised to ${n} for ${id} (dispatch the reviewer again if REVIEW_TESTS was BLOCKED)\n`);
+  ctx.out(`mutation budget raised to ${n} for ${id} (dispatch the tests reviewer again if more claims need mutation)\n`);
   return 0;
 }
 
@@ -424,16 +426,16 @@ function applyRaise(ctx, id, n, app) {
 
 /**
  * A359 (issue 338 C1): a mutation budget the user already approved for this exact plan is applied by the control plane, at the freeze and at every `handoff IMPLEMENTED` (each round of the
- * review loop starts there), so the reviewer never blocks on an approval already given. The need is the plan's (criteria, `## Test review budget`); inside a batch approval the cap still holds
+ * review loop starts there), so the reviewer never blocks on an approval already given. The amount is the approved review target when present, otherwise the plan need (criteria, `## Test review budget`). Inside a batch approval the cap still holds
  * (above it nothing is applied and the lead parks the task). No approval, no change. Returns true when the budget was raised.
  * @param {Context} ctx @param {string} id
  */
 export function applyApprovedBudget(ctx, id) {
   const dir = runDir(ctx, id);
-  const n = BigInt(mutantNeedFor(ctx, id));
-  if (!(n > BigInt(mutationBudget(ctx, id)))) return false;
   const app = findApproval(ctx, id, 'mutation_budget', hashFile(`${dir}/PLAN.md`));
   if (app === null) return false;
+  const n = BigInt(gateField(ctx, app, 'mutation_target') || mutantNeedFor(ctx, id));
+  if (!(n > BigInt(mutationBudget(ctx, id)))) return false;
   const via = gateField(ctx, app, 'via_batch');
   if (via !== '' && !(n <= BigInt(gateField(ctx, app, 'cap') || '0'))) return false;
   applyRaise(ctx, id, n, app);
@@ -547,7 +549,7 @@ export function waiveCommand(ctx, args) {
   if (app === null) fail(`waiving ${fid} needs the user's approval naming it: 'agent.sh request-approval ${id} waive:${fid}', relay, then 'agent.sh approve ${id} waive:${fid}'`);
   const rep = fid;
   const list = group ? waiveGroupIds(ctx, rec, fid) : [fid];
-  // A402: the user's acceptance of the criteria a time cap left without a claim mutant never stands next to an open SECRETS or SECURITY finding (Core invariant 2)
+  // A402: the user's acceptance of the criteria a review cap left without a claim mutant never stands next to an open SECRETS or SECURITY finding (Core invariant 2)
   const nm = gate === 'REVIEW_TESTS' ? notMutatedFinding(ctx, rec) : null;
   if (nm !== null && list.includes(nm.id)) {
     // review round 2: the not-mutated row is waived alone, by its own approval: never in a group, never a group through it
@@ -577,7 +579,7 @@ export function waiveCommand(ctx, args) {
     ctx.forget('file:');
     if (gatesEnforced(ctx, dir)) led(ctx, id, 'waive', '-', '-', `${ledgerToken(dir, `waivers/${n}-${f}.yaml`)} ${f} gate=${gate} reason=${reason}`);
     if (!group) ctx.out(`waiver recorded: ${id} ${f} (${gate})\n`);
-    if (nm !== null && f === nm.id) ctx.out(`REVIEW_TESTS: ${nm.text.replace(/ \(time cap\)/, '')}: not mutated, accepted by the user (${path.basename(app)}); the run goes on with the same cap\n`);
+    if (nm !== null && f === nm.id) ctx.out(`REVIEW_TESTS: ${nm.text.replace(/ \((?:time cap(?: and mutation budget)?|mutation budget)\)/, '')}: not mutated, accepted by the user (${path.basename(app)}); the run goes on with the same cap\n`);
   }
   consumeApproval(ctx, id, app);
   carryWaivers(ctx, id, rec, list, app, fid);
