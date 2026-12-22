@@ -22,7 +22,7 @@ import { ensurePlanningWindow } from './planningattest.mjs';
 import { settleSpecialists } from './specialists.mjs';
 import { recordSurvivors } from './survivors.mjs';
 import { survivorsStopText } from './edgecases.mjs';
-import { amendReopens, bindingHolds, currentBindings, resolveTopology, snapshotsOf, fixRoundsSpent, fixRoundsUsed, gateLatestFile, gateStatus, maxFixRounds, secretsFixRoundsUsed, notMutatedFinding, testReviewCap, testReviewCapReason, testReviewClock, testReviewMinutesCap, testReviewRounds, patchManifest, reopenedFindings, requiredGates, taskPatchFingerprint, verifyLifecycleGates, verifyMutationOwnership, verifyRequiredGates } from './gates.mjs';
+import { unchangedFindingsWaived, amendReopens, bindingHolds, currentBindings, resolveTopology, snapshotsOf, fixRoundsSpent, fixRoundsUsed, gateLatestFile, gateStatus, maxFixRounds, secretsFixRoundsUsed, notMutatedFinding, testReviewCap, testReviewCapReason, testReviewClock, testReviewMinutesCap, testReviewRounds, patchManifest, reopenedFindings, requiredGates, taskPatchFingerprint, verifyLifecycleGates, verifyMutationOwnership, verifyRequiredGates } from './gates.mjs';
 import { git } from './git.mjs';
 import { languageFailText, languageHitOfText, languageOwner, languageScanFiles } from './language.mjs';
 import { ledgerAppend, verifySeal } from './ledger.mjs';
@@ -217,7 +217,9 @@ export function verifyFixBound(ctx, id) {
   if (patch === gateField(ctx, f, 'patch_sha256')) {
     // A434 (issue 446 AC-3): an artifact-only amend needs no tree change: only the gates it names run again, and only while the tree stays this one (gates.mjs artifactAmendCarry)
     if (gateField(ctx, f, 'result') === 'reopen' && gateField(ctx, f, 'artifact_only') === 'yes') return;
-    // A325: the one exception is an evidence-only repair (worker-evidence GREEN rerun) of a finding that only says a plan test has no recorded duration; the sealed ledger holds its row
+    const waived = unchangedFindingsWaived(ctx, dir, f, patch);
+    if (waived !== '') return `waived_findings=${waived.slice(waived.lastIndexOf('/') + 1)}`;
+    // A325: another exception is an evidence-only repair (worker-evidence GREEN rerun) of a finding that only says a plan test has no recorded duration; the sealed ledger holds its row
     if (evidenceRepairCovers(ctx, id, f, patch)) return;
     fail(`no application/test change since the finding in ${f.slice(f.lastIndexOf('/') + 1)}: a fix must change the tree before it can be re-reviewed. Only when every open finding says a plan test has no recorded duration: agent.sh worker-evidence ${id} GREEN rerun (the control plane re-runs the plan-listed commands and records the durations; a fix round, no gate pass)`);
   }
@@ -553,7 +555,7 @@ export function recordHandoff(ctx, id, phase, reReview = false) {
       if (gatesEnforced(ctx, dir)) applyApprovedBudget(ctx, id);   // A359
       ensurePlanningWindow(ctx, dir, id);
       verifyMutationOwnership(ctx, dir, id, true);
-      if (reReview) detail = reReviewCheck(ctx, id, dir, current, patch); else verifyFixBound(ctx, id);
+      if (reReview) detail = reReviewCheck(ctx, id, dir, current, patch); else detail = verifyFixBound(ctx, id) ?? '';
       buildRecordAuto(ctx, id);
       setRunValue(ctx, id, 'handoff', 'implemented_patch_sha256', patch);
       setRunValue(ctx, id, 'handoff', 'code_done_patch_sha256', 'PENDING');

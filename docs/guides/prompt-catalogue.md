@@ -76,6 +76,8 @@ plain words. `proofline help` lists every subcommand. Turkish translation (this 
 | Pick up after the runtime hit its limit | `/proofline resume` in the other runtime |
 | Why is it blocked? | `/proofline status` and `proofline doctor` |
 
+If all blocking findings on the unchanged tree are waived, `next` offers the IMPLEMENTED handoff without spending another fix round.
+
 ## Delivery
 
 | Goal | Prompt |

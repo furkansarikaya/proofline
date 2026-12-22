@@ -691,6 +691,26 @@ export function failFullyWaived(ctx, dir, rec) {
   return any;
 }
 
+/** A485: return the last fully waived current failure on this patch, or an empty string. Keep records across terminal reopen.
+ * @param {Context} ctx @param {string} dir @param {string} latest @param {string} patch
+ */
+export function unchangedFindingsWaived(ctx, dir, latest, patch) {
+  if (latest === '' || gateField(ctx, latest, 'result') !== 'fail'
+    || gateField(ctx, latest, 'patch_sha256') !== patch) return '';
+  const records = new Map();
+  for (const n of gateNames(ctx, dir)) {
+    const f = gf(ctx, dir, n);
+    if (gateBoundToContract(ctx, dir, f)) records.set(`${gateField(ctx, f, 'gate')}:${gateField(ctx, f, 'focus')}`, f);
+  }
+  let last = '';
+  for (const f of records.values()) {
+    if (gateField(ctx, f, 'result') !== 'fail' || gateField(ctx, f, 'patch_sha256') !== patch) continue;
+    if (!failFullyWaived(ctx, dir, f)) return '';
+    if (f > last) last = f;
+  }
+  return last;
+}
+
 // ---- the task-owned patch -------------------------------------------------------------------------------------------------------
 
 /**

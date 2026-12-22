@@ -1,6 +1,6 @@
 # Prompt kataloğu
 
-<!-- translated-from: docs/guides/prompt-catalogue.md; blob: 4650323e1bb2edc0fede29035e279be6630a812e -->
+<!-- translated-from: docs/guides/prompt-catalogue.md; blob: 0b4edc9d95a9e5e0391cbef7695cbb14b04c4d04 -->
 
 Bu belge, [prompt-catalogue.md](../prompt-catalogue.md) İngilizce sayfasının Türkçe çevirisidir; çevirinin izlediği İngilizce metnin git blob kimliği dosya başındaki `translated-from` satırındadır. İngilizce sürüm esastır, çeviri geride kalabilir (CI bunu uyarı olarak bildirir).
 
@@ -79,6 +79,8 @@ Ajan oturumuna yapıştırabileceğin prompt'lar. Claude Code'da `/proofline <al
 | Bir kontrol INCONCLUSIVE olarak bloklandı (ya da proje `risk.unsupported: block` kullanıyor) | yeniden çalıştır, ya da açıkça waive et: `görsel kontrol waive edilsin, onaylıyorum, çünkü bu makinede tarayıcı yok` |
 | Runtime limiti dolduktan sonra devam | diğer runtime'da `/proofline resume` |
 | Neden bloke? | `/proofline status` ve `proofline doctor` |
+
+Değişmemiş ağaçtaki tüm engelleyici bulgular için waiver verildiyse `next`, yeni bir düzeltme turu harcamadan IMPLEMENTED adımını gösterir.
 
 ## Teslim
 
