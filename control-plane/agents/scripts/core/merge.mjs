@@ -9,7 +9,7 @@
 // read in process (no jq). It never reads or changes a version or a tag of the project (A427: proofline tags its own releases with its tests/ci/release-tag.mjs).
 import { existsSync } from 'node:fs';
 import { buildRecord } from './buildrecord.mjs';
-import { Context } from './context.mjs';
+import { Context, copyIo } from './context.mjs';
 import { ProoflineError } from './errors.mjs';
 import { cleanToolEnv, detectPlatform, linkText, parseJson, mergeToolDecision, platformEnv } from './platform.mjs';
 import * as proc from './proc.mjs';
@@ -161,7 +161,7 @@ function run(ctx, argv) {
     const script = `${top}/.agents/scripts/agent.sh`;
     if (!existsSync(script)) refuse(`pull request ${pr} has no checks and proofline is not installed here (no .agents/scripts/agent.sh), so there is nothing to verify the commit with locally`);
     // the record of exactly that commit, made by this core for the project at TOP (its config names the commands)
-    const r = buildRecord(new Context({ ...ctx.io, cwd: top, scriptPath: script }, script), 'run', sha);
+    const r = buildRecord(new Context(copyIo(ctx.io, { cwd: top, scriptPath: script }), script), 'run', sha);
     const out = (r.out + r.err).replace(/\n+$/, '');
     if (r.status === 2) refuse(`pull request ${pr} has no checks and the verification commands are not configured (commands.build / commands.test in .agents/config.yaml): ${head200(out.split('\n')[0] ?? '')}`);
     const key = (out.split('\n').find((l) => l.startsWith('key: ')) ?? '').slice(5);

@@ -12,7 +12,7 @@
 import { readdirSync, readFileSync, renameSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { bytes } from './config.mjs';
 import { now } from './clock.mjs';
-import { canonRole, validRole } from './context.mjs';
+import { canonRole, copyIo, validRole } from './context.mjs';
 import { fail, ProoflineError, unsupported } from './errors.mjs';
 import { policyCommand } from './execpolicy.mjs';
 import { gateFingerprint } from './fingerprint.mjs';
@@ -42,7 +42,7 @@ const DISPATCHER_IOS = new WeakSet();
  * @param {Io} io @returns {Io}
  */
 export function dispatcherIo(io) {
-  const mine = { ...io };
+  const mine = copyIo(io);
   DISPATCHER_IOS.add(mine);
   return mine;
 }

@@ -49,6 +49,15 @@ export function validRole(role) {
   return ['lead', 'task_author', 'explorer', 'architect', 'data_architect', 'designer', 'qa', 'implementer', 'reviewer', 'security_reviewer', 'verifier'].includes(role);
 }
 
+// A315, A491: copying the I/O must preserve the lazy stdin accessor.
+/** @param {Io} io @param {Partial<Io>} [overrides] @returns {Io} */
+export function copyIo(io, overrides = {}) {
+  return /** @type {Io} */ (Object.defineProperties({}, {
+    ...Object.getOwnPropertyDescriptors(io),
+    ...Object.getOwnPropertyDescriptors(overrides),
+  }));
+}
+
 export class Context {
   /** @param {Io} io @param {string} scriptPath */
   constructor(io, scriptPath) {
