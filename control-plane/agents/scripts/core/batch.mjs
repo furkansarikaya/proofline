@@ -528,7 +528,7 @@ export function nextReport(ctx, tsv = false) {
   } else if (open) {
     const id = open.id; const act = open.detail;
     const rr = act === 'run' ? ctx.root : rroot(ctx, id);
-    const where = rr === ctx.root ? '' : relUnder(process.platform === 'win32' ? physical(ctx.root) : ctx.root, rr) ?? rr;
+    const where = relUnder(process.platform === 'win32' ? physical(ctx.root) : ctx.root, rr) ?? rr;
     const inWorktree = where === '' ? '' : ` in ${where}`;
     // issue #370: a task pulled from a tracker starts from its local copy, never from the tracker
     if (act === 'run') ctx.keep(`NEXT: run ${id}   (agent.sh worktree-add ${id}, then /proofline run ${id} with .agents/local/worktrees/${id} as the working folder${isFile(`${bdOf(ctx)}/tasks/${id}.md`) ? `; its task is the local copy pulled when the batch was planned: start the run with agent.sh start ${id} --batch-copy (no tracker read, no import)` : ''})\n`);
