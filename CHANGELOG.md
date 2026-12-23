@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.308 — 2026-12-23
+
 - Fix (A491). Preserve delayed stdin input when the main launcher routes a command to its run worktree.
 
 ## 0.0.307 — 2026-12-23
