@@ -527,16 +527,17 @@ export function nextReport(ctx, tsv = false) {
     ctx.keep(`NEXT: ci ${ci}   (agent.sh batch-ci ${ci}: the CI of its merge commit; red or no run in time: stop the batch)\n`);
   } else if (open) {
     const id = open.id; const act = open.detail;
+    const rr = act === 'run' ? ctx.root : rroot(ctx, id);
+    const where = relUnder(process.platform === 'win32' ? physical(ctx.root) : ctx.root, rr) ?? rr;
+    const inWorktree = where === '' ? '' : ` in ${where}`;
     // issue #370: a task pulled from a tracker starts from its local copy, never from the tracker
     if (act === 'run') ctx.keep(`NEXT: run ${id}   (agent.sh worktree-add ${id}, then /proofline run ${id} with .agents/local/worktrees/${id} as the working folder${isFile(`${bdOf(ctx)}/tasks/${id}.md`) ? `; its task is the local copy pulled when the batch was planned: start the run with agent.sh start ${id} --batch-copy (no tracker read, no import)` : ''})\n`);
     else if (act === 'resume') {
-      const rr = rroot(ctx, id);
-      const where = relUnder(process.platform === 'win32' ? physical(ctx.root) : ctx.root, rr) ?? rr;
       ctx.keep(`NEXT: resume ${id}   (agent.sh next ${id}, in ${where === '' ? 'the main working tree' : where})\n`);
-    } else if (act.startsWith('cover ')) ctx.keep(`NEXT: cover ${id} ${act.slice(6)}   (agent.sh batch-cover ${id} ${act.slice(6)})\n`);
-    else if (act === 'deliver cleanup') ctx.keep(`NEXT: deliver ${id} cleanup ${open.question}   (pull request ${open.question} is merged but not recorded: agent.sh deliver-step ${id} cleanup ${open.question} records the merge and cleans up)\n`);
-    else if (act === 'deliver merged') ctx.keep(`NEXT: deliver ${id} merged   (the user merged it on origin: agent.sh deliver-merged ${id} proves that from git, records the merge and cleans up the run and its worktree)\n`);
-    else if (act === 'deliver') ctx.keep(`NEXT: deliver ${id}   (the whole delivery of the lead skill; the approval is covered by batch-cover ${id} delivery. ${TRAILER_SETTLED_SHORT} If the user committed and merged it by hand (deliver-plan says stale plan): agent.sh deliver-merged ${id} <PR-NUMBER> proves the merge and cleans up, A409)\n`);
+    } else if (act.startsWith('cover ')) ctx.keep(`NEXT: cover ${id} ${act.slice(6)}   (agent.sh batch-cover ${id} ${act.slice(6)}${inWorktree})\n`);
+    else if (act === 'deliver cleanup') ctx.keep(`NEXT: deliver ${id} cleanup ${open.question}   (pull request ${open.question} is merged but not recorded: agent.sh deliver-step ${id} cleanup ${open.question}${inWorktree} records the merge and cleans up)\n`);
+    else if (act === 'deliver merged') ctx.keep(`NEXT: deliver ${id} merged   (the user merged it on origin: agent.sh deliver-merged ${id}${inWorktree} proves that from git, records the merge and cleans up the run and its worktree)\n`);
+    else if (act === 'deliver') ctx.keep(`NEXT: deliver ${id}   (the whole delivery of the lead skill${inWorktree}; the approval is covered by batch-cover ${id} delivery. ${TRAILER_SETTLED_SHORT} If the user committed and merged it by hand (deliver-plan says stale plan): agent.sh deliver-merged ${id} <PR-NUMBER> proves the merge and cleans up, A409)\n`);
   } else if (state === 'finished-parked') {
     // A358: a parked task with a recorded question is a wait for the user's answer, named on one line (the Stop hook and a goal read it)
     const wq = rs.find((r) => r.state === 'parked' && r.question !== '' && r.detail !== 'awaiting merge');

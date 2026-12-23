@@ -74,8 +74,8 @@ with ONE question to the user. It applies to a CODE_DONE run only. A FAILED or B
    its own reply is promoted (`A lessons promote`) and the delivery is prepared again (step 2); without it
    delivery goes on without the promotion.
 4. **Steps.** Before each step run `A deliver-step <ID> <step> [PR]` and run exactly the `run:` lines it prints,
-   then the `then:` line. It refuses, and the chain STOPS, when the content, the branch, the commit message or
-   the body changed, when HEAD is not the one delivery commit on top of the summary's HEAD (a new commit), or
+   in the folder named by the output when it specifies one, then follow the `then:` line. It refuses, and the chain
+   STOPS, when the content, the branch, the commit message or the body changed, when HEAD is not the one delivery commit on top of the summary's HEAD (a new commit), or
    when the step's approval for this summary is missing; then go back to step 2 and ask again. One exception: when
    the refusal says the reply was recorded only in part (other steps of this summary are approved, the runtime
    cut the approval hook off at its time limit), the summary is still valid: do not prepare it again; tell the user

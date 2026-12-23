@@ -123,8 +123,8 @@ function dispatch(ctx, locks, argv) {
   // A169: a run that lives in its own worktree is served by that worktree's agent.sh (only for a command this core owns). A344: a run exists in the main tree only
   // with a RUN.yaml FILE; a stray folder a role made from the wrong directory (mkdir -p .agents/runs/T-2/scratch) does not switch the routing off
   const id = command === 'mcp-result' ? args[1] : args[0]; // A394: `mcp-result <op> <ID>` names its task second
-  // (the worktree and batch commands name a task but run in the folder they are given, as in agent.sh)
-  if (handler && command !== 'start' && !/^(worktree-add|worktree-path|worktree-remove|batch-.*)$/.test(command) && id !== undefined && validTaskId(id) && !isFile(`${ctx.root}/.agents/runs/${id}/RUN.yaml`)
+  // Worktree management and batch commands keep their root, except batch-cover, which records approval in the run.
+  if (handler && command !== 'start' && !/^(worktree-add|worktree-path|worktree-remove|batch-(?!cover$).*)$/.test(command) && id !== undefined && validTaskId(id) && !isFile(`${ctx.root}/.agents/runs/${id}/RUN.yaml`)
     && isDir(`${ctx.root}/.agents/local/worktrees/${id}/.agents/runs/${id}`) && isFile(`${ctx.root}/.agents/local/worktrees/${id}/.agents/scripts/agent.sh`)) {
     // served in process by THIS core with the worktree as the root (its agent.sh is only the path that names the root; nothing of it is run: its
     // proofline-core.mjs and scripts are tracked content a task could have rewritten)

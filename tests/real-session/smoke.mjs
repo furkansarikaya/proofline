@@ -160,25 +160,38 @@ function userMerges() {
   git(['fetch', '-q', 'origin'], P);
 }
 
-// codex_config_commit: with Codex installed, the implementer runs on Codex from now on (the batch then runs Codex implementers in run worktrees, A196).
-// The config goes onto the ORIGIN's main from a clone of its own, whatever the project is in: the lead may leave the task branch checked out with a dirty
-// working tree (the status blocks of the task files), where a checkout of main is refused (A226). The project then learns main without a checkout.
-// Idempotent; false when the origin's main does not hold the config afterwards.
-const originHasCodexConfig = () => /^ {4}implementer: codex/m.test(gitd(ORIGIN, ['show', 'main:.agents/config.yaml']).out);
+// Run worktrees read the main tree's working config (A468). Publish the fixture config on origin main and ensure the project has it locally.
+const codexConfigLine = /^ {4}implementer: codex[ \t]*\r?$/m;
+const originHasCodexConfig = () => codexConfigLine.test(gitd(ORIGIN, ['show', 'main:.agents/config.yaml']).out);
+
+/** @param {string} dir */
+function ensureCodexConfig(dir) {
+  const file = path.join(dir, '.agents/config.yaml');
+  try {
+    const config = readFileSync(file, 'utf8');
+    if (codexConfigLine.test(config)) return true;
+    const updated = config.replace(/^ {2}roles:[ \t]*(\r?)(?=\n)/m, '$&\n    implementer: codex$1');
+    if (!codexConfigLine.test(updated)) return false;
+    writeFileSync(file, updated);
+    return codexConfigLine.test(readFileSync(file, 'utf8'));
+  } catch { return false; }
+}
+
 function codexConfigCommit() {
-  if (!have('codex')) return true;
   if (!originHasCodexConfig()) {
     const t = mkdtempSync(path.join(work, 'cfg.')); const c = path.join(t, 'c');
     if (git(['clone', '-q', ORIGIN, c]).status !== 0) return false;
     git(['config', 'user.email', 'smoke@example.invalid'], c); git(['config', 'user.name', 'Smoke'], c);
-    const f = path.join(c, '.agents/config.yaml');
-    writeFileSync(f, readFileSync(f, 'utf8').split('\n').map((l) => (/^ {2}roles:\s*$/.test(l) ? `${l}\n    implementer: codex` : l)).join('\n'));
+    if (!ensureCodexConfig(c)) return false;
     if (git(['add', '.agents/config.yaml'], c).status !== 0 || git(['commit', '-q', '-m', 'chore: implementer runs on codex'], c).status !== 0 || git(['push', '-q', 'origin', 'HEAD:main'], c).status !== 0) return false;
   }
   if (!originHasCodexConfig()) return false;
-  if (git(['fetch', '-q', 'origin'], P).status !== 0) return false;
-  if (git(['symbolic-ref', '-q', '--short', 'HEAD'], P).out.trim() === 'main') return git(['merge', '-q', '--ff-only', 'origin/main'], P).status === 0;
-  return git(['fetch', '-q', 'origin', 'main:main'], P).status === 0;
+  // A clean project on main (including a202) picks up the config by fast-forward. A dirty project can be edited in place.
+  if (git(['fetch', '-q', 'origin'], P).status === 0) {
+    if (git(['symbolic-ref', '-q', '--short', 'HEAD'], P).out.trim() === 'main') git(['merge', '-q', '--ff-only', 'origin/main'], P);
+    else git(['fetch', '-q', 'origin', 'main:main'], P);
+  }
+  return ensureCodexConfig(P);
 }
 
 // codex_home_trust (A415): the dispatcher starts a Codex worker only when the Codex config it reads trusts the project (Codex runs no project hook otherwise), and the fixture
@@ -428,11 +441,12 @@ async function pass(pre) {
     git(['checkout', '-q', 'main'], P); git(['pull', '-q', '--ff-only', 'origin', 'main'], P);
     await drive(`${pre}-merged`, 'I merged the branch of T-1 on the origin. Finish T-1.', pClosedT1, 'I merged it on the origin; please finish T-1 (deliver-merged and cleanup).').catch(() => false);
   }
-  // in every mode, once more and before the batch is planned: the drive above may have ended (replies spent) with the lead still finishing T-1; the config on
-  // the origin's main is what the batch worktrees branch from, and a batch without it runs Claude implementers (A226)
+  // T-1 cleanup may leave the project on a dirty task branch. Set the working config before batch planning so A468 resolves Codex in run worktrees.
   if (have('codex')) {
-    const n = `${pre} setup: implementer runs on codex (config on the origin's main)`;
-    if (codexConfigCommit()) row(n, 'PASS', 0, 'implementer: codex on origin main'); else row(n, 'FAIL', 0, "the Codex config did not reach the origin's main");
+    const n = `${pre} setup: implementer runs on codex`;
+    const locations = "origin main and the project's working .agents/config.yaml";
+    if (codexConfigCommit()) row(n, 'PASS', 0, `implementer: codex on ${locations}`);
+    else row(n, 'FAIL', 0, `could not verify implementer: codex on both ${locations}`);
     codexHomeTrust();
   }
 
