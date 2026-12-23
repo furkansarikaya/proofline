@@ -15,7 +15,7 @@ import { COMMAND_NAMES, READ_ONLY_COMMANDS } from './core/commands/names.mjs';
 import { fdWriter } from './core/cliio.mjs';
 import { prepare, shapeOutput, splitShape } from './core/outputshape.mjs';
 import { bytes } from './core/config.mjs';
-import { Context, validRole } from './core/context.mjs';
+import { Context, copyIo, validRole } from './core/context.mjs';
 import { ProoflineError } from './core/errors.mjs';
 import { startDispatch } from './core/dispatcher.mjs';
 import { LockSet, takeCommandLocks, takesLocks } from './core/lock.mjs';
@@ -129,7 +129,7 @@ function dispatch(ctx, locks, argv) {
     // served in process by THIS core with the worktree as the root (its agent.sh is only the path that names the root; nothing of it is run: its
     // proofline-core.mjs and scripts are tracked content a task could have rewritten)
     const wt = `${ctx.root}/.agents/local/worktrees/${id}`;
-    return run(argv, { ...ctx.io, cwd: wt, scriptPath: `${wt}/.agents/scripts/agent.sh`, argv0: undefined });
+    return run(argv, copyIo(ctx.io, { cwd: wt, scriptPath: `${wt}/.agents/scripts/agent.sh`, argv0: undefined }));
   }
   // the role gate comes first, for every command
   if (!commandAllowed(ctx.role, command)) throw new ProoflineError(`command denied for ${ctx.role}: ${command}`, 1);

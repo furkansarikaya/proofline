@@ -16,7 +16,7 @@ import { runSecretScan } from '../../control-plane/agents/scripts/core/commands/
 import { realpathPosix } from '../../control-plane/agents/scripts/core/pathin.mjs';
 import { slug } from '../../control-plane/agents/scripts/core/slug.mjs';
 import { scrub } from '../../control-plane/agents/scripts/core/statusblock.mjs';
-import { Context } from '../../control-plane/agents/scripts/core/context.mjs';
+import { Context, copyIo } from '../../control-plane/agents/scripts/core/context.mjs';
 import { verifyAssumptions } from '../../control-plane/agents/scripts/core/questions.mjs';
 import { cleanEnv } from '../hook/harness.mjs';
 import { tempDir } from '../lib/tempdir.mjs';
@@ -773,30 +773,57 @@ test('answer: the status-block adapter runs after the locks are released, so a s
   assert.equal(stdinError, '', `the answer could not be handed to the command: ${report(end)}`);
 });
 
-test('answer: the answer written to a pipe after the command is already waiting for it is recorded, not read as empty (A315)', async (t) => {
-  const d = project('scaffold orchestrated');
-  accepted(A(d, ['ask', 'LC'], { input: '1. Which one?\n   options: a | b\n' }), 'ask');
-  const dir = tempDir('pl-answer-pipe-');
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  // a preload that says on stderr when the command starts to read descriptor 0: from that line on the pipe is known to be empty, so the write that
-  // follows comes after the read began (no sleep, no race: the test writes only on that signal)
-  const preload = `${dir}/signal.mjs`;
-  writeFileSync(preload, "import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';\nconst read = fs.readFileSync;\nfs.readFileSync = function (p, ...r) { if (p === 0) fs.writeSync(2, 'STDIN-READ\\n'); return read.call(this, p, ...r); };\nconst own = Object.getOwnPropertyDescriptor(process, 'stdin');\nObject.defineProperty(process, 'stdin', { configurable: true, get() { fs.writeSync(2, 'STDIN-TOUCH\\n'); return own.get.call(process); } });\nsyncBuiltinESMExports();\n");
-  const child = spawn('sh', ['.agents/scripts/agent.sh', 'answer', 'LC', '1'], { cwd: d, env: cleanEnv({ NODE_OPTIONS: `--import=${pathToFileURL(preload).href}` }), stdio: ['pipe', 'pipe', 'pipe'] });
-  t.after(() => { child.kill(); });
-  let errText = ''; let outText = '';
-  child.stdin.on('error', () => {});
-  child.stdout.on('data', (x) => { outText += x; });
-  const reading = new Promise((res) => { child.stderr.on('data', (x) => { errText += x; if (errText.includes('STDIN-READ')) res(true); }); });
-  const exited = /** @type {Promise<number | null>} */ (new Promise((res) => { child.on('exit', (code) => res(code)); }));
-  const first = await Promise.race([reading, exited]);
-  assert.equal(first, true, `the command ended before it read its input: exit ${first}, stderr: ${errText.trim() || '(empty)'}`);
-  child.stdin.end('a\n');
-  const code = await exited;
-  assert.equal(code, 0, `exit ${code}, stderr: ${errText.replace('STDIN-READ\n', '').trim() || '(empty)'}`);
-  assert.ok(!errText.includes('STDIN-TOUCH'), 'the core touched process.stdin (an import of node:process or an eager io.stdin puts fd 0 in non-blocking mode)');
-  assert.match(outText, /^answer recorded: LC 001 /m);
-  assert.match(readFileSync(`${d}/.agents/runs/LC/questions/001.answer.md`, 'utf8'), /^a$/m);
+for (const routed of [true, false]) {
+  test(`answer: delayed pipe input is recorded via the ${routed ? 'main' : 'worktree'} launcher (A315, A491)`, { timeout: 60000 }, async (t) => {
+    const d = project('scaffold orchestrated');
+    const wt = `${d}/.agents/local/worktrees/LC`;
+    const add = spawnSync('git', ['-C', d, 'worktree', 'add', '-q', '--detach', wt], { encoding: 'utf8' });
+    assert.equal(add.status, 0, add.stderr);
+    cpSync(`${d}/.agents/scripts`, `${wt}/.agents/scripts`, { recursive: true });
+    mkdirSync(`${wt}/.agents/runs`, { recursive: true });
+    cpSync(`${d}/.agents/runs/LC`, `${wt}/.agents/runs/LC`, { recursive: true });
+    rmSync(`${d}/.agents/runs/LC`, { recursive: true });
+    accepted(A(wt, ['ask', 'LC'], { input: '1. Which one?\n   options: a | b\n' }), 'ask');
+    const dir = tempDir('pl-answer-pipe-');
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    // a preload that says on stderr when the command starts to read descriptor 0: from that line on the pipe is known to be empty, so the write that
+    // follows comes after the read began (no sleep, no race: the test writes only on that signal)
+    const preload = `${dir}/signal.mjs`;
+    writeFileSync(preload, "import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';\nconst read = fs.readFileSync;\nfs.readFileSync = function (p, ...r) { if (p === 0) fs.writeSync(2, 'STDIN-READ\\n'); return read.call(this, p, ...r); };\nconst own = Object.getOwnPropertyDescriptor(process, 'stdin');\nObject.defineProperty(process, 'stdin', { configurable: true, get() { fs.writeSync(2, 'STDIN-TOUCH\\n'); return own.get.call(process); } });\nsyncBuiltinESMExports();\n");
+    const child = spawn('sh', ['.agents/scripts/agent.sh', 'answer', 'LC', '1'], { cwd: routed ? d : wt, env: cleanEnv({ NODE_OPTIONS: `--import=${pathToFileURL(preload).href}` }), stdio: ['pipe', 'pipe', 'pipe'] });
+    t.after(() => { child.kill(); });
+    let errText = ''; let outText = '';
+    child.stdin.on('error', () => {});
+    child.stdout.on('data', (x) => { outText += x; });
+    const reading = new Promise((res) => { child.stderr.on('data', (x) => { errText += x; if (errText.includes('STDIN-READ')) res(true); }); });
+    const exited = /** @type {Promise<number | null>} */ (new Promise((res) => { child.on('close', (code) => res(code)); }));
+    const first = await Promise.race([reading, exited]);
+    assert.equal(first, true, `the command ended before it read its input: exit ${first}, stderr: ${errText.trim() || '(empty)'}`);
+    child.stdin.end('a\n');
+    const code = await exited;
+    assert.equal(code, 0, `exit ${code}, stderr: ${errText.replace('STDIN-READ\n', '').trim() || '(empty)'}`);
+    assert.ok(!errText.includes('STDIN-TOUCH'), 'the core touched process.stdin (an import of node:process or an eager io.stdin puts fd 0 in non-blocking mode)');
+    assert.match(outText, /^answer recorded: LC 001 /m);
+    assert.match(readFileSync(`${wt}/.agents/runs/LC/questions/001.answer.md`, 'utf8'), /^a$/m);
+  });
+}
+
+test('copyIo: preserves lazy own properties and applies overrides', () => {
+  let reads = 0;
+  const io = {
+    env: {}, cwd: 'main', argv0: 'agent.sh',
+    stdout: { write: () => true }, stderr: { write: () => true },
+    get stdin() { reads++; return null; },
+  };
+  const copied = copyIo(io, { cwd: 'worktree', argv0: undefined });
+  assert.equal(reads, 0);
+  assert.deepEqual(Object.keys(copied), Object.keys(io));
+  assert.ok(Object.hasOwn(copied, 'stdin'));
+  assert.ok(Object.hasOwn(copied, 'argv0'));
+  assert.equal(copied.cwd, 'worktree');
+  assert.equal(copied.argv0, undefined);
+  assert.equal(copied.stdin, null);
+  assert.equal(reads, 1);
 });
 
 test('delivery-check secret scan: in a run worktree the files of the worktree are scanned (the trusted scanner is the main tree\'s and must not look in the main tree)', () => {

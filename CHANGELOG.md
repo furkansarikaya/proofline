@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.308 — 2026-12-23
+
+- Fix (A491). Preserve delayed stdin input when the main launcher routes a command to its run worktree.
+
 ## 0.0.307 — 2026-12-23
 
 - Fix (A490). Route batch-cover from the main launcher to the task worktree so plan and delivery approvals reach the run. Delivery commands and batch prompts identify the run worktree.
