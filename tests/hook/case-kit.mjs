@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { lstatSync, realpathSync, symlinkSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { nodeHook, cleanEnv } from './harness.mjs';
+import { nodeHook, cleanEnv, refusal } from './harness.mjs';
 import { createFsCase, fold, useFsCase } from '../../adapters/claude/hooks/lib/fscase.mjs';
 
 export const hookDir = dirname(nodeHook);
@@ -57,8 +57,7 @@ export async function pre(tool, input, who, env, proj, cwd = proj) {
   };
   try {
     const out = await handle(c);
-    if (typeof out !== 'string' || out === '') return null;
-    return /** @type {string} */ (JSON.parse(out).hookSpecificOutput.permissionDecisionReason);
+    return refusal(out ?? '');
   } finally { finish(c); }
 }
 

@@ -8,7 +8,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildTemplate, copyProject, rmSync, nodeHook, cleanEnv } from './harness.mjs';
+import { buildTemplate, copyProject, rmSync, nodeHook, cleanEnv, refusal } from './harness.mjs';
 // namespace imports: a name the code under test does not export yet fails its own test, not the whole file
 import * as RW from '../../adapters/claude/hooks/guards/rolewrites.mjs';
 import * as BASH from '../../adapters/claude/hooks/guards/bash.mjs';
@@ -43,8 +43,7 @@ async function pre(command, who, env) {
   assert.ok(c, 'no hook context');
   try {
     const out = await handle(c);
-    if (typeof out !== 'string' || out === '') return null;
-    return /** @type {string} */ (JSON.parse(out).hookSpecificOutput.permissionDecisionReason);
+    return refusal(out ?? '');
   } finally { finish(c); }
 }
 

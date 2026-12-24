@@ -50,7 +50,7 @@ import { hgit } from './hgit.mjs';
 import { isDir, isFile } from './paths.mjs';
 import * as proc from './proc.mjs';
 import { commandV, runtimeDetect } from './runtimedetect.mjs';
-import { sectionValue } from './records.mjs';
+import { sectionKeyPresent, sectionValue } from './records.mjs';
 import { tmScaled } from './timeouts.mjs';
 import { pipelineClassValid } from './signals.mjs';
 import { latin1Buf } from './wirebytes.mjs';
@@ -689,6 +689,11 @@ class Dispatcher {
       argv.push('--model', this.model, '--effort', this.effort, '--permission-mode', this.pm, '--output-format', 'json');
     } else {
       throw this.blocked(`runtime ${rt} has no built-in invocation and no dispatch.command_template.${rt}`);
+    }
+    // A494 (issue 552 AC-4): the reminder "no RED record yet" at a write comes from the PreToolUse hook; a worker it may not reach is named here, never silently
+    // (a built-in Codex worker is not started without the hook, a bypassPermissions Claude worker neither)
+    if (role === 'implementer' && sectionKeyPresent(this.ctx(), this.run, 'worker_evidence', 'required') && (this.tmpl !== '' || (rt === 'claude' && !this.preToolHookWired()))) {
+      this.stderr(`dispatch: ${this.tmpl !== '' ? `the runtime ${rt} is started through dispatch.command_template, where proofline cannot tell whether its hook runs` : 'the proofline PreToolUse hook is not wired in .claude/settings.json'}: this implementer may not be told at a write that a scope path has no RED record yet (A494). Tell it in the assignment to record RED before the code; the check at DONE still refuses a path without RED and GREEN\n`);
     }
     const input = rt === 'claude' && this.tmpl === '' ? fSuffix : fFull;
 

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { cpSync, realpathSync } from 'node:fs';
 import { buildContext, finish } from '../../adapters/claude/hooks/lib/context.mjs';
 import { handle } from '../../adapters/claude/hooks/events/pretool.mjs';
-import { buildTemplate, cleanEnv, copyProject, mkdirSync, writeFileSync, rmSync, join } from './harness.mjs';
+import { buildTemplate, cleanEnv, copyProject, mkdirSync, writeFileSync, rmSync, join, refusal } from './harness.mjs';
 
 /** @type {string} */ let base = '';
 /** @type {string} */ let template = '';
@@ -34,8 +34,7 @@ async function edit(p) {
   const ctx = await buildContext('pretool', 'claude', raw, cleanEnv({ CLAUDE_PROJECT_DIR: dir }));
   assert.ok(ctx);
   try {
-    const out = (await handle(ctx)) ?? '';
-    return out.trim() === '' ? null : JSON.parse(out).hookSpecificOutput.permissionDecisionReason;
+    return refusal((await handle(ctx)) ?? '');
   } finally { finish(ctx); }
 }
 

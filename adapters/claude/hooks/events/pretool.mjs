@@ -156,5 +156,11 @@ export async function handle(ctx) {
   if (f) return render(ctx, { decision: 'deny', reason: mcText(f, ctx.mainStop ?? '') }, true);
   // A454: in a run worktree whose main tree could not be confirmed nothing is allowed that a guard would have had to judge with the control plane
   if (ctx.installed && ctx.mainStop) return render(ctx, { decision: 'deny', reason: ctx.mainStop }, true);
+  // A494 (issue 552 AC-4): the write is allowed; an implementer that changes a scope path with no RED record is told now, not at its DONE
+  if (ctx.role === 'implementer' && ctx.act !== '' && stateOf(ctx).written.size > 0) {
+    let note = '';
+    try { note = await (await import(pathToFileURL(`${here}guards/rednotice.mjs`).href)).redNotice(ctx, [...stateOf(ctx).written]); } catch { /* a broken or missing notice never denies a write */ }
+    if (note !== '') return `{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"${jesc(note)}"}}\n`;
+  }
   return undefined;
 }

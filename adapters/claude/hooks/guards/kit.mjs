@@ -33,6 +33,7 @@ export function deny(reason) { throw new Deny(reason); }
  * @property {boolean} dbLoaded
  * @property {string} dbPaths @property {string} dbClients @property {string[]} dbMigrate
  * @property {string[] | null} wts registered git worktrees (git worktree list --porcelain)
+ * @property {Set<string>} written the project-relative paths the event writes and a guard allowed (A494)
  */
 
 /** @type {WeakMap<object, GuardState>} */
@@ -42,7 +43,7 @@ const states = new WeakMap();
 export function stateOf(ctx) {
   let s = states.get(ctx);
   if (!s) {
-    s = { tasksDir: '', hcState: '', hc: { tasks: '', branch: '', product: '', paths: '', clients: '', migrate: '' }, mcfail: null, dbLoaded: false, dbPaths: '', dbClients: '', dbMigrate: [], wts: null };
+    s = { tasksDir: '', hcState: '', hc: { tasks: '', branch: '', product: '', paths: '', clients: '', migrate: '' }, mcfail: null, dbLoaded: false, dbPaths: '', dbClients: '', dbMigrate: [], wts: null, written: new Set() };
     states.set(ctx, s);
   }
   return s;
