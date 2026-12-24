@@ -50,6 +50,7 @@ export function spawnLog() { return log.slice(); }
  * @property {AbortSignal} [signal] runAsync: when it aborts, the child (and its process group, with `group`) is stopped
  * @property {boolean} [allowEqualTree] a run worktree's script may run while its whole tree equals the project's (the hook's rollback mode only; see tree.mjs)
  * @property {boolean} [group] the child leads its own process group on POSIX, so a stop reaches everything it started (no `ps` walk); run(): after the child has ended or hit `timeoutMs`, whatever is left in its group is killed
+ * @property {boolean} [guard] run(), POSIX, with `group`: the leader is the guardian (runGuardian), so the child and all it started end when this process dies, even by SIGKILL; a program that is not found is then status 127
  * @property {NodeJS.Signals} [killSignal] run(): the signal that stops the child at `timeoutMs` (default SIGTERM; a child that ignores it would keep run() waiting, so a caller that cannot wait says SIGKILL)
  */
 
@@ -59,6 +60,7 @@ export function spawnLog() { return log.slice(); }
  * @property {Buffer} stdout
  * @property {Buffer} stderr
  * @property {boolean} started false when the program could not be started (not found)
+ * @property {boolean} [overflow] run(): the child was stopped because it wrote more than `maxBuffer`
  * @property {boolean} [timedOut] run(): `timeoutMs` expired (whatever status the child then reported)
  */
 
@@ -83,7 +85,11 @@ export function run(program, args, options = {}) {
   if ('refused' in rp) return { status: 127, stdout: Buffer.alloc(0), stderr: Buffer.from(rp.refused), started: false };
   count(program);
   const t0 = Date.now();
-  const r = spawnSync(rp.program, args, /** @type {import('node:child_process').SpawnSyncOptionsWithBufferEncoding & { detached?: boolean }} */ ({
+  const guarded = options.guard === true && options.group === true && process.platform !== 'win32';
+  const [exe, argv] = guarded
+    ? [options.env !== undefined && nodeOnPath(options.env) ? 'node' : process.execPath, [fileURLToPath(new URL('./guardian.mjs', import.meta.url)), String(process.pid), '-', rp.program, ...args]]
+    : [rp.program, args];
+  const r = spawnSync(exe, argv, /** @type {import('node:child_process').SpawnSyncOptionsWithBufferEncoding & { detached?: boolean }} */ ({
     cwd: options.cwd,
     env: options.env,
     input: options.input,
@@ -102,7 +108,7 @@ export function run(program, args, options = {}) {
     return { status: 127, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), started: false };
   }
   const status = r.status ?? 128 + signalNumber(r.signal);
-  return { status, stdout: r.stdout ?? Buffer.alloc(0), stderr: r.stderr ?? Buffer.alloc(0), started: !r.error || timedOut, timedOut };
+  return { status, stdout: r.stdout ?? Buffer.alloc(0), stderr: r.stderr ?? Buffer.alloc(0), started: !r.error || timedOut, timedOut, overflow: /** @type {NodeJS.ErrnoException | undefined} */ (r.error)?.code === 'ENOBUFS' };
 }
 
 /**

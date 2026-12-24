@@ -11,7 +11,7 @@
 import { readFileSync, realpathSync, statSync, existsSync } from "node:fs";
 import { resolve, sep, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { countedScope, planRiskProblem } from "./plan-lint-rules.mjs";
+import { countedScope, dependenciesStated, dependencyItems, planRiskProblem } from "./plan-lint-rules.mjs";
 
 // A172: ids compare by key (case-insensitive, leading zeros ignored); every message and record keeps the spelling its author wrote.
 const idKey = (s) => String(s).toUpperCase().replace(/-0+(?=\d)/g, "-");
@@ -456,6 +456,22 @@ function testOutputWarnings(commands, ecosystems) {
   return warnings;
 }
 
+// A495: an item of `## Dependencies` the freeze would refuse, for the one ecosystem of the scope whose packages it restores (the core's own rule, core/deprestore.mjs); [] when the data cannot be read.
+async function dependencyProblems(plan) {
+  if (!dependenciesStated(plan)) return [];
+  let mine;
+  try {
+    const { loadEcosystems, matchesAny } = await import("./ecosystems.mjs");
+    const paths = parseFrontMatter(plan).scope.map((e) => e.path);
+    mine = loadEcosystems(fileURLToPath(new URL("../references/ecosystems.json", import.meta.url))).ecosystems
+      .filter((e) => paths.some((p) => matchesAny(p, [...(e.manifests ?? []), ...(e.project_files ?? [])])));
+  } catch { return []; }
+  if (mine.length !== 1 || !mine[0].restore) return [];
+  const pattern = (s) => new RegExp(s.slice(1, -1));
+  const { problem } = dependencyItems(plan, { eco: mine[0].id, name: pattern(mine[0].restore.package_name), version: pattern(mine[0].restore.package_version) });
+  return problem === "" ? [] : [problem];
+}
+
 async function ecosystemWarnings(plan, root) {
   const fm = parseFrontMatter(plan);
   const secs = sections(plan.split(/\r?\n/).slice(fm.bodyStart || 0));
@@ -721,7 +737,7 @@ async function main(argv) {
   if (config !== undefined) CONFIG_FILE = resolve(config);
   let plan, task;
   try { plan = readFileSync(args[0], "utf8"); task = readFileSync(args[1], "utf8"); realpathSync(root); } catch (e) { console.error(`error: ${e.message}`); return 2; }
-  const errors = validate(plan, task, { root, cls, entryWords });
+  const errors = [...validate(plan, task, { root, cls, entryWords }), ...await dependencyProblems(plan)];
   for (const w of lint(plan, task, { root, cls })) console.log(`warning: ${w}`);
   for (const w of await ecosystemWarnings(plan, root)) console.log(`warning: ${w}`);
   for (const e of errors) console.log(e);

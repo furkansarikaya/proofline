@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.312 — 2026-12-24
+
+- Feature (A495, issue 546). `freeze` restores the packages of PLAN.md `## Dependencies` into the local cache after your scope approval and before the implementer starts. Known vulnerabilities and restore failures are shown in a new approval question while the plan is still open. The question names the package sources, and a changed source is asked again. A line of the section that is no exact package is refused before you are asked. Only .NET has a restore definition; other ecosystems are reported as unsupported.
+
 ## 0.0.311 — 2026-12-24
 
 - Fix (A494, issue #552 item 3). An implementer that writes a scope path with no RED record is told at that write, on Claude Code and on Codex, once per path and session. The write is not refused. A dispatch whose worker the notice may not reach (a command-template runtime, or a Claude worker without the wired hook) says so.
