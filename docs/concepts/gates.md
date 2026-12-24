@@ -388,3 +388,5 @@ What a re-run looks at (A413). For every gate (and risk focus) that `next` offer
 Related: [workflow](workflow.md), [enforcement layers](enforcement-layers.md).
 
 The tests reviewer assignment reports the effective mutation cap and the slots already spent. At the cap, submit the measured result with a `not measured: budget` info row. Claim any unchanged result that `mutant-known` returns as KNOWN. List the remaining criteria in `scope.diff.not_mutated` with reason `budget` or `time cap`. The control plane checks each named limit and adds one blocking row. Zero claims require a spent mutation budget and a budget-only list. The user can waive the row once, approve a mutation budget raise, or approve a plan amendment for more review minutes. A waiver covers only that row and cannot count while SECRETS or SECURITY fails.
+
+An additions-only dependency declaration can carry the SECRETS result when refreeze proves the manifest entries and the unchanged tree and freeze bindings (A492). The secret scanner reads changed file bytes. SECURITY and dependency focuses require a result for the amended contract.

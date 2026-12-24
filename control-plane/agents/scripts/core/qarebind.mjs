@@ -116,11 +116,18 @@ function packagesInDiff(ctx, dir, packages) {
   if (result.status !== 0) return false;
   try {
     const { changes, manifests } = JSON.parse(result.stdout.toString('utf8'));
-    return packages.every((p) => p !== null && changes.some((/** @type {any} */ c) => c.name === p.name && c.role === 'manifest'
-      && (p.version === undefined || c.to.includes(p.version))
-      && c.direct && c.kind !== 'removed' && !/^(scripts|index)([.:]|$)/.test(c.name)
+    return packages.every((p) => p !== null
+      && !changes.some((/** @type {any} */ c) => c.name === p.name && c.group === 'PackageVersion' && c.kind === 'changed')
+      && changes.some((/** @type {any} */ c) => c.name === p.name && c.role === 'manifest'
+      && (p.version === undefined || c.to.includes(p.version) || c.resolvedVersion === p.version)
+      && c.group !== 'PackageVersion' && c.direct && c.kind !== 'removed' && !/^(scripts|index)([.:]|$)/.test(c.name)
       && manifests.some((/** @type {any} */ m) => m.file === c.file && m.parsed && !m.partial)));
   } catch { return false; }
+}
+
+/** @param {Context} ctx @param {string} dir @param {string[]} lines */
+export function dependenciesDeclaredInDiff(ctx, dir, lines) {
+  return packagesInDiff(ctx, dir, lines.map(dependencyBullet));
 }
 
 /** Record the baseline for additions only. @param {Context} ctx @param {string} id @param {string} dir */
@@ -136,12 +143,12 @@ function recordAmendmentParts(ctx, id, dir) {
 
 /** Prove an additions-only amendment against the immediately preceding frozen plan. @param {Context} ctx @param {string} dir @param {string} cited */
 function narrowAmendment(ctx, dir, cited) {
-  if (sectionValue(ctx, dir, 'freeze', 'plan_sha256') !== cited) return false;
+  if (sectionValue(ctx, dir, 'freeze', 'plan_sha256') !== cited) return null;
   const row = ledgerRows(ctx, dir, 'qa-amend-base').filter((r) => r.detail.startsWith(`plan=${cited} `)).pop();
   const parts = amendmentParts(fileText(ctx, `${dir}/PLAN.md`) ?? '');
-  if (row === undefined || parts === null) return false;
+  if (row === undefined || parts === null) return null;
   const base = Object.fromEntries(row.detail.split(' ').map((field) => field.split('=')));
-  if (base.rest !== restDigest(parts.rest)) return false;
+  if (base.rest !== restDigest(parts.rest)) return null;
   const added = [];
   for (const [i, name] of AMENDABLE.entries()) {
     const before = (i === 0 ? base.deps : base.verify).split(',').filter(Boolean);
@@ -153,16 +160,16 @@ function narrowAmendment(ctx, dir, cited) {
       if (before[at] === sha256(line)) at++;
       else extra.push(line);
     }
-    if (at !== before.length) return false;
+    if (at !== before.length) return null;
     added.push(extra);
   }
-  if (added[0].length + added[1].length === 0) return false;
+  if (added[0].length + added[1].length === 0) return null;
   const segments = new Set((base.segments ?? '').split(','));
   if (!added[1].every((line) => {
     const command = /^-[ \t]+`([^`]+)`[ \t]*$/.exec(line)?.[1];
     return command !== undefined && segments.has(sha256(command));
-  })) return false;
-  return packagesInDiff(ctx, dir, added[0].map(dependencyBullet));
+  })) return null;
+  return packagesInDiff(ctx, dir, added[0].map(dependencyBullet)) ? { dependenciesOnly: added[1].length === 0 } : null;
 }
 
 /** A part key as text for a refusal. @param {string} k */
@@ -181,7 +188,7 @@ export function recordQaBind(ctx, id) {
  * `refreeze ID AMENDMENT --rebind-qa` (lead; called by the refreeze before it checks the QA plan's binding): rebind QA_PLAN.md's `Plan sha256:` line to the amended PLAN.md when no
  * part the QA plan rests on changed (qaDigest), then run the coverage check of `verify-qa-plan` on it. Every refusal leaves QA_PLAN.md as it was. The refreeze calls `restore` when a later
  * check of its own fails and `commit` (the `qa-rebind` row) only once it has succeeded, so a failed refreeze leaves neither the rebound file nor the row.
- * @param {Context} ctx @param {string} id @returns {{ retainEvidence: boolean, restore: () => void, commit: () => void } | null} null when the QA plan already cites the current plan
+ * @param {Context} ctx @param {string} id @returns {{ retainEvidence: boolean, dependenciesOnly: boolean, restore: () => void, commit: () => void } | null} null when the QA plan already cites the current plan
  */
 export function rebindQaPlan(ctx, id) {
   const dir = runDir(ctx, id);
@@ -203,9 +210,13 @@ export function rebindQaPlan(ctx, id) {
   if (want.get('v') !== BIND_VERSION) fail(`qa rebind refused (A392): the qa-bind record of the cited plan is of an older version that did not fingerprint every section the QA plan rests on; ${redo}`);
   want.delete('plan'); want.delete('v');
   const have = qaDigest(ctx, dir);
-  const retainEvidence = narrowAmendment(ctx, dir, cited);
+  const narrow = narrowAmendment(ctx, dir, cited);
+  const retainEvidence = narrow !== null;
   const changed = [...new Set([...want.keys(), ...have.keys()])].filter((k) => want.get(k) !== have.get(k) && !(retainEvidence && AMENDABLE.some((name) => secKey(name) === k)));
-  if (changed.length > 0) fail(`qa rebind refused (A392): the amendment changes ${changed.map(partText).join(', ')}; the QA scenarios rest on it, so ${redo}`);
+  const dependencyHint = changed.includes(secKey('Dependencies'))
+    ? '; for an additions-only rebind use `- name` or `- name@version` (optionally followed by `-- AC-n`), with a direct package change in the task manifest diff and a matching version if specified'
+    : '';
+  if (changed.length > 0) fail(`qa rebind refused (A392): the amendment changes ${changed.map(partText).join(', ')}; the QA scenarios rest on it, so ${redo}${dependencyHint}`);
   const write = (/** @type {string} */ text) => { writeFileSync(`${qaFile}.tmp`, Buffer.from(text, 'latin1')); renameSync(`${qaFile}.tmp`, qaFile); ctx.forget('file:'); };
   lines[at] = `Plan sha256: ${now}`;
   write(lines.join('\n'));
@@ -214,7 +225,7 @@ export function rebindQaPlan(ctx, id) {
     verifyQaPlanBound(ctx, id); // the coverage check of verify-qa-plan, on the rebound file: it is never skipped
   } catch (e) { restore(); throw e; }
   return {
-    restore, retainEvidence,
+    restore, retainEvidence, dependenciesOnly: narrow?.dependenciesOnly ?? false,
     /** after the refreeze succeeded: the ledger row and the line for the lead */
     commit() {
       const s = sectionValue(ctx, dir, 'handoff', 'state');

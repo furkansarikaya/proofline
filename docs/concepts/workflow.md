@@ -382,3 +382,5 @@ The lead's context is read again on every turn, so proofline keeps what it print
 Related: [roles](roles.md), [gates](gates.md), [failover](failover.md), [enforcement layers](enforcement-layers.md).
 
 The plan validator checks the Risk lines before freeze. When the scope limit blocks freeze, its refusal names each counted path and the rule that counted it. The lead uses the focus-specific WRITE paths in the dispatch reference when preparing review assignments.
+
+Refreeze reports retained RED/GREEN and the reason each remaining path needs evidence again. A change to behaviour text in sections such as Data resets all paths. A kept path edited after refreeze needs fresh RED and GREEN. The narrow QA rebind accepts a direct package declaration with a central pin when the pin is unchanged from the base.

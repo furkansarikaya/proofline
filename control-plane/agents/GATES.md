@@ -348,3 +348,5 @@ IMPLEMENT (`destructive`, any autonomy; `single_step` for a one-step migration; 
 so a refreeze that changes PLAN.md returns the run to PLANNED and they are asked again), a refreeze adding scope paths (`scope`), a refreeze after the fix budget is
 exhausted (`budget`), each waiver, each commit and push.
 Every approval is ledgered with `answered_by: user`.
+
+An additions-only `## Dependencies` refreeze that proves every declaration against the task's manifest diff can retain SECRETS (A492). The old scan fingerprint, the refreeze fingerprint and the current tree must agree, and the other freeze bindings and scope must agree. The scanner reads changed file bytes. SECURITY, dependency focuses, QA, VERIFY and the plan and review gates require results bound to the amended contract.

@@ -31,6 +31,11 @@ export const COVERS_MARK = 'covers=sibling-tests';
 
 const SIB_HEAD = new RegExp(`^## Sibling tests${WS}*$`);
 
+/** @param {string} line */
+export function siblingTestLine(line) {
+  return !line.trim() || line.trim() === 'none' || /^\s*[-*]\s+`[^`]+`(?:[\s:]|$)/.test(line);
+}
+
 /**
  * The digest of PLAN.md without its `## Sibling tests` section(s). Every other line is compared byte for byte (a trailing blank on `---` changes how the scope is read, so no whitespace is
  * normalised, review round 2); only lines that are exactly empty are left out, so the blank line an amendment puts before an appended section does not count. @param {string} plan
@@ -40,7 +45,7 @@ export function planRestDigest(plan) {
   let skip = false;
   for (const l of textLines(plan)) {
     if (l.startsWith('## ')) skip = SIB_HEAD.test(l);
-    if (!skip && l !== '') keep.push(l);
+    if (l !== '' && (!skip || (!SIB_HEAD.test(l) && !siblingTestLine(l)))) keep.push(l);
   }
   return sha256(keep.map((l) => `${l}\n`).join(''));
 }
@@ -66,16 +71,23 @@ export function acceptedPlanHashes(ctx, dir, workerEvidence = true) {
   const frozen = sectionValue(ctx, dir, 'freeze', 'plan_sha256');
   if (!/^[0-9a-f]{64}$/.test(frozen)) return new Set();
   const task = sectionValue(ctx, dir, 'freeze', 'task_sha256');
-  const rows = ledgerRows(ctx, dir, workerEvidence ? /^(sibling-scope|qa-evidence-carry)$/ : 'sibling-scope')
-    .map((r) => ({ event: r.event, fields: kv(r.detail) })).reverse();
+  const rows = ledgerRows(ctx, dir, workerEvidence ? /^(sibling-scope|qa-evidence-carry|evidence-plan-base|refreeze|freeze)$/ : 'sibling-scope')
+    .map((r) => ({ event: r.event, seq: r.seq, fields: kv(r.detail) })).reverse();
+  let cutoff = Infinity;
   const out = new Set([frozen]);
   let cur = frozen;
   for (;;) {
-    const r = rows.find((x) => x.fields.get('to') === cur);
+    const baseline = rows.find((x) => x.seq < cutoff && x.event === 'evidence-plan-base' && x.fields.get('plan') === cur);
+    const upper = baseline?.seq ?? cutoff;
+    const refreeze = rows.find((x) => x.seq < upper && (x.event === 'refreeze' || x.event === 'freeze'));
+    const lower = baseline ? (refreeze?.seq ?? 0) : 0;
+    const r = rows.find((x) => x.seq > lower && x.seq < upper
+      && (x.event === 'sibling-scope' || x.event === 'qa-evidence-carry') && x.fields.get('to') === cur);
     if (r?.event === 'qa-evidence-carry' && r.fields.get('task') !== task) break;
     const from = r?.fields.get('from') ?? '';
     if (!/^[0-9a-f]{64}$/.test(from) || out.has(from)) break;
     out.add(from);
+    cutoff = r?.seq ?? cutoff;
     cur = from;
   }
   return out;
