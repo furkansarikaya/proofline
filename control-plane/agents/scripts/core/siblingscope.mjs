@@ -31,6 +31,11 @@ export const COVERS_MARK = 'covers=sibling-tests';
 
 const SIB_HEAD = new RegExp(`^## Sibling tests${WS}*$`);
 
+/** @param {string} line */
+export function siblingTestLine(line) {
+  return !line.trim() || line.trim() === 'none' || /^\s*[-*]\s+`[^`]+`(?:\s|$)/.test(line);
+}
+
 /**
  * The digest of PLAN.md without its `## Sibling tests` section(s). Every other line is compared byte for byte (a trailing blank on `---` changes how the scope is read, so no whitespace is
  * normalised, review round 2); only lines that are exactly empty are left out, so the blank line an amendment puts before an appended section does not count. @param {string} plan
@@ -40,7 +45,7 @@ export function planRestDigest(plan) {
   let skip = false;
   for (const l of textLines(plan)) {
     if (l.startsWith('## ')) skip = SIB_HEAD.test(l);
-    if (!skip && l !== '') keep.push(l);
+    if (l !== '' && (!skip || (!SIB_HEAD.test(l) && !siblingTestLine(l)))) keep.push(l);
   }
   return sha256(keep.map((l) => `${l}\n`).join(''));
 }

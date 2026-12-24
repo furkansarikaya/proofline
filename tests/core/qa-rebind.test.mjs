@@ -283,21 +283,21 @@ test('A492: a central package pin keeps worker evidence and only the tree-bound 
 
 });
 
-test('A492: mechanical carry preserves only unaffected paths and never revives old records', () => {
+function twoPathEvidenceRun() {
   const root = newRepo();
   writeFileSync(path.join(root, 'second.js'), '// initial implementation\n');
   mkdirSync(path.join(root, 'tests'));
-  writeFileSync(path.join(root, 'tests/first.test.js'), '');
+  writeFileSync(path.join(root, 'tests/OrderTests.cs'), '');
   writeFileSync(path.join(root, 'tests/second.test.js'), '');
   const d = scaffold({ dir: root, cls: 'STANDARD', autonomy: 'supervised', testCrit: 'AC-2', taskExtra: '- AC-2: second behavior',
     planExtra: '\n## Verification commands\n- `npm test`' });
   const file = (dir, name) => path.join(dir, RUN, name);
   const old = read(d, 'PLAN.md').replace('  - path: impl_test.txt', [
     '  - path: second.js', '    criteria: [AC-2]',
-    '  - path: tests/first.test.js', '    criteria: [AC-1]',
+    '  - path: tests/OrderTests.cs', '    criteria: [AC-1]',
     '  - path: tests/second.test.js', '    criteria: [AC-2]',
     '  - path: impl_test.txt',
-  ].join('\n'));
+  ].join('\n')).replace('## Verification commands', '## Behavior\n- AC-1: returns the original result\n\n## Verification commands');
   writeFileSync(file(d, 'PLAN.md'), old);
   refused(A(d, ['freeze', 'LC'], { bind: true }), 'plan approval required', /plan approval/);
   approveAsUser(d, 'plan', 'approve plan LC');
@@ -305,10 +305,10 @@ test('A492: mechanical carry preserves only unaffected paths and never revives o
   accepted(A(d, ['handoff', 'LC', 'IMPLEMENTING']), 'start implementation');
   buildState(() => {
     const window = wopen(d);
-    writeFileSync(path.join(d, 'tests/first.test.js'), '// first works\n');
+    writeFileSync(path.join(d, 'tests/OrderTests.cs'), '// Billing.OrderTests.Total_is_rounded\n');
     writeFileSync(path.join(d, 'tests/second.test.js'), '// second works\n');
-    writeFileSync(path.join(d, 'tests/helper.js'), '// shared setup\n');
-    for (const [target, name] of [['impl.txt', 'first works'], ['second.js', 'second works']]) {
+    writeFileSync(path.join(d, 'tests/common.js'), '// shared setup\n');
+    for (const [target, name] of [['impl.txt', 'Billing.OrderTests.Total_is_rounded'], ['second.js', 'second works']]) {
       accepted(A(d, ['worker-evidence', 'LC', 'RED', 'fail'], { role: 'implementer',
         input: `command: npm test -- --filter=${target}\ntarget: ${target}\nexpected_failure: The new behavior is absent\n` }), 'filtered RED');
       appendFileSync(path.join(d, target), 'implement the behavior\n');
@@ -330,16 +330,52 @@ test('A492: mechanical carry preserves only unaffected paths and never revives o
     }
     return accepted(A(dir, ['refreeze', 'LC', number]), 'refreeze').text;
   };
+  return { d, old, file, amend };
+}
+
+test('A492: carried files require GREEN snapshots and unchanged shared test code', () => {
+  const { d, old, file, amend } = twoPathEvidenceRun();
+  const weaken = copyOf(d);
+  appendFileSync(path.join(weaken, 'tests/OrderTests.cs'), '// weakened assertion\n');
   const extraCommand = old + '- `npm test -- --verbose`\n';
+  assert.match(amend(weaken, extraCommand), /ask again: impl\.txt \(named test bytes lack a matching GREEN snapshot\)/);
+  for (const [time, keepsFirst] of [['2000-01-01T00:00:00Z', false], ['2099-01-01T00:00:00Z', true]]) {
+    const dir = copyOf(d);
+    const testedFile = path.join(dir, 'tests/OrderTests.cs');
+    appendFileSync(testedFile, '// revised assertion\n');
+    const witness = read(dir, 'worker-evidence/GREEN-2.yaml')
+      .replace(/^test_durations: .*$/m, 'test_durations: Billing.OrderTests.Total_is_rounded=1')
+      .replace(/^timestamp: .*$/m, `timestamp: "${time}"`)
+      .replace(/tests\/OrderTests\.cs=[a-f0-9]+/, `tests/OrderTests.cs=${tsha(testedFile)}`);
+    writeFileSync(file(dir, 'worker-evidence/GREEN-3.yaml'), witness);
+    assert.match(amend(dir, extraCommand), keepsFirst ? /keep: impl\.txt/ : /ask again: impl\.txt/);
+  }
   const kept = copyOf(d);
   assert.match(amend(kept, extraCommand), /keep: impl\.txt[\s\S]*keep: second\.js/);
-  for (const [changed, missing] of [['impl.txt', 'impl.txt'], ['tests/first.test.js', 'impl.txt'], ['tests/helper.js', 'second.js']]) {
+  for (const [changed, missing] of [['impl.txt', 'impl.txt'], ['tests/OrderTests.cs', 'impl.txt'], ['tests/common.js', 'second.js']]) {
     const dir = copyOf(kept);
     appendFileSync(path.join(dir, changed), 'edited after refreeze\n');
     const result = A(dir, ['verify-worker-evidence', 'LC']);
     assert.notEqual(result.status, 0);
     assert.ok(result.text.includes(missing));
   }
+
+  for (const helper of ['TestBase.cs', 'builders.ts', 'shared.json']) {
+    const dir = copyOf(kept);
+    writeFileSync(path.join(dir, 'tests', helper), 'new test support\n');
+    refused(A(dir, ['verify-worker-evidence', 'LC']), helper, /missing valid RED\+GREEN.*impl\.txt.*second\.js/);
+  }
+  const mentionedHelper = copyOf(d);
+  assert.match(amend(mentionedHelper, old + '\n## Tests\n- AC-2: uses `tests/common.js`\n'), /keep: impl\.txt/);
+  appendFileSync(path.join(mentionedHelper, 'tests/common.js'), '// changed shared setup\n');
+  refused(A(mentionedHelper, ['verify-worker-evidence', 'LC']), 'mentioning shared code does not exempt it',
+    /missing valid RED\+GREEN.*impl\.txt/);
+
+  const reworked = copyOf(kept);
+  appendFileSync(path.join(reworked, 'tests/second.test.js'), '// rework the other test\n');
+  const remaining = A(reworked, ['verify-worker-evidence', 'LC']);
+  assert.match(remaining.text, /missing valid RED\+GREEN.*second\.js/);
+  assert.doesNotMatch(remaining.text, /for:.*impl\.txt/);
 
   const editedRecord = copyOf(kept);
   appendFileSync(file(editedRecord, 'worker-evidence/RED-1.yaml'), '# edited later\n');
@@ -348,17 +384,27 @@ test('A492: mechanical carry preserves only unaffected paths and never revives o
   appendFileSync(path.join(changedProduct, 'impl.txt'), 'edited before refreeze\n');
   assert.match(amend(changedProduct, extraCommand), /ask again: impl\.txt \(product file differs/);
 
+});
+
+test('A492: mechanical plan changes reset affected paths and never revive old records', () => {
+  const { d, old, file, amend } = twoPathEvidenceRun();
+  const extraCommand = old + '- `npm test -- --verbose`\n';
   for (const [plan, keptPath, resetPath] of [
     [old + '\n## Tests\n- AC-2: exercises another result\n', 'impl.txt', 'second.js'],
-    [old + '\n## Tests\n- AC-2: `tests/first.test.js`\n', '', 'impl.txt'],
-    [old + '\n## Tests\n- AC-2: "first works"\n', '', 'impl.txt'],
-    [old.replace('  - path: tests/first.test.js\n    criteria: [AC-1]', '  - path: tests/first.test.js\n    criteria: [AC-2]'), 'second.js', 'impl.txt'],
+    [old + '\n## Tests\n- AC-2: `tests/OrderTests.cs`\n', '', 'impl.txt'],
+    [old + '\n## Tests\n- AC-2: "Billing.OrderTests.Total_is_rounded"\n', '', 'impl.txt'],
+    [old.replace('  - path: tests/OrderTests.cs\n    criteria: [AC-1]', '  - path: tests/OrderTests.cs\n    criteria: [AC-2]'), 'second.js', 'impl.txt'],
+    ...['OrderTests.Total_is_rounded', 'Total_is_rounded', 'OrderTests'].map((name) =>
+      [old + `\n## Tests\n- AC-2: "${name}"\n`, '', 'impl.txt']),
+    [old + '\n## Tests\n- AC-2: also exercises AC-1\n', '', 'impl.txt'],
+    [old + '\n## Sibling tests\nChange the shared setup for all tests.\n', '', 'impl.txt'],
+    [old.replace('- AC-1: returns the original result', '- AC-1: returns the new result'), '', 'impl.txt'],
     [old.replace('one storage map; no new module', 'use another storage map'), '', 'impl.txt'],
     [old + '\n## Data\ndestructive: no\nUse an updated mapping.\n', '', 'impl.txt'],
     [old.replace('- `npm test`\n', ''), '', 'impl.txt'],
   ]) {
     const dir = copyOf(d);
-    writeFileSync(path.join(dir, 'tests/second.test.js'), '// updated second works\n');
+    if (keptPath === 'impl.txt') writeFileSync(path.join(dir, 'tests/second.test.js'), '// updated second works\n');
     const output = amend(dir, plan);
     assert.ok(output.includes(`ask again: ${resetPath}`), output);
     if (keptPath) assert.ok(output.includes(`keep: ${keptPath}`), output);

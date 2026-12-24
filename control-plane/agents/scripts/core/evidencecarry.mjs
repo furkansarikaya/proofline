@@ -6,7 +6,7 @@ import { listNames } from './ledger.mjs';
 import { evidenceTargets, fieldOf, fileLines, fileText, ledgerRows, scopeMappings, sectionValue, siblingTestPaths, textLines } from './records.mjs';
 import { testCodePath, testSidePath } from './testpaths.mjs';
 import { parseDurations, reTestBullet } from './testmeasure.mjs';
-import { acceptedPlanHashes } from './siblingscope.mjs';
+import { acceptedPlanHashes, siblingTestLine } from './siblingscope.mjs';
 import { dependenciesDeclaredInDiff } from './qarebind.mjs';
 import { fsAt } from './wirebytes.mjs';
 
@@ -82,6 +82,12 @@ function planImpacts(ctx, dir, before, after) {
   for (const section of new Set([...before.sections.keys(), ...after.sections.keys()])) {
     const oldLines = before.sections.get(section) ?? [];
     const newLines = after.sections.get(section) ?? [];
+    if (section === 'Sibling tests') {
+      if (changedLines(oldLines.slice(1), newLines.slice(1)).some((line) => !siblingTestLine(line))) {
+        return { reason: 'unrecognized line changed in PLAN.md ## Sibling tests' };
+      }
+      continue;
+    }
     if (localSections.has(section)) continue;
     if (section === 'Verification commands' || section === 'Dependencies') {
       const body = (lines) => lines.slice(1).filter((line) => line.trim());
@@ -106,7 +112,7 @@ function planImpacts(ctx, dir, before, after) {
       if (!line.trim() || line === '## Tests') continue;
       const criterion = reTestBullet.exec(line)?.[0].match(/AC-\d+/i)?.[0];
       if (!criterion) return { reason: 'changed test bullet has no criterion' };
-      criteria.add(criterionId(criterion));
+      for (const id of line.match(/AC-\d+/gi) ?? []) criteria.add(criterionId(id));
       bullets.push(line);
     }
   }
@@ -123,7 +129,7 @@ function testNameMatches(name, text) {
   return new RegExp(`\\b${type}\\b`).test(text) && new RegExp(`\\b${member}\\s*\\(`).test(text);
 }
 
-function evidenceInventory(ctx, dir, bullets) {
+function testInventory(ctx, dir) {
   const testFiles = new Map();
   const listing = git(ctx, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
   if (listing.status !== 0) return null;
@@ -140,6 +146,21 @@ function evidenceInventory(ctx, dir, bullets) {
       names: parseDurations(field('test_durations')).map(({ name }) => name),
     };
   });
+  return { testFiles, folder, records };
+}
+
+function boundGreen(ctx, dir, record) {
+  const { field } = record;
+  return field('phase') === 'GREEN' && field('result') === 'pass'
+    && field('task_id') === dir.split(/[\\/]/).at(-1)
+    && field('task_sha256') === sectionValue(ctx, dir, 'freeze', 'task_sha256')
+    && field('evidence_sha256') === sectionValue(ctx, dir, 'freeze', 'evidence_sha256');
+}
+
+function evidenceInventory(ctx, dir, mappings) {
+  const inventory = testInventory(ctx, dir);
+  if (!inventory) return null;
+  const { testFiles, folder, records } = inventory;
   const plans = acceptedPlanHashes(ctx, dir);
   const eligible = (entry, path) => {
     const file = `${folder}/${entry.name}`;
@@ -154,13 +175,37 @@ function evidenceInventory(ctx, dir, bullets) {
     }
   }
   const named = new Set([...tests.values()].flatMap((matches) => matches.map(([path]) => path)));
-  const helpers = [...testFiles].filter(([path]) => !named.has(path) && !bullets.some((line) => mentionsFile(line, path))
-    && (!testCodePath(ctx, path) || /(?:^|\/)(?:helpers?|fixtures?|(?:global[-_.])?setup|support|conftest)(?:[./]|$)/i.test(path)));
-  return { records, eligible, folder, tests, helpers };
+  const scoped = new Set(mappings.map(([path]) => path));
+  const helpers = [...testFiles].filter(([path]) => !named.has(path) && !(scoped.has(path) && testCodePath(ctx, path)));
+  const helperPaths = new Set(helpers.map(([path]) => path));
+  const knownTests = [...testFiles].filter(([path]) => !helperPaths.has(path));
+  return { records, eligible, folder, tests, helpers, knownTests };
 }
 
-function mentionsFile(line, path) {
-  return line.includes(path) || line.includes(path.split('/').at(-1));
+function bulletMentionsTest(line, token) {
+  if (!token) return false;
+  const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[^\\w])${escaped}(?:$|[^\\w])`).test(line);
+}
+
+function testFileMention(line, file) {
+  const basename = file.split('/').at(-1);
+  return [file, basename, basename.replace(/\.[^.]+$/, '')].some((token) => bulletMentionsTest(line, token));
+}
+
+function helpersUnchanged(ctx, dir, carry, unchanged) {
+  if (!carry.helpers.every(unchanged)) return false;
+  const inventory = testInventory(ctx, dir);
+  if (!inventory) return false;
+  const scoped = new Set(scopeMappings(fileText(ctx, `${dir}/PLAN.md`)).rows.map(([path]) => path));
+  const helpers = new Set(carry.helpers);
+  const knownTests = new Set(carry.knownTests);
+  const plan = sectionValue(ctx, dir, 'freeze', 'plan_sha256');
+  const current = inventory.records.filter((record) => boundGreen(ctx, dir, record)
+    && record.field('plan_sha256') === plan && !revisitedEvidence(ctx, dir, `${inventory.folder}/${record.name}`));
+  return [...inventory.testFiles.keys()].every((path) => helpers.has(path) || (knownTests.has(path) && unchanged(path))
+    || (scoped.has(path) && testCodePath(ctx, path))
+    || current.some((record) => record.names.some((name) => testNameMatches(name, fileText(ctx, fsAt(ctx.root, path))))));
 }
 
 export function selectiveEvidence(ctx, dir, oldPlan) {
@@ -169,7 +214,7 @@ export function selectiveEvidence(ctx, dir, oldPlan) {
   const reasons = new Map(mappings.map(([path]) => [path, 'no eligible RED/GREEN pair']));
   const reset = (reason) => {
     for (const [path] of reasons) reasons.set(path, reason);
-    return { records: [], helpers: [], reasons };
+    return { records: [], helpers: [], knownTests: [], reasons };
   };
   const baseline = ledgerRows(ctx, dir, 'evidence-plan-base').at(-1);
   if (!baseline?.detail.startsWith(`plan=${oldPlan} data=`)) return reset('previous plan baseline unavailable');
@@ -183,9 +228,9 @@ export function selectiveEvidence(ctx, dir, oldPlan) {
   if (impacts.reason) return reset(impacts.reason);
   const { criteria, bullets } = impacts;
 
-  const inventory = evidenceInventory(ctx, dir, bullets);
+  const inventory = evidenceInventory(ctx, dir, mappings);
   if (!inventory) return reset('test inventory unavailable');
-  const { records, eligible, folder, tests, helpers } = inventory;
+  const { records, eligible, folder, tests, helpers, knownTests } = inventory;
   /** @type {Array<[string, string, Array<[string, string]>]>} */
   const retained = [];
   for (const [path, ids] of mappings) {
@@ -202,8 +247,7 @@ export function selectiveEvidence(ctx, dir, oldPlan) {
     if (!hash) { reasons.set(path, 'scope file could not be hashed'); continue; }
     const bound = (entry) => entry.field('task_sha256') === sectionValue(ctx, dir, 'freeze', 'task_sha256')
       && entry.field('evidence_sha256') === sectionValue(ctx, dir, 'freeze', 'evidence_sha256');
-    const candidates = records.filter((green) => green.field('phase') === 'GREEN' && green.field('result') === 'pass'
-      && bound(green) && eligible(green, path) && green.targets.includes(path));
+    const candidates = records.filter((green) => boundGreen(ctx, dir, green) && eligible(green, path) && green.targets.includes(path));
     for (const green of candidates) {
       if (!green.field('scope_snapshot').split(';').includes(`${path}=${hash}`)) {
         if (reasons.has(path)) reasons.set(path, 'product file differs from its GREEN snapshot');
@@ -219,9 +263,19 @@ export function selectiveEvidence(ctx, dir, oldPlan) {
         && entry.field('plan_sha256') === green.field('plan_sha256') && entry.field('role') === green.field('role'));
       if (!red) continue;
       const namedFiles = green.names.flatMap((name) => tests.get(name));
-      if (bullets.some((line) => green.names.some((name) => testNameMatches(name, line))
-        || namedFiles.some(([file]) => mentionsFile(line, file)))) {
+      const testNames = green.names.flatMap((name) => [name, name.split('.').at(-1)]);
+      if (bullets.some((line) => testNames.some((name) => bulletMentionsTest(line, name))
+        || namedFiles.some(([file]) => testFileMention(line, file)))) {
         if (reasons.has(path)) reasons.set(path, 'recorded test appears in a changed bullet');
+        continue;
+      }
+      const timestamp = green.field('timestamp');
+      const witnesses = records.filter((record) => boundGreen(ctx, dir, record)
+        && record.field('role') === green.field('role') && record.field('timestamp') >= timestamp
+        && (record === green || record.targets.some((target) => eligible(record, target))));
+      if (!timestamp || !green.names.every((name) => tests.get(name).every(([file, hash]) =>
+        witnesses.some((record) => record.names.includes(name) && record.field('scope_snapshot').split(';').includes(`${file}=${hash}`))))) {
+        if (reasons.has(path)) reasons.set(path, 'named test bytes lack a matching GREEN snapshot');
         continue;
       }
       if (namedFiles.some(([file]) => JSON.stringify(before.scope.get(file)) !== JSON.stringify(after.scope.get(file)))) {
@@ -234,7 +288,7 @@ export function selectiveEvidence(ctx, dir, oldPlan) {
       reasons.delete(path);
     }
   }
-  return { records: retained, helpers, reasons };
+  return { records: retained, helpers, knownTests, reasons };
 }
 
 // Reusing old plan bytes never makes records from a previous freeze current.
@@ -256,18 +310,19 @@ export function carriedEvidence(ctx, dir, file, path) {
   const row = ledgerRows(ctx, dir, 'evidence-path-carry').at(-1);
   if (row?.event !== 'evidence-path-carry') return false;
   const carry = ctx.once(`evidence-carry:${dir}:${row.seq}`, () => decode(row.detail));
-  // Rows written under the retired declaration rule cannot establish mechanical carry.
-  if (!carry.files || !acceptedPlanHashes(ctx, dir).has(carry.to)) return false;
+  // Earlier rows lack the GREEN test snapshot and full helper inventory checks.
+  if (carry.version !== 2 || !carry.files || !acceptedPlanHashes(ctx, dir).has(carry.to)) return false;
   const unchanged = (name) => Object.hasOwn(carry.files, name) && filenameHash(ctx, name) === carry.files[name];
-  if (!ctx.once(`evidence-helpers:${dir}:${row.seq}`, () => carry.helpers.every(unchanged))) return false;
+  if (!ctx.once(`evidence-helpers:${dir}:${row.seq}`, () => helpersUnchanged(ctx, dir, carry, unchanged))) return false;
   const digest = hashFile(file);
   return carry.records.some(([name, hash, snapshots]) => name === path && hash === digest && snapshots.every(unchanged));
 }
 
 export function recordSelectiveEvidence(ctx, id, dir, carry) {
   const to = sectionValue(ctx, dir, 'freeze', 'plan_sha256');
-  const files = Object.fromEntries([...carry.helpers, ...carry.records.flatMap(([, , snapshots]) => snapshots)]);
+  const knownTests = carry.knownTests ?? [];
+  const files = Object.fromEntries([...carry.helpers, ...knownTests, ...carry.records.flatMap(([, , snapshots]) => snapshots)]);
   const records = carry.records.map(([path, hash, snapshots]) => [path, hash, snapshots.map(([file]) => file)]);
   const helpers = carry.helpers.map(([file]) => file);
-  led(ctx, id, 'evidence-path-carry', '-', '-', encode({ to, files, records, helpers }));
+  led(ctx, id, 'evidence-path-carry', '-', '-', encode({ version: 2, to, files, records, helpers, knownTests: knownTests.map(([file]) => file) }));
 }
