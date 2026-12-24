@@ -1,8 +1,8 @@
 // @ts-check
 // A401 (maintainer request, after A389 and A394): with `tasks.adapter: mcp` the task text the lead returned with `agent.sh mcp-result read <ID> --file <file>` never
 // reaches the delivery commit. The stored read (.agents/local/mcp/<ID>.md and .tsv), the batch copy (.agents/local/batch/tasks/<ID>.md) and the task file `start`
-// writes under tasks.dir all stay on disk, are not listed by `git status`, and `git add -A` stages none of them; the delivery commit is the commit step's own two
-// commands (`git add -A`, then `git commit`), run directly as in batch-copy-untracked.test.mjs. The test is the fake MCP tool: it acts as the lead and returns the
+// writes under tasks.dir all stay on disk, are not listed by `git status`, and `git add -A` stages none of them; the commit here is a plain
+// `git add -A` and `git commit`, the widest staging there is, as in batch-copy-untracked.test.mjs. The test is the fake MCP tool: it acts as the lead and returns the
 // read; no gh, no shell-script fake, no network.
 import assert from 'node:assert/strict';
 import { cpSync, existsSync } from 'node:fs';

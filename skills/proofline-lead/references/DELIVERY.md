@@ -20,7 +20,8 @@ branch, the gated content and single-use approvals; the lead never bypasses them
    `fix(lookup): return null for an empty key (LK-7)`) and the changed paths from `git status --short`. If
    `A baseline` recorded pre-existing user changes, say they will be part of the commit. STOP.
 2. Only when the user's **current** message approves the commit (the runtime records the approval from that
-   message; the lead never runs `approve`): `git add -A` (the run directory and `.agents/local/` are ignored) and `git commit -m "<message>"`. The
+   message; the lead never runs `approve`): `git add -A -- <each path of the question>` (never a bare `git add -A`: a control-plane change
+   outside the plan scope is named in the question and stays unstaged unless the user approves it, A498) and `git commit -m "<message>"`. The
    pre-commit hook consumes the approval bound to that content fingerprint.
 3. A hook rejection is reported verbatim; never retried with other flags.
 
@@ -53,7 +54,8 @@ with ONE question to the user. It applies to a CODE_DONE run only. A FAILED or B
    is reported with its `next=` step; STOP.
 2. **Prepare.** `A deliver-plan <ID> [--message "<type>(<scope>): <subject> (<ID>)"]` (the message follows
    `git.commit_format`; one line, no `"`, `` ` ``, `$` or `\`). It writes `.agents/local/deliver/<ID>/SUMMARY.md`:
-   the changed paths, the files the knowledge step changed, the commit message, the branch, the PR kind, title
+   the changed paths (the commit is exactly these; a control-plane change the plan scope does not name, such as a value the
+   user raised in `.agents/config.yaml`, is left out and listed under the separate decisions, A498), the files the knowledge step changed, the commit message, the branch, the PR kind, title
    and body (`PR_BODY.md`: the published completion report), when the merge happens (only with every check
    green, through `proofline merge`) and when cleanup happens (after the merge). It records one approval request
    per step (`commit`, `push`, `pr`, `merge`, `cleanup`), each bound to the content fingerprint and to the
@@ -81,8 +83,9 @@ with ONE question to the user. It applies to a CODE_DONE run only. A FAILED or B
    cut the approval hook off at its time limit), the summary is still valid: do not prepare it again; tell the user
    and ask them to send `approve delivery` once more, which records the missing steps. The hook records the five
    steps in one process, in the order commit, push, pr, merge, cleanup.
-   - `commit`: `git add -A`, `git commit -F .agents/local/deliver/<ID>/COMMIT_MSG` (the pre-commit hook
-     consumes the approval).
+   - `commit`: run the printed staging lines in order. They remove tracked deletions from the index and add the remaining
+     listed paths through literal NUL-separated pathspecs. Then run `git commit -F .agents/local/deliver/<ID>/COMMIT_MSG` (the pre-commit hook
+     checks the approval’s summary and any carried config in the index before consuming the approval).
    - `push`: `git push -u origin <task branch>` (the pre-push hook consumes it).
    - `pr`: the step prints the command for the platform (A180): `gh pr create ...`, `glab mr create ...` or
      `az repos pr create ...` with the body of `.agents/local/deliver/<ID>/PR_BODY.md`; note the number. On Bitbucket, an
@@ -150,7 +153,7 @@ names (the second run whose log it reads) is part of the scenario, never a retry
    the frozen scope is a scope question as always (a batch parks the task).
 3. **Commit.** `A deliver-step <ID> ci-commit <PR>` checks the gates for the new content and records a commit and a push
    approval from the user's delivery approval: bound to the new content, to the delivery summary and, for the push, to the
-   branch of the pull request (`refs/heads/<branch>`), single use, for this attempt only. Then the printed `git add -A` and
+   branch of the pull request (`refs/heads/<branch>`), single use, for this attempt only. Then the printed `git add` line and
    `git commit -F .agents/local/deliver/<ID>/ci-fix-NNN.msg` (the hooks check the gated content and consume the approval).
 4. **Push.** `A deliver-step <ID> ci-push <PR>` checks that HEAD is the one CI-fix commit on top of the pushed head, then
    `git push origin <task branch>` (the pre-push hook consumes the approval; a push to another ref, a second push, or any other

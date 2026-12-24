@@ -206,7 +206,7 @@ export function startRun(ctx, argv) {
     }
     plainValue(taskPath); plainValue(adapter);
     // A389 (issue #376): the task file of a tracker-sourced run (the approved batch copy, or a tracker task imported on stdin) is a local copy of the issue, not
-    // project content: it stays on disk, untracked and ignored, so the delivery commit (git add -A) never takes it. A markdown-source task stays tracked.
+    // project content: it stays on disk, untracked and ignored, so the delivery commit never takes it. A markdown-source task stays tracked.
     if (file === '' && (copied !== null || source !== 'markdown')) {
       const why = excludeLocalFile(ctx, taskPath);
       if (why !== '') ctx.err(`note: ${taskPath} could not be kept out of commits (${why}); leave it out of the delivery commit by hand: git restore --staged -- ${taskPath}\n`);

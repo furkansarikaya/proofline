@@ -320,7 +320,11 @@ Kinds: `plan`, `destructive`, `scope`, `budget`, `mutation_budget` (bound to the
   `delivery: <sha256 of the summary>`. Such a request is approved only by the delivery words (`approve delivery`,
   `I approve the delivery`, `teslimatı onaylıyorum`), never by a kind word, and the approval keeps the summary hash.
   `agent.sh deliver-step <ID> <step> [PR]` refuses unless the content fingerprint, branch, commit message, body
-  and HEAD still match the summary and an unconsumed approval of that step carries its hash. The git hooks
+  and HEAD still match the summary and an unconsumed approval of that step carries its hash. The commit is exactly the
+  paths the summary lists (A498): a control-plane change the plan scope does not name is left out, stays in the working
+  tree and stands under the separate decisions. The commit step prints literal pathspec commands for deletions first and then
+  the remaining changes. For a carried commands-only config change, the hook checks the index blob against the summary
+  bound to the commit approval, and the push step checks the committed blob. The git hooks
   consume `commit` and `push`; `deliver-step` consumes the others. A `rule:<ID>`
   request is never approved by the delivery reply.
 

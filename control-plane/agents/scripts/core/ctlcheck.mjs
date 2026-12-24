@@ -162,6 +162,15 @@ export function controlLinkMessage(what, paths) {
   return `${what}: in this run worktree ${paths.join(' ')} is a symbolic link, a file or leads outside the worktree where the control plane keeps its copies of the runtime settings (${COPIED.join(' ')}), so it neither writes nor removes them there and no session starts under them. Replace it with a plain folder in the worktree (the main tree's copies are put back at the next dispatch) (A472)`;
 }
 
+/**
+ * A config text without its `commands:` block. Two configs equal in this differ in the approved commands at most (A200): `worktree-add` carries such a change into the run
+ * worktree, and the delivery commit carries it to the canonical branch (commitpaths.mjs, A498). @param {string} text
+ */
+export function blocksButCommands(text) {
+  let k = false;
+  return text.split('\n').filter((l) => { if (l.startsWith('commands:')) { k = true; return false; } if (k && /^[^ #]/.test(l)) k = false; return !k; }).join('\n');
+}
+
 /** The bytes of a regular file, or null (absent, not a file). @param {string} f */
 function bytesOf(f) { try { return lstatSync(f).isFile() ? readFileSync(f) : null; } catch { return null; } }
 

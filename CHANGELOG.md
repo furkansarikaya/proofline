@@ -13,6 +13,7 @@
 ## 0.0.312 — 2026-12-24
 
 - Feature (A495, issue 546). `freeze` restores the packages of PLAN.md `## Dependencies` into the local cache after your scope approval and before the implementer starts. Known vulnerabilities and restore failures are shown in a new approval question while the plan is still open. The question names the package sources, and a changed source is asked again. A line of the section that is no exact package is refused before you are asked. Only .NET has a restore definition; other ecosystems are reported as unsupported.
+- Fix (A498, issue #551). The delivery commit holds exactly the paths the approved summary lists. A control-plane change the plan scope does not name (a value raised in `.agents/config.yaml` during the run, uncommitted `proofline upgrade` files) is left out, stays in the working tree and is named in the summary as a separate decision. A control-plane file the plan scope names is delivered as before, and the commands block is still carried and now named. The commit steps, CI-fix rounds and batches included, print `git add` with a file of literal paths instead of `git add -A`. The hook requires the summary recorded by the commit approval and verifies the carried config in the index. The push step checks the committed blob. CI-fix rounds stop before carrying a changed commands block. Staging removes tracked deletions first and includes tracked changes inside ignored directories.
 
 ## 0.0.311 — 2026-12-24
 

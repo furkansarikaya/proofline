@@ -39,7 +39,9 @@ The agent never tags, and merges only inside `deliver` through `proofline merge`
 - pre-commit: identity guard (`git.forbidden_identities`), protected branches (`git.protected_branches`,
   empty by default, D34), while any run is open (`agent.sh open-runs`: not terminated, not cleaned up;
   ACTIVE_RUN plays no part) only on that run's task branch, the staged content must be exactly the gated
-  content (`delivery-check`), and a `commit` approval bound to that content fingerprint
+  content (`delivery-check`; a control-plane change outside the plan scope may stay unstaged, and under a delivery
+  approval it must, A498), and a `commit` approval bound to that content fingerprint. For a delivery approval,
+  the hook also requires the recorded summary and verifies any carried config against the staged blob
   (`agent.sh approval-consume <ID> commit <FINGERPRINT>`).
 - pre-push: protected branches; while a run is open only its task branch; with
   `git.push_requires_approval: true` (default) a `push` approval

@@ -15,12 +15,12 @@ import path from 'node:path';
 import { isatty } from 'node:tty';
 import { fileURLToPath } from 'node:url';
 import { Config, bytes } from './config.mjs';
+import { commitPaths } from './commitpaths.mjs';
 import { Context } from './context.mjs';
 import { CliDie, fdWriter, readLine } from './cliio.mjs';
 import { ProoflineError } from './errors.mjs';
 import { doctorCommand, quickCheck } from './doctor.mjs';
 import { cleanBytes, cleanOut } from './codetrust.mjs';
-import { hgit } from './hgit.mjs';
 import { insightsFront } from './insightsfront.mjs';
 import { retroCommand } from './retro.mjs';
 import { cmdInit, cmdUpgrade, u } from './install.mjs';
@@ -232,9 +232,9 @@ class Cli {
     }
     this.say(out);
     /** @param {string[]} a */
-    const git = (a) => (a[0] === 'status' ? hgit(this.ctx(), this.root, ['status', '--ignore-submodules=dirty', ...a.slice(1)], { env: this.env }) : proc.run('git', ['-C', this.root, ...a], { env: this.env, stdio: ['ignore', 'pipe', 'ignore'] })).stdout.toString('latin1');
+    const git = (a) => proc.run('git', ['-C', this.root, ...a], { env: this.env, stdio: ['ignore', 'pipe', 'ignore'] }).stdout.toString('latin1');
     const br = chomp(git(['branch', '--show-current']));
-    const n = linesOf(git(['status', '--porcelain', '--untracked-files=all'])).filter((l) => !/ \.agents\/(runs|local)\//.test(l)).length;
+    const n = commitPaths(this.ctx(), id).rows.length;
     const ident = chomp(git(['var', 'GIT_AUTHOR_IDENT'])).replace(/ [0-9]* [-+][0-9]*$/, '');
     const remotes = linesOf(git(['remote'])).map((l) => `${l} `).join('');
     this.say('');

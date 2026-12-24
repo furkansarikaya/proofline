@@ -369,7 +369,7 @@ jobs:
           - name: run6-deliver
             mode: files
             pattern: 'none'
-            files: tests/core/run6-deliver.test.mjs tests/core/run6-plan.test.mjs tests/core/committrailer.test.mjs
+            files: tests/core/run6-deliver.test.mjs tests/core/run6-plan.test.mjs tests/core/committrailer.test.mjs tests/core/deliver-paths-551.test.mjs
           - name: run6-merged
             mode: files
             pattern: 'none'

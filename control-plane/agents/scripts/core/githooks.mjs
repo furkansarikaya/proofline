@@ -5,13 +5,16 @@
 // process; `delivery-check` is not a Node command yet and is reached through the shell (the bridge) until stage 4.
 
 import { withFull } from './outputshape.mjs';
+import { createHash } from 'node:crypto';
 import { configGetFrom, configLines } from './config.mjs';
 import { ereToRegExp } from './ere.mjs';
 import { ereTypo, forbiddenTokens, globShaped, grepLineCiStatus } from './grepfile.mjs';
 
+import { findApproval } from './approvals.mjs';
+import { CARRIED_PREFIX, carriedConfigMatches, commitPaths, isStaged } from './commitpaths.mjs';
 import { isFile } from './paths.mjs';
 import * as proc from './proc.mjs';
-import { readBytes, textLines } from './records.mjs';
+import { gateField, readBytes, textLines } from './records.mjs';
 import { HANDLERS } from './commands/moved.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -156,8 +159,9 @@ export function preCommit(ctx) {
     if (id === undefined) {
       block(H, `open run(s) ${runs.map(([i, b]) => `${i} (task branch ${b === '-' ? 'not established' : b})`).join(', ')}: commits only on a run's task branch (current: '${branch === '' ? 'detached' : branch}'); finish or terminate and clean up the run first`);
     }
-    const dirty = git(ctx, ['-C', root, 'status', '--porcelain', '--untracked-files=all']).out.split('\n').filter((l) => l !== '' && !/^.. \.agents\/runs\//.test(l) && !/^.. \.agents\/local\//.test(l) && !/^[MADRC] /.test(l));
-    if (dirty.length > 0) block(H, `run ${id}: the commit must contain exactly the gated content; stage every change (unstaged or untracked paths exist)`);
+    // A498: a control-plane change outside the plan scope is no part of the gated content: it may stay in the working tree, unstaged
+    const split = commitPaths(ctx, id);
+    if (split.rows.some((r) => !/^[MADRC] $/.test(r.xy))) block(H, `run ${id}: the commit must contain exactly the gated content; stage every change (unstaged or untracked paths exist)`);
     const dc = agent(ctx, ['delivery-check', id]);
     ctx.err(dc.out + dc.err);
     if (dc.code !== 0) block(H, `run ${id} is not delivery-ready (required gates must pass for the current content)`);
@@ -165,6 +169,29 @@ export function preCommit(ctx) {
     const fp = agent(ctx, ['fingerprint', id, 'full']);
     if (fp.code !== 0) block(H, `run ${id}: could not compute the content fingerprint`);
     const fpv = fp.out.replace(/\n+$/, '');
+    // A498: the delivery approval covers the paths its summary lists; a control-plane change it names as left out never enters the commit
+    const approval = findApproval(ctx, id, 'commit', fpv);
+    const delivery = approval === null ? '' : gateField(ctx, approval, 'delivery');
+    if (delivery !== '') {
+      const summaryPath = `${root}/.agents/local/deliver/${id}/SUMMARY.md`;
+      const summary = isFile(summaryPath) ? readBytes(summaryPath) : null;
+      if (summary === null || createHash('sha256').update(summary, 'latin1').digest('hex') !== delivery) {
+        block(H, `run ${id}: the approved delivery summary is missing or changed; prepare and approve the delivery again`);
+      }
+      const extra = split.left.filter(isStaged).map((r) => r.path);
+      if (extra.length > 0) {
+        block(H, `run ${id}: the approved delivery leaves these control-plane changes out of the commit, but they are staged: ${extra.slice(0, 5).join(', ')}; run agent.sh deliver-step ${id} commit again (ci-commit in a CI-fix round) and exactly the lines it prints`);
+      }
+      const ciFix = approval !== null && gateField(ctx, approval, 'source') === 'delivery_ci_fix';
+      const lines = textLines(summary);
+      if (ciFix ? split.carried.length > 0 : (
+        (split.carried.length > 0 && !lines.some((line) => line.startsWith(CARRIED_PREFIX))) || !carriedConfigMatches(ctx, lines, '')
+      )) {
+        const commands = ciFix ? 'delivered' : 'approved';
+        const step = ciFix ? 'ci-commit <PR>' : 'commit';
+        block(H, `run ${id}: the staged control-plane config does not match the approved delivery. Run git restore --staged -- .agents/config.yaml, then restore the ${commands} commands in .agents/config.yaml and run agent.sh deliver-step ${id} ${step} again`);
+      }
+    }
     const ac = agent(ctx, ['approval-consume', id, 'commit', fpv]);
     ctx.err(ac.out + ac.err);
     if (ac.code !== 0) block(H, `run ${id}: no user commit approval for this content`);

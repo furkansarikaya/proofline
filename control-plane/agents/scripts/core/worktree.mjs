@@ -26,7 +26,7 @@ import { requireLead } from './approve.mjs';
 import { textLines } from './records.mjs';
 import { pruneEmptyRunFolders } from './tidy.mjs';
 import { syncCanonical } from './basesync.mjs';
-import { parentsInside, writeInside } from './ctlcheck.mjs';
+import { blocksButCommands, parentsInside, writeInside } from './ctlcheck.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -241,8 +241,7 @@ function rwPrepare(ctx, wt) {
   if (isFile(mc) && isFile(wc)) {
     const a = readFileSync(mc); const b = readFileSync(wc);
     if (!a.equals(b)) {
-      const strip = (/** @type {Buffer} */ buf) => { let k = false; return buf.toString('latin1').split('\n').filter((l) => { if (l.startsWith('commands:')) { k = true; return false; } if (k && /^[^ #]/.test(l)) k = false; return !k; }).join('\n'); };
-      if (strip(a) === strip(b)) copyFileSync(mc, wc);
+      if (blocksButCommands(a.toString('latin1')) === blocksButCommands(b.toString('latin1'))) copyFileSync(mc, wc);
     }
   }
   // dependency folders (data: worktree_deps in ecosystems.json) become the worktree's own copies, never links into the main tree, and the untracked local files of

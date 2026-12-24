@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, readdirSync, writeFileSync as wf } from 'node:fs';
 import { test } from 'node:test';
-import { A, TASKS_IN_TASKS, accepted, approveDelivery, commitDelivery, existsSync, fakeGh, g, gOk, hooks, pushed, readFileSync, refused, run, verbs } from './run6-lib.mjs';
+import { A, TASKS_IN_TASKS, accepted, approveDelivery, commitDelivery, existsSync, fakeGh, g, gOk, hooks, pushed, readFileSync, refused, run, stageDelivery, verbs } from './run6-lib.mjs';
 import { project } from './legacy-lib.mjs';
 
 const RECIPE = `SC_BRANCH=1 scaffold orchestrated yes; ${TASKS_IN_TASKS}; to_code_done orchestrated; finish_done`;
@@ -50,7 +50,7 @@ function ciRound(d, gh, n) {
   accepted(S(d, gh, 'ci-fix', '7'), `ci-fix ${n}`);
   accepted(verbs(d, `worker FIX pass impl.txt "impl: CI fix ${n}"; A handoff LC IMPLEMENTED >/dev/null; pass_all; A handoff LC CODE_DONE >/dev/null; finish_done '' '## Reopen History' "Reopened for CI fix ${n} after a red check of the pull request."`), `the fix round ${n}`);
   accepted(S(d, gh, 'ci-commit', '7'), `ci-commit ${n}`);
-  gOk(d, 'add', '-A');
+  stageDelivery(d);
   const c = run(d, 'git', ['commit', '-qF', `.agents/local/deliver/LC/ci-fix-00${n}.msg`]);
   assert.equal(c.status, 0, `the CI-fix commit ${n} was blocked: ${c.text}`);
   accepted(S(d, gh, 'ci-push', '7'), `ci-push ${n}`);
@@ -92,18 +92,33 @@ test('ci-fix: a red CI opens a fix round without a question, the fix goes to the
   accepted(verbs(d, "worker FIX pass impl.txt 'impl: CI fix 1'; A handoff LC IMPLEMENTED >/dev/null; pass_all; A handoff LC CODE_DONE >/dev/null"), 'the fix');
   refused(S(d, gh, 'ci-commit', '7'), 'ci-commit before the report and DONE', 'fix round is not finished');
   accepted(verbs(d, "finish_done '' '## Reopen History' 'Reopened for CI fix 1 after a red check of the pull request.'"), 'finish_done');
+  const originalConfig = read(d, '.agents/config.yaml');
+  const headConfig = gOk(d, 'show', 'HEAD:.agents/config.yaml');
+  const changedCommands = headConfig.replace(/^commands:.*$/m, '$&\n  # changed during the CI fix');
+  assert.notEqual(changedCommands, headConfig);
+  wf(`${d}/.agents/config.yaml`, `${changedCommands}\n`);
+  refused(S(d, gh, 'ci-commit', '7'), 'a changed commands block in the CI fix', 'Restore the delivered commands in .agents/config.yaml, then run agent.sh deliver-step LC ci-commit 7 again');
+  wf(`${d}/.agents/config.yaml`, originalConfig);
   assert.match(accepted(S(d, gh, 'ci-commit', '7'), 'ci-commit').out, /git commit -F \.agents\/local\/deliver\/LC\/ci-fix-001\.msg/);
   const appr = () => readdirSync(`${d}/.agents/runs/LC/approvals`).filter((n) => !n.includes('request'));
   const lastOf = (/** @type {string} */ k) => appr().filter((n) => n.endsWith(`-${k}.yaml`)).sort().pop() ?? '';
   assert.match(read(d, `.agents/runs/LC/approvals/${lastOf('commit')}`), /^source: "delivery_ci_fix"/m);
   refused(S(d, gh, 'ci-push', '7'), 'ci-push before the commit', 'not committed yet');
+  // A498: the recipe's own config edit is a control-plane change outside the plan scope: staged (git add -A by hand), it blocks the CI-fix commit; ci-commit prints how to unstage it
+  const CFG = '.agents/config.yaml';
+  gOk(d, 'add', '-A');
+  const all = run(d, 'git', ['commit', '-qF', '.agents/local/deliver/LC/ci-fix-001.msg']);
+  assert.ok(all.status !== 0 && /control-plane changes out of the commit, but they are staged: \.agents\/config\.yaml/.test(all.text), all.text);
+  const again = accepted(S(d, gh, 'ci-commit', '7'), 'ci-commit with a staged config').out;
+  assert.ok(/^run: git restore --staged --pathspec-from-file=/m.test(again) && !/^run: git add -A$/m.test(again), again);
   // forbidden: a commit that holds more than the gated content, and a second commit
-  wf(`${d}/late.txt`, 'late\n'); gOk(d, 'add', '-A');
+  wf(`${d}/late.txt`, 'late\n'); stageDelivery(d); gOk(d, 'add', 'late.txt');
   assert.notEqual(run(d, 'git', ['commit', '-qF', '.agents/local/deliver/LC/ci-fix-001.msg']).status, 0, 'a CI-fix commit with an extra file');
   gOk(d, 'rm', '-q', '--cached', 'late.txt'); run(d, 'rm', ['late.txt']);
-  gOk(d, 'add', '-A');
+  stageDelivery(d);
   const cm = run(d, 'git', ['commit', '-qF', '.agents/local/deliver/LC/ci-fix-001.msg']);
   assert.equal(cm.status, 0, `the CI-fix commit was blocked: ${cm.text}`);
+  assert.deepEqual(g(d, 'diff', '--name-only', 'HEAD^', 'HEAD').split('\n').filter((p) => p === 'impl.txt' || p === CFG), ['impl.txt'], 'the CI-fix commit holds the config');
   assert.notEqual(run(d, 'git', ['commit', '-q', '--allow-empty', '-m', 'chore: more']).status, 0, 'a second commit under the same approval');
   assert.match(accepted(S(d, gh, 'ci-push', '7'), 'ci-push').out, /git push origin proofline\/LC-lookup/);
   const pa = `.agents/runs/LC/approvals/${lastOf('push')}`;
@@ -187,7 +202,7 @@ test('ci-fix: resume finds the CI step of an open pull request and every step of
   accepted(verbs(d, "worker FIX pass impl.txt 'impl: CI fix 1'; A handoff LC IMPLEMENTED >/dev/null; pass_all; A handoff LC CODE_DONE >/dev/null; finish_done '' '## Reopen History' 'Reopened for CI fix 1.'"), 'the fix');
   assert.match(next(), /^next=agent\.sh deliver-step LC ci-commit 7$/m);
   accepted(S(d, gh, 'ci-commit', '7'), 'ci-commit');
-  gOk(d, 'add', '-A');
+  stageDelivery(d);
   assert.equal(run(d, 'git', ['commit', '-qF', '.agents/local/deliver/LC/ci-fix-001.msg']).status, 0);
   assert.match(next(), /^next=agent\.sh deliver-step LC ci-push 7$/m);
   accepted(S(d, gh, 'ci-push', '7'), 'ci-push');
