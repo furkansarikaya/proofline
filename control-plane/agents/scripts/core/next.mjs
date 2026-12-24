@@ -33,6 +33,7 @@ import { assumptionBlocked, assumptionShapeErrors, planMigrationShape, scopeTest
 import * as proc from './proc.mjs';
 import { fileLines, fileText, gateField, gatesEnforced, ledgerRows, planDestructive, planScope, planSectionPresent, sectionKeyPresent, sectionValue, textLines, WS } from './records.mjs';
 import { activeRun, knownControlArtifact, requireRun, runDir } from './runs.mjs';
+import { restoreApprovalNeeded } from './deprestore.mjs';
 import { evidenceExemptNotes, pipelineClass, pipelineClassValid, pipelineNeeds, pipelineValue, riskGateFocuses, riskMissingFlags, runAutonomy, tierEffective } from './signals.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -397,6 +398,9 @@ export function freezeHashPresent(ctx, d) {
   return false;
 }
 
+/** A495: does the freeze need the user's scope approval to download the plan's packages? A malformed item is the freeze's own refusal. @param {Context} ctx @param {string} id */
+function needsPackages(ctx, id) { try { return restoreApprovalNeeded(ctx, id); } catch { return false; } }
+
 /** The plan step: everything before the freeze. @param {Context} ctx @param {string} id @param {string} d @param {string} cls @param {(t: string) => void} emit @param {(m: string) => void} o @param {(m: string) => void} r */
 function preFreeze(ctx, id, d, cls, emit, o, r) {
   const cfg = ctx.config();
@@ -431,7 +435,7 @@ function preFreeze(ctx, id, d, cls, emit, o, r) {
   // A424 (issue 428 AC-1): the plan and the scope approval the freeze needs are asked in ONE question turn (`request-approval ID plan scope`), both bound to this PLAN.md
   /** @type {string[]} */ const want = [];
   if (runAutonomy(ctx, d) === 'supervised') want.push('plan');
-  if (taskDefectFixes(fileText(ctx, `${d}/TASK.md`)).length > 0 || reviewBudgetAboveDefaults(ctx, plan ?? '') !== '') want.push('scope');
+  if (taskDefectFixes(fileText(ctx, `${d}/TASK.md`)).length > 0 || reviewBudgetAboveDefaults(ctx, plan ?? '') !== '' || needsPackages(ctx, id)) want.push('scope');
   const missing = want.filter((k) => findApproval(ctx, id, k, ph) === '');
   if (missing.length > 0) {
     const unasked = missing.filter((k) => { const rq = latestRequest(ctx, id, k); return !(rq !== '' && gateField(ctx, rq, 'bound') === ph); });

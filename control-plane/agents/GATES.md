@@ -351,4 +351,6 @@ so a refreeze that changes PLAN.md returns the run to PLANNED and they are asked
 exhausted (`budget`), each waiver, each commit and push.
 Every approval is ledgered with `answered_by: user`.
 
+Packages of PLAN.md `## Dependencies` need a `scope` approval in every autonomy mode (A495). `freeze` then restores exactly them and the packages they depend on, before IMPLEMENT. A known vulnerability or a failed restore spends the approval and is asked again with the result; a batch approval never covers the download. An ecosystem without a `restore` definition is reported as unsupported.
+
 An additions-only `## Dependencies` refreeze that proves every declaration against the task's manifest diff can retain SECRETS (A492). The old scan fingerprint, the refreeze fingerprint and the current tree must agree, and the other freeze bindings and scope must agree. The scanner reads changed file bytes. SECURITY, dependency focuses, QA, VERIFY and the plan and review gates require results bound to the amended contract.

@@ -1,6 +1,6 @@
 # Günlük kullanım
 
-<!-- translated-from: docs/guides/daily-use.md; blob: 6483baacbe37b335d190c9de4ab677e7c0dd9c06 -->
+<!-- translated-from: docs/guides/daily-use.md; blob: 02899a93591b9ff9151af5f03f16eda53b9371dc -->
 
 Bu belge, [daily-use.md](../daily-use.md) İngilizce sayfasının Türkçe çevirisidir; çevirinin izlediği İngilizce metnin git blob kimliği dosya başındaki `translated-from` satırındadır. İngilizce sürüm esastır, çeviri geride kalabilir (CI bunu uyarı olarak bildirir).
 
@@ -11,7 +11,7 @@ proofline kurulduktan sonra onunla çalışmanın komutları ve alışkanlıklar
 1. `proofline status` - aktif run ve bir sonraki adım (varsayılan komut).
 2. İşi anlat. Küçük ve netse doğrudan söylemen yeterli. Belirsiz veya büyükse `proofline task --grill "<metin>"` önce seninle konuşur, sonra bir task dosyası yazar.
 3. `proofline run <TASK>` - lead görevi tüm workflow boyunca yürütür. Komutu yazmak, TRIVIAL bir koşuyu başlatmak için verdiğin onayın kendisidir ("yes" yanıtı beklenmez); koşu yokken sade bir "şunu düzelt" yine önce önerilir ve commit, push ve teslim onayları ayrı kalır (A326).
-4. Lead'in aktardığı soruları cevapla (sorular uzmandan olduğu gibi gelir). COMPLEX ve CRITICAL görevlerde planı onayla. Plan kapsamı da genişletiyorsa (örneğin `decision: fix` ile işaretlenmiş önceden var olan bir kusur), iki soru aynı turda gelir ve tek yanıt, `approve plan, approve scope`, ikisini de cevaplar.
+4. Lead'in aktardığı soruları cevapla (sorular uzmandan olduğu gibi gelir). COMPLEX ve CRITICAL görevlerde planı onayla. Plan kapsamı da genişletiyorsa (örneğin `decision: fix` ile işaretlenmiş önceden var olan bir kusur), iki soru aynı turda gelir ve tek yanıt, `approve plan, approve scope`, ikisini de cevaplar. Paket ekleyen bir plan da scope onayı ister: .NET'te bu onay, `freeze`'in tam olarak o paketleri ve bağlı oldukları paketleri indirmesine izin verir; bilinen açıklar, kod yazılmadan önce yeni bir soru olarak gelir.
 5. Run CODE_DONE'a geldiğinde tamamlanma raporunu oku, sonra `proofline deliver <TASK>` ile teslimin ne yapacağını gör.
 6. Ajan oturumunda `/proofline deliver <TASK>` tek bir özet gösterir (commit, push, pull request, yeşilse merge, temizlik). Her adımı onaylamak için `approve delivery` (veya `teslimatı onaylıyorum`) yaz; bir adımdan önce içerik değişirse zincir durur ve yeniden sorulur.
 

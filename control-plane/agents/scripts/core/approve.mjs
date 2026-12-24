@@ -49,6 +49,7 @@ import { COVERS_MARK, PLAN_SIBLING_COVER, PLAN_SIBLING_COVER_TR } from './siblin
 import { boundNames, listNames } from './ledger.mjs';
 import { deviationCover, planDesignGapRows } from './deviations.mjs';
 import { followupCover } from './edgecases.mjs';
+import { restoreAsk, restoreUnsupported } from './deprestore.mjs';
 
 
 const bs = (/** @type {string} */ s) => Buffer.from(s, 'utf8').toString('latin1');
@@ -469,6 +470,8 @@ export function scopeTriggers(ctx, id) {
   else if (exceptionLines(plan).length > 0 && (exceptionsRow(ctx, dir)?.approval ?? '') === '') out.push([`PLAN ## Test exceptions has ${exceptionLines(plan).length} line(s) that clear a finding only with your approval`, bs(`PLAN ## Test exceptions bölümündeki ${exceptionLines(plan).length} satır bir bulguyu yalnızca sizin onayınızla geçirir`)]);
   const above = reviewBudgetAboveDefaults(ctx, plan);
   if (above !== '') out.push([`PLAN ## Test review budget sets a cap above the defaults (${above})`, `${bs('PLAN ## Test review budget varsayılanların üstünde sınır koyuyor (')}${above})`]);
+  const packages = restoreAsk(ctx, id);   // A495: the packages the approval lets the freeze download
+  if (packages !== null) out.push([packages[0], bs(packages[1])]);
   return out;
 }
 
@@ -793,6 +796,7 @@ function requestOne(ctx, id, kind, qn, tr, runSfx) {
   if (kind === 'scope' && plan !== null) rows = scopeExceptionRows(ctx, id, plan);
   if (kind === 'scope' && plan !== null && rows === '' && exceptionLines(plan).length > 0 && exceptionsRow(ctx, runDir(ctx, id))?.approval === '') rows = unapprovedExceptionRows(plan);
   if (kind === 'plan' && id !== '-' && plan !== null) rows = planApprovalRows(ctx, id, plan);
+  if (kind === 'plan' && id !== '-') { const un = restoreUnsupported(ctx, id); if (un !== '') rows += `${rows === '' ? '' : '\n'}   ${un}`; }
   if (kind === 'plan' && id !== '-') rows = `${rows === '' ? '' : `${rows}\n`}${tr ? bs(PLAN_SIBLING_COVER_TR) : PLAN_SIBLING_COVER}`;
   if (kind === 'mutation_budget') {
     const planNeed = planMutantNeed(plan ?? '');

@@ -307,6 +307,25 @@ export function validate(data = loadEcosystems()) {
       need(strs(a?.locks) && strs(a?.watch) && (a?.locks ?? []).every((/** @type {string} */ x) => !x.includes("/")), `${w}: advisory.locks (file names at the root) and watch are required`);
       need(Object.keys(a ?? {}).every((k) => ["kind", "url", "locks", "watch"].includes(k)), `${w}: advisory has only kind, url, locks and watch`);
     }
+    // A495 (optional): how the freeze restores the packages the user approved, into the local cache, by a throwaway project: a plain program name, arguments with one {file}, the project file's
+    // name and lines (one {packages}, one {targets}), the grammars of a name and of an exact version, and the patterns that read a vulnerability or a failure from the output
+    if (e.restore !== undefined) {
+      const x = e.restore ?? {};
+      const known = ["program", "args", "env", "file", "package_name", "package_version", "package_line", "target_line", "target", "target_inherited", "target_default", "template", "vulnerable", "failure"];
+      const texts = (v) => Array.isArray(v) && v.length > 0 && v.every((y) => typeof y === "string" && y !== "" && !/[\u0000-\u001f\u007f]/.test(y));
+      need(known.every((k) => k in x) && Object.keys(x).every((k) => known.includes(k)), `${w}: restore needs exactly ${known.join(", ")}`);
+      need(/^[A-Za-z0-9._-]+$/.test(x.program ?? "") && /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/.test(x.file ?? ""), `${w}: restore.program and restore.file must be plain names`);
+      need(texts(x.args) && x.args.filter((y) => y === "{file}").length === 1, `${w}: restore.args must be non-empty strings with one {file}`);
+      need(x.env !== null && typeof x.env === "object" && !Array.isArray(x.env) && Object.values(x.env).every((v) => typeof v === "string"), `${w}: restore.env must be an object of strings`);
+      need(texts(x.template) && x.template.filter((y) => y === "{packages}").length === 1 && x.template.filter((y) => y.includes("{targets}")).length === 1, `${w}: restore.template must hold one line {packages} and one {targets}`);
+      need(texts(x.target_inherited) && texts([x.target_default, x.package_line]) && String(x.package_line).includes("{name}") && String(x.package_line).includes("{version}"), `${w}: restore.package_line must hold {name} and {version}; target_inherited and target_default are required`);
+      for (const k of ["package_name", "package_version", "target_line", "target", "vulnerable", "failure"]) {
+        const m = /^\/(.*)\/$/s.exec(typeof x[k] === "string" ? x[k] : "");
+        const why = m ? unsafePattern(m[1]) : "is not a /regular expression/ without flags";
+        need(why === "", `${w}: restore.${k} ${why}`);
+        if (["package_name", "package_version", "target"].includes(k)) need(m !== null && m[1].startsWith("^") && m[1].endsWith("$"), `${w}: restore.${k} must be anchored at both ends`);
+      }
+    }
     // A455 (optional): migration_paths, the ecosystem's own migration folders and files, the WIDE set (added at read time to the signal whose check is `migration` and to the
     // risky set: it adds a review); generated_paths, the files its migration tool writes beside a migration and nobody edits by hand (path kind `generated`: not counted
     // against max_scope_paths, no test asked, refused to the Edit and Write tools during a run; read from the trusted copy only)

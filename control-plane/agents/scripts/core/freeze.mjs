@@ -9,7 +9,8 @@ import { runtimeScope } from './ctlcheck.mjs';
 import { appendFileSync, existsSync, lstatSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { SPLIT_PREF_RULE, docPreference, docPreferenceCovers, splitPreferenceBound } from './standing.mjs';
 import { fail } from './errors.mjs';
-import { approvedBatchTask, findApproval, latestRequest } from './approvals.mjs';
+import { approvedBatchTask, findApproval, latestRequest, pendingRequest, seq3 } from './approvals.mjs';
+import { dependencyNeed, restoreApprovalNeeded, restoreState, restoreUnsupported, runRestore } from './deprestore.mjs';
 import { lintWarning } from './commandsprop.mjs';
 import { batchAnswerRow } from './knownissues.mjs';
 import { approvalBound, consumeApproval, mutantNeedFor, mutationBudget, planTestAcs, requestApproval, requestApprovals, requireOpenRun, runLanguage, scopeExceptionRows, scopeTriggers } from './approve.mjs';
@@ -406,6 +407,7 @@ function scopeRequired(ctx, id, dir, mode, inClass) {
   if (taskDefectFixes(fileText(ctx, `${dir}/TASK.md`) ?? '').length > 0) return true;
   if (mode === 'refreeze' && exceptionsChanged(ctx, dir)) return true;
   if (reviewBudgetAboveDefaults(ctx, fileText(ctx, `${dir}/PLAN.md`) ?? '') !== '') return true;
+  if (restoreApprovalNeeded(ctx, id)) return true;
   return mode === 'refreeze' && !inClass && addedScopePaths(ctx, dir) !== '';
 }
 
@@ -495,7 +497,50 @@ function freezeApprovals(ctx, id, mode, inClass = false) {
       if (!out.includes(a)) out.push(a);
     }
   }
+  // A495 (issue 546): the packages of `## Dependencies` are downloaded only on the user's own scope approval of this PLAN.md; the refusal writes the request, so a batch parks on it
+  if (restoreApprovalNeeded(ctx, id)) {
+    const a = findApproval(ctx, id, 'scope', plan);
+    if (a === null) {
+      const r = pendingRequest(ctx, id, 'scope');
+      if (!(r !== null && gateField(ctx, r, 'bound') === plan)) requestApproval(ctx, id, 'scope');
+      fail(`PLAN.md ## Dependencies names packages the freeze restores before IMPLEMENT: your scope approval for this PLAN.md is required ('agent.sh request-approval ${id} scope'); nothing was downloaded (A495)`);
+    }
+    if (!out.includes(a)) out.push(a);
+  }
   return out;
+}
+
+/**
+ * A495 (issue 546): restore the approved packages, once per package set, after every other check of the freeze has passed and before anything is written or consumed. A result that is not clean
+ * spends the scope approval and asks again with the result in the question, so the plan is not frozen (and no implementer can start) before the user has seen it.
+ * @param {Context} ctx @param {string} id @param {string[]} approvals the approvals this freeze will consume
+ */
+function restoreDependencies(ctx, id, approvals) {
+  const need = dependencyNeed(ctx, id);
+  if (need === null) return;
+  const row = (/** @type {string} */ detail) => led(ctx, id, 'dependency-restore', '-', '-', detail);
+  if (need.unsupported !== '') { ctx.err(`warning: ${restoreUnsupported(ctx, id)}\n`); row(`status=unsupported eco=${need.eco === '' ? '-' : need.eco}`); return; }
+  const { settled, last } = restoreState(ctx, id, need);
+  if (settled) return;
+  const scope = approvals.find((f) => gateField(ctx, f, 'kind') === 'scope');
+  if (scope === undefined) fail('internal: a dependency restore without the scope approval');
+  const n = Number(seq3(scope) || '0');
+  const asked = latestRequest(ctx, id, 'scope');
+  // the approval answers the last result only when it and its request came after that result
+  const answers = last !== null && n > last.after && asked !== null && Number(seq3(asked) || '0') > last.after;
+  if (answers && last.status === 'attention') { row(`set=${need.set} status=accepted after=${n} found=${last.found}`); return; }
+  ctx.err(`dependencies: restoring ${need.packages.map((p) => `${p.name}@${p.version}`).join(' ')} (${need.eco}) and the packages they depend on, approved by the user (${scope.slice(scope.lastIndexOf('/') + 1)})\n`);
+  const r = runRestore(ctx, id, need);
+  if (r.status === 'ok') { row(`set=${need.set} status=ok after=${n} found=-`); ctx.out('dependencies: restored; no known vulnerability was reported\n'); return; }
+  if (r.status === 'failed' && answers && last.status === 'failed' && r.found === last.found) {
+    row(`set=${need.set} status=accepted after=${n} found=${r.found}`);
+    ctx.err(`warning: the dependency restore failed again (${r.found}); the user approved going on: the implementer may stop BLOCKED on a missing package (A495)\n`);
+    return;
+  }
+  row(`set=${need.set} status=${r.status} after=${n} found=${r.found}`);
+  consumeApproval(ctx, id, scope);
+  requestApproval(ctx, id, 'scope');
+  fail(`${r.status === 'failed' ? 'the dependency restore failed' : 'the dependency restore reported known vulnerabilities or an incomplete check'}: ${r.found.replace(/,/g, ', ')}. The plan is not frozen: relay the scope request above, or change the plan (a changed PLAN.md is approved again) (A495)`);
 }
 
 /** The values of the freeze section of RUN.yaml lines (`  key: "value"`). @param {string[]} lines @returns {Map<string, string>} */
@@ -720,6 +765,7 @@ function freezeBody(ctx, id, word, amendment, rebindQa, st) {
   if (mode === 'refreeze' && gatesEnforced(ctx, dir)) {
     if (freezeBlock(textLines(fileText(ctx, `${dir}/RUN.yaml`) ?? '')) === freezeBlock(next)) fail('refreeze changes nothing: an amendment must change the task, evidence, plan, QA plan or classification');
   }
+  if (gatesEnforced(ctx, dir)) restoreDependencies(ctx, id, approvals);
   const beforeFreeze = freezeValues(textLines(fileText(ctx, `${dir}/RUN.yaml`) ?? ''));
   const afterFreeze = freezeValues(next);
   const sameBindings = [...new Set([...beforeFreeze.keys(), ...afterFreeze.keys()])]
