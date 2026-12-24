@@ -55,9 +55,13 @@ export function dependencyLines(text) {
   return kept.join('\n').replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, '')).split('\n').map((l) => l.trim()).filter((l) => l !== '');
 }
 
-/** Does the plan name a dependency at all? A line that begins with the word none (`none`, `- none added`) names none; `None.Core@1.0.0` does. @param {string} text */
+const EXACT_NONE = /^(?:[-*][ \t]+)?`?none`?\.?$/i;
+/** Does the section hold anything but exactly `none`? @param {string} text */
+export function dependenciesStated(text) { return dependencyLines(text).some((l) => !EXACT_NONE.test(l)); }
+
+/** Does the free text of an ecosystem without a restore name a dependency? A line that begins with the word none (`- none added`) names none, unless it holds an `@` (`none, except B@1.0.0`); `None.Core@1.0.0` names one. @param {string} text */
 export function namesDependencies(text) {
-  return dependencyLines(text).some((l) => !/^[`*_(]*none[`*_).,;:!]*$/i.test(l.replace(/^[-*][ \t]+/, '').split(/[ \t]/)[0]));
+  return dependencyLines(text).some((l) => l.includes('@') || !/^[`*_(]*none[`*_).,;:!]*$/i.test(l.replace(/^[-*][ \t]+/, '').split(/[ \t]/)[0]));
 }
 
 /**
@@ -71,7 +75,7 @@ export function dependencyItems(text, { eco, name, version }) {
   /** @type {string[]} */ const unversioned = [];
   const stop = (/** @type {string} */ problem) => ({ packages: [], unversioned: [], problem: `PLAN.md ## Dependencies: ${problem} (A495)` });
   for (const line of dependencyLines(text)) {
-    if (/^(?:[-*][ \t]+)?`?none`?\.?$/i.test(line)) continue;
+    if (EXACT_NONE.test(line)) continue;
     const m = /^[-*][ \t]+(?:`([^`]+)`|([^\s`]+))(.*)$/.exec(line);
     const token = m?.[1] ?? m?.[2] ?? '';
     const at = token.lastIndexOf('@');

@@ -16,7 +16,7 @@ import { projectCommandEnv } from './commandenv.mjs';
 import { ecosystemRowsOwn } from './ecodata.mjs';
 import { fail } from './errors.mjs';
 import { sha256 } from './hash.mjs';
-import { namesDependencies, dependencyItems, SAFE_TOKEN } from './plan-lint-rules.mjs';
+import { dependenciesStated, dependencyItems, namesDependencies, SAFE_TOKEN } from './plan-lint-rules.mjs';
 import * as proc from './proc.mjs';
 import { gateField, ledgerRows, planScope, readBytes, scopePaths } from './records.mjs';
 import { runDir } from './runs.mjs';
@@ -49,7 +49,7 @@ function rx(s, flags = '') {
 export function dependencyNeed(ctx, id) {
   const dir = runDir(ctx, id);
   const plan = readBytes(`${dir}/PLAN.md`) ?? '';
-  if (!namesDependencies(plan)) return null;
+  if (!dependenciesStated(plan)) return null;
   const rows = ecosystemRowsOwn(ctx) ?? [];
   const scope = scopePaths(planScope(ctx, dir).rows);
   const ecos = [...new Set(rows.filter(([, k, v]) => (k === 'manifests' || k === 'project_files') && scope.some((p) => pathMatches(p, v))).map((r) => r[0]))].sort();
@@ -61,6 +61,8 @@ export function dependencyNeed(ctx, id) {
     env: mine.filter((r) => r[1].startsWith('restore.env.')).map((r) => [r[1].slice('restore.env.'.length), r[2]]),
   };
   const no = (/** @type {string} */ unsupported) => ({ eco, unsupported, packages: [], set: '', config: '', def });
+  // free text such as `none added` names nothing where nothing is restored; a restoring ecosystem takes only exact items or exactly `none`
+  if (def.one('program') === '' && !namesDependencies(plan)) return null;
   if (ecos.length === 0) return no('the plan scope names no dependency manifest, so the ecosystem is not known');
   if (ecos.length > 1) return no(`the plan scope names manifests of more than one ecosystem (${ecos.join(', ')}), so the source of a package is not known`);
   if (def.one('program') === '') return no(`the ecosystem ${eco} has no restore definition`);
@@ -97,13 +99,38 @@ function sourceHost(v) {
   return /^https?:$/.test(u.protocol) ? `${u.protocol}//${u.host}` : 'a local path';
 }
 
+/**
+ * The sources one configuration file names, or null when any part of it that could name a source is not understood: a partial list would hide the source that matters.
+ * @param {string} text @param {Def} def @param {(s: string) => string} plain @returns {string[] | null}
+ */
+function sourcesOf(text, def, plain) {
+  if (text.includes('\0')) return null;
+  /** @type {string[]} */ const blocks = [];
+  /** @type {string[]} */ const out = [];
+  const rest = text.replace(rx(def.one('config_comment'), 'g'), ' ').replace(rx(def.one('config_block'), 'g'), (_, /** @type {string} */ inner) => { blocks.push(inner); return ' '; });
+  const left = rx(def.one('config_left'), 'i');
+  if (left.test(rest)) return null;
+  for (const block of blocks) {
+    let whole = true;
+    const other = block.replace(rx(def.one('config_entry'), 'g'), (_, /** @type {string} */ attributes) => {
+      /** @type {Map<string, string>} */ const at = new Map();
+      const junk = attributes.replace(rx(def.one('config_attribute'), 'g'), (_all, /** @type {string} */ k, /** @type {string} */ v) => { at.set(k, v.slice(1, -1)); return ''; });
+      const name = at.get(def.one('config_name')); const value = at.get(def.one('config_value'));
+      if (name === undefined || value === undefined || !/^\s*\/?$/.test(junk)) whole = false;
+      else out.push(`${plain(name)} = ${sourceHost(value)}`);
+      return ' ';
+    });
+    if (!whole || left.test(other) || rx(def.one('config_entry_left'), 'i').test(other)) return null;
+  }
+  return out.length > MAX_FINDINGS ? null : out;
+}
+
 /** The configuration files and the sources they name, for the question. @param {Context} ctx @param {Def} def */
 function sourcesText(ctx, def) {
   const plain = (/** @type {string} */ s) => s.replace(/[^A-Za-z0-9 ./_-]/g, '?').slice(0, 80);
   const files = configFiles(ctx, def).map((f) => {
-    const list = [...f.text.matchAll(rx(def.one('config_block'), 'g'))].flatMap((b) => [...b[1].matchAll(rx(def.one('config_entry'), 'g'))])
-      .map((e) => `${plain(rx(def.one('config_name')).exec(e[1])?.[1] ?? '?')} = ${sourceHost(rx(def.one('config_value')).exec(e[1])?.[1] ?? '')}`);
-    return `${plain(f.name)}: ${list.length === 0 ? 'no source read in it' : [...list.slice(0, MAX_FINDINGS), ...(list.length > MAX_FINDINGS ? [`and ${list.length - MAX_FINDINGS} more`] : [])].join(', ')}`;
+    const list = sourcesOf(f.text, def, plain);
+    return `${plain(f.name)}: ${list === null ? 'COULD NOT BE READ FULLY, open the file before you approve' : list.length === 0 ? 'names no source' : list.join(', ')}`;
   });
   return files.length === 0 ? '-' : files.join('; ');
 }

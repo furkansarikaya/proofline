@@ -11,7 +11,7 @@
 import { readFileSync, realpathSync, statSync, existsSync } from "node:fs";
 import { resolve, sep, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { countedScope, dependencyItems, namesDependencies, planRiskProblem } from "./plan-lint-rules.mjs";
+import { countedScope, dependenciesStated, dependencyItems, planRiskProblem } from "./plan-lint-rules.mjs";
 
 // A172: ids compare by key (case-insensitive, leading zeros ignored); every message and record keeps the spelling its author wrote.
 const idKey = (s) => String(s).toUpperCase().replace(/-0+(?=\d)/g, "-");
@@ -458,7 +458,7 @@ function testOutputWarnings(commands, ecosystems) {
 
 // A495: an item of `## Dependencies` the freeze would refuse, for the one ecosystem of the scope whose packages it restores (the core's own rule, core/deprestore.mjs); [] when the data cannot be read.
 async function dependencyProblems(plan) {
-  if (!namesDependencies(plan)) return [];
+  if (!dependenciesStated(plan)) return [];
   let mine;
   try {
     const { loadEcosystems, matchesAny } = await import("./ecosystems.mjs");

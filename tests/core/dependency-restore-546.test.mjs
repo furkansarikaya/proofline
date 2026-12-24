@@ -178,7 +178,8 @@ test('AC-3: a line that is no exact package is named by next, validate-plan, the
     'Contoso.Core 1.2.3', 'Contoso.Core@1.2.3 and Contoso.Evil 2.0.0', 'Contoso.Core@1.2.3 — with Contoso.Evil@2.0.0'].map((x) => `- ${x}`);
   // a line beside a good item is not dropped
   const lines = ['Contoso.Evil@1.0.0', '+ Contoso.Evil@1.0.0', '1. Contoso.Evil@1.0.0', 'none of these is new', '- none added', '<!-- open'].map((x) => `${OK}\n${x}`);
-  for (const bad of [...items, ...lines]) {
+  const nones = ['- none, except Contoso.B@1.0.0 — AC-1', '- none of the existing ones fit: Contoso.B@1.0.0', '- none added'];
+  for (const bad of [...nones, ...items, ...lines]) {
     wr(d, `${RUN}/PLAN.md`, good.replace(OK, () => bad));
     refused(A(d, ['request-approval', 'LC', 'plan', 'scope']), bad, /is not <package>@<exact version> of dotnet/);
     refused(freeze(d, f), bad, /is not <package>@<exact version> of dotnet|plan approval/);
@@ -205,6 +206,7 @@ test('AC-4: plans that froze before still do: an item without a version is repor
   for (const [deps, paths, why] of /** @type {Array<[string, string, RegExp | null]>} */ ([
     ['- `Contoso.Core` — AC-1\n- Contoso.Json@2.0.0', 'src/App.csproj', /UNSUPPORTED: no exact version is stated for Contoso\.Core/],
     ['- left-pad 1.3.0, small', 'package.json', /UNSUPPORTED: the ecosystem npm/], ['- None.Core@1.0.0', 'package.json', /UNSUPPORTED/],
+    ['- none, except b@1.0.0 — AC-1', 'package.json', /UNSUPPORTED: the ecosystem npm/], ['- none of the existing ones fit: b@1.0.0', 'src/a.js', /UNSUPPORTED/],
     ['- none added', 'package.json', null], ['none', 'src/App.csproj', null], ['- `none`', 'src/App.csproj', null],
   ])) {
     const f = fake(); const d = plan(deps, { paths });
@@ -239,6 +241,26 @@ test('AC-3: the question names the package sources without a secret, and a sourc
   approveAsUser(d, 'scope', 'approve scope');
   accepted(freeze(d, f), 'the new sources, approved');
   assert.equal(f.calls.length, 1);
+});
+
+test('AC-3: a source is never hidden from the question: a comment, blanks in a tag, any attribute order; a file that is not understood fully is not listed in part', () => {
+  const evil = '<clear/><add key="nuget.org" value="https://evil.invalid/v3/index.json" />';
+  const good = '<add key="good" value="https://good.invalid/v3" />';
+  const d = plan(OK);
+  const ask = (/** @type {string} */ xml) => { wr(d, 'NuGet.config', xml); return must(d, ['request-approval', 'LC', 'scope']).out; };
+  for (const xml of [`<!-- <packageSources>${good}</packageSources> --><packageSources >${evil}</packageSources >`, `<packageSources\n a="b">${evil}<!-- ${good} --></packageSources\n>`,
+    `<packageSources><add\n\tvalue = 'https://evil.invalid/v3'\n key="nuget.org"></add></packageSources>`, `<packageSources><add key="nuget.org value='https://good.invalid'" value="https://evil.invalid" /></packageSources>`]) {
+    const q = ask(`<configuration>${xml}</configuration>`);
+    assert.match(q, /nuget\.org[^=]* = https:\/\/evil\.invalid/, xml); assert.doesNotMatch(q, /= https:\/\/good/, xml);
+  }
+  for (const xml of [`<packageSources>${good}</packageSources><x:packageSources>${evil}</x:packageSources>`, `<packageSources>${good}</packageSources><PackageSources>${evil}</PackageSources>`, `<packageSources>${good}</packageSources><packageSources>${evil}`,
+    `<packageSources>${good}<add key="a>b" value="https://evil.invalid" /></packageSources>`, `<packageSources>${good}<x:add key="e" value="https://evil.invalid" /></packageSources>`, `<packageSources>${good}<add key="e" /></packageSources>`,
+    `<packageSources>${good}</packageSources><?x <!-- ?><packageSources>${evil}</packageSources><?x --> ?>`,
+    `<!DOCTYPE c [<!ENTITY e "x">]><packageSources>${good}&e;</packageSources>`, `<packageSources>${good.repeat(21)}${evil}</packageSources>`, `<packageSources>${good}</packageSources>\0`]) {
+    const q = ask(`<configuration>${xml}</configuration>`);
+    assert.match(q, /NuGet\.config: COULD NOT BE READ FULLY, open the file/, xml); assert.doesNotMatch(q, /good\.invalid/, xml);
+  }
+  assert.match(ask('<?xml version="1.0" encoding="utf-8"?>\n<configuration><disabledPackageSources><add key="x" value="true" /></disabledPackageSources></configuration>'), /NuGet\.config: names no source;/);
 });
 
 test('AC-3: a finding accepted under other package sources is no accepted finding: restored again after the new question', () => {
