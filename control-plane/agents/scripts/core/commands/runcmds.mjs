@@ -13,14 +13,14 @@ import { findApproval } from '../approvals.mjs';
 import { consumeApproval, requestApproval, requireLead, requireOpenRun } from '../approve.mjs';
 import { baselineMap, hashFile, pathFingerprint } from '../fingerprint.mjs';
 import { currentBranch, git, headSha, trackedPaths, untrackedPaths } from '../git.mjs';
-import { taskPatchFingerprint, taskOwnedPaths } from '../gates.mjs';
+import { currentGateRecord, findingRows, findingWaived, taskPatchFingerprint, taskOwnedPaths } from '../gates.mjs';
 import { ledgerAppend, verifySeal } from '../ledger.mjs';
 import { enforceTaskBranch, localTaskSource, localTaskSourceRun, setRunValue, taskSourceContractHash } from '../lifecycle.mjs';
 import { isFile, skillFile, skillMissingNote, skillScript, skillsHome } from '../paths.mjs';
 import { notRunRelative, realpathPosix } from '../pathin.mjs';
 import * as proc from '../proc.mjs';
 import { askCommand, verifyAssumptions } from '../questions.mjs';
-import { fileText, gateField, gatesEnforced, parseLedgerLine, planDestructive, planScope, scopePaths, sectionKeyPresent, sectionValue, textLines } from '../records.mjs';
+import { authorizedPath, fileText, gateField, gatesEnforced, parseLedgerLine, planDestructive, planScope, scopePaths, sectionKeyPresent, sectionValue, textLines } from '../records.mjs';
 import { knownControlArtifact, lifecycleFolderStatus, requireRun, runDir } from '../runs.mjs';
 import { inKnowledgeScope } from '../scope.mjs';
 import { ECO_WARNING, ecosystemSets, pipelineClass, pipelineClassValid, pipelineDeclared, pipelineValue, runAutonomy, tierEffective } from '../signals.mjs';
@@ -28,6 +28,8 @@ import { slug } from '../slug.mjs';
 import { statusBlockCommand } from '../statusblock.mjs';
 import { scopeEntryCovers, taskType } from '../taskfile.mjs';
 import { asciiLower } from '../shellglob.mjs';
+import { boundContract, contractProblem, driftFollowUps } from '../contractdocs.mjs';
+import { plainLine } from '../ksuggest.mjs';
 import { freshness, knowledgeOwnedPaths, verifyFreeze, verifyHandoff, verifyKnowledgeScope, verifyScope } from './verify.mjs';
 import { topology, windowFiles } from './hookcmds.mjs';
 import { forgetFiles } from '../approve.mjs';
@@ -647,7 +649,22 @@ function taskSourceRelocate(ctx, args) {
 
 // ---- delivery-check ---------------------------------------------------------------------------------------------------------------
 
-/** `knowledge_drift ID`: design-sync drift in knowledge-scope documents that the verifier reported and the tree still shows (at most five). @param {Context} ctx @param {string} id @returns {string[]} */
+/**
+ * A497 (issue 550 AC-2): the drift of a plan-scope document that VERIFY recorded as blocking. The run reached CODE_DONE, so the user waived that finding: it stays in this run and is not
+ * the knowledge step's to fix. @param {Context} ctx @param {string} id @param {string} doc @param {number} line @param {string} claim
+ */
+function waivedPlanDrift(ctx, id, doc, line, claim) {
+  const dir = runDir(ctx, id);
+  const sc = planScope(ctx, dir);
+  if (sectionValue(ctx, dir, 'execution', 'state') !== 'CODE_DONE' || !sc.ok || !authorizedPath(sc.rows, doc)) return false;
+  const rec = currentGateRecord(ctx, dir, id, 'VERIFY', '-');
+  return rec !== '' && findingRows(ctx, rec).some((r) => {
+    const [fid, sev, loc, text] = r.split('|');
+    return sev === 'blocking' && (loc === `${doc}:${line}` || (loc.replace(/:[^]*$/, '') === doc && text.includes(claim))) && findingWaived(ctx, dir, rec, fid);
+  });
+}
+
+/** `knowledge_drift ID`: design-sync drift in knowledge-scope documents that the verifier reported and the tree still shows. @param {Context} ctx @param {string} id @returns {string[]} */
 export function knowledgeDrift(ctx, id) {
   const sync = `${runDir(ctx, id)}/design/SYNC.md`;
   const home = skillsHome(ctx);   // A458: the main tree's copy in a run worktree
@@ -665,10 +682,10 @@ export function knowledgeDrift(ctx, id) {
   for (const c of j.claims ?? []) {
     if (c.status === 'unmatched' && drift.includes(c.doc) && drift.includes(c.claim)) {
       const row = bytes(`${c.doc}:${c.line} -> ${c.kind} ${c.claim}`);
-      if (inKnowledgeScope(ctx, row.slice(0, row.indexOf(':')))) out.push(row);
+      if (inKnowledgeScope(ctx, row.slice(0, row.indexOf(':'))) && !waivedPlanDrift(ctx, id, bytes(c.doc), c.line, bytes(c.claim))) out.push(row);
     }
   }
-  return out.slice(0, 5);
+  return out;
 }
 
 /** `scan_knowledge_secrets ID` @param {Context} ctx @param {string} id */
@@ -686,8 +703,13 @@ export function scanKnowledgeSecrets(ctx, id) {
 function requireKnowledgeDone(ctx, id) {
   const ks = sectionValue(ctx, runDir(ctx, id), 'execution', 'knowledge_state');
   if (ks !== 'KNOWLEDGE_DONE' && ks !== 'not_applicable') fail(`delivery blocked: knowledge step not complete; run '/proofline knowledge ${id}' (agent.sh knowledge-done ${id} [not_applicable "<reason>"])`);
-  const drift = knowledgeDrift(ctx, id);
-  if (drift.length > 0) fail(`delivery blocked: design-sync drift in knowledge-scope documents is still there (${drift.join(';')}); the knowledge step must fix it (update the document or the code claim), then 'agent.sh knowledge-done ${id}'. No waiver or scope change applies to these documents`);
+  const dir = runDir(ctx, id);
+  const contract = contractProblem(ctx, id, dir);
+  if (contract !== '') fail(`delivery blocked: ${contract}`);
+  // A497: drift of a contract outside the plan scope that knowledge-done recorded is an open follow-up, not this run's to fix
+  const later = driftFollowUps(ctx, dir);
+  const drift = knowledgeDrift(ctx, id).filter((x) => !(boundContract(ctx, dir, x.slice(0, x.indexOf(':'))) && later.includes(plainLine(x))));
+  if (drift.length > 0) fail(`delivery blocked: design-sync drift in knowledge-scope documents is still there (${drift.slice(0, 5).join(';')}); the knowledge step must fix it (update the document or the code claim), then 'agent.sh knowledge-done ${id}'. No waiver or scope change applies to these documents`);
 }
 
 /** @param {Context} ctx @param {string[]} args */

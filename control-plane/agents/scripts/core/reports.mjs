@@ -7,6 +7,7 @@ import { gateFingerprint } from './fingerprint.mjs';
 import { edgeCaseChainLines, followupNoteLines } from './edgecases.mjs';
 import { fixRoundsFactsText, fixRoundsUsed, gateFocusStatus, gateStatus, gateUnsupportedFocuses, maxFixRounds, maxSecretsFixRounds, requiredGates, secretsFixRoundsLedger, secretsFixRoundsUsed, statusBeforeAmend, taskOwnedPaths } from './gates.mjs';
 import { listNames } from './ledger.mjs';
+import { driftFollowUps } from './contractdocs.mjs';
 import { DEFAULT_FALLBACK, knowledgeDefaultTaken, knowledgeSuggestions } from './ksuggest.mjs';
 import { gateFacts, knownIssuesListed } from './knownissues.mjs';
 import { frictionCount, gateReportIds, nextStep, nextWithoutRun } from './next.mjs';
@@ -349,6 +350,8 @@ export function reportFacts(ctx, id) {
   ctx.out(`- Friction notes recorded (A200): proofline_bug ${frictionCount(ctx, d, 'proofline_bug')}, user-command ${frictionCount(ctx, d, 'user-command')}, user-shell ${frictionCount(ctx, d, 'user-shell')}\n`);
   ctx.out(leadContextFact(ctx));
   ctx.out(`- Knowledge step: ${ks === '' ? 'not_started' : ks}${kr !== '' ? `; not_applicable reason: ${kr}` : ''}\n`);
+  // A497: drift of a design contract outside the plan scope, which this run did not correct
+  if (ks === 'KNOWLEDGE_DONE' || ks === 'not_applicable') for (const t of driftFollowUps(ctx, d)) ctx.out(`- Open follow-up (design drift not corrected in this run, needs a task of its own): ${t}\n`);
   const sugg = knowledgeSuggestions(ctx, d);
   for (const t of sugg) ctx.out(`- Suggestion to the user (knowledge): ${t}\n`);
   if (sugg.length === 0 && knowledgeDefaultTaken(ctx, d)) ctx.out(`- ${DEFAULT_FALLBACK}\n`); // A291: an unattended batch asks nothing; the proposal is shown here

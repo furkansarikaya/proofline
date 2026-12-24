@@ -398,7 +398,7 @@ export async function pathOk(ctx, po) {
     // A159: the knowledge step needs the wiki and the design documents: knowledge scope and design_docs paths only
     if (await knowledgeStage(ctx)) {
       const r = await ctx.agent(['in-knowledge-scope', po], { keepRole: true });
-      if (r.status === 0) return null;
+      if (r.status === 0) return (await import('./knowledgedoc.mjs')).knowledgeDocRefusal(ctx, po);   // A497: not the reviewed text of a plan-scope document
     }
     return `the lead writes only run artifacts (TASK.md PLAN.md EVIDENCE.md COMPLETION_REPORT.md amendments/), task files and .agents/local/assignments/ while run ${ctx.act} is active, plus knowledge scope and design_docs paths (docs/design/ docs/adr/ docs/wiki/ docs/product/) in the knowledge step after CODE_DONE (A159); product changes go through the implementer (D2)`;
   }

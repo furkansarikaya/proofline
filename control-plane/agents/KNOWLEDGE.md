@@ -21,6 +21,13 @@ Two transactions:
     For a persuade or experience UI the designer wrote `DESIGN.md` first as the direction contract; here its final
     form is updated from the world as built (patterns used with their reasons, fonts and images in the ledger), so a
     rule is never defended against what was really built.
+    A document the PLAN scope names was reviewed as part of the patch: this step may only add lines at its end
+    (markdown, A424). Its reviewed text is corrected in a fix round (VERIFY blocks on its drift; after CODE_DONE
+    `agent.sh amend <ID>`) or in a follow-up task, never here: the hook and `knowledge-done` refuse it (A497).
+    The same holds for an existing design contract the plan does not name (`design_docs` architecture, data_model and
+    api, files under `docs/design/`; not DESIGN.md, the surface documents, ADRs or the wiki): create a missing one or add lines, never
+    change its text. A task that changes such a contract names the document in the PLAN scope; drift in one stays an
+    open follow-up that `knowledge-done` writes into the report facts (in this run: `amend` with `plan_change: yes`).
   - `agent.sh knowledge-done <ID> not_applicable "<reason>"`: one specific sentence on why the wiki and the design
     documents need nothing. The reason is recorded in RUN.yaml and the ledger and shown in the completion report.
     `agent.sh` REFUSES it, naming the signal, when the task changed user-visible behaviour (a command, flag,

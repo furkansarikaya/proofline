@@ -258,11 +258,15 @@ function knowledgeBase(ctx, dir) {
  */
 export function knowledgeGatedPrefix(ctx, dir, rel) { return knowledgeGated(ctx, dir, rel)?.pre ?? null; }
 
-/** `knowledgeGatedPrefix` and whether the document was a task-owned (changed) path when CODE_DONE recorded it. @param {Context} ctx @param {string} dir @param {string} rel @returns {{ pre: Buffer, owned: boolean } | null} */
-export function knowledgeGated(ctx, dir, rel) {
+/**
+ * `knowledgeGatedPrefix` and whether the document was a task-owned (changed) path when CODE_DONE recorded it. NEXT is the content to judge in place of the file's own (A497: a write
+ * that is not made yet). @param {Context} ctx @param {string} dir @param {string} rel @param {Buffer} [next] @returns {{ pre: Buffer, owned: boolean } | null}
+ */
+export function knowledgeGated(ctx, dir, rel, next) {
   const b = knowledgeBase(ctx, dir).get(rel);
   if (b === undefined || !KNOWLEDGE_DOC.test(rel)) return null;
-  let buf; try { if (!lstatSync(fsAt(ctx.root, rel)).isFile()) return null; buf = readFileSync(fsAt(ctx.root, rel)); } catch { return null; }
+  let buf = next;
+  if (buf === undefined) { try { if (!lstatSync(fsAt(ctx.root, rel)).isFile()) return null; buf = readFileSync(fsAt(ctx.root, rel)); } catch { return null; } }
   if (buf.length < b[0]) return null;
   const pre = buf.subarray(0, b[0]);
   // review round 1: the recorded text ends a line, so an addition starts a new line and cannot extend the last reviewed one

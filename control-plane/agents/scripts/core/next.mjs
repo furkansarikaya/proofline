@@ -10,7 +10,8 @@ import { asciiLower } from './shellglob.mjs';
 import { existsSync, lstatSync, readdirSync, statSync } from 'node:fs';
 import { batchApproval } from './approvals.mjs';
 import { ciProgress } from './deliver.mjs';
-import { knowledgeDrift } from './commands/runcmds.mjs';
+import { contractProblem, contractWay, movedContractDocs } from './contractdocs.mjs';
+import { knowledgeProblems } from './knowledge.mjs';
 import { evidenceGapNotice, implementerUnfinished, unfinishedNotice, workerEvidenceHowTo, workerEvidenceMissing } from './commands/verify.mjs';
 import { approvalWaitO, effectiveMutationBudget, reviewMutantTarget } from './approve.mjs';
 import { readMutationSlots } from './testreviewresults.mjs';
@@ -19,10 +20,11 @@ import { ProoflineError } from './errors.mjs';
 import { gateFingerprint, hashFile } from './fingerprint.mjs';
 import {
   findingWaived, fixRoundsSpent, fixRoundsUsed, gateBlockingRows, gateDeps, gateFocus, gateFocusStatus, gateLatestFile, gateNames, gateOwner, gateSatisfied, gateStatus, gatesDirOf, maxSecretsFixRounds, reReviewRows, reopenedFindings, secretsFixRoundsUsed,
-  perfMeasurementCarried, requiredGates, currentGateRecord, brokenResultRecords, gateRecordWay, gateResultFileNotes, resultFileAmendWay, resultFileNote, reviewBudgetAboveDefaults, riskNotRerun, riskUnsupported, taskPatchFingerprint, unsupportedLabel, gateBoundToContract, validGateFile,
+  perfMeasurementCarried, requiredGates, currentGateRecord, brokenResultRecords, gateRecordWay, gateResultFileNotes, resultFileAmendWay, resultFileNote, reviewBudgetAboveDefaults, riskNotRerun, riskUnsupported, taskPatchFingerprint, movedPlanPaths, unsupportedLabel, gateBoundToContract, validGateFile,
   unchangedFindingsWaived, notMutatedFinding, testReviewCapReason,
 } from './gates.mjs';
 import { inRanges, readSetDelta, recordCellLines, visualRerunScope } from './rerunscope.mjs';
+import { inKnowledgeScope } from './scope.mjs';
 import { followupNext, survivorsNext } from './edgecases.mjs';
 import { budgetNote, inflightDispatch, inflightParts, removeMarkers, staleMarkers } from './dispatch.mjs';
 import { boundNames, listNames } from './ledger.mjs';
@@ -300,12 +302,6 @@ export function buildRecordMissing(ctx) {
 }
 
 export const BUILD_STEP = (/** @type {string} */ id) => `proofline doctor --commands   (finds the commands, proves each by one run and asks the user ONE question; the user's yes writes only the proven ones; then agent.sh build-record ${id} run). If the user declines, say in the completion report that no build or test was recorded`;
-
-/** The `note=` line of `next` for design-sync drift in knowledge-scope documents (information for the knowledge step); nothing without drift. @param {Context} ctx @param {string} id */
-function knowledgeDriftNote(ctx, id) {
-  const drift = knowledgeDrift(ctx, id).slice(0, 5).join(';');
-  return drift === '' ? '' : `note=design-sync drift in knowledge-scope documents (information for the knowledge step, which must fix it before knowledge-done): ${drift}\n`;
-}
 
 // ---- the state machine ------------------------------------------------------------------------------------------------------------
 
@@ -755,10 +751,14 @@ function codeDone(ctx, id, d, emit, o, r) {
       r(`these gates do not count at CODE_DONE because a result file changed or is missing since it was recorded:${miss}`);
       return;
     }
+    const moved = movedPlanPaths(ctx, d);
+    if (moved.some((p) => inKnowledgeScope(ctx, p))) { o(`put back the reviewed text of ${moved.join(', ')}; then agent.sh next ${id}`); r(`${knowledgeProblems(ctx, id).plan}. Gates that do not pass:${miss}`); return; }
     o(`agent.sh amend ${id} (reopens the run only when every required gate passes) or a new task for the extra work; do NOT dispatch reviewers: a gate result cannot be recorded in CODE_DONE`);
     r(`the effective tier is ${tierEffective(ctx, d)} at CODE_DONE and these gates do not pass for the task-owned patch:${miss} (what raised it: agent.sh report-facts ${id})`);
     return;
   }
+  const contract = contractProblem(ctx, id, d);
+  if (contract !== '') { o(`put back the text of ${movedContractDocs(ctx, d).join(', ')}; then agent.sh next ${id}`); r(contract); return; }
   const ks = sectionValue(ctx, d, 'execution', 'knowledge_state');
   if (ks === 'KNOWLEDGE_DONE' || ks === 'not_applicable') {
     const published = sectionValue(ctx, d, 'completion_report', 'published') === 'true';
@@ -769,7 +769,10 @@ function codeDone(ctx, id, d, emit, o, r) {
       r('completion report not published');
     } else { o(`agent.sh handoff ${id} DONE`); o("your final message to the user: paste the 'Final message line' of the report's Verification claims block unchanged and state no visual, browser, screenshot or UI check of your own (A341)"); r('report published'); }
   } else {
-    emit(knowledgeDriftNote(ctx, id));
+    const { plan, open, later } = knowledgeProblems(ctx, id);
+    if (plan !== '') { o(`agent.sh amend ${id}`); r(plan); return; }
+    if (open !== '') emit(`note=design-sync drift in knowledge-scope documents (information for the knowledge step, which must fix it before knowledge-done): ${open}\n`);
+    if (later.length > 0) emit(`note=design drift in a contract outside the plan scope, which this step may not change (A497); knowledge-done records it as an open follow-up in the completion report: ${later.slice(0, 5).join(';')}. To correct it in this run: ${contractWay(id, '<the document>')}\n`);
     o(`agent.sh knowledge-done ${id} [not_applicable "<reason>"]`); r('knowledge transaction not recorded');
   }
 }

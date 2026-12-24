@@ -70,5 +70,5 @@ resume: <how an interrupted backfill continues, e.g. from the highest processed 
 
 ## Proposed DATA_MODEL.md changes
 
-<!-- For the knowledge step; this skill never writes docs/design/DATA_MODEL.md inside a run. -->
+<!-- An existing document goes into the PLAN ## Scope (the implementer writes it); a missing one is created in the knowledge step. This skill never writes docs/design/DATA_MODEL.md inside a run. -->
 <entities/columns/invariants to add, change or remove in docs/design/DATA_MODEL.md, or "none">

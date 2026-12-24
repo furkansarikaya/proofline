@@ -785,6 +785,28 @@ export function taskPatchFingerprint(ctx, dir) {
 /** `patch_manifest ID`: "path|fingerprint" lines. @param {Context} ctx @param {string} dir */
 export function patchManifest(ctx, dir) { return taskOwnedPaths(ctx, dir).map(([p, h]) => `${p}|${h}`); }
 
+/** A497: path -> hash of the task-owned patch CODE_DONE accepted: the gate manifest whose digest is `code_done_patch_sha256`; null when no gate record holds it. @param {Context} ctx @param {string} dir @returns {Map<string, string> | null} */
+function passedPatch(ctx, dir) {
+  const want = sectionValue(ctx, dir, 'handoff', 'code_done_patch_sha256');
+  for (const n of listNames(gatesDir(dir), /\.manifest$/).reverse()) {
+    const rows = textLines(fileText(ctx, `${gatesDir(dir)}/${n}`) ?? '').filter((l) => l !== '').map((l) => /** @type {[string, string]} */ ([l.slice(0, l.lastIndexOf('|')), l.slice(l.lastIndexOf('|') + 1)]));
+    if (sha256(rows.map(([p, h]) => `${p} ${h}\n`).join('')) === want) return new Map(rows);
+  }
+  return null;
+}
+
+/** A497: the hash of the plan-scope file REL in the patch the gates passed: '' when the task had not changed it, null when no record holds that patch. @param {Context} ctx @param {string} dir @param {string} rel */
+export function passedHash(ctx, dir, rel) { const m = passedPatch(ctx, dir); return m === null ? null : m.get(rel) ?? ''; }
+
+/** A497: the plan-scope paths that are no longer as the gates passed them, while the handoff is CODE_DONE (lines the knowledge step added at the end of a document do not count, A424). @param {Context} ctx @param {string} dir @returns {string[]} */
+export function movedPlanPaths(ctx, dir) {
+  const want = sectionValue(ctx, dir, 'handoff', 'code_done_patch_sha256');
+  if (sectionValue(ctx, dir, 'handoff', 'state') !== 'CODE_DONE' || !gatesEnforced(ctx, dir) || want === '' || want === taskPatchFingerprint(ctx, dir)) return [];
+  const was = passedPatch(ctx, dir);
+  const now = new Map(taskOwnedPaths(ctx, dir));
+  return was === null ? ['a path of the plan scope'] : sortUnique([...was.keys(), ...now.keys()]).filter((p) => was.get(p) !== now.get(p));
+}
+
 // ---- selective repetition -------------------------------------------------------------------------------------------------------
 
 // A456 (issue 488 C-5): the test-path rule is ONE function, testpaths.mjs (the generic globs and the per-ecosystem test_paths of the trusted definition); the copy that

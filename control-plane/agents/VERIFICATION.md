@@ -6,7 +6,7 @@ The verifier proves, in `VERIFY.md`, that the frozen plan is implemented and the
 - every command from PLAN `## Verification commands` and `commands.build|test|lint` ran (a key that lists several commands: every one, each in its own entry with its own exit status and output line):
   ``- `<exact command>` | exit=<n>`` with one `output:` line;
 - `agent.sh verify-freeze`, `verify-scope`, `verify-worker-evidence` pass;
-- design-sync (`design/SYNC.md`) when design documents exist: drift is a FAIL.
+- design-sync (`design/SYNC.md`) when design documents exist: drift is a FAIL, except in a knowledge-scope document outside the plan scope, which the knowledge step corrects or, for a design contract, records as an open follow-up (A171, A497).
 
 Blocking or info follows the written rule in GATES.md ("Blocking or info", A171), not the round: an observation
 classified `info` in one round is not `blocking` in the next (and the reverse) while the code it cites is unchanged.
