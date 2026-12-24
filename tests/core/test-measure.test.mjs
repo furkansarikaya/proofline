@@ -910,9 +910,17 @@ test('measureRun allows overlap only for a trusted parallel command and bounds e
   const serial = [
     'dotnet test -- MaxParallelThreads=1',
     'dotnet test -- -parallel none',
-    'dotnet test -m:1',
+    'dotnet test -- xUnit.ParallelizeTestCollections=false',
   ];
-  const commands = [parallel, unmarked, ...serial];
+  // -m:1 limits MSBuild nodes, not the tests in an assembly; 1.5x is a multiplier, not one thread
+  const stillParallel = [
+    'dotnet test -m:1',
+    'dotnet test -maxcpucount:1',
+    'dotnet test -- MaxParallelThreads=1.5x',
+    'dotnet test -- MaxParallelThreads=1x',
+    'dotnet test -- xUnit.ParallelizeTestCollections=true',
+  ];
+  const commands = [parallel, ...stillParallel, unmarked, ...serial];
   const planExtra = commands.map((command) => `- \`${command}\``).join('\n');
   const { d, w } = seeded({ scaffold: { planExtra: '\n## Verification commands\n\n' + planExtra + '\n' } });
   const overlap = Array.from({ length: 5 }, (_, i) => `test ${i}=1000`).join('; ');
@@ -933,4 +941,19 @@ test('freeze shows the missing reporter option before the plan approval', () => 
   const result = A(d, ['freeze', 'LC']);
   assert.match(result.text, /warning: Verification command \`dotnet test\` needs per-test durations.*--output Detailed/);
   assert.doesNotMatch(result.text, /Verification command \`unused test\` needs per-test durations/);
+});
+
+test('measureRun charges the measured wall time for a parallel unit suite', () => {
+  const command = 'dotnet test --output Detailed';
+  const { d, w } = seeded({ scaffold: { planExtra: verif(command) } });
+  const durations = Array.from({ length: 40 }, (_, i) => `unit case ${i}=1900`).join('; ');
+  accepted(green(d, command, `test_durations: ${durations}\n`), 'GREEN for the parallel unit suite');
+  wclose(d, w);
+  const ctx = new Context({ env: {}, cwd: d, stdout: { write: () => true }, stderr: { write: () => true }, scriptPath: `${d}/.agents/scripts/agent.sh` }, `${d}/.agents/scripts/agent.sh`);
+  const result = measureRun(ctx, 'LC', { runner: () => ({ status: 0, ms: 20000 }), cpuCount: () => 8 });
+  assert.deepEqual(result.ran, [command]);
+  assert.equal(result.tests.length, 40);
+  assert.ok(result.tests.every(({ kind }) => kind === 'unit'));
+  assert.deepEqual(result.durationBlocks, []);
+  assert.deepEqual(result.budgetFindings, []);
 });

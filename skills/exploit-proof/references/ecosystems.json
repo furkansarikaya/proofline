@@ -295,7 +295,7 @@
         "test_command": [
           {
             "command": "^(?:python(?:3(?:\\.\\d+)?)?[ \\t]+-m[ \\t]+)?pytest(?=[ \\t]|$)(?:[^\\r\\n;&|<>`$\"']|\"[^\"\\r\\n`$]*\"|'[^'\\r\\n]*')*$",
-            "duration_option": "(?=.*(?:^|\\s)(?:-v+|--verbose)(?=\\s|$))(?=.*(?:^|\\s)--durations(?:=|\\s+)\\d+(?=\\s|$))"
+            "duration_option": "(?=.*(?:^|\\s)(?:-[lqsvx]*v[lqsvx]*|--verbose)(?=\\s|$))(?=.*(?:^|\\s)--durations(?:=|\\s+)\\d+(?=\\s|$))"
           },
           {
             "command": "^python(?:3(?:\\.\\d+)?)?[ \\t]+-m[ \\t]+unittest(?=[ \\t]|$)(?:[^\\r\\n;&|<>`$\"']|\"[^\"\\r\\n`$]*\"|'[^'\\r\\n]*')*$",
@@ -726,7 +726,7 @@
           "command": "^dotnet[ \\t]+test(?=[ \\t]|$)(?:[^\\r\\n;&|<>`$\"']|\"[^\"\\r\\n`$]*\"|'[^'\\r\\n]*')*$",
           "duration_option": "(?:^|[ \\t])[\"']?(?:--output)[\"']?(?:[=:]|[ \\t]+)[\"']?detailed[\"']?(?=[ \\t]|$)|(?:^|[ \\t])[\"']?(?:-l|--logger)[\"']?(?:[=:]|[ \\t]+)[\"']?console;verbosity=(?:n|normal|d|detailed|diag|diagnostic)[\"']?(?=[ \\t]|$)|(?:^|[ \\t])[\"']?(?:-v|--verbosity)[\"']?(?:[=:]|[ \\t]+)[\"']?(?:n|normal|d|detailed|diag|diagnostic)[\"']?(?=[ \\t]|$)",
           "parallel": true,
-          "serial_option": "\\bMaxParallelThreads\\s*=\\s*[\"\\']?1\\b|(?:^|\\s)(?:--?parallel(?:[=:]|\\s+)[\"\\']?none\\b|-(?:m|maxcpucount):1(?=\\s|$))"
+          "serial_option": "\\bMaxParallelThreads\\s*=\\s*[\"']?1(?![\\w.])|\\bxUnit\\.ParallelizeTestCollections\\s*=\\s*[\"']?false(?![\\w.])|(?:^|\\s)--?parallel(?:[=:]|\\s+)[\"']?none\\b"
         },
         "per_test_hint": "VSTest: dotnet test --logger \"console;verbosity=normal\" prints \"Passed <test> [3 ms]\" per test; Microsoft.Testing.Platform: dotnet test --output Detailed prints \"passed <test> (8ms)\"",
         "exit_codes": {
