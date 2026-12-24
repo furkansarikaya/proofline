@@ -260,6 +260,11 @@ test('AC-3: a source is never hidden from the question: a comment, blanks in a t
     const q = ask(`<configuration>${xml}</configuration>`);
     assert.match(q, /NuGet\.config: COULD NOT BE READ FULLY, open the file/, xml); assert.doesNotMatch(q, /good\.invalid/, xml);
   }
+  for (const v of ['https://%FEED%/v3', '%FEED%', 'https://evil.invalid%HOME%/v3', 'https://good.invalid/%FEED%', 'ftp://evil.invalid/v3', 'https://', 'https://good.invalid&#46;evil.invalid/v3']) {
+    const q = ask(`<configuration><packageSources><add key="feed" value="${v}" /></packageSources></configuration>`);
+    assert.match(q, /NuGet\.config: feed = an address that CANNOT BE READ here, open the file;/, v);
+  }
+  for (const v of ['../packages', 'C:\\feed', '/srv/feed', 'file:///srv/feed']) assert.match(ask(`<configuration><packageSources><add key="feed" value="${v}" /></packageSources></configuration>`), /feed = a local path;/, v);
   assert.match(ask('<?xml version="1.0" encoding="utf-8"?>\n<configuration><disabledPackageSources><add key="x" value="true" /></disabledPackageSources></configuration>'), /NuGet\.config: names no source;/);
 });
 
@@ -296,6 +301,16 @@ test('the restore holds no command lock: another command works meanwhile, and a 
     refused(freeze(d, f), 'a change meanwhile', /changed while the packages were restored: the result does not count/);
     assert.deepEqual(rows(d), []); assert.equal(frozenNow(d), false); assert.deepEqual(locks(d), []);
   }
+});
+
+test('a classification the freeze forces to CRITICAL is still printed when a restore follows', () => {
+  const f = fake(); const d = plan(OK);
+  const row = (/** @type {string} */ n, /** @type {string} */ phase, /** @type {string} */ op, /** @type {string} */ bad) => `| ${n} | ${phase} | ${op} | books.notes | ${bad} | ${bad === 'yes' ? 'no' : 'yes'} | restore from the backup | none |\n`;
+  wr(d, `${RUN}/PLAN.md`, `${rd(d, `${RUN}/PLAN.md`)}\n## Data\n\ndestructive: yes\n\n| step | phase | operation | object | destructive | reversible | rollback | lock |\n|---|---|---|---|---|---|---|---|\n${row('S1', 'expand', 'switch_reads', 'no')}${row('S2', 'contract', 'drop_column', 'yes')}`);
+  both(d);
+  const r = accepted(freeze(d, f), 'freeze');
+  assert.equal(f.calls.length, 1);
+  assert.equal(r.text.split('classification forced to CRITICAL').length, 2, r.text);
 });
 
 test('proc.run: too much output is `overflow`, a missing program is not', () => {

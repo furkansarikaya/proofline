@@ -91,12 +91,16 @@ function configFiles(ctx, def) {
 /** @param {Context} ctx @param {Def} def */
 export function configDigest(ctx, def) { return sha256(configFiles(ctx, def).map((f) => `${f.name} ${sha256(f.text)}`).join('\n')); }
 
-/** One package source for the question: scheme and host only. A user name, a password, a path or a query can hold a secret. @param {string} v */
+/**
+ * One package source for the question: scheme and host only. A user name, a password, a path or a query can hold a secret. The program expands `%NAME%`
+ * from the environment, so a value with a `%` has no host that can be shown. @param {string} v
+ */
 function sourceHost(v) {
-  if (v === '') return 'an address that cannot be read';
-  if (v.includes('&')) return 'an encoded address: read the file';
-  let u; try { u = new URL(v); } catch { return 'a local path'; }
-  return /^https?:$/.test(u.protocol) ? `${u.protocol}//${u.host}` : 'a local path';
+  const unread = 'an address that CANNOT BE READ here, open the file';
+  if (v === '' || /[%&]/.test(v)) return unread;
+  let u = null; try { u = new URL(v); } catch { /* a plain path, or no address at all */ }
+  if (u !== null && /^https?:$/.test(u.protocol)) return `${u.protocol}//${u.host}`;
+  return v.includes('://') && u?.protocol !== 'file:' ? unread : 'a local path';
 }
 
 /**

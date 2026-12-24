@@ -668,7 +668,7 @@ function refreezeLifecycle(ctx, id, amend, oldPlan) {
  * @param {boolean} [rebindQa] `refreeze ... --rebind-qa` (A392): rebind the QA plan's hash line first when nothing the QA plan rests on changed; atomic with the refreeze
  */
 export function freezeRun(ctx, id, word, amendment, rebindQa = false) {
-  /** @type {FreezeState} */ const st = { rb: null, job: null, restored: '' };
+  /** @type {FreezeState} */ const st = { rb: null, job: null, restored: '', forced: '' };
   let rc;
   const said = ctx.chunks.length;
   try {
@@ -678,6 +678,7 @@ export function freezeRun(ctx, id, word, amendment, rebindQa = false) {
       const { job } = st;
       st.rb?.restore(); st.rb = null; st.job = null;
       ctx.chunks.length = said;
+      ctx.out(st.forced);
       ctx.err(restoreUnlocked(ctx, id, word, job));
       st.restored = job.scope;
       rc = freezeBody(ctx, id, word, amendment, rebindQa, st);
@@ -691,7 +692,7 @@ export function freezeRun(ctx, id, word, amendment, rebindQa = false) {
   return rc;
 }
 
-/** @typedef {{ rb: ReturnType<typeof rebindQaPlan>, job: RestoreJob | null, restored: string }} FreezeState `job`: the body stopped before its first write because packages must be restored; `restored`: the scope approval spent on that */
+/** @typedef {{ rb: ReturnType<typeof rebindQaPlan>, job: RestoreJob | null, restored: string, forced: string }} FreezeState `job`: the body stopped before its first write because packages must be restored; `restored`: the scope approval spent on that; `forced`: the line only the first pass prints */
 /** @param {Context} ctx @param {string} id @param {string} word @param {string} amendment @param {boolean} rebindQa @param {FreezeState} st */
 function freezeBody(ctx, id, word, amendment, rebindQa, st) {
   ctx.fpMode = 'refresh';
@@ -728,7 +729,8 @@ function freezeBody(ctx, id, word, amendment, rebindQa, st) {
     setRunValue(ctx, id, 'pipeline', 'classification', 'CRITICAL'); setRunValue(ctx, id, 'pipeline', 'review', pipelineValue(ctx, 'CRITICAL', 'review'));
     const hs = sectionValue(ctx, dir, 'handoff', 'state');
     led(ctx, id, 'classify', hs, hs, `CRITICAL (forced: destructive data change; was ${prev})`);
-    ctx.out('classification forced to CRITICAL: PLAN.md declares a destructive data change\n');
+    st.forced = 'classification forced to CRITICAL: PLAN.md declares a destructive data change\n';
+    ctx.out(st.forced);
   }
   pipelineCheck(ctx, id);
   let mode = 'freeze';
