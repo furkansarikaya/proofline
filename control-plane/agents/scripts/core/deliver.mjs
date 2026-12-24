@@ -21,8 +21,9 @@ import { lessonText } from './lessons.mjs';
 import { deliveryCheck } from './commands/runcmds.mjs';
 import { freshness, knowledgeOwnedPaths, verifyHandoff } from './commands/verify.mjs';
 import { fullFingerprint, hashFile } from './fingerprint.mjs';
-import { git, headSha, isAncestor } from './git.mjs';
+import { git, headSha, isAncestor, zNames } from './git.mjs';
 import { controlChangeMessage, controlChanges } from './ctlcheck.mjs';
+import { carriedConfigMatches, commitPaths, isStaged, pathspecText } from './commitpaths.mjs';
 import { asciiUpper } from './shellglob.mjs';
 import { verifySeal } from './ledger.mjs';
 import { completionAudit } from './complreport.mjs';
@@ -394,6 +395,50 @@ export function taskSourceDone(ctx, id) {
   return 0;
 }
 
+// ---- the paths of the delivery commit (A498) -------------------------------------------------------------------------------------------------
+
+const PATHS_TITLE = 'changed paths (the commit):';
+const carriedLine = (/** @type {{ path: string, sha256: string }} */ c) => `  control-plane change in this commit: ${c.path} (sha256 ${c.sha256}): only its commands block differs (A200); the commands are not checked against a commands approval`;
+
+/** The paths and the carried control-plane lines a summary lists. @param {string[]} sl the summary's lines */
+function summaryPaths(sl) {
+  const at = sl.indexOf(PATHS_TITLE);
+  /** @type {string[]} */ const paths = [];
+  let i = at + 1;
+  if (at >= 0) for (; i < sl.length; i++) { const m = /^ {2}[ MADRCTU?!]{2} ([^]+)$/.exec(sl[i]); if (m === null) break; paths.push(m[1]); }
+  return { paths, carried: sl.filter((l) => l.startsWith('  control-plane change in this commit: ')) };
+}
+
+/** Is PATH in the index? @param {Context} ctx @param {string} p */
+const inIndex = (ctx, p) => git(ctx, ['--literal-pathspecs', 'ls-files', '-z', '--', p]).out !== '';
+
+/**
+ * The `run:` lines that stage exactly the paths of the commit, and what is said about the control-plane changes that stay out of it. The names go through a NUL-separated file of
+ * literal pathspecs, so no shell, code page or length limit touches them. A path whose change is staged whole needs no line (git refuses a deleted one it no longer knows).
+ * @param {Context} ctx @param {string} id @param {ReturnType<typeof commitPaths>} split @param {string} [taskDone] the summary's `OLD -> NEW` of the task file
+ */
+export function stageLines(ctx, id, split, taskDone = '') {
+  const rel = `.agents/local/deliver/${id}`;
+  const add = split.rows.filter((r) => r.xy[1] !== ' ' && r.xy[1] !== 'D').map((r) => r.path);
+  const deleted = split.rows.filter((r) => r.xy[1] === 'D').map((r) => r.path);
+  let paths = add;
+  if (taskDone !== '') {
+    // task-source-done runs between this step and `git add`: the old place counts only when git tracks a file there
+    const [from, to] = taskDone.split(' -> ');
+    paths = [...add.filter((p) => p !== from && p !== to), to];
+    if (inIndex(ctx, from) && !deleted.includes(from)) deleted.push(from);
+  }
+  /** @param {string} name @param {string[]} list */
+  const file = (name, list) => { writeFileSync(`${ctx.root}/${rel}/${name}`, latin1Buf(pathspecText(list))); return `--pathspec-from-file=${rel}/${name} --pathspec-file-nul`; };
+  let t = '';
+  if (split.left.length > 0) t += `left out of this commit (control-plane changes outside the plan scope): ${split.left.map((r) => r.path).join(', ')}\n`;
+  const staged = split.left.filter(isStaged).map((r) => r.path);
+  if (staged.length > 0) t += `run: git restore --staged ${file('UNSTAGE_PATHS', staged)}\n`;
+  if (deleted.length > 0) t += `run: git rm -q --cached --ignore-unmatch ${file('DELETE_PATHS', deleted)}\n`;
+  if (paths.length > 0) t += `run: git add -f -A ${file('COMMIT_PATHS', paths)}\n`;
+  return t;
+}
+
 // ---- deliver-plan ----------------------------------------------------------------------------------------------------------------------
 
 /** @param {Context} ctx @param {string} id @param {string[]} rest */
@@ -452,7 +497,8 @@ export function deliverPlan(ctx, id, rest) {
   }
   const byCli = info.merge === 'cli';
   if (!byCli) steps = 'commit push pr';
-  const paths = sub(git(ctx, ['status', '--porcelain', '--untracked-files=all']).out).split('\n').filter((l) => l !== '' && !/^.. \.agents\/(runs|local)\//.test(l));
+  const split = commitPaths(ctx, id);   // A498: a control-plane change outside the plan scope is not part of the commit
+  const paths = split.rows.map((r) => `${r.xy} ${r.path}`);
   if (paths.length === 0) steps = (steps ?? '').replace(/^commit /, '');
   let kn = '';
   try { kn = knowledgeOwnedPaths(ctx, id).join('\n'); } catch (e) { if (!(e instanceof ProoflineError)) throw e; }
@@ -487,7 +533,8 @@ export function deliverPlan(ctx, id, rest) {
   s += `trailers: ${trailer.source}${trailer.lines.length > 0 ? ` (${trailer.lines.length} line${trailer.lines.length === 1 ? '' : 's'}, added by the control plane from git.commit_trailer or its default)` : ' (none)'}\n`;
   s += `commit message, exactly as committed:\n${fullMessage.replace(/\n$/, '').split('\n').map((l) => (l === '' ? '  |' : `  | ${l}`)).join('\n')}\n`;
   const messageEnd = s.length;
-  s += `\nchanged paths (the commit):\n${(paths.length > 0 ? paths : ['  none (nothing to commit; HEAD is pushed as it is)']).map((l) => `  ${l}`).join('\n')}\n`;
+  s += `\n${PATHS_TITLE}\n${(paths.length > 0 ? paths : ['  none (nothing to commit; HEAD is pushed as it is)']).map((l) => `  ${l}`).join('\n')}\n`;
+  if (split.carried.length > 0) s += `${split.carried.map(carriedLine).join('\n')}\n`;
   if (td !== '') s += `task file: the commit step moves it to done/ (${tdOld} -> ${tdNew}) and sets its Status to done, inside the commit and so inside the pull request\n`;
   s += `changed by the knowledge step:\n${(kn !== '' ? kn.split('\n') : ['none']).map((l) => `  ${l}`).join('\n')}\n`;
   s += '\nsteps, in order:\n';
@@ -517,7 +564,11 @@ export function deliverPlan(ctx, id, rest) {
     rules += `  ${rk}: ${lt !== null && lt !== '' ? sub(`${lt}\n`) : '(text unavailable)'}\n`;
   }
   s += '\nseparate decisions (NOT covered by "approve delivery"):\n';
-  s += rules !== '' ? `${rules}  each is promoted only with its own reply ("approve rule <ID>"; the summary is then prepared again); without it delivery goes on without the promotion\n` : '  none\n';
+  if (rules !== '') s += `${rules}  each is promoted only with its own reply ("approve rule <ID>"; the summary is then prepared again); without it delivery goes on without the promotion\n`;
+  for (const r of split.left) s += `  control-plane change, NOT in this commit: ${r.xy} ${r.path}\n`;
+  if (split.left.length > 0) s += '  the plan scope does not name these files, so they stay as they are in the working tree. To deliver one with this task, name it in the plan scope (an amendment and a refreeze); otherwise commit it on its own after this delivery, or revert it\n';
+  for (const c of split.carried) s += `  commands approval, unchecked separately: ${c.path} (carried in this commit as listed above)\n`;
+  if (rules === '' && split.left.length === 0 && split.carried.length === 0) s += '  none\n';
   writeFileSync(`${ddir}/SUMMARY.md`, latin1Buf(s));
   const h = hashFile(`${ddir}/SUMMARY.md`);
   ledgerIf(ctx, id, 'commit-trailer', '-', '-', `source=${trailer.source} lines=${trailer.lines.length} message_sha256=${hashFile(`${ddir}/COMMIT_MSG`)}${trailer.lines.length > 0 ? ` trailer=${trailer.lines.join(' / ')}` : ''}`);
@@ -1228,6 +1279,8 @@ function ciFixCommit(ctx, s) {
   ctx.forget('fp:');
   const fp = fullFingerprint(ctx);
   if (fp === gateField(ctx, last, 'content_before')) stop('nothing changed since the CI failure: a fix round changes the content');
+  const split = commitPaths(ctx, id);
+  if (split.carried.length > 0) stop(`the CI-fix round would carry a changed commands block. Restore the delivered commands in .agents/config.yaml, then run agent.sh deliver-step ${id} ci-commit ${pr} again`);
   const num = String(n).padStart(3, '0');
   writeFileSync(`${dd}/ci-fix-${num}.msg`, `fix: make the CI of pull request ${pr} pass (${id}, CI fix ${n} of ${CI_FIX_MAX})\n`);
   let ca = gateField(ctx, last, 'commit_approval');
@@ -1237,7 +1290,7 @@ function ciFixCommit(ctx, s) {
     recLedger(ctx, id, 'ci-fix-grant', last, `attempt=${n} pr=${pr} commit_approval=${ca} content=${fp} via_delivery=${h}`);
   }
   deliveryFolder(ctx, id);
-  ctx.out(`run: git add -A\nrun: git commit -F .agents/local/deliver/${id}/ci-fix-${num}.msg\nthen: agent.sh deliver-step ${id} ci-push ${pr}\n`);
+  ctx.out(`${stageLines(ctx, id, split)}run: git commit -F .agents/local/deliver/${id}/ci-fix-${num}.msg\nthen: agent.sh deliver-step ${id} ci-push ${pr}\n`);
   return 0;
 }
 
@@ -1304,7 +1357,7 @@ export function deliverStep(ctx, id, step, prArg) {
   const stop = (/** @type {string} */ why) => fail(`delivery of ${id} stopped before ${step}: ${why}. Nothing was run. Prepare it again (agent.sh deliver-plan ${id}), relay the new summary and wait for the user's reply`);
   if (['ci-fix', 'ci-commit', 'ci-push', 'ci-merge'].includes(step)) return ciFixStep(ctx, id, step, prArg, sumFile);
   if (step === 'commit' || step === 'push') {
-    // A472 (issue 507): the commit step prints `git add -A`; a control-plane change the plan scope does not name, made after the summary, is refused here too
+    // A472 (issue 507): a control-plane change the plan scope does not name, made after the summary in a run worktree, is refused here too
     const changed = controlChanges(ctx, runDir(ctx, id));
     if (changed.length > 0) fail(controlChangeMessage(`delivery of ${id} stopped before ${step}`, changed));
   }
@@ -1340,12 +1393,29 @@ export function deliverStep(ctx, id, step, prArg) {
     if (!(par.status === 0 && sub(par.out) === v('head') && sub(git(ctx, ['log', '-1', '--format=%s']).out) === v('message'))) stop(`HEAD is not the one delivery commit on top of ${v('head')} (commit first; any other commit stops the chain)`);
     if (!commitMessageIsApproved(ctx, id, 'HEAD')) stop('the message of the delivery commit is not the approved COMMIT_MSG (the whole message counts, trailers included; commit with git commit -F, never by hand)');
   }
+  // A498: the commit is the paths the approved summary lists, nothing else (compared before the commit with the working tree, after it with the commit itself)
+  if (!ci && (` ${v('steps')} `).includes(' commit ')) {
+    const listed = summaryPaths(sl);
+    const td = v('task_done').split(' -> ');
+    const others = (/** @type {string[]} */ a, /** @type {string[]} */ b) => a.filter((p) => !b.includes(p) && !td.includes(p));
+    if (step === 'commit') {
+      const now = commitPaths(ctx, id);
+      const paths = now.rows.map((r) => r.path);
+      const diff = [...others(paths, listed.paths), ...others(listed.paths, paths)];
+      if (diff.length > 0) stop(`the changed paths are not the ones the approved summary lists: ${diff.slice(0, 5).join(', ')}`);
+      if (now.carried.map(carriedLine).join('\n') !== listed.carried.join('\n')) stop('the control-plane change this commit carries is not the one the approved summary lists');
+    } else {
+      if (!carriedConfigMatches(ctx, listed.carried, 'HEAD')) stop('the committed control-plane config does not match the approved summary');
+      const more = others(zNames(git(ctx, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', v('head'), 'HEAD']).out), listed.paths);
+      if (more.length > 0) stop(`the delivery commit holds paths the approved summary does not list: ${more.slice(0, 5).join(', ')} (it was not made with the printed lines of the commit step; take it back with git reset --soft HEAD^)`);
+    }
+  }
   // A163: the commit must hold the move of the task file to done/; a lead that skipped the printed task-source-done stops the chain
   const tdCheck = () => {
     const td = v('task_done');
     if (td === '') return;
     const to = td.replace(/.* -> /, ''); const from = td.replace(/ -> .*/, '');
-    if (!(existsSync(fsAt(ctx.root, to)) && !existsSync(fsAt(ctx.root, from)) && git(ctx, ['cat-file', '-e', `HEAD:${to}`]).status === 0)) stop(`the task file is not in ${to} in the delivery commit (run the task-source-done line of the commit step before git add -A)`);
+    if (!(existsSync(fsAt(ctx.root, to)) && !existsSync(fsAt(ctx.root, from)) && git(ctx, ['cat-file', '-e', `HEAD:${to}`]).status === 0)) stop(`the task file is not in ${to} in the delivery commit (run the task-source-done line of the commit step before its git add line)`);
   };
   const app = findApproval(ctx, id, step, v('content'), h) ?? noApp();
   if ((step === 'merge' || step === 'cleanup') && prArg === '') fail(`usage: agent.sh deliver-step ${id} ${step} <PR-NUMBER>`);
@@ -1357,7 +1427,7 @@ export function deliverStep(ctx, id, step, prArg) {
       deliveryFolder(ctx, id);
       ctx.out(`${TRAILER_SETTLED}\n`);
       if (v('task_done') !== '') ctx.out(`run: sh .agents/scripts/agent.sh task-source-done ${id}\n`);
-      ctx.out(`run: git add -A\nrun: git commit -F ${rel}/COMMIT_MSG\nthen: agent.sh deliver-step ${id} push\n`);
+      ctx.out(`${stageLines(ctx, id, commitPaths(ctx, id), v('task_done'))}run: git commit -F ${rel}/COMMIT_MSG\nthen: agent.sh deliver-step ${id} push\n`);
       return 0;
     case 'push': {
       tdCheck();

@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync as wf } from
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { A, DONE, TASKS_IN_TASKS, accepted, approveDelivery, commitDelivery, existsSync, fakeGh, fakeTool, g, gOk, hooks, pathWithoutPlatformTools, pushed, readFileSync, refused, run, say, verbs, joinPath } from './run6-lib.mjs';
+import { A, DONE, TASKS_IN_TASKS, accepted, approveDelivery, commitDelivery, existsSync, fakeGh, fakeTool, g, gOk, hooks, pathWithoutPlatformTools, pushed, readFileSync, refused, run, say, stageDelivery, verbs, joinPath } from './run6-lib.mjs';
 import { approveAsUser, project } from './legacy-lib.mjs';
 
 const S = (/** @type {string} */ d, /** @type {Record<string, string>} */ env, /** @type {string[]} */ ...a) => A(d, ['deliver-step', 'LC', ...a], { env });
@@ -82,7 +82,10 @@ test('the task file moves to done/ inside the delivery commit (one copy), the ch
   hooks(skipped);
   accepted(A(skipped, ['deliver-plan', 'LC'], { env: gh.env }), 'plan');
   approveDelivery(skipped);
-  gOk(skipped, 'add', '-A');
+  accepted(S(skipped, gh.env, 'commit'), 'commit');
+  const early = run(skipped, 'git', ['add', '-A', '--pathspec-from-file=.agents/local/deliver/LC/COMMIT_PATHS', '--pathspec-file-nul']);
+  assert.ok(early.status !== 0 && /tasks\/done\/LC\.md/.test(early.text), `the listed paths were staged without the move: ${early.text}`);
+  gOk(skipped, 'add', '-A', '--', '.', ':(exclude).agents');
   assert.equal(run(skipped, 'git', ['commit', '-qF', '.agents/local/deliver/LC/COMMIT_MSG']).status, 0);
   refused(S(skipped, gh.env, 'push'), 'push with the task file left in in-progress/', 'the task file is not in tasks/done/LC.md');
   pushed(skipped);
@@ -93,7 +96,7 @@ test('the task file moves to done/ inside the delivery commit (one copy), the ch
   assert.ok(!existsSync(`${d}/tasks/in-progress/LC.md`) && existsSync(`${d}/tasks/done/LC.md`), 'the task file is not only under done/');
   assert.match(read(d, 'tasks/done/LC.md'), /^\*\*Status:\*\* done$/m);
   assert.equal(accepted(A(d, ['task-source-done', 'LC']), 'second move').out, '', 'a second move printed something (not idempotent)');
-  gOk(d, 'add', '-A');
+  stageDelivery(d);
   assert.equal(run(d, 'git', ['commit', '-qF', '.agents/local/deliver/LC/COMMIT_MSG']).status, 0, 'the commit with the moved task file was blocked');
   assert.match(g(d, 'show', '--stat', '--format=', 'HEAD'), /LC\.md/);
   assert.equal(g(d, 'status', '--porcelain', '--untracked-files=all').split('\n').filter((l) => l !== '' && !/^.. \.agents\//.test(l)).length, 0, 'dirty after the commit');
@@ -345,7 +348,7 @@ test('A224 KNOWN LIMIT: a commit-msg hook that rewrites the message (a Change-Id
     const hd = tempDir('msg-hooks-');
     wf(`${hd}/commit-msg`, '#!/bin/sh\nprintf "\\nChange-Id: I0123456789abcdef\\n" >> "$1"\n', { mode: 0o755 });
     A(d, ['task-source-done', 'LC']);
-    gOk(d, 'add', '-A');
+    stageDelivery(d);
     gOk(d, '-c', `core.hooksPath=${hd}`, 'commit', '-qF', MSG);
     assert.match(g(d, 'log', '-1', '--format=%B'), /Change-Id: I0123456789abcdef/, 'the hook rewrote the message');
     const r = S(d, gh.env, 'push');

@@ -64,7 +64,6 @@ export const EXCEPT_SUBS = /** @type {Record<string, Record<string, string>>} */
     commit: 'the probe commit in that scratch repository: it exists to run the project\'s hook',
     push: 'the probe push from that scratch repository to its own bare remote',
   },
-  'proflinecli.mjs': { status: 'the local `git` wrapper sends `status` to hgit (the `a[0] === \'status\'` branch); the other subcommands are refs only' },
 });
 /** Single subcommands whose exception holds only for calls through these wrappers (the private proof repository's `gp`/`gps`): a raw `proc.run('git', [..., 'diff'])` in the same file is not covered. */
 export const EXCEPT_VIA = /** @type {Record<string, Record<string, string[]>>} */ ({ 'deliver.mjs': { diff: ['gp', 'gps'], log: ['gp', 'gps'] } });

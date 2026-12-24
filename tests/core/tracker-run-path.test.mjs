@@ -180,8 +180,11 @@ function toDone(dir, id, tools) {
   return pub;
 }
 
+/** Stage as the commit step printed it: the paths of the approved summary (A498). @param {string} dir @param {string} id */
+const stage = (dir, id) => G(dir, ['add', '-A', `--pathspec-from-file=.agents/local/deliver/${id}/COMMIT_PATHS`, '--pathspec-file-nul']);
+
 /**
- * The delivery chain of a DONE run on a platform where proofline merges: plan, the user's one reply, commit (git add -A and the approved message, as the lead runs it), push
+ * The delivery chain of a DONE run on a platform where proofline merges: plan, the user's one reply, commit (the listed paths and the approved message, as the lead runs it), push
  * (simulated), pr, merge and cleanup with the pull request PR. `view` sets what the platform shows of the pull request. @param {string} dir @param {string} id @param {Tools} tools
  * @param {(state: 'OPEN' | 'MERGED', head: string, branch: string) => void} view @param {(head: string, branch: string) => void} [beforeCleanup] what the platform merge left
  */
@@ -192,7 +195,7 @@ function deliver(dir, id, tools, view, beforeCleanup = () => {}) {
   const commit = M(dir, ['deliver-step', id, 'commit'], { tools });
   // a run whose source is its task file (A437) moves it to done/ first, as the commit step's line says
   if (commit.text.includes(`task-source-done ${id}`)) M(dir, ['task-source-done', id], { tools });
-  G(dir, ['add', '-A']);
+  stage(dir, id);
   G(dir, ['commit', '-qF', `.agents/local/deliver/${id}/COMMIT_MSG`]);
   M(dir, ['deliver-step', id, 'push'], { tools });
   const br = G(dir, ['branch', '--show-current']);
@@ -385,7 +388,7 @@ test('A427 (#431 AC-4): the CI comment that proofline merge posts after the deli
   say(dir, 'approve delivery', { time: newestRequest(dir, id) + 1 });
   S(dir, ['approve-pending', id]);
   M(dir, ['deliver-step', id, 'commit'], { tools });
-  G(dir, ['add', '-A']); G(dir, ['commit', '-qF', `.agents/local/deliver/${id}/COMMIT_MSG`]);
+  stage(dir, id); G(dir, ['commit', '-qF', `.agents/local/deliver/${id}/COMMIT_MSG`]);
   M(dir, ['deliver-step', id, 'push'], { tools });
   const br = G(dir, ['branch', '--show-current']);
   G(dir, ['update-ref', `refs/remotes/origin/${br}`, 'HEAD']);
@@ -496,7 +499,7 @@ test('github, a run in its own worktree, the user merges (a local origin): deliv
   say(main, 'approve delivery', { time: newestRequest(dir, 'GH-42') + 1 });
   S(dir, ['approve-pending', 'GH-42']);
   M(dir, ['deliver-step', 'GH-42', 'commit'], { tools });
-  G(dir, ['add', '-A']);
+  stage(dir, 'GH-42');
   G(dir, ['commit', '-qF', '.agents/local/deliver/GH-42/COMMIT_MSG']);
   M(dir, ['deliver-step', 'GH-42', 'push'], { tools });
   const br = G(dir, ['branch', '--show-current']);

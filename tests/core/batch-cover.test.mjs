@@ -206,7 +206,8 @@ test('main launcher covers and prints the worktree delivery commit from main cwd
   const cwd = JSON.parse(named);
   assert.equal(gOk(cwd, ['rev-parse', '--show-toplevel']), gOk(wt, ['rev-parse', '--show-toplevel']));
   const commands = step.out.split('\n').filter((line) => line.startsWith('run: ')).map((line) => line.slice(5));
-  assert.ok(commands.includes('git add -A'));
+  assert.ok(commands.includes('git add -f -A --pathspec-from-file=.agents/local/deliver/LC/COMMIT_PATHS --pathspec-file-nul'), step.out);
+  assert.ok(!commands.includes('git add -A'), 'the commit step stages everything');
   assert.ok(commands.includes('git commit -F .agents/local/deliver/LC/COMMIT_MSG'));
   for (const command of commands) {
     const result = sh(cwd, 'sh', ['-c', command]);

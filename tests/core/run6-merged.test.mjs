@@ -6,7 +6,7 @@ import { chmodSync, copyFileSync, mkdirSync, readdirSync, realpathSync, utimesSy
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { A, DONE, TASKS_IN_TASKS, accepted, approveDelivery, existsSync, fakeGh, fakeTool, g, gOk, hooks, readFileSync, refused, run, verbs, joinPath } from './run6-lib.mjs';
+import { A, DONE, TASKS_IN_TASKS, accepted, approveDelivery, existsSync, fakeGh, fakeTool, g, gOk, hooks, readFileSync, refused, run, stageDelivery, verbs, joinPath } from './run6-lib.mjs';
 import { project, scripts } from './legacy-lib.mjs';
 import { tmp, writeReport } from '../lib/harness.mjs';
 import { posix, shellMakes } from '../lib/winpath.mjs';
@@ -59,11 +59,14 @@ function bareOrigin(d, name = 'lo.git') {
 
 /** The delivery up to the pr step on a local origin (the hand-off to the user). @param {string} d @param {string} lo */
 function loChain(d, lo) {
+  // the recipe's own config edit (tasks.dir), committed as the user's control-plane commit under the run: the delivery leaves an uncommitted one out (A498), and the main tree
+  // would then stay dirty after the merge
+  if (g(d, 'status', '--porcelain', '--', '.agents/config.yaml') !== '') gOk(d, '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'chore: config', '--', '.agents/config.yaml');
   const plan = accepted(A(d, ['deliver-plan', 'LC']), 'deliver-plan on a local origin');
   approveDelivery(d);
   accepted(A(d, ['deliver-step', 'LC', 'commit']), 'commit');
   A(d, ['task-source-done', 'LC']);
-  gOk(d, 'add', '-A');
+  stageDelivery(d);
   assert.equal(run(d, 'git', ['commit', '-qF', '.agents/local/deliver/LC/COMMIT_MSG']).status, 0, 'the approved commit was blocked');
   accepted(A(d, ['deliver-step', 'LC', 'push']), 'push');
   gOk(d, 'push', '-q', 'origin', 'proofline/LC-lookup');

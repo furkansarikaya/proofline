@@ -1,6 +1,7 @@
 // @ts-check
 // Stage 4, package 4B: the end of a run: `terminate`, `cleanup` (with the removal of the run's worktree and the archive of its records) and
 // `archive_run`. File formats, messages and the order of the checks are those of agent.sh 0.0.47.
+import { COPIED } from './ctlcheck.mjs';
 import { hgit, populatedGitlinks } from './hgit.mjs';
 import { entryRecordPath } from './codexprofile.mjs';
 import { frictionReport } from './friction.mjs';
@@ -335,6 +336,8 @@ function cleanupWorktree(ctx, id, terminal, mergeProved = false, source = '', br
   if (sm.length > 0) { ctx.out(`note: the worktree ${p} is kept: it holds a checked out submodule (${sm[0]}), which is not inspected here\n`); return; }
   let extra = textLines(st.stdout.toString('latin1')).map((l) => l.slice(3)).filter((l) => !l.startsWith('.agents/runs/') && !l.startsWith('.agents/local/') && !list.includes(l));
   if (extra.length > 0) extra = extra.filter((q) => !sbBlockOnly(ctx, p, q, id));
+  // A498: the control plane's own copy of an untracked runtime settings file is not committed; while it equals the main tree's file it holds nothing of the user's
+  extra = extra.filter((q) => { if (!COPIED.includes(q)) return true; try { return !readFileSync(`${p}/${q}`).equals(readFileSync(`${main}/${q}`)); } catch { return true; } });
   // A395: the local task copy of THIS tracker-sourced run (isTaskCopy: in tasks.dir, named like the task, its recorded source the run's, ignored by start's own exclude
   // line) is the run's transcript of the issue, not work of the user's (it kept every merged tracker run's worktree before). Any other ignored file (an .env, notes, a
   // copy a `!` line un-ignores) still keeps the worktree. The copy is retired only once nothing else keeps it: removed when unchanged, else moved out first.

@@ -343,6 +343,7 @@ describe('AC-2: every config reader goes through the resolver; every key the cor
     'control-plane/agents/scripts/core/install.mjs': 'the installer writes and merges the project file of the root it installs (init and upgrade are refused in a run worktree)',
     'control-plane/agents/scripts/core/worktree.mjs': 'worktree.copy_files: compares the main tree\'s file with the worktree\'s and reads the main tree\'s (already the main tree\'s before A468)',
     'control-plane/agents/scripts/core/deliver.mjs': 'git hash-object / checkout of the main tree\'s tracked file after `doctor --apply-commands` (the main tree)',
+    'control-plane/agents/scripts/core/commitpaths.mjs': 'compares the delivery worktree\'s tracked config in status, HEAD, the index and commit trees using its repository-relative path, and reads that worktree\'s copy for the carried digest',
     'control-plane/agents/scripts/core/doctor.mjs': 'the throwaway probe repository; the root\'s own file only to report what is installed beside the FAIL of an unconfirmed worktree',
     'control-plane/agents/scripts/core/proflinecli.mjs': 'bin/proofline: the root\'s own file only as the "installed" presence test (values through configPath)',
     'adapters/claude/hooks/lib/context.mjs': 'the hook: the main tree\'s (mainRoot); the root\'s only as the "installed" presence check',

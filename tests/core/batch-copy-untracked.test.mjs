@@ -1,8 +1,8 @@
 // @ts-check
 // A389 (issue #376 AC-1, AC-2): the task file a run of a tracker-sourced task writes under tasks.dir (the copy `--batch-copy` starts from, or the import of a single
-// tracker task on stdin) stays on disk but is untracked AND ignored: `start` names it in the repository's info/exclude, so the delivery commit step (`git add -A`,
-// then `git commit`) never takes it. A task of a markdown-source project stays an ordinary file that git adds, as before. The delivery commit is the commit step's
-// own two commands (deliver.mjs prints `git add -A` and `git commit -F ...`), run here directly without the gates, which other tests drive.
+// tracker task on stdin) stays on disk but is untracked AND ignored: `start` names it in the repository's info/exclude, so the delivery commit (its paths
+// come from `git status`, A498) never takes it. A task of a markdown-source project stays an ordinary file that git adds, as before. The commit here is a plain
+// `git add -A` and `git commit`, the widest staging there is, without the gates, which other tests drive.
 import assert from 'node:assert/strict';
 import { chmodSync, cpSync, existsSync } from 'node:fs';
 import { after, test } from 'node:test';
@@ -46,7 +46,7 @@ function project(name) {
 /** The task file the run recorded (task_source.path). @param {string} dir @param {string} id */
 const taskPathOf = (dir, id) => (/^ {2}path: (.*)$/m.exec(readIf(`${dir}/.agents/runs/${id}/RUN.yaml`)) ?? [])[1] ?? '';
 const underTasks = (/** @type {string} */ out) => out.split('\n').filter((l) => l.includes('.agents/tasks/'));
-/** The delivery commit step: a product change, `git add -A`, `git commit` (hooks off: the gates are other tests' subject); returns its file list. @param {string} dir */
+/** A commit of everything git sees: a product change, `git add -A`, `git commit` (hooks off: the gates are other tests' subject); returns its file list. @param {string} dir */
 function deliveryCommit(dir) {
   put(`${dir}/src/lookup.js`, 'export const lookup = (k) => k ?? "default";\n');
   gOk(dir, ['add', '-A']);

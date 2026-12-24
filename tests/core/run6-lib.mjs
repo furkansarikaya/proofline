@@ -116,10 +116,18 @@ export function pushed(d) {
   accepted(A(d, ['approval-consume', 'LC', 'push', '', `refs/heads/${br}`]), 'approval-consume push');
 }
 
+/** Stage as the commit step (or ci-commit) printed it: exactly the listed paths, a control-plane change outside the plan scope unstaged (A498). @param {string} cwd */
+export function stageDelivery(cwd) {
+  const rel = '.agents/local/deliver/LC';
+  if (existsSync(`${cwd}/${rel}/UNSTAGE_PATHS`)) gOk(cwd, 'restore', '--staged', `--pathspec-from-file=${rel}/UNSTAGE_PATHS`, '--pathspec-file-nul');
+  if (existsSync(`${cwd}/${rel}/DELETE_PATHS`)) gOk(cwd, 'rm', '-q', '--cached', '--ignore-unmatch', `--pathspec-from-file=${rel}/DELETE_PATHS`, '--pathspec-file-nul');
+  if (existsSync(`${cwd}/${rel}/COMMIT_PATHS`)) gOk(cwd, 'add', '-f', '-A', `--pathspec-from-file=${rel}/COMMIT_PATHS`, '--pathspec-file-nul');
+}
+
 /** The commit step the lead runs: task-source-done, add, commit with the approved message. @param {string} d @param {string} [cwd] */
 export function commitDelivery(d, cwd = d) {
   A(cwd, ['task-source-done', 'LC']);
-  gOk(cwd, 'add', '-A');
+  stageDelivery(cwd);
   const r = run(cwd, 'git', ['commit', '-qF', '.agents/local/deliver/LC/COMMIT_MSG']);
   if (r.status !== 0) throw new Error(`the approved commit was blocked: ${r.text}`);
 }
