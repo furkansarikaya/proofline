@@ -99,6 +99,7 @@ export const BIN_ALLOW = /** @type {Record<string, Record<string, string>>} */ (
 export const DYN_BIN = /** @type {Record<string, string>} */ ({
   'adapters/index.mjs': 'the platform tool (gh or glab) found by the tool lookup',
   'commands/verify.mjs': 'the program of a configured verification command',
+  'deprestore.mjs': 'the restore program of the trusted ecosystem data (A495)',
   'discover.mjs': 'the program of a configured discovery command',
   'doctor.mjs': 'the version probes of the programs doctor reports on',
   'merge.mjs': 'the platform tool (gh or glab)',

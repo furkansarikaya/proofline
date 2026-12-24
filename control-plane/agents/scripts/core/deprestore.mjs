@@ -246,8 +246,10 @@ export function runRestore(ctx, id, need) {
     writeFileSync(path.join(dir, def.one('neutral_file')), `${def.one('neutral_text')}\n`);
     const env = { ...projectCommandEnv(ctx) };
     for (const [k, v] of def.env) env[k] = v.replace('{root}', () => ctx.root);
-    const run = ctx.io.restore ?? proc.run;
-    const r = run(def.one('program'), def.all('args').map((a) => a.replace('{file}', () => file)), { cwd: dir, env, input: '', timeoutMs: TIMEOUT_MS, killSignal: 'SIGKILL', group: true, guard: true, maxBuffer: MAX_OUTPUT });
+    const program = def.one('program');
+    const args = def.all('args').map((a) => a.replace('{file}', () => file));
+    /** @type {proc.ProcOptions} */ const options = { cwd: dir, env, input: '', timeoutMs: TIMEOUT_MS, killSignal: 'SIGKILL', group: true, guard: true, maxBuffer: MAX_OUTPUT };
+    const r = ctx.io.restore ? ctx.io.restore(program, args, options) : proc.run(program, args, options);
     if (r.timedOut) return { status: 'failed', found: 'timeout' };
     if (r.overflow) return { status: 'failed', found: 'output-too-large' };
     if (!r.started || r.status === 127) return { status: 'failed', found: 'program-not-available' };

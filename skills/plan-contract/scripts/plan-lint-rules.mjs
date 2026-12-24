@@ -85,7 +85,7 @@ export function dependencyItems(text, { eco, name, version }) {
       return stop(`\`${line.replace(/[^\x20-\x7e]+/g, '?').slice(0, 80)}\` is not <package>@<exact version> of ${eco}: the freeze restores exactly the packages the user approves, so write one package per line as '- <package>@<exact version> -- <criterion>' (no range, no floating version), or exactly 'none'`);
     }
     if (at <= 0) { unversioned.push(p.name); continue; }
-    const key = p.name.toLowerCase();
+    const key = p.name.replace(/[A-Z]/g, (c) => c.toLowerCase());
     if (packages.has(key) && packages.get(key)?.version !== p.version) return stop(`${p.name} is named in two versions; keep one`);
     packages.set(key, p);
   }
