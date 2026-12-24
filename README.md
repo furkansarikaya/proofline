@@ -9,7 +9,7 @@ proofline is for developers who let Claude Code or Codex change real code and wa
 With a plain session, "done" is the model's word. proofline makes it show why:
 
 - **No "done" without evidence.** A run cannot reach CODE_DONE until every required gate has passed for the current content, or you have explicitly waived it.
-- **The test fails first.** The implementer records RED, then GREEN evidence, and the gates reproduce it independently.
+- **The test fails first.** Gates reproduce RED and GREEN evidence and [measure test commands](docs/concepts/testing.md).
 - **Whoever wrote a change never reviews it.** Reviews, QA and security run in separate roles.
 - **Approvals come only from your own message.** The prompt hook records them; no agent can approve or waive for you. A design rationale or a waiver of a finding that was already there is kept for the project only when you add the word `standing` to the approval, and carried while its line, file and finding stay the same (`agent.sh standing` lists it; "revoke <rule>" removes it); a waived measured visual item is kept per page kind, only at a value no worse than the one you approved.
 - **Questions are asked in writing.** You type the reply ("Q1 c", "b", your own words); your words are stored as a quote; "reject" closes a batch request.

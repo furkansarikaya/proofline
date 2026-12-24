@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix (A493, #548 and #552 item 2). Bound recorded parallel test durations by measured wall time and available CPUs, use wall time for parallel suite budgets, and report missing per-test output options during plan validation and evidence submission.
+
 ## 0.0.309 — 2026-12-24
 
 - Fix (A492, issues #549 and #552 item 1). Refreeze retains eligible path-level RED and GREEN and explains which paths need new evidence. Dependency declarations accept an existing direct reference with a verified central package pin. A dependency-only amendment can keep the secret scan on the same tree.

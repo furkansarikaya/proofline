@@ -1,5 +1,7 @@
 # Gates, tiers, fix loop, waivers, approvals
 
+For commands marked parallel in trusted ecosystem data, the control plane bounds individual and aggregate test durations using measured wall time and available CPUs. Parallel suite budgets use measured command wall time. Plan validation names missing per-test reporter options for recognized commands. In measured runs, implementer DONE requires durations for plan-named tests outside automatic handoff recovery.
+
 ## Tier (D14)
 
 `agent.sh tier <ID>` computes the tier from the task-owned diff (`repository.base_sha` → working tree,

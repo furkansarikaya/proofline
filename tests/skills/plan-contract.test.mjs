@@ -613,3 +613,20 @@ test("standalone scope warning falls back when the classifier or ecosystem data 
       'scope: 16 code paths (0 content or document paths are not counted) exceed the STANDARD limit of 15 (this validator cannot read the ecosystem data and counts a generated file, which the freeze does not, A455)');
   }
 });
+
+test("plan validation names duration options for matching commands", () => {
+  const path = join(base, "duration-plan.md");
+  const task = join(base, "duration-task.md");
+  writeFileSync(task, TASK);
+  for (const [command, warns] of [
+    ["dotnet test", true],
+    ["dotnet test --output Detailed", false],
+    ['dotnet test --logger "console;verbosity=normal"', false],
+    ["unrelated test", false],
+  ]) {
+    writeFileSync(path, plan({ body: { ...BODY, "Verification commands": [`- \`${command}\``] } }));
+    const result = spawnSync(process.execPath, [script, path, task, "--repo", repo], { encoding: "utf8" });
+    assert.equal(result.stdout.includes("needs per-test durations"), warns, result.stdout);
+    if (warns) assert.match(result.stdout, /--output Detailed/);
+  }
+});

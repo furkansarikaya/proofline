@@ -708,6 +708,11 @@
           {"pattern": "/^passed (?<name>[^ ].*?) \\((?<duration>[0-9]{1,9})(?<unit>ms)\\)$/", "status": "passed", "runner": "microsoft.testing.platform", "source": "captured", "evidence": "dotnet-xunit3-mtp-pass-detailed"},
           {"pattern": "/^failed (\\(canceled\\) )?(?<name>[^ ].*?) \\([^()]*\\)$/", "status": "failed", "runner": "microsoft.testing.platform", "source": "captured", "evidence": "dotnet-xunit3-mtp-fail-call"}
         ],
+        "test_command": {
+          "command": "^dotnet[ \\t]+test(?=[ \\t]|$)(?:[^\\r\\n;&|<>`$\"']|\"[^\"\\r\\n`$]*\"|'[^'\\r\\n]*')*$",
+          "duration_option": "(?:^|[ \\t])(?:--output(?:=|[ \\t]+)Detailed|--logger(?:=|[ \\t]+)[\\\"']?console;verbosity=(?:normal|detailed)[\\\"']?)(?=[ \\t]|$)",
+          "parallel": true
+        },
         "per_test_hint": "VSTest: dotnet test --logger \"console;verbosity=normal\" prints \"Passed <test> [3 ms]\" per test; Microsoft.Testing.Platform: dotnet test --output Detailed prints \"passed <test> (8ms)\"",
         "exit_codes": {
           "no_tests": [

@@ -14,7 +14,7 @@ import { Config, configLines } from '../../control-plane/agents/scripts/core/con
 import { ledgerAppend } from '../../control-plane/agents/scripts/core/lock.mjs';
 import { DEFAULTS, KINDS, budgetCheck, budgetTable, doubleRun, durationsExceedWall, greenCommandRule, greenRecords, kindOf, parseDurations, planKinds, realRunner, testCmdPin, toleranceOf, withinTolerance } from '../../control-plane/agents/scripts/core/testmeasure.mjs';
 import { A, accepted, cached, codeKey, copyOf, gfail, must, plantGreen, project, refused, sha256, tmp, wclose, wev, wopen, worker } from '../lib/harness.mjs';
-import { supersededGreens } from '../../control-plane/agents/scripts/core/testmeasure.mjs';
+import { measureRun, supersededGreens } from '../../control-plane/agents/scripts/core/testmeasure.mjs';
 import { missingFindings } from '../../control-plane/agents/scripts/core/testreview.mjs';
 import { posix } from '../lib/winpath.mjs';
 import { setCmd } from './helper-lib.mjs';
@@ -831,4 +831,64 @@ test('GREEN requires a full verification entry or pinned test when install data 
   assert.equal(rule.allowed('npx playwright test'), false);
   assert.equal(rule.allowed(chain), true);
   assert.equal(rule.allowed(pinned), true);
+});
+
+test('parallel duration bound accepts overlap and rejects oversized tests and sums', () => {
+  const tol = { floorMs: 2000, ratio: 4 };
+  const wall = 27388;
+  assert.equal(durationsExceedWall(199423, wall, tol, 8, 16000), false);
+  assert.equal(durationsExceedWall(199423, wall, tol), true);
+  assert.equal(durationsExceedWall(199423, wall, tol, 8, 30000), true);
+  assert.equal(durationsExceedWall(230000, wall, tol, 8, 16000), true);
+});
+
+test('parallel suite budget charges command wall time once per kind', () => {
+  const command = 'fixture test';
+  const durations = Array.from({ length: 20 }, (_, index) => ({ name: `test ${index}`, ms: 9000, command }));
+  const names = durations.map(({ name }) => ({ name, kind: 'integration' }));
+  const parallelCommands = new Set([command]);
+  const result = (wall) => budgetCheck(durations, names, SHIPPED, new Map(), {
+    parallelCommands, walls: new Map([[command, wall]]),
+  });
+  assert.deepEqual(result(27388).findings, []);
+  assert.match(result(130000).findings[0], /BUDGET suite integration took 130000 ms/);
+});
+
+test('measured DONE names a missing plan test and the reporter option, then accepts recorded evidence', () => {
+  const command = 'dotnet test --output Detailed';
+  const named = '\n## Tests\n\n- AC-1: "lookup returns the stored value" — returns it (test_kind: unit)\n';
+  const { d, w } = seeded({ scaffold: { planExtra: named + verif(command), scopeNamed: 'Fixture.csproj' } });
+  accepted(green(d, command, 'test_durations: another test=1\n'), 'GREEN for another test');
+  wclose(d, w);
+  const report = 'reports/001-impl.md';
+  mkdirSync(path.join(d, '.agents/runs/LC/reports'), { recursive: true });
+  writeFileSync(path.join(d, '.agents/runs/LC', report), '# Implementation\n\nUpdated lookup.\n');
+  const submit = () => A(d, ['submit', 'LC', '--result', 'DONE', '--confidence', 'high', '--artifact', report], { role: 'implementer' });
+  const missing = submit();
+  refused(missing, 'DONE without the named duration', 'DONE needs recorded GREEN durations for "lookup returns the stored value"');
+  assert.match(missing.text, /--output Detailed/);
+  const window = wopen(d);
+  accepted(green(d, command, 'test_durations: lookup returns the stored value=1\n'), 'GREEN from the test output');
+  wclose(d, window);
+  accepted(submit(), 'DONE with the named duration');
+});
+
+test('measurement uses the recorded command for both parallel bounds and opt-in suite time', () => {
+  const parallel = 'dotnet test --output Detailed';
+  const explicit = 'dotnet test --output Detailed --filter OptIn';
+  const planExtra = verif(parallel).trimEnd() + `\n- \`${explicit}\`\n`;
+  const { d, w } = seeded({ scaffold: { planExtra: '\n' + planExtra } });
+  accepted(green(d, parallel, 'test_durations: ordinary=1000\n'), 'ordinary GREEN');
+  accepted(green(d, explicit, 'test_durations: opt-in=16000\n'), 'opt-in GREEN');
+  wclose(d, w);
+  const ctx = new Context({ env: {}, cwd: d, stdout: { write: () => true }, stderr: { write: () => true }, scriptPath: `${d}/.agents/scripts/agent.sh` }, `${d}/.agents/scripts/agent.sh`);
+  const result = measureRun(ctx, 'LC', {
+    runner: (command) => ({ status: 0, ms: command === parallel ? 1000 : 16000 }),
+  });
+  assert.deepEqual(result.ran, [parallel, explicit]);
+  assert.deepEqual(result.durationBlocks, []);
+  assert.equal(result.budgetFindings.some((finding) => finding.startsWith('BUDGET suite')), false);
+  const invented = measureRun(ctx, 'LC', { runner: () => ({ status: 0, ms: 1000 }) });
+  assert.equal(invented.durationBlocks.length, 1);
+  assert.ok(invented.durationBlocks[0].includes(explicit));
 });

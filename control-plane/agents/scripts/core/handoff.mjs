@@ -16,7 +16,7 @@ import { findApproval } from './approvals.mjs';
 import { consumeApproval, requireOpenRun } from './approve.mjs';
 import { dbGuardCheck } from './dbguard.mjs';
 import { hashFile, knowledgeBaseNow } from './fingerprint.mjs';
-import { approvedMeasureTargets, evidenceRepairCovers } from './evidencerepair.mjs';
+import { approvedMeasureTargets, evidenceRepairCovers, perTestHintText } from './evidencerepair.mjs';
 import { planTestsWithoutDurationOf } from './testreview.mjs';
 import { ensurePlanningWindow } from './planningattest.mjs';
 import { settleSpecialists } from './specialists.mjs';
@@ -325,7 +325,7 @@ function testMeasureAtImplemented(ctx, id, patch) {
     const texts = patchManifest(ctx, runDir(ctx, id)).map((l) => l.slice(0, l.indexOf('|'))).filter((p) => p !== '').map((p) => asciiLower(fileText(ctx, fsAt(ctx.root, p)) ?? ''));
     const absent = lacking.filter((n) => !texts.some((t) => t.includes(n)));
     const wrongWording = absent.length > 0 ? ` NOTE: ${absent.map((n) => `"${n}"`).join(', ')} is not found as text in the files this task changed. If re-recording GREEN with the project test command (or a plan-listed command) still produces no duration for ${absent.length === 1 ? 'this name' : 'these names'}, the plan wording is probably wrong (a ## Tests bullet must start with the quoted test name, as the test file titles it, before the dash; a code span or a sentence is not a name). Remedy, from IMPLEMENTING: write amendments/<NNN>.md, edit PLAN.md so the bullet quotes the real test title, run agent.sh refreeze ${id} <NNN>.md; the new plan hash voids the worker evidence, so record RED and GREEN again, then IMPLEMENTED (only an amendment that just adds existing test files to ## Sibling tests keeps the earlier records, A403). The GREEN rerun applies only after a REVIEW_TESTS failure` : '';
-    if (lacking.length > 0) fail(`IMPLEMENTED blocked: the plan names ${lacking.map((n) => `"${n}"`).join(', ')} and no recorded GREEN duration matches. Back to the implementer: re-run the plan-listed Verification command (or the project test command) and re-record GREEN with the duration of EVERY plan-named test read from the real output (agent.sh worker-evidence ${id} GREEN pass), then record IMPLEMENTED again. In a fix round for a REVIEW_TESTS finding of exactly this kind, with the tree unchanged, agent.sh worker-evidence ${id} GREEN rerun does the re-recording (the control plane runs the plan-listed commands and reads the durations itself)${wrongWording}`);
+    if (lacking.length > 0) fail(`IMPLEMENTED blocked: the plan names ${lacking.map((n) => `"${n}"`).join(', ')} and no recorded GREEN duration matches. Back to the implementer: re-run the plan-listed Verification command (or the project test command) and re-record GREEN with the duration of EVERY plan-named test read from the real output (agent.sh worker-evidence ${id} GREEN pass), then record IMPLEMENTED again. ${perTestHintText(ctx)}. In a fix round for a REVIEW_TESTS finding of exactly this kind, with the tree unchanged, agent.sh worker-evidence ${id} GREEN rerun does the re-recording (the control plane runs the plan-listed commands and reads the durations itself)${wrongWording}`);
   }
   const m = measureRun(ctx, id, { runner: realRunner(ctx, verifyCommandTimeout(ctx.config())), controlGreen, reuseClean: true });
   for (const c of m.stableKept) ctx.err(`note: not run twice again: \`${c}\` was run twice cleanly earlier in this run and nothing but prose documents changed since (A419)\n`);

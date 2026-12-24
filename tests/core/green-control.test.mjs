@@ -45,6 +45,12 @@ const greens = (/** @type {string} */ d) => readdirSync(path.join(d, '.agents/ru
 
 test('B9: a plan test missing from the implementer GREEN no longer refuses IMPLEMENTED: the control plane runs the command and records both durations under the plan names', () => {
   const d = ready('ok');
+  const report = 'reports/001-impl.md';
+  mkdirSync(path.join(d, '.agents/runs/LC/reports'), { recursive: true });
+  writeFileSync(path.join(d, '.agents/runs/LC', report), '# Implementation\n\nUpdated lookup.\n');
+  accepted(A(d, ['submit', 'LC', '--result', 'DONE', '--confidence', 'high', '--artifact', report], {
+    role: 'implementer',
+  }), 'DONE leaves the recoverable duration to the handoff');
   accepted(A(d, ['handoff', 'LC', 'IMPLEMENTED']), 'IMPLEMENTED');
   const own = greens(d).filter((g) => /^role: "lead"/m.test(g));
   assert.equal(own.length, 1, 'one GREEN record made by the control plane');
