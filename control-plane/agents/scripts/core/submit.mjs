@@ -20,7 +20,7 @@ import { languageFailText, languageScanFiles } from './language.mjs';
 import { justificationOk, oneLine, readStdin } from './lifeutil.mjs';
 import { evidenceExemptNotes, pipelineClass, riskFocusRole } from './signals.mjs';
 import { recordText } from './record.mjs';
-import { fileText, gateField, gatesEnforced, ledgerRows, textLines } from './records.mjs';
+import { authorizedPath, fileText, gateField, gatesEnforced, ledgerRows, planScope, textLines } from './records.mjs';
 import { NOT_MUTATED_EVIDENCE, NOT_MUTATED_TEXT, carriedWaiversForRows, gatesDir, taskPatchFingerprint, testReviewClock, testReviewMinutesCap } from './gates.mjs';
 import { readMutationSlots, spentMutationSlots } from './testreviewresults.mjs';
 import { narrowClaimsDispatched, reviewMinutesUsed } from './testreviewbudget.mjs';
@@ -35,6 +35,7 @@ import * as proc from './proc.mjs';
 import { inside, notRunRelative, posixForm, reportNamesAgent } from './pathin.mjs';
 import { requireRun, runDir } from './runs.mjs';
 import { inKnowledgeScope } from './scope.mjs';
+import { DRIFT_TEXT } from './contractdocs.mjs';
 import { now } from './clock.mjs';
 import { missingFindings, planTestsWithoutDurationOf } from './testreview.mjs';
 import { unapprovedClearings } from './exceptionsapproval.mjs';
@@ -471,12 +472,21 @@ export function submitResult(ctx, id, args) {
       if (nm.err !== '') submitFail(`findings.json of the tests review is not valid: ${nm.err}`);
       if (nm.row !== '') rows.push(nm.row);
     }
-    // A171: design-sync drift in a knowledge-scope document is information before the knowledge step
+    // A171: design-sync drift in a knowledge-scope document is information before the knowledge step; A497 (issue 550): not in a document of the plan scope, which the implementer
+    // changed and the gates bind: the knowledge step cannot correct it, so the drift blocks here and goes to a fix round
     if (role === 'verifier' && rows.length > 0) {
+      const sc = planScope(ctx, runDir(ctx, id));
       rows = rows.map((r) => {
         const c = r.split('|');
         const kp = (c[1] ?? '').replace(/:[^]*$/, '');
-        if (r.startsWith('blocking|') && r.includes('design-sync drift') && inKnowledgeScope(ctx, kp)) return `info|${c[1]}|KNOWLEDGE_DRIFT: ${c[2]}|${c.slice(3).join('|')}`;
+        if (sc.ok && authorizedPath(sc.rows, kp)) {
+          if (r.startsWith('info|') && DRIFT_TEXT.test(c[2] ?? '')) submitFail(`design-sync drift in ${kp} blocks (A497): the document is in the plan scope, so the knowledge step cannot correct it. Submit the row as blocking|${c[1]}|D-<n>: design-sync drift: <claim>|<search>, with design-sync: FAIL and Verdict: FAIL in VERIFY.md; the fix round corrects the document`);
+          return r;
+        }
+        const known = inKnowledgeScope(ctx, kp);
+        if (r.startsWith('info|') && !known && /KNOWLEDGE_DRIFT/i.test(c[2] ?? '')) submitFail(`a KNOWLEDGE_DRIFT row names the document that is wrong, as <doc>:<line>; '${c[1]}' is no knowledge-scope document (A497). Put the code location into the last column`);
+        // review round 1 of issue 550: an info row without the prefix is the same drift, so knowledge-done sees it
+        if (known && (r.startsWith('blocking|') ? r.includes('design-sync drift') : DRIFT_TEXT.test(c[2] ?? '') && !(c[2] ?? '').startsWith('KNOWLEDGE_DRIFT: '))) return `info|${c[1]}|KNOWLEDGE_DRIFT: ${c[2]}|${c.slice(3).join('|')}`;
         return r;
       });
     }

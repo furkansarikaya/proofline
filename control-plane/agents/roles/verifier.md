@@ -31,9 +31,9 @@
 4. When a configured design document exists (`design_docs.*`), the class is not TRIVIAL and the task-owned diff
    touches something a design document names, follow .agents/skills/design-sync/SKILL.md in team mode and write
    `design/SYNC.md`; its drift findings join this result, except drift in a knowledge-scope document (DESIGN.md and the
-   other `design_docs.*` documents, the wiki, ADRs): that is `info` information for the knowledge step (A171), written as the
+   other `design_docs.*` documents, the wiki, ADRs) outside the PLAN scope: that is `info` for the knowledge step (A171), written as the
    row `info|<doc>:<line>|KNOWLEDGE_DRIFT: D-<n>: design-sync drift: <claim>|<search>` and recorded `design-sync: PASS
-   (knowledge-scope drift: <n> handed to the knowledge step)`; `agent.sh submit` makes a blocking row of that kind `info` itself. Otherwise record `design-sync: SKIPPED (<reason>)`
+   (knowledge-scope drift: <n> handed to the knowledge step)`; `agent.sh submit` makes a blocking row of that kind `info` itself. In a PLAN scope document drift is `blocking`, `design-sync: FAIL` (A497). Otherwise record `design-sync: SKIPPED (<reason>)`
    and write no `design/SYNC.md`. With design surfaces (`design_docs.design` as a mapping)
    run design-sync once per touched UI file with `--file <path>`: it checks that file's surface document and the shared one.
 5. Apply the gate rule, compute the sha256 of `VERIFY.md`, return the result. Stop.

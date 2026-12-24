@@ -8,19 +8,20 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { fail } from './errors.mjs';
 import { latin1Buf, fsAt } from './wirebytes.mjs';
 import { forgetFiles, requireLead } from './approve.mjs';
+import { boundContract, contractProblem, DRIFT_TEXT } from './contractdocs.mjs';
 import { hashFile } from './fingerprint.mjs';
-import { taskOwnedPaths } from './gates.mjs';
+import { currentGateRecord, findingRows, movedPlanPaths, taskOwnedPaths } from './gates.mjs';
 import { verifySeal } from './ledger.mjs';
 import { localTaskSourceRun, setRunValue } from './lifecycle.mjs';
 import { justificationOk, led, must, need, quietly } from './lifeutil.mjs';
 import { git, untrackedPaths } from './git.mjs';
 import { isFile, skillFile, skillMissingNote, skillScript, skillShown, skillsHome } from './paths.mjs';
 import * as proc from './proc.mjs';
-import { fileText, sectionKeyPresent, sectionValue, textLines, gatesEnforced } from './records.mjs';
+import { authorizedPath, fileText, planScope, sectionKeyPresent, sectionValue, textLines, gatesEnforced } from './records.mjs';
 import { knownControlArtifact, requireRun, runDir } from './runs.mjs';
 import { designDocPaths, inKnowledgeScope } from './scope.mjs';
 import { knowledgeDrift, scanKnowledgeSecrets } from './commands/runcmds.mjs';
-import { freshness, knowledgeOwnedPaths } from './commands/verify.mjs';
+import { freshness, knowledgeOwnedPaths, planDocWay } from './commands/verify.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 
@@ -66,10 +67,52 @@ export function knowledgeNaSignal(ctx, id) {
   return '';
 }
 
-/** `require_no_knowledge_drift ID WHAT` @param {Context} ctx @param {string} id @param {string} what */
+/**
+ * The design-sync drift that is still there at the knowledge step (A171, A497), once per document line: what design-sync shows again, and the drift rows of the VERIFY record in a
+ * knowledge document this step has not changed (the verifier also finds drift by hand, which design-sync cannot check again). `plan`: in a document of the plan scope of a CODE_DONE run,
+ * which the gates bind, so this step cannot correct it and nobody waived it; `later`: in a design contract outside the plan scope, which this step may not change either, so it becomes an
+ * open follow-up; `open`: the rest, this step's to correct. @param {Context} ctx @param {string} id @returns {{ plan: string[], open: string[], later: string[] }}
+ */
+function driftLeft(ctx, id) {
+  const dir = runDir(ctx, id);
+  const docOf = (/** @type {string} */ loc) => loc.replace(/:[^]*$/, '');
+  const shown = knowledgeDrift(ctx, id).map((text) => ({ at: text.replace(/ -> [^]*$/, ''), text }));
+  const sc = planScope(ctx, dir);
+  if (sectionValue(ctx, dir, 'execution', 'state') !== 'CODE_DONE' || !sc.ok) return { plan: [], open: shown.map((x) => x.text), later: [] };
+  const rec = currentGateRecord(ctx, dir, id, 'VERIFY', '-');
+  const inPlan = (/** @type {{ at: string }} */ x) => authorizedPath(sc.rows, docOf(x.at));
+  const inContract = (/** @type {{ at: string }} */ x) => boundContract(ctx, dir, docOf(x.at));
+  // the location is a column of its own: a document name may hold blanks (review round 1)
+  const noted = (rec === '' ? [] : findingRows(ctx, rec)).map((r) => r.split('|')).filter((c) => c[1] === 'info' && DRIFT_TEXT.test(c[3] ?? '')).map((c) => ({ at: (c[2] ?? '').trim(), text: `${(c[2] ?? '').trim()} ${c[3]}` }))
+    .filter((x) => (inPlan(x) || inKnowledgeScope(ctx, docOf(x.at))) && !shown.some((y) => y.at === x.at));
+  const changed = noted.length === 0 ? [] : knowledgeOwnedPaths(ctx, id);
+  const rows = [...shown, ...noted.filter((x) => inPlan(x) || inContract(x) || !changed.includes(docOf(x.at)))];
+  const texts = (/** @type {(x: { at: string }) => boolean} */ f) => rows.filter(f).map((x) => x.text);
+  return { plan: texts(inPlan), later: texts((x) => !inPlan(x) && inContract(x)), open: texts((x) => !inPlan(x) && !inContract(x)) };
+}
+
+/**
+ * What stands between a run and the end of its knowledge step: `plan`, a problem of a plan-scope document or of a design contract with its way out (A497), and `open`, the drift this step
+ * corrects (at most five lines); '' when there is none. `later`: the drift that stays as an open follow-up and stops nothing. Read by `next` and `knowledge-done`, so the two never differ.
+ * @param {Context} ctx @param {string} id @returns {{ plan: string, open: string, later: string[] }}
+ */
+export function knowledgeProblems(ctx, id) {
+  const dir = runDir(ctx, id);
+  const moved = movedPlanPaths(ctx, dir);
+  if (moved.length > 0) return { plan: `the reviewed text of ${moved.join(', ')} was changed after CODE_DONE; it is in the plan scope, so the gates no longer pass (A497). Put its text back as the gates passed it (lines added at the end of a markdown document may stay). A correction then goes into a fix round of this run: ${planDocWay(id, moved.join(','))}; or into a follow-up task that the completion report names`, open: '', later: [] };
+  const contract = contractProblem(ctx, id, dir);
+  if (contract !== '') return { plan: contract, open: '', later: [] };
+  const { plan, open, later } = driftLeft(ctx, id);
+  const docs = [...new Set(plan.map((x) => x.replace(/:[^]*$/, '')))].join(',');
+  return { plan: plan.length === 0 ? '' : `design-sync drift is recorded in a document of the plan scope (${plan.slice(0, 5).join(';')}); the knowledge step cannot correct it (A497). Run ${planDocWay(id, docs)}`, open: open.slice(0, 5).join(';'), later };
+}
+
+/** `require_no_knowledge_drift ID WHAT` @param {Context} ctx @param {string} id @param {string} what @returns {string[]} the drift that stays as an open follow-up */
 export function requireNoKnowledgeDrift(ctx, id, what) {
-  const rnk = knowledgeDrift(ctx, id).slice(0, 5).join(';');
+  const { plan, open: rnk, later } = knowledgeProblems(ctx, id);
+  if (plan !== '') fail(`${what}: ${plan}`);
   if (rnk !== '') fail(`${what}: design-sync drift in knowledge-scope documents is still there (${rnk}); the knowledge step must fix it (update the document or the code claim), then 'agent.sh knowledge-done ${id}'. No waiver or scope change applies to these documents`);
+  return later;
 }
 
 /** `wiki_lint_run ID PATHS` (A200): the llm-wiki lint of every wiki folder the knowledge step changed. @param {Context} ctx @param {string[]} owned */
@@ -153,7 +196,8 @@ export function knowledgeDoneCommand(ctx, args) {
     if (sig !== '') fail(`not_applicable refused: ${sig}.${batchRun ? ` This run is in the approved batch: nothing is asked here; run agent.sh knowledge-done ${id} (no reason, no page): the safe default records a suggestion to the user in the report and the batch goes on.` : ''} Run the knowledge step instead: a one-page note under docs/wiki/ is enough and does not change the tier or any gate (knowledge files the plan does not name are not task output); then 'agent.sh knowledge-done ${id}'`);
   }
   verifySeal(ctx, id, dir);
-  requireNoKnowledgeDrift(ctx, id, 'knowledge-done blocked');
+  ctx.fpMode = 'refresh';
+  const later = requireNoKnowledgeDrift(ctx, id, 'knowledge-done blocked');
   if (!term && state === 'KNOWLEDGE_DONE') {
     const own = knowledgeOwnedPaths(ctx, id);
     if (own.length === 0 && reason !== '') fail('a reason is only for not_applicable, or for a step that opened more than one new page (A326)');
@@ -202,6 +246,7 @@ export function knowledgeDoneCommand(ctx, args) {
   const shown = gatesEnforced(ctx, dir) ? suggestions : []; // without gates there is no knowledge-done row, so no row that could start the list: none is written
   if (tookDefault && gatesEnforced(ctx, dir)) led(ctx, id, 'knowledge-default', '-', '-', 'A291'); // only this path writes it: the report and batch-status key on it
   for (const t of shown) led(ctx, id, 'knowledge-suggestion', '-', '-', t);
+  if (gatesEnforced(ctx, dir)) for (const t of later) { led(ctx, id, 'knowledge-followup', '-', '-', plainLine(t)); ctx.out(`open follow-up recorded for the completion report (A497): ${plainLine(t)}\n`); }
   if (batchRun || existsSync(`${bdOf(ctx)}/suggestions.tsv`)) recordSuggestions(ctx, id, shown); // any mode replaces the task's rows
   ctx.out(`knowledge state recorded: ${id} ${state}\n`);
   return 0;

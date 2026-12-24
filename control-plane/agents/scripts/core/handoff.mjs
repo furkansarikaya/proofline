@@ -15,6 +15,7 @@ import { ProoflineError, fail } from './errors.mjs';
 import { findApproval } from './approvals.mjs';
 import { consumeApproval, requireOpenRun } from './approve.mjs';
 import { dbGuardCheck } from './dbguard.mjs';
+import { contractProblem } from './contractdocs.mjs';
 import { hashFile, knowledgeBaseNow } from './fingerprint.mjs';
 import { approvedMeasureTargets, evidenceRepairCovers, perTestHintText } from './evidencerepair.mjs';
 import { planTestsWithoutDurationOf } from './testreview.mjs';
@@ -596,6 +597,7 @@ export function recordHandoff(ctx, id, phase, reReview = false) {
       dbGuardCheck(ctx, id);
       verifyRunLanguage(ctx, id);
       must(verifyKnowledgeScope(ctx, id));
+      { const why = contractProblem(ctx, id, dir); if (why !== '') fail(`DONE blocked: ${why}`); }   // A497
       scanKnowledgeSecrets(ctx, id);
       verifyLifecycleGates(ctx, id);
       if (sectionKeyPresent(ctx, dir, 'completion_report', 'required')) {

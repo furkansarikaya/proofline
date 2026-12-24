@@ -53,7 +53,7 @@ Standalone final message in the user's language: mode, documents changed, eviden
 
 ## Team mode
 
-Dispatched by the lead. Read only the assignment, TASK.md, EVIDENCE.md and the repo. Write drafts of the changed documents under `design/docs/<path>` in the run folder; the lead applies them in the knowledge step when the path is under `knowledge_scope_root`. A document outside that scope is planned in the PLAN scope before freeze, and the implementer edits it. Return `RESULT: DONE | BLOCKED | NEEDS_INPUT` with the report as `ARTIFACT`; a claim you could not prove is an `info` row `architect-<n>`.
+Dispatched by the lead. Read only the assignment, TASK.md, EVIDENCE.md and the repo. Write drafts of the changed documents under `design/docs/<path>` in the run folder; the lead applies them in the knowledge step when the path is under `knowledge_scope_root`. An existing design contract the task changes (`design_docs` architecture, data_model, api; files under `docs/design/` except the UI design documents) goes into the PLAN `## Scope` and the implementer writes it; the knowledge step only creates a missing one or adds lines at its end (A497). A document outside that scope is planned in the PLAN scope before freeze, and the implementer edits it. Return `RESULT: DONE | BLOCKED | NEEDS_INPUT` with the report as `ARTIFACT`; a claim you could not prove is an `info` row `architect-<n>`.
 
 <!-- proofline:shared-rules:begin v1 -->
 ## Shared rules (proofline)

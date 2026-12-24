@@ -27,7 +27,7 @@ this `SKILL.md`.
    judgement, never by looking at production data. `destructive`/`unknown` output means destructive. The
    kinds and the rules behind them are in [MIGRATION.md](references/MIGRATION.md#1-classification).
 2. **Destructive means CRITICAL and a stop; the stop says how much data is at risk.** The PLAN `## Data` text of a destructive plan has a `rows:` line (the count of rows holding a value in the affected column, from seed files and fixtures, "live database not inspected"), which the destructive approval question repeats.
-   **Destructive means CRITICAL and a stop.** Any destructive step in any phase, a `deferred` one included
+   Any destructive step in any phase, a `deferred` one included
    (the drop of an expand/contract plan is still the plan's destructive step): the plan's first line is
    `destructive: yes`, the task class is raised to CRITICAL (state it in the findings table), and the skill
    stops with NEEDS_INPUT asking the user to approve the destructive steps by id (in the one round that also carries any engine or evidence gap). It never returns DONE for a
@@ -39,7 +39,7 @@ this `SKILL.md`.
 3a. **The real engine, proven.** Discover the database engine and the migration tool from the repository
    ([MODEL.md](references/MODEL.md#1-engine-discovery)) and cite the evidence. Lock and transaction notes
    follow that engine ([LOCKS.md](references/LOCKS.md)). Conflicting or missing evidence is a question in the
-   single NEEDS_INPUT round (with the destructive-approval question, rule 2), never a guess.
+   single NEEDS_INPUT round (rule 2), never a guess.
 4. **Expand before contract.** Readers and writers of the old shape keep working at every step: add, backfill,
    switch, then remove. A step that breaks running code (rename, drop, type change, NOT NULL) only comes after
    the switch, or the plan says why the switch is unnecessary.
@@ -48,8 +48,9 @@ this `SKILL.md`.
    destructive step is never `reversible: yes`.
 6. **Backfill is batched, idempotent, resumable.** Bounded batches by key range, a predicate that skips done
    rows, a resume point; never one statement over a large table ([MIGRATION.md](references/MIGRATION.md#3-backfill)).
-7. **Durable docs only by proposal.** Inside a run this skill never writes `docs/design/DATA_MODEL.md`; it
-   proposes the change in `## Proposed DATA_MODEL.md changes` for the knowledge step.
+7. **Durable docs only by proposal.** In a run this skill never writes `docs/design/DATA_MODEL.md`; it
+   proposes the change in `## Proposed DATA_MODEL.md changes` for the implementer
+   (existing file: in PLAN `## Scope`) or the knowledge step (missing file, added lines).
 
 ## Modes
 

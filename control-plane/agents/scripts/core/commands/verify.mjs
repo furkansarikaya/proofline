@@ -9,10 +9,11 @@ import { statSync } from 'node:fs';
 import * as proc from '../proc.mjs';
 import { bytes } from '../config.mjs';
 import { ProoflineError, fail, unsupported } from '../errors.mjs';
-import { baselineFingerprint, hashFile, knowledgeGatedPrefix, pathFingerprint } from '../fingerprint.mjs';
+import { baselineFingerprint, hashFile, knowledgeGated, knowledgeGatedPrefix, pathFingerprint } from '../fingerprint.mjs';
 import { createHash } from 'node:crypto';
 import { cQuote, git, isAncestor, sortUnique, trackedPaths, untrackedPaths, zNames } from '../git.mjs';
-import { verifyLifecycleGates, taskPatchFingerprint } from '../gates.mjs';
+import { asAtStart, contractKept, contractWay, boundContract } from '../contractdocs.mjs';
+import { passedHash, verifyLifecycleGates, taskPatchFingerprint } from '../gates.mjs';
 import { boundNames, listNames } from '../ledger.mjs';
 import {
   baseMovedControlOnly, baseMovedLines, baseMovedOffenders, enforceTaskBranch, headOrBridge, ledgerIf, localTaskSource, setRunValue,
@@ -245,6 +246,32 @@ export function verifyKnowledgeScope(ctx, id) {
   }
   ctx.out(`knowledge scope verified: ${id}\n`);
   return 0;
+}
+
+/** A497: where the fix of reviewed text goes. @param {string} id @param {string} docs */
+export const planDocWay = (id, docs) => `agent.sh amend ${id} with fix_scope ${docs} (the implementer corrects it and the gates run again)`;
+
+/**
+ * A497 (issue 550 AC-1): why the knowledge step may not make a write to REL, '' when it may. A path of the plan scope is part of the patch the gates passed: the step may only add lines
+ * after the reviewed text of a recorded document (A424) or put the passed content back. An existing design contract outside the plan scope is not this step's to change either
+ * (contractdocs.mjs). NEXT is the file's content after the write, 'append' for a write that only adds at its end, null when it cannot be told.
+ * Read by the PreToolUse hook, before the write. @param {Context} ctx @param {string} id @param {string} rel @param {Buffer | 'append' | null} next
+ */
+export function knowledgeEditRefusal(ctx, id, rel, next) {
+  const dir = runDir(ctx, id);
+  if (sectionValue(ctx, dir, 'execution', 'state') !== 'CODE_DONE' || !gatesEnforced(ctx, dir)) return '';
+  const sc = planScope(ctx, dir);
+  if (!sc.ok) return '';
+  if (!authorizedPath(sc.rows, rel)) {
+    if (!boundContract(ctx, dir, rel) || contractKept(ctx, dir, rel, next)) return '';
+    return `${rel} is a design contract that reviewers check the code against and the plan scope does not name it, so a change here would go unreviewed (A497). The knowledge step may only add lines at the end of such a markdown document (Edit or Write that keeps its text, or a shell >>). A correction goes into this run: ${contractWay(id, rel)}`;
+  }
+  if (Buffer.isBuffer(next)) {   // the content the gates passed may always be put back (a text without a last line end, a file that is no markdown)
+    const was = passedHash(ctx, dir, rel);
+    if (was !== null && (was === '' ? asAtStart(ctx, dir, rel, next) : was === createHash('sha256').update(next).digest('hex'))) return '';
+  }
+  if (next !== null && knowledgeGated(ctx, dir, rel, next === 'append' ? undefined : next) !== null) return '';
+  return `${rel} is in the plan scope, so its text was reviewed as part of the patch and a change here makes the gates not pass (A497). The knowledge step may only add lines at the end of such a markdown document (Edit or Write that keeps the reviewed text, or a shell >>). A fix of the reviewed text goes into a fix round of this run: ${planDocWay(id, rel)}; or into a follow-up task that the completion report names`;
 }
 
 // ---- freshness -------------------------------------------------------------------------------------------------------------------
