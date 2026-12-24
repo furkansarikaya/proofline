@@ -113,7 +113,7 @@ and:
 | gate PASS, CONFIDENCE high/medium | gate record `pass` |
 | gate PASS, CONFIDENCE low | gate record `pass_low` (does not satisfy the gate) |
 | gate FAIL | gate record `fail` with findings and `fix_scope` (the bounded fix contract) |
-| BLOCKED | no gate; the lead resolves it or terminates the run BLOCKED |
+| BLOCKED | no gate; the lead resolves it or terminates the run BLOCKED. An implementer's `--reason` opens with `out of scope:`, `dependency:`, `plan:` or `environment:` and names the blocker; `submit` refuses unfinished work as BLOCKED (A496) |
 | NEEDS_INPUT | `questions/NNN.md` (verbatim) and `execution.awaiting_input: true` |
 | DONE | stored only |
 
@@ -143,7 +143,7 @@ QUESTIONS:
 One round (C-14): a role gathers every open question first and returns them together, numbered, in one
 NEEDS_INPUT result. `submit` (and `record`) reject a second NEEDS_INPUT from the same role in the same run (a
 reviewer focus counts separately): after the first round the role, and any later instance of it, decides with the
-recommended option it offered and says so, or returns BLOCKED with the reason. The script rule covers results
+recommended option it offered and says so, or returns BLOCKED with the reason (an implementer opens it with `plan:`, A496). The script rule covers results
 submitted inside a run (after `agent.sh start`); the pre-run intake (task author, intent-grill's own rounds) is
 bound only by its own protocol. The lead's own `ask` is not limited. intent-grill's interview is exempt (A75): a
 NEEDS_INPUT that the task author (only that role) submits with `--artifact design/INTENT.md` while that file's `## Status` is `in-progress`, through `submit` (the

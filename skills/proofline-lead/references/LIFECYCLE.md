@@ -166,7 +166,8 @@ endpoint, form handler, CLI argument, queue consumer, webhook) without a `## Val
 
 1. `A handoff <ID> IMPLEMENTING` (a destructive plan: only after the destructive approval, section 5).
 2. Dispatch exactly one implementer ([DISPATCH.md](DISPATCH.md#3-implementer)); the assignment names
-   tdd-proof (RED for the right reason, GREEN, REFACTOR) and the frozen scope.
+   tdd-proof (RED for the right reason, GREEN, REFACTOR) and the frozen scope. Unfinished work: keep it and dispatch
+   the same step again, never split (DISPATCH.md section 3).
 3. `A handoff <ID> IMPLEMENTED` (fails without RED/GREEN evidence per scope path or an attested window),
    `A tier <ID>`, `A pipeline <ID>`.
 4. Gates and fix loop: [GATES-AND-FIXES.md](GATES-AND-FIXES.md). `A handoff <ID> CODE_DONE` when `next`

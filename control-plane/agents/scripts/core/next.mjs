@@ -11,7 +11,7 @@ import { existsSync, lstatSync, readdirSync, statSync } from 'node:fs';
 import { batchApproval } from './approvals.mjs';
 import { ciProgress } from './deliver.mjs';
 import { knowledgeDrift } from './commands/runcmds.mjs';
-import { evidenceGapNotice, workerEvidenceHowTo, workerEvidenceMissing } from './commands/verify.mjs';
+import { evidenceGapNotice, implementerUnfinished, unfinishedNotice, workerEvidenceHowTo, workerEvidenceMissing } from './commands/verify.mjs';
 import { approvalWaitO, effectiveMutationBudget, reviewMutantTarget } from './approve.mjs';
 import { readMutationSlots } from './testreviewresults.mjs';
 import { amendAccepts } from './reopen.mjs';
@@ -26,6 +26,7 @@ import { inRanges, readSetDelta, recordCellLines, visualRerunScope } from './rer
 import { followupNext, survivorsNext } from './edgecases.mjs';
 import { budgetNote, inflightDispatch, inflightParts, removeMarkers, staleMarkers } from './dispatch.mjs';
 import { boundNames, listNames } from './ledger.mjs';
+import { specialistsOf } from './specialists.mjs';
 import { isFile } from './paths.mjs';
 import { languageScanFiles } from './language.mjs';
 import { afterFrontMatter } from './taskfile.mjs';
@@ -476,7 +477,8 @@ function implementing(ctx, id, d, o, r, emit) {
   // A200: an implementer DONE recorded after the last IMPLEMENTING handoff means the work is delivered
   let done = false;
   for (const r of ledgerRows(ctx, d, /^(handoff:IMPLEMENTING|record:implementer:DONE)$/)) done = r.event === 'record:implementer:DONE';
-  if (done) {
+  const open = implementerUnfinished(ctx, d);   // A496: a dispatch after that DONE that recorded none reopens the work
+  if (done && open.state === '') {
     // A332: the DONE row alone is not enough; when the cheap worker-evidence check fails, IMPLEMENTED would be refused, so the implementer goes back (with the recording command)
     /** @type {ReturnType<typeof workerEvidenceMissing> | null} */ let w = null;
     try { w = workerEvidenceMissing(ctx, id); } catch { w = null; }
@@ -517,6 +519,19 @@ function implementing(ctx, id, d, o, r, emit) {
   let stopped = false;
   for (const row of ledgerRows(ctx, d, /^(handoff:IMPLEMENTING|record:implementer:(BLOCKED|NEEDS_INPUT))$/)) stopped = row.event !== 'handoff:IMPLEMENTING';
   if (stopped) emit(evidenceGapNotice(ctx, id));   // never throws a ProoflineError (it gives '' then); any other error is a defect and surfaces
+  // A496 (issue 547): the last dispatch recorded no DONE, so IMPLEMENTED is refused and not offered; the next dispatch continues from the tree.
+  // An implementer the hooks still know as running (Agent path) has not ended: only the note and the reason of unfinished work are left out
+  if (open.state !== '') {
+    const running = specialistsOf(ctx, id).some((s) => s.role === 'implementer' && s.running);
+    if (!running) emit(unfinishedNotice(ctx, id));
+    emit(fixPathsLines(ctx, id, d));
+    o(`dispatch.sh ${id} implementer`);
+    if (running) r('implementation in progress');
+    else if (open.state === 'BLOCKED') r(`the implementer stopped BLOCKED (${open.file}): first clear the blocker it names (an amendment or the user), then dispatch it again on the same tree; its change and records stay`);
+    else if (open.state === 'NEEDS_INPUT') r('the implementer asked its questions: dispatch it again with the ANSWERS block on the same tree; its change and records stay');
+    else r('the last implementer dispatch recorded no DONE: its work is unfinished. Do not split the plan or write stages; keep the change and dispatch the same step again with the note line above in the assignment');
+    return;
+  }
   o(`dispatch.sh ${id} implementer`); o(`agent.sh handoff ${id} IMPLEMENTED`); emit(fixPathsLines(ctx, id, d)); r('implementation in progress');
 }
 

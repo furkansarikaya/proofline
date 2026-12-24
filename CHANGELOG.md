@@ -9,6 +9,7 @@
 ## 0.0.311 — 2026-12-24
 
 - Fix (A494, issue #552 item 3). An implementer that writes a scope path with no RED record is told at that write, on Claude Code and on Codex, once per path and session. The write is not refused. A dispatch whose worker the notice may not reach (a command-template runtime, or a Claude worker without the wired hook) says so.
+- Fix (A496, issue 547). Refuse an implementer's BLOCKED that names no blocker, continue unfinished work in the next dispatch from the tree with the scope paths that still need evidence, and refuse IMPLEMENTED while the last implementer dispatch has no DONE.
 
 ## 0.0.310 — 2026-12-24
 

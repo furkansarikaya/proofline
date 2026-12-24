@@ -247,3 +247,12 @@ test('T5: a passing REVIEW_PLAN supersedes its earlier failure', () => {
   waive(d, 'REVIEW_RULES-2');
   closeWaived(d);
 });
+
+test('A496 (issue 547): waived findings close the round on the unchanged tree although its implementer dispatch recorded no DONE', () => {
+  const d = base();
+  openRound(d);
+  must(d, ['decide', 'LC', 'implementer', '--runtime', 'claude', '--agent-path']);
+  refused(A(d, handoff), 'an unwaived round was closed', noChange);
+  waive(d, 'REVIEW_RULES-1'); waive(d, 'REVIEW_RULES-2');
+  closeWaived(d);
+});
