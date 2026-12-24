@@ -411,14 +411,14 @@ export function budgetCheck(durations, names, cfg, planBudgets, opt = {}) {
   /** @type {string[]} */ const findings = [];
   /** @type {string[]} */ const info = [];
   /** @type {Record<string, { sum: number, n: number }>} */ const suites = {};
-  const charged = new Set();
+  /** @type {Map<string, Map<string, number>>} */ const parallelSums = new Map();
   for (const t of byName.values()) {
     const b = table[t.kind];
     const suite = suites[t.kind] ??= { sum: 0, n: 0 };
     if (opt.parallelCommands?.has(t.command)) {
-      const key = `${t.kind}\0${t.command}`;
-      if (!charged.has(key)) suite.sum += opt.walls?.get(t.command) ?? 0;
-      charged.add(key);
+      const sums = parallelSums.get(t.kind) ?? new Map();
+      sums.set(t.command, (sums.get(t.command) ?? 0) + t.ms);
+      parallelSums.set(t.kind, sums);
     } else suite.sum += t.ms;
     suites[t.kind].n++;
     if (!(t.ms > b.test)) continue;
@@ -428,6 +428,9 @@ export function budgetCheck(durations, names, cfg, planBudgets, opt = {}) {
   }
   for (const k of KINDS) {
     const s = suites[k];
+    for (const [command, sum] of parallelSums.get(k) ?? []) {
+      s.sum += Math.min(sum, opt.walls?.get(command) ?? Infinity);
+    }
     if (s && s.sum > table[k].suite) findings.push(`BUDGET suite ${k} took ${fmtMs(s.sum)} for ${s.n} test(s), over its ${table[k].suite} ms suite budget (${table[k].source})`);
   }
   return { tests, findings, info, table };
@@ -458,18 +461,21 @@ export function withinTolerance(a, b, tol) {
  * @param {number} sumMs @param {number} wallMs @param {{ ratio: number, floorMs: number }} tol @param {number} [slots] @param {number} [longestMs]
  */
 export function durationsExceedWall(sumMs, wallMs, tol, slots = 0, longestMs = 0) {
-  if (slots > 0) return longestMs > wallMs + tol.floorMs || sumMs > wallMs * slots + tol.floorMs;
+  if (slots > 0) return longestMs > wallMs + tol.floorMs || sumMs > wallMs * Math.max(slots, tol.ratio) + tol.floorMs;
   return sumMs - wallMs > tol.floorMs && sumMs > wallMs * tol.ratio;
 }
 
 /** @param {Context} ctx @param {string} command */
-function parallelSlots(ctx, command) {
+function parallelSlots(ctx, command, cpuCount = availableParallelism) {
   const rows = trustedDefinitionData(ctx)?.ecosystems ?? [];
   return rows.some((/** @type {any} */ e) => {
     const rule = e.test_output?.test_command;
     if (rule?.parallel !== true || typeof rule.command !== 'string' || rule.command === '') return false;
-    try { return new RegExp(rule.command).test(command); } catch { return false; }
-  }) ? availableParallelism() : 0;
+    try {
+      return new RegExp(rule.command, 'i').test(command)
+        && !(rule.serial_option && new RegExp(rule.serial_option, 'i').test(command));
+    } catch { return false; }
+  }) ? cpuCount() : 0;
 }
 
 /** @param {number[]} values @param {number} wall @param {{ ratio: number, floorMs: number }} tol @param {number} slots */
@@ -747,7 +753,7 @@ const RUNTIME_TAG = () => `node-${process.versions.node}`;
  * @param {Array<{ command: string, durations: Array<{ name: string, ms: number }> }>} greens @param {string[]} todo @param {{ ratio: number, floorMs: number }} tol
  * @returns {Map<string, number>}
  */
-function cleanReuse(ctx, id, dir, keys, greens, todo, tol) {
+function cleanReuse(ctx, id, dir, keys, greens, todo, tol, cpuCount = availableParallelism) {
   /** @type {Map<string, number>} */ const out = new Map();
   try { verifySeal(ctx, id, dir); } catch { return out; }
   const last = ledgerRows(ctx, dir, /^test-measure-(clean|block)$/).at(-1);
@@ -762,7 +768,7 @@ function cleanReuse(ctx, id, dir, keys, greens, todo, tol) {
     if (wall === undefined) continue;
     /** @type {Map<string, number>} */ const latest = new Map();
     for (const g of greens) if (g.command === c) for (const d of g.durations) latest.set(d.name, d.ms);
-    if (commandDurationsExceedWall([...latest.values()], wall, tol, parallelSlots(ctx, c))) continue;
+    if (commandDurationsExceedWall([...latest.values()], wall, tol, parallelSlots(ctx, c, cpuCount))) continue;
     out.set(c, wall);
   }
   return out;
@@ -779,7 +785,7 @@ export function measureRequired(ctx, id) {
 /**
  * The measurement of a run: the durations and budget findings (needs no process), and the double run when `stability` is given.
  * @param {Context} ctx @param {string} id
- * @param {{ runner?: (command: string) => RunResult, controlGreen?: boolean, reuseClean?: boolean }} [opt] runner: when given, the allowed GREEN commands run twice through it; controlGreen: the control plane ran the plan-listed commands itself for this content (A358); reuseClean: a command the last clean double run of this run measured and whose test inputs did not change is not run twice again (A419), and `clean` is the ledger detail of a clean result
+ * @param {{ runner?: (command: string) => RunResult, controlGreen?: boolean, reuseClean?: boolean, cpuCount?: () => number }} [opt] runner: when given, the allowed GREEN commands run twice through it; controlGreen: the control plane ran the plan-listed commands itself for this content (A358); reuseClean: a command the last clean double run of this run measured and whose test inputs did not change is not run twice again (A419), and `clean` is the ledger detail of a clean result
  */
 export function measureRun(ctx, id, opt = {}) {
   const dir = runDir(ctx, id);
@@ -825,7 +831,7 @@ export function measureRun(ctx, id, opt = {}) {
     const tol = toleranceOf(cfg);
     // A419 item 2: on a later handoff of the same run a command whose test inputs did not change since the last clean double run is not run twice again
     const keys = testInputKeys(ctx, dir);
-    const reuse = opt.reuseClean === true ? cleanReuse(ctx, id, dir, keys, greens, todo, tol) : new Map();
+    const reuse = opt.reuseClean === true ? cleanReuse(ctx, id, dir, keys, greens, todo, tol, opt.cpuCount) : new Map();
     for (const c of todo) if (reuse.has(c)) { stableKept.push(c); runsKept.set(c, /** @type {number} */ (reuse.get(c))); }
     const fresh = todo.filter((c) => !reuse.has(c));
     if (fresh.length > 0) {
@@ -840,10 +846,10 @@ export function measureRun(ctx, id, opt = {}) {
         for (const g of greens) if (g.command === r.command) for (const d of g.durations) latest.set(d.name, d.ms);
         const sum = [...latest.values()].reduce((a, ms) => a + ms, 0);
         const wall = Math.max(r.results[0].ms, r.results[1].ms);
-        const slots = parallelSlots(ctx, r.command);
+        const slots = parallelSlots(ctx, r.command, opt.cpuCount);
         if (commandDurationsExceedWall([...latest.values()], wall, tol, slots)) {
           const why = slots > 0
-            ? `the longest test and the sum must fit the wall time and the ${slots}-CPU parallel bound, respectively, plus ${fmtMs(tol.floorMs)} tolerance`
+            ? `the longest test and the sum must fit the wall time and the ${Math.max(slots, tol.ratio)}× wall-time sum bound, respectively, plus ${fmtMs(tol.floorMs)} tolerance`
             : 'the recorded numbers are not from a real run';
           durationBlocks.push(`DURATIONS the recorded test durations of \`${r.command}\` add up to ${fmtMs(sum)}, but the whole command took at most ${fmtMs(wall)} when the control plane ran it: ${why}`);
         }
@@ -857,9 +863,9 @@ export function measureRun(ctx, id, opt = {}) {
     }
     if (stamped && greens.length > 0 && ran.length === 0 && stableKept.length === 0 && blockers.length === 0) blockers.push('no GREEN command of this run could be run twice: record GREEN with the project test command or a command the plan lists under ## Verification commands');
   }
-  const parallelCommands = [...new Set(durations.map((d) => d.command))].filter((c) => parallelSlots(ctx, c) > 0);
+  const parallelCommands = [...new Set(durations.map((d) => d.command))].filter((c) => parallelSlots(ctx, c, opt.cpuCount) > 0);
   if (!opt.runner && parallelCommands.length > 0) {
-    const kept = cleanReuse(ctx, id, dir, testInputKeys(ctx, dir), greens, parallelCommands, toleranceOf(cfg));
+    const kept = cleanReuse(ctx, id, dir, testInputKeys(ctx, dir), greens, parallelCommands, toleranceOf(cfg), opt.cpuCount);
     for (const [command, wall] of kept) runsKept.set(command, wall);
   }
   const bc = budgetCheck(durations, pk.names, cfg, pk.budgets, { kinds: kindRecords(ctx, id), commandKind: (c) => commandKind(ctx, c), base: baseDurations(ctx, id), parallelCommands: new Set(parallelCommands), walls: runsKept });

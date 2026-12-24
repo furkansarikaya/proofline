@@ -2,7 +2,7 @@
 
 This page lists which tests cover which capability of proofline, how proofline's own CI reports test time, and how a run measures the speed and determinism of the tests it adds. It is for contributors and for anyone who wants to know how far a claim in the README is tested. The README links here.
 
-For commands marked parallel in trusted ecosystem data, the control plane bounds individual and aggregate test durations using measured wall time and available CPUs. Parallel suite budgets use measured command wall time. Plan validation names missing per-test reporter options for recognized commands. In measured runs, implementer DONE requires durations for plan-named tests outside automatic handoff recovery.
+For commands marked parallel in trusted ecosystem data, the control plane bounds individual and aggregate test durations using measured wall time and available CPUs. Parallel suite budgets cap each kind's recorded sum at the measured command wall time when available. Plan validation and freeze name missing per-test reporter options for recognized commands. In measured runs, implementer DONE requires durations for plan-named tests outside automatic handoff recovery.
 
 ## Fast, deterministic tests (A273, issue 265 package A)
 

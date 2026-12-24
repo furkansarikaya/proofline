@@ -1,6 +1,6 @@
 # Gates, tiers, fix loop, waivers, approvals
 
-For commands marked parallel in trusted ecosystem data, the control plane bounds individual and aggregate test durations using measured wall time and available CPUs. Parallel suite budgets use measured command wall time. Plan validation names missing per-test reporter options for recognized commands. In measured runs, implementer DONE requires durations for plan-named tests outside automatic handoff recovery.
+For commands marked parallel in trusted ecosystem data, the control plane bounds individual and aggregate test durations using measured wall time and available CPUs. Parallel suite budgets cap each kind's recorded sum at the measured command wall time when available. Plan validation and freeze name missing per-test reporter options for recognized commands. In measured runs, implementer DONE requires durations for plan-named tests outside automatic handoff recovery.
 
 ## Tier (D14)
 

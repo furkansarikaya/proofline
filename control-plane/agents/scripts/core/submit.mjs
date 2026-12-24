@@ -581,7 +581,7 @@ export function submitResult(ctx, id, args) {
           const commands = canRecover ? planVerificationCommands(ctx, id) : [];
           const { titled } = recoverableTestTitles(ctx, commands);
           const owed = missing.filter((name) => name.includes('=') || name.includes(';') || !titled(name));
-          if (owed.length > 0) submitFail(`DONE needs recorded GREEN durations for ${owed.map((name) => JSON.stringify(name)).join(', ')}. ${perTestHintText(ctx)}. Run the command that executes those tests and record its durations with agent.sh worker-evidence ${id} GREEN pass`);
+          if (owed.length > 0) submitFail(`DONE needs recorded GREEN durations for ${owed.map((name) => JSON.stringify(name)).join(', ')}. ${perTestHintText(ctx)}. Run the command that executes those tests and record its durations with agent.sh worker-evidence ${id} GREEN pass, using a plan-listed command or the project test command. If the plan names the wrong test or the test cannot be measured, submit NEEDS_INPUT or BLOCKED for a plan amendment or a measurement exception.`);
         }
       }
     }

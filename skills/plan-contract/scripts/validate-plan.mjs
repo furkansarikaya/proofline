@@ -443,12 +443,14 @@ function testOutputWarnings(commands, ecosystems) {
   const warnings = [];
   for (const command of commands) {
     for (const { test_output: output } of ecosystems) {
-      const rule = output?.test_command;
-      if (!output?.per_test_hint || typeof rule?.command !== "string" || typeof rule.duration_option !== "string") continue;
-      try {
-        if (!new RegExp(rule.command).test(command) || new RegExp(rule.duration_option).test(command)) continue;
-        warnings.push(`Verification command \`${command}\` needs per-test durations. ${output.per_test_hint}`);
-      } catch { continue; }
+      const rules = [output?.test_command].flat();
+      for (const rule of rules) {
+        if (!output?.per_test_hint || typeof rule?.command !== "string" || typeof rule.duration_option !== "string") continue;
+        try {
+          if (!new RegExp(rule.command, "i").test(command) || new RegExp(rule.duration_option, "i").test(command)) continue;
+          warnings.push(`Verification command \`${command}\` needs per-test durations. ${output.per_test_hint}`);
+        } catch { continue; }
+      }
     }
   }
   return warnings;
