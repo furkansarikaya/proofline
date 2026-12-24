@@ -8,7 +8,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildTemplate, copyProject, runHook, rmSync, nodeHook, cleanEnv } from './harness.mjs';
+import { buildTemplate, copyProject, runHook, rmSync, nodeHook, cleanEnv, refusal } from './harness.mjs';
 import { tokenize, roleActions, safeRoleActions, newGuard, rewriteAnsiC, MAX_DEPTH } from '../../adapters/claude/hooks/guards/rolewrites.mjs';
 import { WRITE_PROGRAMS } from '../../adapters/claude/hooks/command-scan.mjs';
 
@@ -37,15 +37,14 @@ async function pre(command, who, env) {
   assert.ok(c, 'no hook context');
   try {
     const out = await handle(c);
-    if (typeof out !== 'string' || out === '') return null;
-    return /** @type {string} */ (JSON.parse(out).hookSpecificOutput.permissionDecisionReason);
+    return refusal(out ?? '');
   } finally { finish(c); }
 }
 
 /** The real hook process, for the parity test. @param {string} command @param {Record<string, string>} who @param {Record<string, string>} env @returns {Promise<string | null>} */
 async function preSpawn(command, who, env) {
   const r = await runHook('node', dir, 'pretool', { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, ...who }, { env: { TMPDIR: '/var/proofline-roletgt-tmp', ...env } });
-  return r.stdout === '' ? null : /** @type {string} */ (JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason);
+  return refusal(r.stdout);
 }
 
 // [name, command]. The first five are AC-1; the rest are the other spellings the lead refuses (redirect operators, file descriptors, quoting, brace and arithmetic forms, default-value forms,

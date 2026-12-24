@@ -269,7 +269,10 @@ export async function targetOk(ctx, p0) {
   const abs = isAbs(p) ? p : `${ctx.cwd}/${p}`;
   try { if (lstatSync(abs).isSymbolicLink()) return 'the target is a symbolic link; writes through links are never allowed during a run'; } catch { /* absent */ }
   try { const st = statSync(abs); if (st.isFile() && st.nlink > 1) return 'the target has several hard links; writes through links are never allowed during a run'; } catch { /* absent */ }
-  return pathOk(ctx, await relpath(ctx, p0));
+  const rel = await relpath(ctx, p0);
+  const why = await pathOk(ctx, rel);
+  if (why === null && !rel.startsWith('@')) stateOf(ctx).written.add(rel);   // A494: what this call writes, whichever tool names it (guards/rednotice.mjs)
+  return why;
 }
 
 /** `erasable P`. @param {import('../lib/context.mjs').HookContext} ctx @param {string} p0 @returns {Promise<boolean>} */

@@ -58,6 +58,13 @@ export function runHook(kind, dir, ev, payload, opt = {}) {
   });
 }
 
+/** The refusal text of a PreToolUse answer; null when the call was let through: no output, or only a notice, which carries no `permissionDecision` (A494). @param {string} out @returns {string | null} */
+export function refusal(out) {
+  if (out.trim() === '') return null;
+  const h = JSON.parse(out).hookSpecificOutput;
+  return h.permissionDecision === undefined ? null : h.permissionDecisionReason;
+}
+
 /** Everything under .agents/local and .agents/runs as {relative path: text}, times and process ids normalised. @param {string} dir */
 export function snapshot(dir) {
   /** @type {Record<string, string>} */ const out = {};

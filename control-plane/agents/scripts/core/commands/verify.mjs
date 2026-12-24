@@ -499,8 +499,8 @@ export function checkTypeExemptions(ctx, dir, given) {
   }
 }
 
-/** `valid_evidence_file ID DIR FILE ROLE`. @param {Context} ctx @param {string} id @param {string} dir @param {string} file @param {string} role @param {string} path */
-function validEvidenceFile(ctx, id, dir, file, role, path) {
+/** `valid_evidence_file ID DIR FILE ROLE`. @param {Context} ctx @param {string} id @param {string} dir @param {string} file @param {string} role @param {string} path @param {boolean} [sessions] false: the Codex session is not looked up (A494) */
+function validEvidenceFile(ctx, id, dir, file, role, path, sessions = true) {
   const f = (/** @type {string} */ k) => fieldOf(fileLines(ctx, file), k);
   if (f('task_id') !== id) return false;
   for (const k of ['task_sha256', 'evidence_sha256']) if (f(k) !== sectionValue(ctx, dir, 'freeze', k)) return false;
@@ -510,7 +510,7 @@ function validEvidenceFile(ctx, id, dir, file, role, path) {
   const r = f('role');
   const canon = { full_lifecycle: 'lead', implementation_worker: 'implementer', independent_reviewer: 'reviewer', independent_qa: 'qa', independent_verifier: 'verifier' }[/** @type {'lead'} */ (r)] ?? r;
   if (canon !== role) return false;
-  const session = f('codex_session_id');
+  const session = sessions ? f('codex_session_id') : '';
   if (session !== '') {
     const base = codexSessionsDir(ctx.env);   // A415: CODEX_SESSION_DIR, else the sessions folder of the Codex config the worker read (CODEX_HOME, else ~/.codex)
     if (isDirectory(base)) {
@@ -606,14 +606,48 @@ function gitNames(ctx, args) {
   return r.status === 0 ? zNames(r.out) : [];   // A475 fix round 1: a name the records cannot carry is refused (the notice's guard turns that into no notice)
 }
 
-/** `evidenceGapNotice` without its guard. @param {Context} ctx @param {string} id */
-function gapNotice(ctx, id) {
-  const dir = runDir(ctx, id);
+/** The role that records the run's worker evidence; '' when the policy asks none or no topology is resolved. @param {Context} ctx @param {string} dir */
+function evidenceRole(ctx, dir) {
   if (!sectionKeyPresent(ctx, dir, 'worker_evidence', 'required')) return '';
   let topology = sectionValue(ctx, dir, 'execution', 'topology');
   if (topology !== 'standalone' && topology !== 'orchestrated') topology = ctx.config().get('default_topology', '');
-  if (topology !== 'standalone' && topology !== 'orchestrated') return '';
-  const expected = topology === 'standalone' ? 'lead' : 'implementer';
+  return topology === 'standalone' ? 'lead' : topology === 'orchestrated' ? 'implementer' : '';
+}
+
+/** The PATHS (scope paths) that need a RED/GREEN cycle of their own and have no valid RED of role EXPECTED. @param {Context} ctx @param {string} id @param {string} expected @param {string[]} paths @param {boolean} [sessions] */
+function withoutRed(ctx, id, expected, paths, sessions = true) {
+  const dir = runDir(ctx, id);
+  const plan = fileLines(ctx, `${dir}/PLAN.md`);
+  const evdir = `${dir}/worker-evidence`;
+  const red = listNames(evdir, /^RED-.*\.yaml$/).map((n) => `${evdir}/${n}`);
+  return [...new Set(paths)].filter((p) => exemptedPath(plan, p) === '' && evidenceExemptKind(ctx, p) === ''
+    && !red.some((f) => evidenceCovers(ctx, f, p) && validEvidenceFile(ctx, id, dir, f, expected, p, sessions)));
+}
+
+/**
+ * A494 (issue 552 AC-4): the notice of the PreToolUse hook for the PATHS the caller is about to write: those that are scope paths, need a RED and have none (the rule of
+ * `evidenceGapNotice`, without its comparison with the base: the write is what changes them). `text` is '' when there is none, when the run is not IMPLEMENTING (no evidence can
+ * be recorded then) or when the caller's role does not record the evidence. It refuses nothing and writes nothing. It runs at every write, so the Codex session of a RED is not
+ * looked up (a search of the whole sessions folder); the DONE check does that.
+ * @param {Context} ctx @param {string} id @param {string[]} paths project-relative, as byte strings @returns {{ paths: string[], text: string }}
+ */
+export function writeWithoutRedNotice(ctx, id, paths) {
+  const dir = runDir(ctx, id);
+  const role = evidenceRole(ctx, dir);
+  const sc = planScope(ctx, dir);
+  if (role === '' || role !== ctx.role || !sc.ok || sectionValue(ctx, dir, 'handoff', 'state') !== 'IMPLEMENTING') return { paths: [], text: '' };
+  const gap = withoutRed(ctx, id, role, paths.filter((p) => authorizedPath(sc.rows, p)), false);
+  if (gap.length === 0) return { paths: [], text: '' };
+  const shown = gap.slice(0, GAP_SHOWN);
+  const more = gap.length > GAP_SHOWN ? ` and ${gap.length - GAP_SHOWN} more` : '';
+  return { paths: gap, text: `proofline note (A494, information only; this write is not refused): this write changes scope paths that have no RED record yet: ${shown.map(cQuote).join(' ')}${more}. The RED comes before any further code in them: the failing test first (test files need no RED; a stub the test needs to run is fine), then ${workerEvidenceHowTo(id, shown.filter((p) => cQuote(p) === p).join(','))}. DONE is refused for a path without RED and GREEN. This is said once per path` };
+}
+
+/** `evidenceGapNotice` without its guard. @param {Context} ctx @param {string} id */
+function gapNotice(ctx, id) {
+  const dir = runDir(ctx, id);
+  const expected = evidenceRole(ctx, dir);
+  if (expected === '') return '';
   const sc = planScope(ctx, dir);
   if (!sc.ok) return '';
   // the raw comparison with the base: `git diff <base>` and the untracked files (not changedInfo's filtering of baseline or control-plane paths)
@@ -622,14 +656,7 @@ function gapNotice(ctx, id) {
     ...gitNames(ctx, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', b === '' || b === 'PENDING' ? 'HEAD' : b, '--']),
     ...gitNames(ctx, ['ls-files', '--others', '--exclude-standard', '-z']),
   ]);
-  const plan = fileLines(ctx, `${dir}/PLAN.md`);
-  const evdir = `${dir}/worker-evidence`;
-  const red = listNames(evdir, /^RED-.*\.yaml$/).map((n) => `${evdir}/${n}`);
-  /** @type {string[]} */ const gap = [];
-  for (const p of shellWords(ctx, scopePaths(sc.rows))) {
-    if (!changed.has(p) || gap.includes(p) || exemptedPath(plan, p) !== '' || evidenceExemptKind(ctx, p) !== '') continue;
-    if (!red.some((f) => evidenceCovers(ctx, f, p) && validEvidenceFile(ctx, id, dir, f, expected, p))) gap.push(p);
-  }
+  const gap = withoutRed(ctx, id, expected, shellWords(ctx, scopePaths(sc.rows)).filter((p) => changed.has(p)));
   if (gap.length === 0) return '';
   const shown = gap.slice(0, GAP_SHOWN);
   const more = gap.length > GAP_SHOWN ? ` and ${gap.length - GAP_SHOWN} more` : '';

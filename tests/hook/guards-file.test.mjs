@@ -80,10 +80,11 @@ async function nodeOut(dir, payload, env) {
   try { return (await handle(ctx)) ?? ''; } finally { finish(ctx); }
 }
 
-/** @param {string} out @returns {string | null} the deny reason, null when nothing was printed */
+/** @param {string} out @returns {string | null} the deny reason, null when nothing was printed or only a notice (A494) */
 function reasonOf(out) {
   if (out.trim() === '') return null;
   const j = JSON.parse(out);
+  if (j.hookSpecificOutput.permissionDecision === undefined && /A494/.test(j.hookSpecificOutput.additionalContext)) return null;
   assert.equal(j.hookSpecificOutput.permissionDecision, 'deny');
   return j.hookSpecificOutput.permissionDecisionReason;
 }
