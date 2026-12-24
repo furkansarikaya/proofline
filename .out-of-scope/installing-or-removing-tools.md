@@ -13,6 +13,10 @@ runners, browsers or CLIs, and nothing global.
 - Optional tools that make work cheaper (structural search, output
   compression) are used only when the user installed them. Evidence
   commands always run with full, uncompressed output.
+- Restoring the project's own dependencies: the packages PLAN.md
+  `## Dependencies` names, into the package cache, after the user's
+  approval of that plan (issue #546, A495). They are not tools, and no
+  project file is changed.
 - Temporary, self-contained installs inside proofline's own development
   (for example an SDK in a temporary folder to verify a fixture), removed
   afterwards, never in a user project.

@@ -49,7 +49,7 @@ import { COVERS_MARK, PLAN_SIBLING_COVER, PLAN_SIBLING_COVER_TR } from './siblin
 import { boundNames, listNames } from './ledger.mjs';
 import { deviationCover, planDesignGapRows } from './deviations.mjs';
 import { followupCover } from './edgecases.mjs';
-import { restoreAsk, restoreUnsupported } from './deprestore.mjs';
+import { dependencyNeed, restoreAsk, restoreBinding, restoreUnsupported } from './deprestore.mjs';
 
 
 const bs = (/** @type {string} */ s) => Buffer.from(s, 'utf8').toString('latin1');
@@ -716,6 +716,7 @@ export function requestApprovals(ctx, id, kinds0) {
   const kinds = [...new Set(kinds0.map((k) => canonKind(ctx, id, k)))];
   for (const kind of kinds) if (kind.startsWith('waive:') && id !== '-') waiveAlreadyDecided(ctx, id, kind.slice(6));
   for (const kind of kinds) approvalBound(ctx, id, kind);   // a kind that cannot be bound refuses before the first request is written
+  if (id !== '-' && kinds.some((k) => k === 'plan' || k === 'scope')) dependencyNeed(ctx, id);   // A495: a malformed item of `## Dependencies` is named before the user is asked
   const tr = runLanguage(ctx, id) === 'tr';
   // issue 448 (AC-2): an earlier request a record made unanswerable is closed first, so the list of open requests below never names it
   let out = closeInapplicable(ctx, id);
@@ -752,12 +753,14 @@ function requestOne(ctx, id, kind, qn, tr, runSfx) {
       closeRequest(ctx, id, kind, open, { closed: 'superseded', superseded_by: bound.slice(0, 12) });
     }
   }
+  // A495: the packages and the package sources the question names; the sealed row is what the freeze compares
+  const restore = kind === 'scope' && id !== '-' ? restoreBinding(ctx, id) : '';
   const n = nextNum(ad);
   const { epoch } = now();
-  writeFileSync(`${ad}/${n}-request-${kindSlug(kind)}.yaml`, latin1Buf(`kind: "${kind}"\nbound: "${bound}"\nrequested_at: ${epoch}\n${target === null ? '' : `mutation_target: "${target}"\n`}`));
+  writeFileSync(`${ad}/${n}-request-${kindSlug(kind)}.yaml`, latin1Buf(`kind: "${kind}"\nbound: "${bound}"\nrequested_at: ${epoch}\n${target === null ? '' : `mutation_target: "${target}"\n`}${restore === '' ? '' : `${restore.replace(/(\w+)=(\w+) ?/g, '$1: "$2"\n')}`}`));
   forgetFiles(ctx);
   // A403: a plan request states that its approval also covers an amendment that only adds existing test files to ## Sibling tests; the sealed row carries the mark the refreeze reads
-  ledgerIf(ctx, id, 'approval-request', '-', '-', `${kind} bound=${bound}${kind === 'plan' && id !== '-' ? ` ${COVERS_MARK}` : ''}${target === null ? '' : ` request=${n} mutation_target=${target}`}`);
+  ledgerIf(ctx, id, 'approval-request', '-', '-', `${kind} bound=${bound}${kind === 'plan' && id !== '-' ? ` ${COVERS_MARK}` : ''}${target === null ? '' : ` request=${n} mutation_target=${target}`}${restore === '' ? '' : ` request=${n} ${restore}`}`);
   const plan = id === '-' ? null : readBytes(`${runDir(ctx, id)}/PLAN.md`);
   let steps = '';
   let rows = '';

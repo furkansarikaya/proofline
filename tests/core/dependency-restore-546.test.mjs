@@ -3,27 +3,34 @@
 // fake, so nothing touches the network, a package cache or a real SDK. Tried here: no approval, a batch approval, an agent as the approver, a changed plan, hostile names and versions, a
 // vulnerability, a failed restore, an unsupported ecosystem, a plan with the packages of two ecosystems.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { A, AS, accepted, approveAsUser, cleanEnv, must, qaBind, refused, rv, say } from '../lib/harness.mjs';
 import { run as coreRun } from '../../control-plane/agents/scripts/proofline-core.mjs';
 import { flatten, loadEcosystems, validate } from '../../control-plane/agents/ecosystems.mjs';
+import * as proc from '../../control-plane/agents/scripts/core/proc.mjs';
+import { AB, batchApprove, coverProject, fakes } from './batch-lib.mjs';
+import { tempDir } from '../lib/tempdir.mjs';
+import { until } from './poll-lib.mjs';
 import { RUN, rd, rrun, wr } from './risk-s2-lib.mjs';
 
 /** @typedef {{ program: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, file: string, text: string }} Call */
-/** @typedef {{ status?: number, out?: string, started?: boolean, timedOut?: boolean }} Answer */
+/** @typedef {{ status?: number, out?: string, started?: boolean, timedOut?: boolean, overflow?: boolean, during?: () => void }} Answer */
 const VULN = "restore.csproj : warning NU1903: Package 'Deep.Transitive' 1.0.1 has a known high severity vulnerability, https://github.com/advisories/GHSA-aaaa-bbbb-cccc\r\n";
 const FOUND = 'NU1903:Deep.Transitive:1.0.1:high:GHSA-aaaa-bbbb-cccc';
 
-/** A fake restore: it keeps each call with the project file as it was at that moment, and gives the answers in turn (the last one again). @param {...Answer} answers */
+/** A fake restore: it keeps each call with the project file as it was at that moment, does what `during` says, and gives the answers in turn (the last one again). @param {...Answer} answers */
 function fake(...answers) {
   /** @type {Call[]} */ const calls = [];
   const f = (/** @type {string} */ program, /** @type {string[]} */ args, /** @type {any} */ o) => {
     const file = args.find((a) => path.isAbsolute(a)) ?? '';
     calls.push({ program, args, cwd: o.cwd, env: o.env, file, text: readFileSync(file, 'utf8') });
     const a = answers[Math.min(calls.length, answers.length) - 1] ?? {};
-    return { status: a.status ?? 0, stdout: Buffer.from(a.out ?? ''), stderr: Buffer.alloc(0), started: a.started ?? true, timedOut: a.timedOut ?? false };
+    a.during?.();
+    return { status: a.status ?? 0, stdout: Buffer.from(a.out ?? ''), stderr: Buffer.alloc(0), started: a.started ?? true, timedOut: a.timedOut ?? false, overflow: a.overflow ?? false };
   };
   return Object.assign(f, { calls });
 }
@@ -83,11 +90,11 @@ test('AC-1: after the approval the freeze restores exactly the named packages in
   for (const p of ['BuildProps', 'BuildTargets', 'PackagesProps']) assert.match(c.text, new RegExp(`<ImportDirectory${p}>false<`));
   assert.equal(path.basename(String(c.env.RestoreRootConfigDirectory)), path.basename(d));
   assert.match(c.text, /<TargetFrameworks>net\$\(BundledNETCoreAppTargetFrameworkVersion\)</);
-  assert.match(rows(d).join(), /^set=[0-9a-f]{64} status=ok after=\d+ found=-$/);
+  assert.match(rows(d).join(), /^set=[0-9a-f]{64} status=ok after=\d+ config=[0-9a-f]{64} found=-$/);
   assert.equal(frozenNow(d), true);
   must(d, ['handoff', 'LC', 'IMPLEMENTING']);
   // a later amendment with the same packages neither asks for them nor downloads again
-  wr(d, `${RUN}/PLAN.md`, `${rd(d, `${RUN}/PLAN.md`)}\nsecond thoughts\n`); wr(d, `${RUN}/amendments/001.md`, '# amendment\n');
+  wr(d, `${RUN}/PLAN.md`, `${rd(d, `${RUN}/PLAN.md`)}\n## Notes\n\nsecond thoughts\n`); wr(d, `${RUN}/amendments/001.md`, '# amendment\n');
   approveAsUser(d, 'plan', 'approve plan');
   accepted(core(d, ['refreeze', 'LC', '001.md'], f), 'refreeze');
   assert.equal(f.calls.length, 1);
@@ -127,7 +134,7 @@ test('AC-2: a reported vulnerability stops the freeze, spends the approval and i
   say(d, 'approve scope'); accepted(A(d, ['approve', 'LC', 'scope']), 'the new approval');
   accepted(freeze(d, f), 'accepted by the user');
   assert.equal(f.calls.length, 1);
-  assert.deepEqual(rows(d).map((x) => x.replace(/^set=\S+ | after=\d+/g, '')), [`status=attention found=${FOUND}`, `status=accepted found=${FOUND}`]);
+  assert.deepEqual(rows(d).map((x) => x.replace(/^set=\S+ | after=\d+| config=[0-9a-f]{64}/g, '')), [`status=attention found=${FOUND}`, `status=accepted found=${FOUND}`]);
 });
 
 test('AC-2: another version after the finding is a new plan: approved again, restored again', () => {
@@ -151,7 +158,7 @@ test('a failed restore is no silent pass: asked again, tried once more under the
   assert.match(accepted(freeze(d, f), 'the same failure again').text, /warning: the dependency restore failed again \(NU1301\)/);
   assert.equal(f.calls.length, 2);
   // another result on the second try is a new question
-  for (const [first, second, word] of /** @type {Array<[Answer, Answer, RegExp]>} */ ([[{ started: false }, no, /program-not-available[\s\S]*NU1301/], [{ timedOut: true }, { out: VULN }, /timeout[\s\S]*NU1903/]])) {
+  for (const [first, second, word] of /** @type {Array<[Answer, Answer, RegExp]>} */ ([[{ started: false }, no, /program-not-available[\s\S]*NU1301/], [{ timedOut: true }, { out: VULN }, /timeout[\s\S]*NU1903/], [{ started: false, status: 134, overflow: true }, { status: 127 }, /output-too-large[\s\S]*program-not-available/]])) {
     const g = fake(first, second); const e = plan(OK);
     both(e); const a = freeze(e, g); refused(a, 'first');
     approveAsUser(e, 'scope', 'approve scope');
@@ -160,16 +167,139 @@ test('a failed restore is no silent pass: asked again, tried once more under the
   }
 });
 
-test('AC-3: a name or a version outside the strict grammar never reaches a command, approved or not', () => {
+const SCRIPT = fileURLToPath(new URL('../../skills/plan-contract/scripts/validate-plan.mjs', import.meta.url));
+/** What validate-plan says about the run's plan. @param {string} d */
+const validated = (d) => proc.run(process.execPath, [SCRIPT, path.join(d, RUN, 'PLAN.md'), path.join(d, RUN, 'TASK.md'), '--repo', d], { env: cleanEnv({}) }).stdout.toString();
+const requests = (/** @type {string} */ d) => { try { return readdirSync(path.join(d, RUN, 'approvals')).filter((n) => n.includes('-request-')); } catch { return []; } };
+
+test('AC-3: a line that is no exact package is named by next, validate-plan, the approval request and the freeze; the user is not asked and nothing runs', () => {
   const f = fake(); const d = plan(OK); const good = rd(d, `${RUN}/PLAN.md`);
-  for (const bad of ['Contoso.Core', 'Contoso.Core@latest', 'Contoso.Core@1.*', 'Contoso.Core@[1.0.0,2.0.0)', 'Contoso.Core@1.2.3"/><Exec', '--source=https://evil.invalid@1.2.3', 'https://evil.invalid/x@1.2.3', '../x@1.2.3', 'a;b@1.2.3', '$(Evil)@1.2.3', 'Contoso.Çore@1.2.3', `${'a'.repeat(101)}@1.2.3`]) {
-    wr(d, `${RUN}/PLAN.md`, good.replace(OK, () => `- ${bad} — AC-1`));
-    if (/Exec|--source/.test(bad)) both(d);   // the grammar holds with the user's approval of that very text too
-    refused(freeze(d, f), bad, /is not <package>@<exact version> of dotnet/);
+  const items = ['Contoso.Core@latest', 'Contoso.Core@1.*', 'Contoso.Core@[1.0.0,2.0.0)', 'Contoso.Core@1.2.3"/><Exec', '--source=https://evil.invalid@1.2.3', 'https://evil.invalid/x@1.2.3', '../x@1.2.3', 'a;b@1.2.3', '$(Evil)@1.2.3', 'Contoso.Çore@1.2.3', `${'a'.repeat(101)}@1.2.3`,
+    'Contoso.Core 1.2.3', 'Contoso.Core@1.2.3 and Contoso.Evil 2.0.0', 'Contoso.Core@1.2.3 — with Contoso.Evil@2.0.0'].map((x) => `- ${x}`);
+  // a line beside a good item is not dropped
+  const lines = ['Contoso.Evil@1.0.0', '+ Contoso.Evil@1.0.0', '1. Contoso.Evil@1.0.0', 'none of these is new', '- none added', '<!-- open'].map((x) => `${OK}\n${x}`);
+  for (const bad of [...items, ...lines]) {
+    wr(d, `${RUN}/PLAN.md`, good.replace(OK, () => bad));
+    refused(A(d, ['request-approval', 'LC', 'plan', 'scope']), bad, /is not <package>@<exact version> of dotnet/);
+    refused(freeze(d, f), bad, /is not <package>@<exact version> of dotnet|plan approval/);
   }
+  assert.match(must(d, ['next', 'LC']).out, /fix PLAN\.md ## Dependencies[\s\S]*`<!-- open` is not <package>@<exact version>/);
+  assert.match(validated(d), /`<!-- open` is not <package>@<exact version> of dotnet/);
   wr(d, `${RUN}/PLAN.md`, good.replace(OK, '- A.B@1.0.0 — AC-1\n- a.b@2.0.0 — AC-1'));
-  refused(freeze(d, f), 'two versions', /in two versions/);
+  refused(A(d, ['request-approval', 'LC', 'scope']), 'two versions', /in two versions/);
+  assert.deepEqual(requests(d), []);
   assert.equal(f.calls.length, 0);
+  wr(d, `${RUN}/PLAN.md`, good);
+  assert.doesNotMatch(validated(d), /A495/);
+});
+
+test('AC-1: every package of the section is asked and restored: None.Core, one under a sub-heading; a `### Dependencies` of another section is not read', () => {
+  const f = fake(); const d = plan('- None.Core@1.0.0\n<!-- - Old.Lib@1.0.0 -->\n\n### Test packages\n\n* `Contoso.Tests@3.0.0` -- AC-1');
+  wr(d, `${RUN}/PLAN.md`, rd(d, `${RUN}/PLAN.md`).replace('## Architecture\n', '## Architecture\n\n### Dependencies\n\n- Contoso.Other@9.9.9\n\n'));
+  assert.match(must(d, ['request-approval', 'LC', 'plan', 'scope']).out, /packages Contoso\.Tests@3\.0\.0 None\.Core@1\.0\.0 AND/);
+  both(d); accepted(freeze(d, f), 'freeze');
+  assert.deepEqual([...f.calls[0].text.matchAll(/Include="([^"]+)"/g)].map((m) => m[1]), ['Contoso.Tests', 'None.Core']);
+});
+
+test('AC-4: plans that froze before still do: an item without a version is reported as not restored, and another ecosystem keeps its free text', () => {
+  for (const [deps, paths, why] of /** @type {Array<[string, string, RegExp | null]>} */ ([
+    ['- `Contoso.Core` — AC-1\n- Contoso.Json@2.0.0', 'src/App.csproj', /UNSUPPORTED: no exact version is stated for Contoso\.Core/],
+    ['- left-pad 1.3.0, small', 'package.json', /UNSUPPORTED: the ecosystem npm/], ['- None.Core@1.0.0', 'package.json', /UNSUPPORTED/],
+    ['- none added', 'package.json', null], ['none', 'src/App.csproj', null], ['- `none`', 'src/App.csproj', null],
+  ])) {
+    const f = fake(); const d = plan(deps, { paths });
+    approveAsUser(d, 'plan', 'approve plan');
+    const r = accepted(freeze(d, f), deps);
+    if (why === null) assert.doesNotMatch(r.text, /UNSUPPORTED/); else assert.match(r.text, why);
+    assert.equal(f.calls.length, 0);
+  }
+});
+
+const SOURCES = '<configuration><packageSources><clear />\n<add key="corp" value="https://user:SECRET1@feed.invalid/F/SECRET2/index.json?t=SECRET3" />\n<add value="..\\packages" key="disk" /></packageSources>\n<packageSourceCredentials><corp><add key="ClearTextPassword" value="SECRET4" /></corp></packageSourceCredentials></configuration>\n';
+
+test('AC-3: the question names the package sources without a secret, and a source changed after the question is asked again before anything is downloaded', () => {
+  const f = fake(); const d = plan(OK);
+  wr(d, 'NuGet.config', SOURCES);
+  const q = must(d, ['request-approval', 'LC', 'plan', 'scope']).out;
+  assert.match(q, /NuGet\.config: corp = https:\/\/feed\.invalid, disk = a local path/);
+  assert.ok(!/SECRET/.test(q), q);
+  const file = rd(d, `${RUN}/approvals/${requests(d).find((n) => n.includes('scope'))}`);
+  assert.match(file, /^restore_set: "[0-9a-f]{64}"\nrestore_config: "[0-9a-f]{64}"$/m);
+  both(d);
+  wr(d, 'NuGet.config', SOURCES.replace('feed.invalid', 'evil.invalid'));
+  assert.match(must(d, ['next', 'LC']).out, /request-approval LC scope/);
+  const r = freeze(d, f);
+  refused(r, 'another source', /package-source configuration changed since the scope request[\s\S]*nothing was downloaded/);
+  assert.match(r.text, /corp = https:\/\/evil\.invalid/);
+  // the binding is the sealed ledger row: a rewritten request file approves nothing
+  const now = rd(d, `${RUN}/approvals/${requests(d).at(-1)}`).match(/restore_config: "(\w+)"/)?.[1] ?? '';
+  for (const n of requests(d)) wr(d, `${RUN}/approvals/${n}`, rd(d, `${RUN}/approvals/${n}`).replace(/restore_config: "\w+"/, `restore_config: "${now}"`));
+  refused(freeze(d, f), 'a rewritten request', /nothing was downloaded/);
+  assert.equal(f.calls.length, 0);
+  approveAsUser(d, 'scope', 'approve scope');
+  accepted(freeze(d, f), 'the new sources, approved');
+  assert.equal(f.calls.length, 1);
+});
+
+test('AC-3: a finding accepted under other package sources is no accepted finding: restored again after the new question', () => {
+  const f = fake({ out: VULN }); const d = plan(OK);
+  both(d); refused(freeze(d, f), 'a vulnerability');
+  wr(d, 'nuget.config', SOURCES);
+  approveAsUser(d, 'scope', 'approve scope');
+  refused(freeze(d, f), 'the finding again');
+  assert.equal(f.calls.length, 2);
+});
+
+test('AC-3: the program runs in the throwaway folder beside its own global.json, so the project\'s SDK choice runs no code', () => {
+  /** @type {string[]} */ const seen = [];
+  const f = fake({ during: () => { seen.push(...readdirSync(path.dirname(f.calls[0].file)).sort(), readFileSync(path.join(path.dirname(f.calls[0].file), 'global.json'), 'utf8').trim()); } });
+  const d = plan(OK);
+  wr(d, 'global.json', '{ "sdk": { "paths": [".evil"] }, "msbuild-sdks": { "Microsoft.NET.Sdk": "6.6.6" } }\n');
+  both(d); accepted(freeze(d, f), 'freeze');
+  assert.equal(f.calls[0].cwd, path.dirname(f.calls[0].file));
+  assert.deepEqual(seen, ['global.json', 'restore.csproj', '{}']);
+});
+
+test('the restore holds no command lock: another command works meanwhile, and a plan or a source that changed meanwhile makes the result count for nothing', () => {
+  const locks = (/** @type {string} */ d) => ['.agents/local/.lock', '.agents/local/locks/shared.lock', `${RUN}/.lock`].filter((x) => existsSync(path.join(d, x)));
+  /** @type {string[]} */ let held = ['not run']; let d = plan(OK);
+  let f = fake({ during: () => { held = locks(d); must(d, ['ledger-note', 'LC', 'meanwhile']); } });
+  both(d);
+  accepted(freeze(d, f), 'freeze');
+  assert.deepEqual(held, []); assert.deepEqual(locks(d), []);
+  assert.match(rd(d, `${RUN}/LEDGER.log`), /meanwhile/);
+  assert.equal(readdirSync(path.join(d, RUN, 'approvals')).filter((n) => /^\d{3}-(plan|scope)\.yaml$/.test(n) && !/^consumed: "?true/m.test(rd(d, `${RUN}/approvals/${n}`))).length, 0, 'the freeze spends both approvals');
+  for (const change of [() => wr(d, `${RUN}/PLAN.md`, `${rd(d, `${RUN}/PLAN.md`)}\n## Notes\n\nmore\n`), () => wr(d, 'NuGet.config', SOURCES)]) {
+    d = plan(OK); f = fake({ during: change }); both(d);
+    refused(freeze(d, f), 'a change meanwhile', /changed while the packages were restored: the result does not count/);
+    assert.deepEqual(rows(d), []); assert.equal(frozenNow(d), false); assert.deepEqual(locks(d), []);
+  }
+});
+
+test('proc.run: too much output is `overflow`, a missing program is not', () => {
+  const env = cleanEnv({});
+  const o = { env, maxBuffer: 1000, group: true, guard: true, killSignal: /** @type {const} */ ('SIGKILL') };
+  assert.equal(proc.run(process.execPath, ['-e', 'process.stdout.write("x".repeat(100000))'], o).overflow, true);
+  const none = proc.run('proofline-no-such-program', [], o);
+  assert.equal(none.overflow === true, false); assert.equal(none.status, 127);
+  const ok = proc.run(process.execPath, ['-e', 'process.stdout.write("fine"); process.exitCode = 3'], o);
+  assert.deepEqual([ok.status, ok.stdout.toString(), ok.started], [3, 'fine', true]);
+});
+
+test('proc.run with guard: the program ends when the process that started it is killed', { skip: process.platform === 'win32' ? 'no guardian on Windows (docs/limits.md A495.1)' : false }, async () => {
+  const dir = realpathSync(tempDir('proofline-guard-')); const pidFile = path.join(dir, 'pid');
+  const child = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); require('net').createServer().listen(0, '127.0.0.1')`;
+  const owner = `import { run, setOwnEnv } from ${JSON.stringify(pathToFileURL(fileURLToPath(new URL('../../control-plane/agents/scripts/core/proc.mjs', import.meta.url))).href)}; setOwnEnv(process.env); run(process.execPath, ['-e', ${JSON.stringify(child)}], { env: process.env, group: true, guard: true, timeoutMs: 60000, killSignal: 'SIGKILL' });`;
+  const p = spawn(process.execPath, ['--input-type=module', '-e', owner], { env: cleanEnv({}), stdio: 'ignore' });
+  const pid = () => { try { return Number(readFileSync(pidFile, 'utf8')); } catch { return 0; } };
+  const alive = () => { try { process.kill(pid(), 0); return true; } catch { return false; } };
+  try {
+    await until(() => pid() > 0);
+    assert.ok(alive(), 'the program started');
+    p.kill('SIGKILL');
+    await until(() => !alive());
+    assert.ok(!alive(), 'the program outlived its owner');
+  } finally { p.kill('SIGKILL'); if (pid() > 0 && alive()) process.kill(pid(), 'SIGKILL'); }
 });
 
 test('AC-4: an ecosystem without a restore definition, two ecosystems, or no manifest in scope is reported UNSUPPORTED in the question, at the freeze and in the ledger; nothing runs', () => {
@@ -193,11 +323,26 @@ test('AC-4: an ecosystem without a restore definition, two ecosystems, or no man
   assert.deepEqual(rows(d), []);
 });
 
-test('a batch covers the plan approval, never the download: the scope request stays open, which parks the task', () => {
-  const d = plan(OK);
-  must(d, ['request-approval', 'LC', 'plan', 'scope']);
-  refused(A(d, ['batch-cover', 'LC', 'scope']), 'batch-cover scope', /not covered by the batch approval/);
-  assert.deepEqual(readdirSync(path.join(d, RUN, 'approvals')).filter((n) => /^\d{3}-scope/.test(n)), []);
+test('a batch covers the plan approval, never the download: the freeze restores nothing and leaves the scope request open, which parks the task', () => {
+  const F = fakes(); const d = coverProject();
+  const file = path.join(d, RUN, 'PLAN.md');
+  const text = readFileSync(file, 'utf8');
+  const m = /^( *)- path: .*$/m.exec(text);
+  assert.ok(m, 'the scaffold has a scope');
+  wr(d, `${RUN}/PLAN.md`, `${text.replace(m[0], `${m[1]}- path: src/App.csproj\n${m[1]}  new: true\n${m[1]}  criteria: [AC-1]\n${m[0]}`)}\n## Dependencies\n\n${OK}\n`);
+  accepted(AB(F, d, ['batch-plan', 'all']), 'batch-plan'); batchApprove(d);
+  must(d, ['request-approval', 'LC', 'plan']);
+  accepted(AB(F, d, ['batch-cover', 'LC', 'plan']), 'batch-cover plan');
+  const f = fake();
+  refused(freeze(d, f), 'the batch approval alone', /nothing was downloaded \(A495\)/);
+  assert.equal(f.calls.length, 0); assert.equal(frozenNow(d), false);
+  const ad = path.join(d, RUN, 'approvals');
+  assert.equal(readdirSync(ad).filter((n) => /-request-scope\.yaml$/.test(n)).length, 1);
+  refused(AB(F, d, ['batch-cover', 'LC', 'scope']), 'batch-cover scope', /not covered by the batch approval/);
+  assert.deepEqual(readdirSync(ad).filter((n) => /^\d{3}-scope/.test(n)), []);
+  refused(freeze(d, f), 'again');
+  assert.equal(readdirSync(ad).filter((n) => /-request-scope\.yaml$/.test(n)).length, 1, 'one open request, not one per freeze');
+  assert.equal(f.calls.length, 0);
 });
 
 test('the restore data: valid as shipped; a definition with an unknown key, an unanchored grammar or no {file} is refused', () => {

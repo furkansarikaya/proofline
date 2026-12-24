@@ -10,7 +10,8 @@ import { appendFileSync, existsSync, lstatSync, readdirSync, renameSync, writeFi
 import { SPLIT_PREF_RULE, docPreference, docPreferenceCovers, splitPreferenceBound } from './standing.mjs';
 import { fail } from './errors.mjs';
 import { approvedBatchTask, findApproval, latestRequest, pendingRequest, seq3 } from './approvals.mjs';
-import { dependencyNeed, restoreApprovalNeeded, restoreState, restoreUnsupported, runRestore } from './deprestore.mjs';
+import { configDigest, dependencyNeed, restoreApprovalNeeded, restoreAsked, restoreState, restoreUnsupported, runRestore } from './deprestore.mjs';
+import { takeCommandLocks } from './lock.mjs';
 import { lintWarning } from './commandsprop.mjs';
 import { batchAnswerRow } from './knownissues.mjs';
 import { approvalBound, consumeApproval, mutantNeedFor, mutationBudget, planTestAcs, requestApproval, requestApprovals, requireOpenRun, runLanguage, scopeExceptionRows, scopeTriggers } from './approve.mjs';
@@ -500,47 +501,74 @@ function freezeApprovals(ctx, id, mode, inClass = false) {
   // A495 (issue 546): the packages of `## Dependencies` are downloaded only on the user's own scope approval of this PLAN.md; the refusal writes the request, so a batch parks on it
   if (restoreApprovalNeeded(ctx, id)) {
     const a = findApproval(ctx, id, 'scope', plan);
-    if (a === null) {
+    // an approval whose question named other packages or other package sources is no approval of this download
+    if (a === null || !restoreAsked(ctx, id, a, plan)) {
       const r = pendingRequest(ctx, id, 'scope');
-      if (!(r !== null && gateField(ctx, r, 'bound') === plan)) requestApproval(ctx, id, 'scope');
-      fail(`PLAN.md ## Dependencies names packages the freeze restores before IMPLEMENT: your scope approval for this PLAN.md is required ('agent.sh request-approval ${id} scope'); nothing was downloaded (A495)`);
+      if (!(r !== null && gateField(ctx, r, 'bound') === plan && restoreAsked(ctx, id, r, plan))) requestApproval(ctx, id, 'scope');
+      fail(`${a === null ? '' : 'the package-source configuration changed since the scope request. '}PLAN.md ## Dependencies names packages the freeze restores before IMPLEMENT: your scope approval for this PLAN.md and these package sources is required ('agent.sh request-approval ${id} scope'); nothing was downloaded (A495)`);
     }
     if (!out.includes(a)) out.push(a);
   }
   return out;
 }
 
+/** @typedef {{ need: import('./deprestore.mjs').Need, scope: string }} RestoreJob the download an approved freeze still needs, and the scope approval that allows it */
+const restoreRow = (/** @type {Context} */ ctx, /** @type {string} */ id, /** @type {string} */ detail) => led(ctx, id, 'dependency-restore', '-', '-', detail);
+
 /**
- * A495 (issue 546): restore the approved packages, once per package set, after every other check of the freeze has passed and before anything is written or consumed. A result that is not clean
- * spends the scope approval and asks again with the result in the question, so the plan is not frozen (and no implementer can start) before the user has seen it.
- * @param {Context} ctx @param {string} id @param {string[]} approvals the approvals this freeze will consume
+ * A495 (issue 546): the download this freeze still needs, or null. Asked after every other check of the freeze has passed and before anything is written or consumed. A reported vulnerability the
+ * user has approved since is accepted here, without a second download.
+ * @param {Context} ctx @param {string} id @param {string[]} approvals the approvals this freeze will consume @returns {RestoreJob | null}
  */
-function restoreDependencies(ctx, id, approvals) {
+function restoreNeeded(ctx, id, approvals) {
   const need = dependencyNeed(ctx, id);
-  if (need === null) return;
-  const row = (/** @type {string} */ detail) => led(ctx, id, 'dependency-restore', '-', '-', detail);
-  if (need.unsupported !== '') { ctx.err(`warning: ${restoreUnsupported(ctx, id)}\n`); row(`status=unsupported eco=${need.eco === '' ? '-' : need.eco}`); return; }
+  if (need === null) return null;
+  if (need.unsupported !== '') { ctx.err(`warning: ${restoreUnsupported(ctx, id)}\n`); restoreRow(ctx, id, `status=unsupported eco=${need.eco === '' ? '-' : need.eco}`); return null; }
   const { settled, last } = restoreState(ctx, id, need);
-  if (settled) return;
+  if (settled) return null;
   const scope = approvals.find((f) => gateField(ctx, f, 'kind') === 'scope');
   if (scope === undefined) fail('internal: a dependency restore without the scope approval');
-  const n = Number(seq3(scope) || '0');
-  const asked = latestRequest(ctx, id, 'scope');
-  // the approval answers the last result only when it and its request came after that result
-  const answers = last !== null && n > last.after && asked !== null && Number(seq3(asked) || '0') > last.after;
-  if (answers && last.status === 'attention') { row(`set=${need.set} status=accepted after=${n} found=${last.found}`); return; }
-  ctx.err(`dependencies: restoring ${need.packages.map((p) => `${p.name}@${p.version}`).join(' ')} (${need.eco}) and the packages they depend on, approved by the user (${scope.slice(scope.lastIndexOf('/') + 1)})\n`);
-  const r = runRestore(ctx, id, need);
-  if (r.status === 'ok') { row(`set=${need.set} status=ok after=${n} found=-`); ctx.out('dependencies: restored; no known vulnerability was reported\n'); return; }
-  if (r.status === 'failed' && answers && last.status === 'failed' && r.found === last.found) {
-    row(`set=${need.set} status=accepted after=${n} found=${r.found}`);
-    ctx.err(`warning: the dependency restore failed again (${r.found}); the user approved going on: the implementer may stop BLOCKED on a missing package (A495)\n`);
-    return;
+  if (last?.status === 'attention' && restoreAnswered(ctx, id, scope, last)) {
+    restoreRow(ctx, id, `set=${need.set} status=accepted after=${Number(seq3(scope))} config=${need.config} found=${last.found}`);
+    return null;
   }
-  row(`set=${need.set} status=${r.status} after=${n} found=${r.found}`);
+  return { need, scope };
+}
+
+/** Does the approval answer the LAST result: did it and its request come after that result? @param {Context} ctx @param {string} id @param {string} scope @param {{ after: number }} last */
+function restoreAnswered(ctx, id, scope, last) {
+  const asked = latestRequest(ctx, id, 'scope');
+  return Number(seq3(scope) || '0') > last.after && asked !== null && Number(seq3(asked) || '0') > last.after;
+}
+
+/**
+ * The download itself, WITHOUT the command locks (it can take longer than another command waits for them). Afterwards the locks are taken again and the plan, the approval and the package sources are
+ * checked again: when one moved, nothing is recorded and nothing is frozen. A result that is not clean spends the scope approval and asks again with the result in the question.
+ * @param {Context} ctx @param {string} id @param {string} word @param {RestoreJob} job
+ */
+function restoreUnlocked(ctx, id, word, { need, scope }) {
+  ctx.err(`dependencies: restoring ${need.packages.map((p) => `${p.name}@${p.version}`).join(' ')} (${need.eco}) and the packages they depend on, approved by the user (${scope.slice(scope.lastIndexOf('/') + 1)})\n`);
+  ctx.flush();
+  ctx.locks?.releaseAll();
+  const r = runRestore(ctx, id, need);
+  if (ctx.locks) takeCommandLocks(/** @type {import('./lock.mjs').LockSet} */ (ctx.locks), ctx, word === '' ? 'freeze' : word, [id]);
+  ctx.forget('');
+  requireOpenRun(ctx, id);
+  if (findApproval(ctx, id, 'scope', hashFile(`${runDir(ctx, id)}/PLAN.md`)) !== scope || dependencyNeed(ctx, id)?.set !== need.set || configDigest(ctx, need.def) !== need.config) {
+    fail(`PLAN.md, its scope approval or the package sources changed while the packages were restored: the result does not count and the plan is not frozen. Run agent.sh ${word === '' ? 'freeze' : word} again (A495)`);
+  }
+  const { last } = restoreState(ctx, id, need);
+  const n = Number(seq3(scope));
+  const row = (/** @type {string} */ status) => restoreRow(ctx, id, `set=${need.set} status=${status} after=${n} config=${need.config} found=${r.found}`);
+  if (r.status === 'ok') { row('ok'); return 'dependencies: restored; no known vulnerability was reported\n'; }
+  if (r.status === 'failed' && last?.status === 'failed' && r.found === last.found && restoreAnswered(ctx, id, scope, last)) {
+    row('accepted');
+    return `warning: the dependency restore failed again (${r.found}); the user approved going on: the implementer may stop BLOCKED on a missing package (A495)\n`;
+  }
+  row(r.status);
   consumeApproval(ctx, id, scope);
   requestApproval(ctx, id, 'scope');
-  fail(`${r.status === 'failed' ? 'the dependency restore failed' : 'the dependency restore reported known vulnerabilities or an incomplete check'}: ${r.found.replace(/,/g, ', ')}. The plan is not frozen: relay the scope request above, or change the plan (a changed PLAN.md is approved again) (A495)`);
+  return fail(`${r.status === 'failed' ? 'the dependency restore failed' : 'the dependency restore reported known vulnerabilities or an incomplete check'}: ${r.found.replace(/,/g, ', ')}. The plan is not frozen: relay the scope request above, or change the plan (a changed PLAN.md is approved again) (A495)`);
 }
 
 /** The values of the freeze section of RUN.yaml lines (`  key: "value"`). @param {string[]} lines @returns {Map<string, string>} */
@@ -640,10 +668,21 @@ function refreezeLifecycle(ctx, id, amend, oldPlan) {
  * @param {boolean} [rebindQa] `refreeze ... --rebind-qa` (A392): rebind the QA plan's hash line first when nothing the QA plan rests on changed; atomic with the refreeze
  */
 export function freezeRun(ctx, id, word, amendment, rebindQa = false) {
-  /** @type {{ rb: ReturnType<typeof rebindQaPlan> }} */ const st = { rb: null };
+  /** @type {FreezeState} */ const st = { rb: null, job: null, restored: '' };
   let rc;
+  const said = ctx.chunks.length;
   try {
     rc = freezeBody(ctx, id, word, amendment, rebindQa, st);
+    if (st.job !== null) {
+      // A495: nothing is written yet; the packages are restored without the locks, then every check runs again under them
+      const { job } = st;
+      st.rb?.restore(); st.rb = null; st.job = null;
+      ctx.chunks.length = said;
+      ctx.err(restoreUnlocked(ctx, id, word, job));
+      st.restored = job.scope;
+      rc = freezeBody(ctx, id, word, amendment, rebindQa, st);
+      if (st.job !== null) fail(`the packages of PLAN.md changed while the plan was frozen; run agent.sh ${word === '' ? 'freeze' : word} again (A495)`);
+    }
   } catch (e) {
     st.rb?.restore(); // A392: a refreeze that fails after the rebind leaves QA_PLAN.md byte for byte as it was, and no qa-rebind row
     throw e;
@@ -652,7 +691,8 @@ export function freezeRun(ctx, id, word, amendment, rebindQa = false) {
   return rc;
 }
 
-/** @param {Context} ctx @param {string} id @param {string} word @param {string} amendment @param {boolean} rebindQa @param {{ rb: ReturnType<typeof rebindQaPlan> }} st */
+/** @typedef {{ rb: ReturnType<typeof rebindQaPlan>, job: RestoreJob | null, restored: string }} FreezeState `job`: the body stopped before its first write because packages must be restored; `restored`: the scope approval spent on that */
+/** @param {Context} ctx @param {string} id @param {string} word @param {string} amendment @param {boolean} rebindQa @param {FreezeState} st */
 function freezeBody(ctx, id, word, amendment, rebindQa, st) {
   ctx.fpMode = 'refresh';
   requireRun(ctx, id);
@@ -754,6 +794,7 @@ function freezeBody(ctx, id, word, amendment, rebindQa, st) {
     : { ok: false, added: /** @type {string[]} */ ([]), cover: '' };
   let approvals = /** @type {string[]} */ ([]);
   if (gatesEnforced(ctx, dir)) approvals = freezeApprovals(ctx, id, mode, sib.ok);
+  if (st.restored !== '' && !approvals.includes(st.restored)) approvals.push(st.restored);
   // A284: the scope approval that let a changed `## Test exceptions` through is named in the ledger row that records the new section hash
   const excChanged = mode === 'refreeze' && gatesEnforced(ctx, dir) && exceptionsChanged(ctx, dir);
   const excNow = exceptionLines(fileText(ctx, `${dir}/PLAN.md`) ?? '');
@@ -765,7 +806,7 @@ function freezeBody(ctx, id, word, amendment, rebindQa, st) {
   if (mode === 'refreeze' && gatesEnforced(ctx, dir)) {
     if (freezeBlock(textLines(fileText(ctx, `${dir}/RUN.yaml`) ?? '')) === freezeBlock(next)) fail('refreeze changes nothing: an amendment must change the task, evidence, plan, QA plan or classification');
   }
-  if (gatesEnforced(ctx, dir)) restoreDependencies(ctx, id, approvals);
+  if (gatesEnforced(ctx, dir)) { st.job = restoreNeeded(ctx, id, approvals); if (st.job !== null) return 0; }
   const beforeFreeze = freezeValues(textLines(fileText(ctx, `${dir}/RUN.yaml`) ?? ''));
   const afterFreeze = freezeValues(next);
   const sameBindings = [...new Set([...beforeFreeze.keys(), ...afterFreeze.keys()])]

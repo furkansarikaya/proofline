@@ -311,15 +311,16 @@ export function validate(data = loadEcosystems()) {
     // name and lines (one {packages}, one {targets}), the grammars of a name and of an exact version, and the patterns that read a vulnerability or a failure from the output
     if (e.restore !== undefined) {
       const x = e.restore ?? {};
-      const known = ["program", "args", "env", "file", "package_name", "package_version", "package_line", "target_line", "target", "target_inherited", "target_default", "template", "vulnerable", "failure"];
+      const known = ["program", "args", "env", "neutral_file", "neutral_text", "config_files", "config_block", "config_entry", "config_name", "config_value", "file", "package_name", "package_version", "package_line", "target_line", "target", "target_inherited", "target_default", "template", "vulnerable", "failure"];
       const texts = (v) => Array.isArray(v) && v.length > 0 && v.every((y) => typeof y === "string" && y !== "" && !/[\u0000-\u001f\u007f]/.test(y));
       need(known.every((k) => k in x) && Object.keys(x).every((k) => known.includes(k)), `${w}: restore needs exactly ${known.join(", ")}`);
       need(/^[A-Za-z0-9._-]+$/.test(x.program ?? "") && /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/.test(x.file ?? ""), `${w}: restore.program and restore.file must be plain names`);
       need(texts(x.args) && x.args.filter((y) => y === "{file}").length === 1, `${w}: restore.args must be non-empty strings with one {file}`);
       need(x.env !== null && typeof x.env === "object" && !Array.isArray(x.env) && Object.values(x.env).every((v) => typeof v === "string"), `${w}: restore.env must be an object of strings`);
+      need(texts(x.config_files) && texts([x.neutral_file, x.neutral_text]) && [x.neutral_file, ...(x.config_files ?? [])].every((k) => !/[\\/]/.test(k)), `${w}: restore.neutral_file, neutral_text and config_files are required, the files as plain names`);
       need(texts(x.template) && x.template.filter((y) => y === "{packages}").length === 1 && x.template.filter((y) => y.includes("{targets}")).length === 1, `${w}: restore.template must hold one line {packages} and one {targets}`);
       need(texts(x.target_inherited) && texts([x.target_default, x.package_line]) && String(x.package_line).includes("{name}") && String(x.package_line).includes("{version}"), `${w}: restore.package_line must hold {name} and {version}; target_inherited and target_default are required`);
-      for (const k of ["package_name", "package_version", "target_line", "target", "vulnerable", "failure"]) {
+      for (const k of ["package_name", "package_version", "target_line", "target", "vulnerable", "failure", "config_block", "config_entry", "config_name", "config_value"]) {
         const m = /^\/(.*)\/$/s.exec(typeof x[k] === "string" ? x[k] : "");
         const why = m ? unsafePattern(m[1]) : "is not a /regular expression/ without flags";
         need(why === "", `${w}: restore.${k} ${why}`);
