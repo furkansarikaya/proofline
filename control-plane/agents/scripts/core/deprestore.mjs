@@ -100,6 +100,8 @@ function sourceHost(v) {
   if (v === '' || /[%&]/.test(v)) return unread;
   let u = null; try { u = new URL(v); } catch { /* a plain path, or no address at all */ }
   if (u !== null && /^https?:$/.test(u.protocol)) return `${u.protocol}//${u.host}`;
+  // a share of another machine: two slashes of either kind first, or a file: address with a host (`file:////host/share` holds it in the path)
+  if (/^[\\/]{2}/.test(v.trim()) || (u?.protocol === 'file:' && (u.host !== '' || u.pathname.startsWith('//')))) return 'a NETWORK SHARE, open the file';
   return v.includes('://') && u?.protocol !== 'file:' ? unread : 'a local path';
 }
 

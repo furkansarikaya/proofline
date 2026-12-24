@@ -264,6 +264,9 @@ test('AC-3: a source is never hidden from the question: a comment, blanks in a t
     const q = ask(`<configuration><packageSources><add key="feed" value="${v}" /></packageSources></configuration>`);
     assert.match(q, /NuGet\.config: feed = an address that CANNOT BE READ here, open the file;/, v);
   }
+  for (const v of ['\\\\evil.invalid\\feed', '//evil.invalid/feed', '\\/evil.invalid/feed', '/\\evil.invalid\\feed', '  \\\\evil.invalid\\feed', 'file://evil.invalid/feed', 'FILE:\\\\evil.invalid\\feed', 'file:////evil.invalid/feed', 'file://///evil.invalid/feed', 'file:///\\\\evil.invalid\\feed']) {
+    assert.match(ask(`<configuration><packageSources><add key="feed" value="${v}" /></packageSources></configuration>`), /feed = a NETWORK SHARE, open the file;/, v);
+  }
   for (const v of ['../packages', 'C:\\feed', '/srv/feed', 'file:///srv/feed']) assert.match(ask(`<configuration><packageSources><add key="feed" value="${v}" /></packageSources></configuration>`), /feed = a local path;/, v);
   assert.match(ask('<?xml version="1.0" encoding="utf-8"?>\n<configuration><disabledPackageSources><add key="x" value="true" /></disabledPackageSources></configuration>'), /NuGet\.config: names no source;/);
 });
