@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix (A492, issues #549 and #552 item 1). Refreeze retains eligible path-level RED and GREEN and explains which paths need new evidence. Dependency declarations accept an existing direct reference with a verified central package pin. A dependency-only amendment can keep the secret scan on the same tree.
+
 ## 0.0.308 — 2026-12-23
 
 - Fix (A491). Preserve delayed stdin input when the main launcher routes a command to its run worktree.

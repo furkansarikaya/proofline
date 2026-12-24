@@ -7,7 +7,7 @@ import { asciiLower } from './shellglob.mjs';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { fail, unsupported } from './errors.mjs';
-import { baselineFingerprint, gateFingerprint, knowledgeGated, pathFingerprint } from './fingerprint.mjs';
+import { baselineFingerprint, fullFingerprint, gateFingerprint, knowledgeGated, pathFingerprint } from './fingerprint.mjs';
 import { catFile, git, objectExists, sortUnique, trackedPaths, untrackedPaths } from './git.mjs';
 import { sha256 } from './hash.mjs';
 import { boundNames, listNames, verifySeal } from './ledger.mjs';
@@ -96,11 +96,38 @@ export function gateLatestFile(ctx, dir, gate, focus) {
  * reaches the frozen one through the sealed `qa-correct` rows (A408.2 in docs/limits.md). QA and VERIFY records are recorded again.
  */
 export function gateBoundToContract(ctx, dir, rec) {
-  if (!['task', 'evidence', 'plan'].every((k) => gateField(ctx, rec, `${k}_sha256`) === sectionValue(ctx, dir, 'freeze', `${k}_sha256`))) return false;
+  if (!['task', 'evidence'].every((k) => gateField(ctx, rec, `${k}_sha256`) === sectionValue(ctx, dir, 'freeze', `${k}_sha256`))) return false;
+  if (gateField(ctx, rec, 'plan_sha256') !== sectionValue(ctx, dir, 'freeze', 'plan_sha256')) return secretsBoundAcrossDependencies(ctx, dir, rec);
   const was = gateField(ctx, rec, 'qa_plan_sha256'); const now = sectionValue(ctx, dir, 'freeze', 'qa_plan_sha256');
   if (was === now) return true;
   if (['QA', 'VERIFY'].includes(gateField(ctx, rec, 'gate'))) return false;
   return qaCorrectedTo(ctx, dir, was) === now;
+}
+
+/**
+ * The secret scanner reads changed path bytes. The narrow amendment preserves
+ * scope and all other bindings used to choose those paths.
+ * @param {Context} ctx @param {string} dir @param {string} rec
+ */
+function secretsBoundAcrossDependencies(ctx, dir, rec) {
+  if (gateField(ctx, rec, 'gate') !== 'SECRETS' || gateField(ctx, rec, 'role') !== 'secret-scan'
+    || gateField(ctx, rec, 'focus') !== '') return false;
+  const rows = ledgerRows(ctx, dir, /^(refreeze|dependency-gate-carry)$/);
+  if (rows.at(-1)?.event !== 'dependency-gate-carry') return false;
+  const fingerprint = gateField(ctx, rec, 'fingerprint');
+  if (fingerprint !== gateFingerprint(ctx) || fingerprint !== fullFingerprint(ctx)) return false;
+  let plan = sectionValue(ctx, dir, 'freeze', 'plan_sha256');
+  let qa = sectionValue(ctx, dir, 'freeze', 'qa_plan_sha256');
+  for (let index = rows.length - 1; index > 0; index -= 2) {
+    const row = rows[index];
+    if (row.event !== 'dependency-gate-carry' || rows[index - 1].event !== 'refreeze') return false;
+    const fields = Object.fromEntries(row.detail.split(' ').map((entry) => entry.split('=')));
+    if (fields.to !== plan || fields.nextQa !== qa || fields.tree !== fingerprint || fields.gateTree !== fingerprint) return false;
+    plan = fields.from;
+    qa = fields.qa;
+    if (plan === gateField(ctx, rec, 'plan_sha256') && qa === gateField(ctx, rec, 'qa_plan_sha256')) return true;
+  }
+  return false;
 }
 
 /** The QA plan hash a chain of `qa-correct` ledger rows (A408) leads to from FROM, in ledger order; FROM itself when no row starts there. @param {Context} ctx @param {string} dir @param {string} from */

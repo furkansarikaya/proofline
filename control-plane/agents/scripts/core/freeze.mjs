@@ -3,6 +3,7 @@
 // check (A129), the pipeline artifact contract with the split question (A171), the scope-existence rule, the mutation budget, the approvals the freeze
 // consumes and the hashes it records. Messages and the order of the checks and of the writes are those of agent.sh 0.0.47: the freeze consumes
 // approvals, so nothing is consumed before the last check has passed.
+import { recordEvidenceBaseline, recordRevisitedEvidence, recordSelectiveEvidence, selectiveEvidence } from './evidencecarry.mjs';
 import { countedScope, planRiskProblem } from './plan-lint-rules.mjs';
 import { runtimeScope } from './ctlcheck.mjs';
 import { appendFileSync, existsSync, lstatSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
@@ -14,7 +15,7 @@ import { batchAnswerRow } from './knownissues.mjs';
 import { approvalBound, consumeApproval, mutantNeedFor, mutationBudget, planTestAcs, requestApproval, requestApprovals, requireOpenRun, runLanguage, scopeExceptionRows, scopeTriggers } from './approve.mjs';
 import { applyApprovedBudget } from './gatecmd.mjs';
 import { dbGuardCheck } from './dbguard.mjs';
-import { hashFile } from './fingerprint.mjs';
+import { fullFingerprint, gateFingerprint, hashFile } from './fingerprint.mjs';
 import { fixRoundsUsed, maxFixRounds, reviewBudgetAboveDefaults } from './gates.mjs';
 import { sha256 } from './hash.mjs';
 import { verifySeal } from './ledger.mjs';
@@ -35,7 +36,7 @@ import { normRelPath, scopeBad, scopeEntries, scopeEntryCovers, sectionLines, ta
 import { taskDefectFixes } from './plancheck.mjs';
 import { exceptionLines, exceptionsBaseline, exceptionsHash, exceptionsRow, writeExceptionsBase } from './testreview.mjs';
 import { unapprovedExceptions } from './exceptionsapproval.mjs';
-import { exemptedPath, checkTypeExemptions, pipelineSignature, verifyQaPlanBound } from './commands/verify.mjs';
+import { exemptedPath, checkTypeExemptions, pipelineSignature, verifyQaPlanBound, workerEvidenceMissing } from './commands/verify.mjs';
 import { pathsExecutable, requireTaskDefects } from './handoff.mjs';
 import { sharedDirOf, sortedNames } from './approvals.mjs';
 import { latin1Buf, fsAt } from './wirebytes.mjs';
@@ -717,12 +718,16 @@ function freezeBody(ctx, id, word, amendment, rebindQa, st) {
   if (mode === 'refreeze' && gatesEnforced(ctx, dir)) {
     if (freezeBlock(textLines(fileText(ctx, `${dir}/RUN.yaml`) ?? '')) === freezeBlock(next)) fail('refreeze changes nothing: an amendment must change the task, evidence, plan, QA plan or classification');
   }
-  if (st.rb?.retainEvidence) {
-    const before = freezeValues(textLines(fileText(ctx, `${dir}/RUN.yaml`) ?? ''));
-    const after = freezeValues(next);
-    st.rb.retainEvidence = [...new Set([...before.keys(), ...after.keys()])]
-      .every((key) => key === 'plan_sha256' || key === 'qa_plan_sha256' || before.get(key) === after.get(key));
-  }
+  const beforeFreeze = freezeValues(textLines(fileText(ctx, `${dir}/RUN.yaml`) ?? ''));
+  const afterFreeze = freezeValues(next);
+  const sameBindings = [...new Set([...beforeFreeze.keys(), ...afterFreeze.keys()])]
+    .every((key) => key === 'plan_sha256' || key === 'qa_plan_sha256' || beforeFreeze.get(key) === afterFreeze.get(key));
+  if (st.rb?.retainEvidence) st.rb.retainEvidence = sameBindings;
+  const selective = mode === 'refreeze' && gatesEnforced(ctx, dir) && sameBindings && !sib.ok && !st.rb?.retainEvidence
+    && oldPlan !== afterFreeze.get('plan_sha256') ? selectiveEvidence(ctx, dir, oldPlan, amendment) : null;
+  const dependencyGateBinding = st.rb?.retainEvidence && st.rb.dependenciesOnly
+    ? { tree: fullFingerprint(ctx), gateTree: gateFingerprint(ctx), qa: sectionValue(ctx, dir, 'freeze', 'qa_plan_sha256') }
+    : null;
   writeFileSync(`${dir}/RUN.yaml.tmp`, latin1Buf(next.map((l) => `${l}\n`).join('')));
   renameSync(`${dir}/RUN.yaml.tmp`, `${dir}/RUN.yaml`);
   ctx.forget('file:'); ctx.forget('plan-scope:');
@@ -733,6 +738,19 @@ function freezeBody(ctx, id, word, amendment, rebindQa, st) {
     if (st.rb?.retainEvidence) {
       led(ctx, id, 'qa-evidence-carry', '-', '-', `from=${oldPlan} to=${sectionValue(ctx, dir, 'freeze', 'plan_sha256')} task=${sectionValue(ctx, dir, 'freeze', 'task_sha256')}`);
     }
+    if (dependencyGateBinding?.tree && dependencyGateBinding.gateTree) {
+      const { tree, gateTree, qa } = dependencyGateBinding;
+      const plan = sectionValue(ctx, dir, 'freeze', 'plan_sha256');
+      const nextQa = sectionValue(ctx, dir, 'freeze', 'qa_plan_sha256');
+      led(ctx, id, 'dependency-gate-carry', '-', '-', `from=${oldPlan} to=${plan} qa=${qa} nextQa=${nextQa} tree=${tree} gateTree=${gateTree}`);
+    }
+    if (mode === 'refreeze' && (!sameBindings || oldPlan !== afterFreeze.get('plan_sha256'))) {
+      recordRevisitedEvidence(ctx, id, dir, afterFreeze.get('plan_sha256') ?? '');
+    }
+    if (selective !== null) recordSelectiveEvidence(ctx, id, dir, selective);
+    else if (mode === 'refreeze' && !sameBindings && !sib.ok) {
+      recordSelectiveEvidence(ctx, id, dir, { records: [], helpers: [], reasons: new Map() });
+    }
     recordQaBind(ctx, id); // A392: what the QA plan was derived from, for a later `refreeze --rebind-qa`
     recordPlanRest(ctx, id, (ev, detail) => led(ctx, id, ev, '-', '-', detail)); // A403: what a later in-class sibling refreeze compares
     if (sib.ok) {
@@ -740,9 +758,22 @@ function freezeBody(ctx, id, word, amendment, rebindQa, st) {
       appendFileSync(`${dir}/amendments/${amendment}`, latin1Buf(`\n## Sibling tests added in scope (A403, written by agent.sh refreeze)\n\n${sib.added.map((p) => `- \`${p}\`: an existing test file added to PLAN.md ## Sibling tests; covered by ${coverText(sib.cover)}, no scope approval asked\n`).join('')}`));
       ctx.forget('file:');
     }
+    if (mode !== 'refreeze' || !sameBindings || oldPlan !== afterFreeze.get('plan_sha256')) {
+      recordEvidenceBaseline(ctx, id, dir);
+    }
     if (mode !== 'refreeze') led(ctx, id, 'test-exceptions', '-', '-', `sha=${exceptionsHash(fileText(ctx, `${dir}/PLAN.md`) ?? '')}${exceptionsApproval !== '' ? ` approval=${exceptionsApproval}` : ''}`);
     else if (exceptionsApproval !== '') led(ctx, id, 'test-exceptions', '-', '-', `sha=${exceptionsHash(fileText(ctx, `${dir}/PLAN.md`) ?? '')} approval=${exceptionsApproval}`);
     if (mode !== 'refreeze' || exceptionsApproval !== '') writeExceptionsBase(dir, fileText(ctx, `${dir}/PLAN.md`) ?? '');
+    if (mode === 'refreeze') {
+      const evidence = workerEvidenceMissing(ctx, id);
+      if (evidence.enforced) {
+        ctx.out(`refreeze: ${evidence.keptPaths.length} scope path(s) keep RED/GREEN\n`);
+        for (const path of evidence.missingPaths) {
+          const reason = selective?.reasons.get(path) ?? (sameBindings || sib.ok ? 'no valid RED/GREEN pair' : 'other freeze bindings changed');
+          ctx.out(`  ask again: ${path} (${reason})\n`);
+        }
+      }
+    }
     for (const a of approvals) consumeApproval(ctx, id, a);
     const unapproved = unapprovedExceptions(ctx, dir, id);
     if (unapproved.length > 0) ctx.err(`note: PLAN.md ## Test exceptions has ${unapproved.length} line(s) the user has not approved: they clear NO finding (exception not approved: stays blocking, A285). Interactive run: 'agent.sh request-approval ${id} scope', relay it, and the next freeze records the approval. Night batch: only a line listed in the approved batch summary counts\n`);

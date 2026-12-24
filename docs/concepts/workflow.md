@@ -382,3 +382,5 @@ The lead's context is read again on every turn, so proofline keeps what it print
 Related: [roles](roles.md), [gates](gates.md), [failover](failover.md), [enforcement layers](enforcement-layers.md).
 
 The plan validator checks the Risk lines before freeze. When the scope limit blocks freeze, its refusal names each counted path and the rule that counted it. The lead uses the focus-specific WRITE paths in the dispatch reference when preparing review assignments.
+
+For an approved behavioural amendment, add `Affected paths: src/first.ext, src/second.ext` to the amendment file using exact scope paths. Refreeze reports retained RED/GREEN and gives a reason for every path that needs evidence again. A changed scope entry, affected criterion, changed product or named test file, or changed test helper can invalidate the carry. The existing narrow QA rebind also accepts `- name@version` for an added direct package reference when its central pin is established by the manifest reader.

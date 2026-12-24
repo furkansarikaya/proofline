@@ -128,6 +128,7 @@ Sibling tests, Risk, Assumptions, Test exceptions, Test review budget) is refroz
 other PLAN.md section with what the last freeze recorded, rewrites only the QA plan's `Plan sha256:` line and
 runs the coverage check above.
 For A484 additions only, `--rebind-qa` can keep RED and GREEN when dependency bullets name packages in the manifest diff or verification bullets list an existing GREEN segment after the install steps in a retained chain. Obtain plan approval for the amended hash in supervised runs. Any other change outside the A392 free-text sections is refused and QA is dispatched again, as before.
+For a behavioural change, list the exact affected scope paths in the amendment file as `Affected paths: <path>[, <path>...]`. Refreeze reports which paths need RED/GREEN again (A492).
 Before that, `freeze` refuses a plan whose `## Contracts` lists an entry point that takes external input (HTTP
 endpoint, form handler, CLI argument, queue consumer, webhook) without a `## Validation` line for it:
 `- <entry point>: accepts <what>; limits <limits>; rejected at <where, server side>`.

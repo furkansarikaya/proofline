@@ -27,6 +27,7 @@ import { inKnowledgeScope } from '../scope.mjs';
 import { asciiLower, expandWords, pathMatches, scopeWords } from '../shellglob.mjs';
 import { taskType } from '../taskfile.mjs';
 import { codexSessionsDir } from '../codexsandbox.mjs';
+import { carriedEvidence, revisitedEvidence } from '../evidencecarry.mjs';
 import { acceptedPlanHashes } from '../siblingscope.mjs';
 import { stageProblems } from '../postdelivery.mjs';
 import { fsAt } from '../wirebytes.mjs';
@@ -498,13 +499,14 @@ export function checkTypeExemptions(ctx, dir, given) {
   }
 }
 
-/** `valid_evidence_file ID DIR FILE ROLE`. @param {Context} ctx @param {string} id @param {string} dir @param {string} file @param {string} role */
-function validEvidenceFile(ctx, id, dir, file, role) {
+/** `valid_evidence_file ID DIR FILE ROLE`. @param {Context} ctx @param {string} id @param {string} dir @param {string} file @param {string} role @param {string} path */
+function validEvidenceFile(ctx, id, dir, file, role, path) {
   const f = (/** @type {string} */ k) => fieldOf(fileLines(ctx, file), k);
   if (f('task_id') !== id) return false;
   for (const k of ['task_sha256', 'evidence_sha256']) if (f(k) !== sectionValue(ctx, dir, 'freeze', k)) return false;
   // A403: the plan the record was written under is the frozen one, or one an in-class sibling refreeze (sealed sibling-scope rows) led from to it; the added files need records of their own
-  if (!acceptedPlanHashes(ctx, dir).has(f('plan_sha256'))) return false;
+  if (revisitedEvidence(ctx, dir, file)) return false;
+  if (!acceptedPlanHashes(ctx, dir).has(f('plan_sha256')) && !carriedEvidence(ctx, dir, file, path)) return false;
   const r = f('role');
   const canon = { full_lifecycle: 'lead', implementation_worker: 'implementer', independent_reviewer: 'reviewer', independent_qa: 'qa', independent_verifier: 'verifier' }[/** @type {'lead'} */ (r)] ?? r;
   if (canon !== role) return false;
@@ -549,11 +551,11 @@ export function workerEvidenceHowTo(id, paths = '') {
  * worker evidence for the run. `exempt` holds the scope paths without a plan exemption that need no record, by kind (testpaths.mjs `evidenceExemptKind`: a migration file, A455;
  * test code and a build manifest, A473); the callers print them (signals.mjs `evidenceExemptNotes`).
  * @param {Context} ctx @param {string} id
- * @returns {{ enforced: boolean, topology: string, expected: string, missing: string, exempt: import('../signals.mjs').EvidenceExempt }}
+ * @returns {{ enforced: boolean, topology: string, expected: string, missing: string, missingPaths: string[], keptPaths: string[], exempt: import('../signals.mjs').EvidenceExempt }}
  */
 export function workerEvidenceMissing(ctx, id) {
   const dir = runDir(ctx, id);
-  if (!sectionKeyPresent(ctx, dir, 'worker_evidence', 'required')) return { enforced: false, topology: '', expected: '', missing: '', exempt: { migration: [], test: [], manifest: [] } };
+  if (!sectionKeyPresent(ctx, dir, 'worker_evidence', 'required')) return { enforced: false, topology: '', expected: '', missing: '', missingPaths: [], keptPaths: [], exempt: { migration: [], test: [], manifest: [] } };
   let topology = sectionValue(ctx, dir, 'execution', 'topology');
   if (topology !== 'standalone' && topology !== 'orchestrated') {
     topology = ctx.config().get('default_topology', '');
@@ -563,7 +565,8 @@ export function workerEvidenceMissing(ctx, id) {
   const evdir = `${dir}/worker-evidence`;
   const rows = mappingsOrFail(ctx, dir);
   const plan = fileLines(ctx, `${dir}/PLAN.md`);
-  let missing = '';
+  const missingPaths = [];
+  const keptPaths = [];
   /** @type {import('../signals.mjs').EvidenceExempt} */ const exempt = { migration: [], test: [], manifest: [] };
   const names = (/** @type {RegExp} */ re) => listNames(evdir, re).map((n) => `${evdir}/${n}`);
   const red = names(/^RED-.*\.yaml$/);
@@ -574,11 +577,11 @@ export function workerEvidenceMissing(ctx, id) {
     // the product path it covers, nor for a build manifest, which has no assertion that could fail. The callers name every path left out this way.
     const kind = evidenceExemptKind(ctx, p);
     if (kind !== '') { exempt[kind].push(p); continue; }
-    const redOk = red.some((f) => evidenceCovers(ctx, f, p) && validEvidenceFile(ctx, id, dir, f, expected));
-    const greenOk = green.some((f) => evidenceCovers(ctx, f, p) && validEvidenceFile(ctx, id, dir, f, expected));
-    if (!(redOk && greenOk)) missing += ` ${p}`;
+    const redOk = red.some((f) => evidenceCovers(ctx, f, p) && validEvidenceFile(ctx, id, dir, f, expected, p));
+    const greenOk = green.some((f) => evidenceCovers(ctx, f, p) && validEvidenceFile(ctx, id, dir, f, expected, p));
+    (redOk && greenOk ? keptPaths : missingPaths).push(p);
   }
-  return { enforced: true, topology, expected, missing, exempt };
+  return { enforced: true, topology, expected, missing: missingPaths.map((path) => ` ${path}`).join(''), missingPaths, keptPaths, exempt };
 }
 
 /** At most this many paths are printed in the evidence-gap notice; the rest are counted (`and N more`, the A403 sibling-test warning's bound). */
@@ -625,7 +628,7 @@ function gapNotice(ctx, id) {
   /** @type {string[]} */ const gap = [];
   for (const p of shellWords(ctx, scopePaths(sc.rows))) {
     if (!changed.has(p) || gap.includes(p) || exemptedPath(plan, p) !== '' || evidenceExemptKind(ctx, p) !== '') continue;
-    if (!red.some((f) => evidenceCovers(ctx, f, p) && validEvidenceFile(ctx, id, dir, f, expected))) gap.push(p);
+    if (!red.some((f) => evidenceCovers(ctx, f, p) && validEvidenceFile(ctx, id, dir, f, expected, p))) gap.push(p);
   }
   if (gap.length === 0) return '';
   const shown = gap.slice(0, GAP_SHOWN);

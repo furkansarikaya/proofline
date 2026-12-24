@@ -7,6 +7,9 @@ import { appendFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync 
 import path from 'node:path';
 import { before, test } from 'node:test';
 import { run as runCore } from '../../control-plane/agents/scripts/proofline-core.mjs';
+import { Context } from '../../control-plane/agents/scripts/core/context.mjs';
+import { gateFingerprint } from '../../control-plane/agents/scripts/core/fingerprint.mjs';
+import { gateBoundToContract } from '../../control-plane/agents/scripts/core/gates.mjs';
 import { ledgerAppend } from '../../control-plane/agents/scripts/core/lock.mjs';
 import { A, accepted, approveAsUser, buildState, copyOf, newRepo, project, refused, rv, scaffold, tsha, useCoreRun, wclose, wev, wopen } from '../lib/harness.mjs';
 
@@ -125,9 +128,15 @@ test('A392: a QA plan that cites a plan no freeze recorded (a run frozen before 
   refused(A(d, ['refreeze', 'LC', '001.md', '--rebind-qa'], { role: 'qa' }), 'a role that is not the lead', /lead|denied|requires/);
 });
 
-test('A484: manifest names and a standalone GREEN segment preserve the QA plan and worker evidence', () => {
+function runWithDependencyDiff() {
   const root = newRepo();
   writeFileSync(path.join(root, 'package.json'), '{}\n');
+  writeFileSync(path.join(root, 'Fixture.csproj'), '<Project Sdk="Microsoft.NET.Sdk"></Project>\n');
+  writeFileSync(path.join(root, 'Directory.Packages.props'), `<Project>
+  <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
+  <ItemGroup><PackageVersion Include="Fixture.Central" Version="1.2.3" /></ItemGroup>
+</Project>
+`);
   cpSync(new URL('../../skills/exploit-proof', import.meta.url), path.join(root, '.agents/skills/exploit-proof'), { recursive: true });
   const d = scaffold({ dir: root, cls: 'STANDARD', autonomy: 'supervised', scopeNamed: 'package.json',
     planExtra: '\n## Verification commands\n- `npm ci && npm test`' });
@@ -138,8 +147,9 @@ test('A484: manifest names and a standalone GREEN segment preserve the QA plan a
   accepted(A(d, ['handoff', 'LC', 'IMPLEMENTING']), 'start implementation');
   buildState(() => {
     let w = wopen(d);
-    appendFileSync(path.join(d, 'impl_test.txt'), 'test: return the stored value\n');
-    wev(d, 'RED', 'fail');
+    appendFileSync(path.join(d, 'impl_test.txt'), 'test: lookup returns the stored value\n');
+    accepted(A(d, ['worker-evidence', 'LC', 'RED', 'fail'], { role: 'implementer',
+      input: 'command: npm test\ntarget: impl.txt,impl_test.txt\nexpected_failure: The lookup does not return the stored value\n' }), 'record RED for lookup');
     wclose(d, w);
     w = wopen(d);
     appendFileSync(path.join(d, 'impl.txt'), 'return the stored value\n');
@@ -150,11 +160,18 @@ test('A484: manifest names and a standalone GREEN segment preserve the QA plan a
   });
   mkdirSync(path.join(d, RUN, 'amendments'), { recursive: true });
   writeFileSync(path.join(d, RUN, 'amendments/001.md'), 'List the existing dependency and test step.\n');
+  return d;
+}
+
+test('A484: manifest names and a standalone GREEN segment preserve the QA plan and worker evidence', () => {
+  const d = runWithDependencyDiff();
   const qa = read(d, 'QA_PLAN.md').replace(/^Plan sha256: .*$/m, '');
   const planFile = path.join(d, RUN, 'PLAN.md');
   const old = read(d, 'PLAN.md');
   approveAsUser(d, 'plan', 'approve plan'); // leave an unused approval for the old bytes
   const amendment = ['refreeze', 'LC', '001.md', '--rebind-qa'];
+  writeFileSync(planFile, old + '\n## Dependencies\n- missing-package@2.0.0\n');
+  refused(A(d, amendment), 'missing package refusal explains the accepted forms', /- name.*- name@version/);
   const narrow = old + '- `npm test`\n\n## Dependencies\n- fixture-package@1.0.0 — AC-1\n';
   writeFileSync(planFile, narrow);
   refused(A(d, amendment), 'old approval cannot cover the amended plan', 'requires a plan approval for this PLAN.md');
@@ -220,6 +237,93 @@ test('A484: manifest names and a standalone GREEN segment preserve the QA plan a
   assert.equal(read(d, 'QA_PLAN.md').replace(/^Plan sha256: .*$/m, ''), qa);
   assert.match(ledger(d), /event=qa-evidence-carry /);
   accepted(A(d, ['verify-worker-evidence', 'LC']), 'prior RED and GREEN still satisfy the handoff evidence check');
+});
+
+test('A492: a central package pin keeps worker evidence and only the tree-bound secret scan', () => {
+  const d = runWithDependencyDiff();
+  const old = read(d, 'PLAN.md');
+  const amendment = ['refreeze', 'LC', '001.md', '--rebind-qa'];
+  const central = copyOf(d);
+  writeFileSync(path.join(central, 'Fixture.csproj'), '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Fixture.Central" /></ItemGroup></Project>\n');
+  const context = () => {
+    const script = path.join(central, '.agents/scripts/proofline-core.mjs');
+    return new Context({ env: { PATH: process.env.PATH ?? '', LC_ALL: 'C' }, cwd: central, scriptPath: script, stdout: { write() {} }, stderr: { write() {} } }, script);
+  };
+  const prior = ['task', 'evidence', 'plan', 'qa_plan'].map((key) => `${key}_sha256: ${rv(central, 'freeze', `${key}_sha256`)}`).join('\n');
+  const fingerprint = gateFingerprint(context());
+  const record = path.join(central, RUN, 'test-gate.yaml');
+  const bind = (gate, role) => {
+    writeFileSync(record, `${prior}\ngate: ${gate}\nrole: ${role}\nfingerprint: ${fingerprint}\n`);
+    return gateBoundToContract(context(), path.join(central, RUN), record);
+  };
+  const centralPlan = path.join(central, RUN, 'PLAN.md');
+  writeFileSync(centralPlan, old + '\n## Dependencies\n- Fixture.Central@1.2.4 — AC-1\n');
+  refused(A(central, amendment), 'an unlisted upgrade is refused', 'the amendment changes PLAN.md ## Dependencies');
+  writeFileSync(centralPlan, old + '\n## Dependencies\n- Fixture.Central@1.2.3 — AC-1\n');
+  approveAsUser(central, 'plan', 'approve plan LC');
+  accepted(A(central, amendment), 'an unchanged central pin supplies the added reference version');
+  accepted(A(central, ['verify-worker-evidence', 'LC']), 'central pin keeps prior evidence');
+  assert.match(ledger(central), /event=dependency-gate-carry /);
+
+  assert.equal(bind('SECRETS', 'secret-scan'), true);
+  assert.equal(bind('SECURITY', 'security_reviewer'), false);
+  appendFileSync(path.join(central, 'impl.txt'), 'changed after dependency refreeze\n');
+  assert.equal(bind('SECRETS', 'secret-scan'), false);
+
+});
+
+test('A492: selective evidence validity follows scope, criteria, files and prior resets', () => {
+  const d = runWithDependencyDiff();
+  const old = read(d, 'PLAN.md');
+  const selective = copyOf(d);
+  mkdirSync(path.join(selective, 'tests'));
+  writeFileSync(path.join(selective, 'tests/helper.js'), '// helper at refreeze\n');
+  writeFileSync(path.join(selective, RUN, 'PLAN.md'), old + '\n## Data\ndestructive: no\nChange the dependency manifest metadata.\n');
+  writeFileSync(path.join(selective, RUN, 'amendments/001.md'), 'Affected paths: package.json\n');
+  const currentPlan = tsha(path.join(selective, RUN, 'PLAN.md'));
+  writeFileSync(path.join(selective, RUN, 'QA_PLAN.md'), read(selective, 'QA_PLAN.md').replace(/^Plan sha256: .*$/m, `Plan sha256: ${currentPlan}`));
+  approveAsUser(selective, 'plan', 'approve plan LC');
+  const carried = accepted(A(selective, ['refreeze', 'LC', '001.md']), 'refreeze with a declared affected manifest');
+  assert.match(carried.text, /scope path\(s\) keep RED\/GREEN/);
+  accepted(A(selective, ['verify-worker-evidence', 'LC']), 'unaffected lookup evidence survives');
+  for (const file of ['impl.txt', 'impl_test.txt', 'tests/helper.js']) {
+    const changed = copyOf(selective);
+    appendFileSync(path.join(changed, file), 'changed after refreeze\n');
+    refused(A(changed, ['verify-worker-evidence', 'LC']), file, 'missing valid RED+GREEN implementation evidence');
+  }
+
+  appendFileSync(path.join(selective, RUN, 'PLAN.md'), '## Dependencies\n- fixture-package\n');
+  writeFileSync(path.join(selective, RUN, 'amendments/002.md'), 'List the existing package.\n');
+  approveAsUser(selective, 'plan', 'approve plan LC');
+  accepted(A(selective, ['refreeze', 'LC', '002.md', '--rebind-qa']), 'narrow refreeze follows selective carry');
+  accepted(A(selective, ['verify-worker-evidence', 'LC']), 'selective carry remains valid through the narrow link');
+
+  for (const [label, declaration, modify] of [
+    ['missing declaration', '', (plan) => plan],
+    ['changed scope entry', 'Affected paths: package.json\n', (plan) =>
+      plan.replace('  - path: impl.txt\n    criteria: [AC-1]', '  - path: impl.txt\n    criteria: [AC-1]\n    kind: code')],
+    ['changed criterion test', 'Affected paths: package.json\n', (plan) =>
+      plan + '\n## Tests\n- AC-1: `impl_test.txt` "lookup returns the stored value" -- checks the result (test_kind: unit)\n'],
+  ]) {
+    const rejected = copyOf(d);
+    const text = modify(old + '\n## Data\ndestructive: no\nChange the dependency manifest metadata.\n');
+    const file = path.join(rejected, RUN, 'PLAN.md');
+    writeFileSync(file, text);
+    writeFileSync(path.join(rejected, RUN, 'amendments/001.md'), declaration + 'Describe the metadata change.\n');
+    const qaFile = path.join(rejected, RUN, 'QA_PLAN.md');
+    writeFileSync(qaFile, read(rejected, 'QA_PLAN.md').replace(/^Plan sha256: .*$/m, `Plan sha256: ${tsha(file)}`));
+    approveAsUser(rejected, 'plan', 'approve plan LC');
+    assert.match(accepted(A(rejected, ['refreeze', 'LC', '001.md']), label).text, /ask again: impl\.txt/);
+    refused(A(rejected, ['verify-worker-evidence', 'LC']), label, 'missing valid RED+GREEN implementation evidence');
+    if (label === 'missing declaration') {
+      writeFileSync(path.join(rejected, RUN, 'amendments/002.md'), 'List the existing package.\n');
+      appendFileSync(file, '## Dependencies\n- fixture-package\n');
+      approveAsUser(rejected, 'plan', 'approve plan LC');
+      accepted(A(rejected, ['refreeze', 'LC', '002.md', '--rebind-qa']), 'later narrow refreeze');
+      refused(A(rejected, ['verify-worker-evidence', 'LC']), 'later refreeze does not revive reset records', 'missing valid RED+GREEN implementation evidence');
+    }
+  }
+
 });
 
 test('A484: an unstamped run cannot add a verification segment from a listed chain', () => {
