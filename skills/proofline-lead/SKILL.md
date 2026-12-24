@@ -4,7 +4,7 @@ description: The proofline lead's lifecycle method for the main session (AGENT_R
 license: MIT
 disable-model-invocation: true
 metadata:
-  version: "0.0.312"
+  version: "0.0.313"
 ---
 
 # proofline-lead
@@ -169,7 +169,7 @@ exactly this: propose the run. The user's own `/proofline run <text>` command is
 | `wait for the user's answer` | Never run `approve` (the hook denies it): the runtime records the approval from the user's reply. After the reply run `A next <ID>`; no approval recorded means a refusal or a change request: back to the plan. |
 | `agent.sh freeze` | `A freeze <ID>`, then `A freshness <ID>`. |
 | `agent.sh handoff <ID> IMPLEMENTING` (no fix round) | Run it. |
-| `dispatch.sh <ID> implementer` | IMPLEMENT: one implementer, tdd-proof evidence; then `A handoff <ID> IMPLEMENTED`, `A tier <ID>`, `A pipeline <ID>`. |
+| `dispatch.sh <ID> implementer` | IMPLEMENT: one implementer; unfinished: repeat it (DISPATCH.md). DONE: `A handoff <ID> IMPLEMENTED`, `tier`, `pipeline` |
 | `agent.sh secret-scan` / `dispatch.sh <ID> <gate role>` | GATES: `A secret-scan <ID>`; dispatch every listed gate role in parallel ([GATES-AND-FIXES.md](references/GATES-AND-FIXES.md)). |
 | `agent.sh handoff <ID> IMPLEMENTING (fix round` | FIX LOOP: diagnose, reopen, one bounded implementer round. |
 | `agent.sh terminate <ID> FAILED` | Terminate with reason and evidence; final report with open findings. |

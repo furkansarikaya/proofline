@@ -358,7 +358,11 @@ test('sc_fix_loop: per-gate status, only stale gates listed, round-2 escalation,
   assert.ok(pipe(d, 'fix_round') === '2' && pipe(d, 'escalation') === 'yes', 'round 2 does not set the escalation flag');
   must(d, ['decide', 'LC', 'implementer', '--agent-path']);
   assert.ok(lsDir(d, `${RUN}/decisions`).filter((n) => n.endsWith('-implementer.decision')).some((n) => rd(d, `${RUN}/decisions/${n}`).includes('signals=fix_round_2')), 'decide misses fix_round_2');
-  worker(d, 'FIX', 'pass', 'impl.txt', 'impl: second attempt'); must(d, ['handoff', 'LC', 'IMPLEMENTED']);
+  worker(d, 'FIX', 'pass', 'impl.txt', 'impl: second attempt');
+  refused(A(d, ['handoff', 'LC', 'IMPLEMENTED']), 'a dispatched fix round without its DONE was IMPLEMENTED', 'recorded no DONE');   // A496
+  mkdirSync(`${d}/${RUN}/reports`, { recursive: true }); writeFileSync(`${d}/${RUN}/reports/001-implementer.md`, '# fix round 2\n');
+  accepted(AS(d, 'implementer', ['submit', 'LC', '--result', 'DONE', '--confidence', 'high', '--artifact', 'reports/001-implementer.md']), 'the DONE of the fix round');
+  must(d, ['handoff', 'LC', 'IMPLEMENTED']);
   gfail(d, 'REVIEW_SMALL', 'impl.txt');
   refused(A(d, ['handoff', 'LC', 'IMPLEMENTING']), 'a third round was allowed', 'fix rounds exhausted');
   assert.ok(linesWith(A(d, ['next', 'LC']).out, 'next=agent.sh terminate LC FAILED').length > 0, 'next does not point to terminate FAILED');

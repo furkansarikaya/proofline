@@ -8,7 +8,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { closeWithRetry } from '../../adapters/claude/hooks/lib/windowclose.mjs';
 import { spawn } from 'node:child_process';
-import { approveAsUser, passAll, refused, worker, must } from '../lib/harness.mjs';
+import { AS, accepted, approveAsUser, passAll, refused, worker, must } from '../lib/harness.mjs';
 import { Hr } from './lib.mjs';
 import { A, V, fixture, subStart, subStop } from './enforcement-a-lib.mjs';
 
@@ -85,6 +85,9 @@ test('B2: a no-change window record of an earlier specialist is not mistaken for
   assert.ok(existsSync(path.join(d, '.agents/runs/LC/worker-evidence/WINDOW-1.yaml')));
   implement(d, 'a8');
   rmSync(sub(d, 'a8.started'));
+  // A496: a6 ended without a result, so the round needs the DONE of the later implementer
+  mkdirSync(path.join(d, '.agents/runs/LC/reports'), { recursive: true }); writeFileSync(path.join(d, '.agents/runs/LC/reports/001-implementer.md'), '# implementation\n');
+  accepted(AS(d, 'implementer', ['submit', 'LC', '--result', 'DONE', '--confidence', 'high', '--artifact', 'reports/001-implementer.md']), 'DONE');
   const r = A(d, ['handoff', 'LC', 'IMPLEMENTED']);
   assert.equal(r.status, 0, r.text);
   assert.ok(existsSync(path.join(d, '.agents/runs/LC/worker-evidence/WINDOW-2.yaml')), 'the later specialist\'s window was not recorded');
@@ -135,4 +138,19 @@ test('B11: a resumed specialist that stops without a new submit gets a metrics r
   assert.match(readFileSync(path.join(d, '.agents/runs/LC/LEDGER.log'), 'utf8'), /event=note .*specialist-resumed role:explorer agent=e5/);
   assert.match(readFileSync(path.join(d, '.agents/local/records/e5.txt'), 'utf8'), /resumed and stopped without a new submit/);
   assert.ok(!existsSync(sub(d, 'e5.run')) && !existsSync(sub(d, 'e5.started')));
+});
+
+test('A496 (issue 547): an implementer that stops without a result is told to continue, then the ledger records it and IMPLEMENTED is refused, with no decide row', () => {
+  const d = fixture();
+  implement(d, 'b1');
+  const ledger = () => readFileSync(path.join(d, '.agents/runs/LC/LEDGER.log'), 'utf8');
+  const first = subStop(d, IMPL, 'b1');
+  assert.match(first, /"decision":"block".*Unfinished work is not a result and not a blocker: continue it now/);
+  assert.doesNotMatch(ledger(), /specialist-stopped/, 'a stop that is sent back is no end');
+  subStop(d, IMPL, 'b1', true);
+  assert.match(ledger(), /event=note .*specialist-stopped role[:=]implementer agent=b1/);
+  assert.doesNotMatch(ledger(), /event=decide .*-implementer\.decision/);
+  refused(A(d, ['handoff', 'LC', 'IMPLEMENTED']), 'half-done work was IMPLEMENTED', 'recorded no DONE');
+  subStart(d, 'proofline:proofline-explorer', 'b2');
+  assert.doesNotMatch(subStop(d, 'proofline:proofline-explorer', 'b2'), /Unfinished work/, 'another role gets the old text');
 });

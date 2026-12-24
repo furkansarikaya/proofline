@@ -118,7 +118,11 @@ describe('the dispatcher hands the runtime exactly what the shell dispatcher han
     const want = golden['resume-note'];
     const r = await fx.dispatch(['LC', 'implementer'], { HOME: home });
     assert.equal(r.code, 0, r.err);
-    assert.equal(Buffer.from(norm(fx, readFileSync(path.join(fx.loc, 'codex.stdin'), 'latin1')), 'latin1').toString('base64'), want.stdinBase64);
+    // A496 (issue 547): the one addition to the recording is the line of the paths without evidence; every other byte is still compared
+    const stdin = norm(fx, readFileSync(path.join(fx.loc, 'codex.stdin'), 'latin1'));
+    const added = /\nnote: unfinished implementation \(A496\): .*\n/;
+    assert.match(stdin, added);
+    assert.equal(Buffer.from(stdin.replace(added, ''), 'latin1').toString('base64'), want.stdinBase64);
     assert.deepEqual(norm(fx, readFileSync(path.join(fx.loc, 'codex.argv'), 'utf8')).split('\n').slice(0, -1), a415(want.argv));
     assert.equal(existsSync(note), false, 'the spent note is removed');
   });

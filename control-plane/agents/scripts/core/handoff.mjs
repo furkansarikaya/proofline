@@ -42,7 +42,7 @@ import { controlChangeMessage, controlChanges } from './ctlcheck.mjs';
 import { testSidePath } from './testpaths.mjs';
 import { statusBlockUpdate } from './statusblock.mjs';
 import { scanKnowledgeSecrets } from './commands/runcmds.mjs';
-import { freshness, verifyKnowledgeScope, verifyScope, verifyWorkerEvidence, workerEvidenceHowTo } from './commands/verify.mjs';
+import { freshness, implementerUnfinished, verifyKnowledgeScope, verifyScope, verifyWorkerEvidence, workerEvidenceHowTo } from './commands/verify.mjs';
 import { EXECUTABLE_CODE_DEFAULT } from './pathkind.mjs';
 import { planDestructive } from './records.mjs';
 import { asciiLower } from './shellglob.mjs';
@@ -508,6 +508,19 @@ function reReviewCheck(ctx, id, dir, current, patch) {
   return `re-review finding=${name} reason=${reason.replace(/[\n\r]/g, ' ').slice(0, 200)}`;
 }
 
+/**
+ * A496 (issue 547): work whose last implementer dispatch recorded no DONE is not IMPLEMENTED, even when every scope path has a RED and GREEN (a path may still lack a criterion).
+ * A tree that is unchanged since its latest finding was IMPLEMENTED before (waived findings, a re-review, an artifact-only amend), so nothing on it is half done.
+ * @param {Context} ctx @param {string} id @param {string} dir @param {string} patch
+ */
+function refuseUnfinished(ctx, id, dir, patch) {
+  const open = implementerUnfinished(ctx, dir);
+  if (open.state === '') return;
+  const f = latestFindingFile(ctx, dir);
+  if (f !== '' && gateField(ctx, f, 'patch_sha256') === patch) return;
+  fail(`IMPLEMENTED blocked: the last implementer dispatch recorded no DONE (${open.state === 'stopped' ? 'it stopped without a result' : `${open.state}, ${open.file}`}), so the work is unfinished and no gate may run on it. Keep the change and dispatch the implementer again (agent.sh next ${id}); it continues from the tree and submits DONE`);
+}
+
 /** `record_handoff ID PHASE` @param {Context} ctx @param {string} id @param {string} phase @param {boolean} [reReview] */
 export function recordHandoff(ctx, id, phase, reReview = false) {
   requireRun(ctx, id);
@@ -551,6 +564,7 @@ export function recordHandoff(ctx, id, phase, reReview = false) {
         if (e instanceof ProoflineError && e.message.startsWith('worker-evidence verification failed:')) throw new ProoflineError(`${e.message}. To fix: ${workerEvidenceHowTo(id)}`, e.exitCode, e.code);
         throw e;
       }
+      if (current === 'IMPLEMENTING') refuseUnfinished(ctx, id, dir, patch);
       testMeasureAtImplemented(ctx, id, patch);
       if (gatesEnforced(ctx, dir)) applyApprovedBudget(ctx, id);   // A359
       ensurePlanningWindow(ctx, dir, id);

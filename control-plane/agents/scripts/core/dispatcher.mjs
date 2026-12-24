@@ -49,6 +49,7 @@ import { cksum } from './hash.mjs';
 import { hgit } from './hgit.mjs';
 import { isDir, isFile } from './paths.mjs';
 import * as proc from './proc.mjs';
+import { unfinishedNotice } from './commands/verify.mjs';
 import { commandV, runtimeDetect } from './runtimedetect.mjs';
 import { sectionKeyPresent, sectionValue } from './records.mjs';
 import { tmScaled } from './timeouts.mjs';
@@ -426,13 +427,14 @@ class Dispatcher {
         if (this.rt === 'codex' && dt.worktreeSandboxRefusal(this.logText())) {
           hint = '; a Codex sandbox refused a git worktree or git metadata write (A415: a dispatched Codex worker has no sandbox of its own, so this comes from a sandbox around the dispatcher, e.g. a Codex lead session in workspace-write): run the lead without that sandbox, or this role with --runtime claude';
         }
+        if (this.role === 'implementer') this.writeResume('unfinished');   // A496 (issue 547): the next dispatch continues from the tree
         throw this.blocked(`no valid submission from ${this.role} after one retry${err === '' ? '' : ` (last rejection: ${err})`}${hint}; nothing recorded`);
       }
       // A127: name what was looked for and what exists, so a missing status file (a submit under another token) shows in the ledger
       let seen = '';
       try { seen = readdirSync(subdir).sort().map((f) => `${f},`).join(''); } catch { seen = ''; }
       this.note(`dispatch resubmit worker=${this.role} runtime=${this.rt} reason=${err === '' ? 'no submission' : err} token=${this.token} status_files=${seen === '' ? 'none' : seen}`);
-      this.retryNote = `Your previous attempt ended without a recorded result${err === '' ? '' : ` (last rejection: ${err})`}. Your report files may already exist: check them, fix what the rejection names, then submit. Do not redo finished work.`;
+      this.retryNote = `Your previous attempt ended without a recorded result${err === '' ? '' : ` (last rejection: ${err})`}. Your report files may already exist: check them, fix what the rejection names, then submit. Do not redo finished work.${this.role === 'implementer' ? ` Unfinished work is not a result: continue it now, from the change in the tree.` : ''}`;
       this.aRuntime = this.rt; this.oModel = '';
       await this.attempt();
     }
@@ -628,7 +630,9 @@ class Dispatcher {
     if (this.promptFile === '') suffix += `ASSIGNMENT: none was given. Do your role's default step on this task from .agents/runs/${id}/ (TASK.md, PLAN.md and their scope); never report BLOCKED for a missing assignment file.\n`;
     if (this.retryNote !== '') suffix += `\n${this.retryNote}\n`;
     // A171: an earlier dispatch of this step timed out; its recorded partial state is handed to this one.
-    if (sizeOf(this.resumeFile) > 0) suffix += `\nRESUME: an earlier dispatch of this step timed out (or lost its connection) before it submitted. Continue from where it stopped; do not redo finished work. Recorded state:\n${readLatin1(this.resumeFile)}`;
+    if (sizeOf(this.resumeFile) > 0) suffix += `\nRESUME: an earlier dispatch of this step ${readLatin1(this.resumeFile).startsWith('unfinished_at:') ? 'stopped with its work unfinished' : 'timed out (or lost its connection)'} before it submitted. Continue from where it stopped; do not redo finished work. Recorded state:\n${readLatin1(this.resumeFile)}`;
+    // A496: the scope paths that still need RED and GREEN, read now: the records may have changed since the resume note was written
+    if (role === 'implementer' && (this.retryNote !== '' || sizeOf(this.resumeFile) > 0)) suffix += `\n${unfinishedNotice(this.ctx(), id)}`;
     if (this.promptFile !== '') suffix += `\n${readLatin1(this.promptFile)}`;
     const sb = Buffer.byteLength(suffix, 'latin1');
     if (sb > Number(budget)) throw this.blocked(`task prompt is ${sb} bytes, over the resolved context budget of ${budget} (trim it; it is never truncated)`);
@@ -861,13 +865,14 @@ class Dispatcher {
   /**
    * A171: a timeout leaves the step half done (A200: so does a dropped connection, and a dispatch stopped from outside). Record what the worker left (the tail of its
    * log, the product-tree paths that differ from HEAD, the run artifacts it wrote) so the next dispatch of the same role and focus continues from it.
-   * @param {'timeout' | 'network' | 'signal'} [why] @param {string} [signal]
+   * @param {'timeout' | 'network' | 'signal' | 'unfinished'} [why] @param {string} [signal]
    */
   writeResume(why = 'timeout', signal = '') {
     let t = '';
     const iso = nowIso();
     if (why === 'network') t += `interrupted_at: ${iso} (network error after attempt ${this.attempts}, runtime ${this.rt}: the connection dropped; no timeout)\n`;
     else if (why === 'signal') t += `interrupted_at: ${iso} (${signal.slice(3)} to the dispatch after attempt ${this.attempts}, runtime ${this.rt}: stopped from outside; no timeout)\n`;
+    else if (why === 'unfinished') t += `unfinished_at: ${iso} (no valid submission after attempt ${this.attempts}, runtime ${this.rt}; no timeout)\n`;
     else t += `timed_out_at: ${iso} (after ${this.timeoutS}s, attempt ${this.attempts}, runtime ${this.rt})\n`;
     t += `log: ${this.rel(this.log)}\nproduct_tree_changes (git status --short):\n`;
     const st = hgit(this.ctx(), this.root, ['status', '--ignore-submodules=dirty', '--short', '--untracked-files=all'], { env: this.env });

@@ -298,7 +298,7 @@ function recordValidate(ctx, id, raw) {
       const gf = (/** @type {string} */ k) => fieldOfFile(ctx, qf, k);
       if (!(gf('from') === role && gf('focus') === focus)) continue;
       if (gf('grill') === 'yes') continue;
-      reject(`the ${role} role already asked its questions in this run (questions/${n}); a later instance of the role decides with its recommended option and says so, or returns BLOCKED with the reason`);
+      reject(`the ${role} role already asked its questions in this run (questions/${n}); a later instance of the role decides with its recommended option and says so, or returns BLOCKED with the reason${role === 'implementer' ? ' (an implementer: --reason "plan: <the missing decision>")' : ''}`);
     }
   }
   const findings = parseFindings(raw);

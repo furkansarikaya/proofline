@@ -345,6 +345,19 @@ describe('failover (D7), network retry (A200) and the answers a dispatch gives',
     await fx.dispatch(['LC', 'reviewer', '--runtime', 'claude', '--prompt-file', path.join(fx.dir, 'product.txt')]);
     assert.doesNotMatch(readLoc(fx, 'claude.stdin'), /WINDOW: dispatch\.sh|ASSIGNMENT: none was given/);
   });
+  fakeTest('A496: an implementer that ends twice without a result leaves a resume note, and the next dispatch continues from it', async () => {
+    fx.reset();
+    const r = await fx.dispatch(['LC', 'implementer'], { FAKE_CODEX: 'nosubmit' });
+    assert.equal(r.code, 6); assert.match(r.out, /no valid submission from implementer/);
+    assert.match(readLoc(fx, 'codex.stdin'), /Unfinished work is not a result: continue it now, from the change in the tree/, 'the retry says so');
+    const note = path.join(fx.dir, '.agents/runs/LC/dispatch/RESUME-implementer.md');
+    assert.match(readFileSync(note, 'utf8'), /^unfinished_at: .*\nlog: /);
+    await fx.dispatch(['LC', 'implementer'], { FAKE_CODEX: 'ok' });
+    assert.match(readLoc(fx, 'codex.stdin'), /RESUME: an earlier dispatch of this step stopped with its work unfinished before it submitted\./);
+    assert.equal(readLoc(fx, 'codex.stdin').split('note: unfinished implementation (A496): ').length, 2, 'the paths without evidence, once, read when the prompt is built');
+    assert.match(readLoc(fx, 'codex.stdin'), /note: unfinished implementation \(A496\): .*impl\.txt/);
+    assert.equal(existsSync(note), false, 'spent when the step submits');
+  });
   fakeTest('A132: each explorer dispatch names its own token-derived scratch report', async () => {
     fx.reset();
     await fx.dispatch(['LC', 'explorer', '--runtime', 'claude']);

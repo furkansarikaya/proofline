@@ -44,7 +44,7 @@ export async function handle(ctx) {
       const rart = prole === 'explorer'
         ? `--report .agents/runs/${act}/scratch/${aidf}-report.md (or - for stdin; the script assigns the numbered report name, pass no --artifact)`
         : '[--artifact <report path>]';
-      const reason = `proofline: you stopped without a recorded result. Run AGENT_ROLE=${prole} sh .agents/scripts/agent.sh submit ${act} --agent ${aidf} --confidence <high|medium|low> [--focus F] ${rart} [--findings FILE] [--reason T] [--questions FILE]${err !== '' ? ` (last rejection: ${err})` : ''}, fix what it names, then finish.`;
+      const reason = `proofline: you stopped without a recorded result. Run AGENT_ROLE=${prole} sh .agents/scripts/agent.sh submit ${act} --agent ${aidf} --confidence <high|medium|low> [--focus F] ${rart} [--findings FILE] [--reason T] [--questions FILE]${err !== '' ? ` (last rejection: ${err})` : ''}, fix what it names, then finish.${prole === 'implementer' ? ' Unfinished work is not a result and not a blocker: continue it now from the change in the tree, and submit DONE when the plan is implemented.' : ''}`;
       return `{"decision":"block","reason":"${jesc(reason)}"}\n`;
     }
     try { put(`${sdir}/${aidf}.final`, ''); } catch { /* ignore */ }
@@ -78,6 +78,11 @@ export async function handle(ctx) {
     append(out, `proofline: proofline-${prole} submitted: ${firstValue(stText, 'role')} ${firstValue(stText, 'result')}${gate !== '' ? ` gate=${gate}` : ''} (${firstValue(stText, 'raw')})\n`);
   } else {
     append(out, `proofline: proofline-${prole} ended without a recorded result${err !== '' ? ` (last rejection: ${err})` : ''}; nothing recorded (no valid agent.sh submit)\n`);
+    // A496 (issue 547): the ledger learns that the implementer ended without a result, also when the lead recorded no decide for the call; IMPLEMENTED then waits for a DONE
+    if (prole === 'implementer') {
+      const l = await ctx.agent(['ledger-note', act, `specialist-stopped role=implementer agent=${aidf}: ended without a recorded result`]);
+      if (l.status !== 0) append(out, `proofline: the ledger note of the unfinished implementer was not recorded: ${nlToSpace(l.stdout + l.stderr)}\n`);
+    }
   }
   return undefined;
 }

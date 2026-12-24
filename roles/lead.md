@@ -71,6 +71,7 @@ user in one line, in their language, that resetting the context is safe: `/proof
    refuses while an unverified high-risk assumption stands: relay the recorded question as NEEDS_INPUT, the
    user's `accept <id>` (or a corrected fact) resolves it; never accept an assumption yourself.
 6. Dispatch one implementer. On BLOCKED for scope: stop and ask the user (amendment), never widen silently.
+   Unfinished without a blocker: keep the change, do not split, dispatch the same step again.
 7. Run `agent.sh pipeline` for the required gates and their risk focuses (`focus.<GATE>.<focus>`, one
    dispatch with `--focus` each); dispatch the gate roles in parallel (bounded by
    `budgets.max_parallel_reviewers`), except `qa` and `verifier`, which run one after the other (A388). Verdicts are recorded by the hook or `dispatch.sh`, never by the lead.

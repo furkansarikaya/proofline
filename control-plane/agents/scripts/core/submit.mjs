@@ -17,7 +17,7 @@ import { forgetFiles, effectiveMutationBudget } from './approve.mjs';
 import { ProoflineError, fail } from './errors.mjs';
 import { gateFingerprint, hashFile } from './fingerprint.mjs';
 import { languageFailText, languageScanFiles } from './language.mjs';
-import { oneLine, readStdin } from './lifeutil.mjs';
+import { justificationOk, oneLine, readStdin } from './lifeutil.mjs';
 import { evidenceExemptNotes, pipelineClass, riskFocusRole } from './signals.mjs';
 import { recordText } from './record.mjs';
 import { fileText, gateField, gatesEnforced, ledgerRows, textLines } from './records.mjs';
@@ -254,6 +254,9 @@ export function parseFindingRows(text, role) {
   }
   return { rows, error: '' };
 }
+
+/** A496 (issue 547): what an implementer's BLOCKED may name: the kind that opens `--reason`, then the blocker itself. */
+const BLOCKER = /^(out of scope|dependency|plan|environment):(.*)$/is;
 
 export function submitResult(ctx, id, args) {
   if (ctx.role === 'lead') fail('the lead never submits a specialist result');
@@ -495,6 +498,10 @@ export function submitResult(ctx, id, args) {
       }
     }
     if (!['PASS', 'FAIL', 'BLOCKED', 'UNSUPPORTED', 'DONE', 'NEEDS_INPUT'].includes(res)) submitFail(`--result is required (DONE, BLOCKED or NEEDS_INPUT for role ${role})`);
+    // A496 (issue 547): unfinished work is no blocker. Checked before anything is written, so a refused submit leaves no report and no record behind
+    if (role === 'implementer' && res === 'BLOCKED' && !justificationOk(BLOCKER.exec(reason.trim())?.[2] ?? '')) {
+      submitFail('BLOCKED names a blocker you cannot clear yourself: start --reason with "out of scope:" (a path or change the frozen scope lacks), "dependency:" (a package or version), "plan:" (a contradiction, a contract change or a missing decision in the frozen plan) or "environment:" (a tool, service or rule that refuses, with its error), then name it in at least 20 characters. Unfinished work is not a blocker: keep the change and its RED and GREEN records in the tree, never remove them, and continue now. If you cannot continue, stop without a submit: nothing is recorded as done and the next dispatch continues from the tree');
+    }
     if (role === 'reviewer') {
       if (focus === '' && art !== '') { const n = normalizeArtifact(ctx, id, art); if ('path' in n) focus = focusFromArtifact(n.path); }
       if (!['plan', 'rules', 'tests', 'data', 'rules+tests', 'contract', 'concurrency', 'performance', 'config', 'migration'].includes(focus)) submitFail('reviewer submissions need --focus plan|rules|tests|data|rules+tests|contract|concurrency|performance|config|migration');
@@ -731,6 +738,7 @@ export function submitResult(ctx, id, args) {
     const glabel = kind === 'gate' ? gate : '';
     submitStatus(ctx, [agent, 'ok', id, role, final, glabel, rec.raw, '']);
     ctx.out(`submitted: ${id} ${role} ${final}${glabel !== '' ? ` gate=${glabel}` : ''} (${rec.raw === '' ? 'no raw' : rec.raw})\n`);
+    if (role === 'implementer' && final === 'DONE') rmSync(`${d}/dispatch/RESUME-implementer.md`, { force: true });   // A496: the unfinished step is finished, whichever way it was dispatched
     // A474 (issue 518): an implementer that stops BLOCKED or NEEDS_INPUT learns which changed scope paths still have no RED (information only; DONE keeps its refusal, A332)
     if (role === 'implementer' && (final === 'BLOCKED' || final === 'NEEDS_INPUT')) ctx.out(evidenceGapNotice(ctx, id));   // never throws a ProoflineError (it gives '' then)
     return 0;

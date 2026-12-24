@@ -545,6 +545,12 @@ export function workerEvidenceHowTo(id, paths = '') {
   return `record it with: printf 'command: <the test command>\\ntarget: ${paths !== '' ? paths : '<path>[,<path>...]'}\\nexpected_failure: <what fails, at least 20 characters, not a stock phrase>\\n' | ${cmd} RED fail while the new test fails, BEFORE the fix; then make the change and record GREEN the same way, without the expected_failure line, with ${cmd} GREEN pass (GREEN is refused when no implementation file changed since RED; when the run was started with test measurement it also needs a line test_durations: <test name>=<milliseconds>[; ...] read from the run output). target lists scope paths, comma-separated (spaces after commas are fine; one record may cover several paths). The records are .agents/runs/${id}/worker-evidence/RED-*.yaml and GREEN-*.yaml. Output saved in scratch/ or a tdd.json is not worker evidence, and validate-tdd.mjs is not this check`;
 }
 
+/** The run's topology, else (PENDING, the shipped RUN.yaml, or any other value) the configured default; '' when neither is valid. @param {Context} ctx @param {string} dir */
+function topologyOf(ctx, dir) {
+  for (const t of [sectionValue(ctx, dir, 'execution', 'topology'), ctx.config().get('default_topology', '')]) if (t === 'standalone' || t === 'orchestrated') return t;
+  return '';
+}
+
 /**
  * The cheap worker-evidence check (A332), shared by verify-worker-evidence (handoff IMPLEMENTED), `next` and the implementer's DONE submit: for every non-exempt scope path, a valid RED
  * and a valid GREEN or FIX record of the expected role. Reads only; no freeze or exemption validation (the handoff does both). `enforced` is false when the policy does not require
@@ -556,11 +562,8 @@ export function workerEvidenceHowTo(id, paths = '') {
 export function workerEvidenceMissing(ctx, id) {
   const dir = runDir(ctx, id);
   if (!sectionKeyPresent(ctx, dir, 'worker_evidence', 'required')) return { enforced: false, topology: '', expected: '', missing: '', missingPaths: [], keptPaths: [], exempt: { migration: [], test: [], manifest: [] } };
-  let topology = sectionValue(ctx, dir, 'execution', 'topology');
-  if (topology !== 'standalone' && topology !== 'orchestrated') {
-    topology = ctx.config().get('default_topology', '');
-    if (topology !== 'standalone' && topology !== 'orchestrated') fail('no valid execution topology resolved: set execution.topology in RUN.yaml or default_topology in .agents/config.yaml');
-  }
+  const topology = topologyOf(ctx, dir);
+  if (topology === '') fail('no valid execution topology resolved: set execution.topology in RUN.yaml or default_topology in .agents/config.yaml');
   const expected = topology === 'standalone' ? 'lead' : 'implementer';
   const evdir = `${dir}/worker-evidence`;
   const rows = mappingsOrFail(ctx, dir);
@@ -582,6 +585,45 @@ export function workerEvidenceMissing(ctx, id) {
     (redOk && greenOk ? keptPaths : missingPaths).push(p);
   }
   return { enforced: true, topology, expected, missing: missingPaths.map((path) => ` ${path}`).join(''), missingPaths, keptPaths, exempt };
+}
+
+/**
+ * A496 (issue 547): how the last implementer dispatch since the last IMPLEMENTED ended, read from the ledger: 'stopped' (it was dispatched and recorded no result), 'BLOCKED' or
+ * 'NEEDS_INPUT' (`file` is that result), '' when it recorded DONE or none was dispatched. A `handoff IMPLEMENTING` does not clear it: only a DONE does.
+ * The notes of the SubagentStop hook count as a stop: `specialist-stopped` (ended without a result, also when no `decide` was recorded) and `specialist-resumed` (resumed after its
+ * result, stopped without a new submit). The note of the lead's TaskStop (`specialist-stopped of=implementer`, A398) says nothing about a result, so it counts only while no DONE
+ * stands: a DONE stands until the run goes back from IMPLEMENTED to IMPLEMENTING, where the next dispatch owes its own. '' for a standalone topology, where the lead implements and no implementer result is due.
+ * @param {Context} ctx @param {string} dir @returns {{ state: '' | 'stopped' | 'BLOCKED' | 'NEEDS_INPUT', file: string }}
+ */
+export function implementerUnfinished(ctx, dir) {
+  /** @type {{ state: '' | 'stopped' | 'BLOCKED' | 'NEEDS_INPUT', file: string }} */ let last = { state: '', file: '' };
+  if (topologyOf(ctx, dir) === 'standalone') return last;
+  let done = false; let implemented = false;
+  for (const row of ledgerRows(ctx, dir, /^(handoff:IMPLEMENT(ED|ING)|decide|note|record:implementer:(DONE|BLOCKED|NEEDS_INPUT))$/)) {
+    if (row.event === 'decide') { if (/^[0-9]+-implementer\.decision( |$)/.test(row.detail)) last = { state: 'stopped', file: '' }; }
+    else if (row.event === 'note') {
+      if (/^specialist-(resumed|stopped) role[=:]implementer /.test(row.detail) || (last.state === '' && !done && /^specialist-stopped of=implementer /.test(row.detail))) last = { state: 'stopped', file: '' };
+    } else if (row.event === 'handoff:IMPLEMENTING') { if (implemented) { done = false; implemented = false; } }
+    else if (row.event.endsWith(':BLOCKED')) last = { state: 'BLOCKED', file: row.detail.split(' ')[0] };
+    else if (row.event.endsWith(':NEEDS_INPUT')) last = { state: 'NEEDS_INPUT', file: row.detail.split(' ')[0] };
+    else { last = { state: '', file: '' }; done = true; implemented = row.event === 'handoff:IMPLEMENTED'; }
+  }
+  return last;
+}
+
+/**
+ * A496 (issue 547): the ONE line that tells the next implementer dispatch where to continue: the scope paths that still lack a valid RED and GREEN (`workerEvidenceMissing`, changed or
+ * not). '' when the policy asks no worker evidence. Information only, never fails the command. @param {Context} ctx @param {string} id @returns {string}
+ */
+export function unfinishedNotice(ctx, id) {
+  try {
+    const w = workerEvidenceMissing(ctx, id);
+    if (!w.enforced) return '';
+    const rest = 'keep the change and the records in the tree and continue from them';
+    if (w.missingPaths.length === 0) return `note: unfinished implementation (A496): every scope path that needs a test has RED and GREEN, but no DONE is recorded; ${rest}\n`;
+    const more = w.missingPaths.length > GAP_SHOWN ? ` and ${w.missingPaths.length - GAP_SHOWN} more` : '';
+    return `note: unfinished implementation (A496): ${w.keptPaths.length} scope path(s) have RED and GREEN, ${w.missingPaths.length} still need them: ${w.missingPaths.slice(0, GAP_SHOWN).map(cQuote).join(' ')}${more}; ${rest} (all of them: agent.sh verify-worker-evidence ${id})\n`;
+  } catch (e) { if (e instanceof ProoflineError) return ''; throw e; }
 }
 
 /** At most this many paths are printed in the evidence-gap notice; the rest are counted (`and N more`, the A403 sibling-test warning's bound). */
@@ -609,8 +651,7 @@ function gitNames(ctx, args) {
 /** The role that records the run's worker evidence; '' when the policy asks none or no topology is resolved. @param {Context} ctx @param {string} dir */
 function evidenceRole(ctx, dir) {
   if (!sectionKeyPresent(ctx, dir, 'worker_evidence', 'required')) return '';
-  let topology = sectionValue(ctx, dir, 'execution', 'topology');
-  if (topology !== 'standalone' && topology !== 'orchestrated') topology = ctx.config().get('default_topology', '');
+  const topology = topologyOf(ctx, dir);
   return topology === 'standalone' ? 'lead' : topology === 'orchestrated' ? 'implementer' : '';
 }
 

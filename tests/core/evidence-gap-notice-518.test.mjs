@@ -54,7 +54,7 @@ function ev(d, phase, target) {
 function sub(d, res) {
   wr(d, `${RUN}/reports/001-impl.md`, '# implementation\n\nthe change is in impl.txt\n');
   wr(d, `${RUN}/scratch/q.txt`, '1. Which storage does lookup use?\n   options: memory | file\n   recommended: memory\n   why: the plan names no storage\n');
-  const why = res === 'BLOCKED' ? ['--reason', 'the plan names a service that the project does not have'] : res === 'NEEDS_INPUT' ? ['--questions', `${RUN}/scratch/q.txt`] : [];
+  const why = res === 'BLOCKED' ? ['--reason', 'plan: it names a service that the project does not have'] : res === 'NEEDS_INPUT' ? ['--questions', `${RUN}/scratch/q.txt`] : [];
   return AS(d, 'implementer', ['submit', 'LC', '--result', res, '--confidence', 'high', '--artifact', 'reports/001-impl.md', ...why]);
 }
 

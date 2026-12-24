@@ -12,7 +12,7 @@ import { worker2 } from './gates-s4-lib.mjs';
 const GL = 'test: lookup returns the stored value';
 const IL = 'impl: lookup returns the stored value';
 /** @param {string} d @param {string} [res] */
-const sub = (d, res = 'DONE') => { mkdirSync(path.join(d, '.agents/runs/LC/reports'), { recursive: true }); writeFileSync(path.join(d, '.agents/runs/LC/reports/001-impl.md'), '# implementation\n\nthe change is in impl.txt\n'); return AS(d, 'implementer', ['submit', 'LC', '--result', res, '--confidence', 'high', '--artifact', 'reports/001-impl.md', ...(res === 'BLOCKED' ? ['--reason', 'the plan names a file that does not exist'] : [])]); };
+const sub = (d, res = 'DONE') => { mkdirSync(path.join(d, '.agents/runs/LC/reports'), { recursive: true }); writeFileSync(path.join(d, '.agents/runs/LC/reports/001-impl.md'), '# implementation\n\nthe change is in impl.txt\n'); return AS(d, 'implementer', ['submit', 'LC', '--result', res, '--confidence', 'high', '--artifact', 'reports/001-impl.md', ...(res === 'BLOCKED' ? ['--reason', 'plan: it names a file that does not exist'] : [])]); };
 const redGreen = (/** @type {string} */ d) => { worker2(d, 'RED', 'fail', 'impl_test.txt', GL); worker2(d, 'GREEN', 'pass', 'impl.txt', IL); };
 
 test('an implementer DONE without worker evidence is rejected in its own turn, naming the recording command and what is not evidence', () => {

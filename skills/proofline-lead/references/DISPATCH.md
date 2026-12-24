@@ -141,6 +141,14 @@ Exactly one per run at a time, and only in this worktree.
   `window-open` nor `window-close` and makes the dispatch call exactly once per step. The designer's
   writes are bracketed the same way.
 - A failed implementer's partial edits stay for inspection; undoing them is destructive (user approval).
+- **Unfinished work (A496).** An implementer that stops without DONE and without a blocker (a refused BLOCKED, `D`
+  exit 6 `no valid submission`, a timeout, an ended turn) left a large plan half done; that is not a plan defect. Do
+  not split the task, amend the plan or write stages, and never undo the change or its RED/GREEN records. Run
+  `A next <ID>`: it prints `note: unfinished implementation` with the paths that still need evidence. Dispatch the
+  same step again with that line copied into the assignment. `IMPLEMENTED` is refused until a DONE is recorded, so no
+  gate runs. When two dispatches in a row leave the same paths in the note, stop and tell the user.
+- An implementer's BLOCKED opens with its kind: `out of scope:`, `dependency:`, `plan:` or `environment:`. Clear that
+  blocker first (an amendment, or the user), then dispatch again on the same tree.
 - Fix rounds: a new implementer call with `FIX_ROUND`, `FINDINGS`, `FILES_CHANGED`, `ALLOWED_SCOPE` = the
   union `fix_scope` plus the plan-scope paths sharing a criterion with a failing finding (A123): the `fix_path=` lines of `agent.sh next` (codex runtime: dispatch.sh continues the same thread when it supports it).
 
