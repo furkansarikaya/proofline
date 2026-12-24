@@ -1,7 +1,7 @@
 // @ts-check
 // A494 (issue 552 AC-4): an implementer that writes a scope path with no RED record is told before its next write (Claude Code and Codex: PreToolUse `additionalContext`).
 // A notice, never a refusal: a failing test often needs a stub first. The rule is the core's (commands/verify.mjs `writeWithoutRedNotice`, the rule of the DONE check); this file
-// only keeps "once per path and session" (.agents/local/red-notice/<run>.<session>-<agent>, one path a line) and hands the core the paths the guards saw written.
+// only keeps the once-only rule for a path in a session (.agents/local/red-notice/<run>.<session>-<agent>, one path a line) and hands the core the paths the guards saw written.
 import { pathToFileURL } from 'node:url';
 import { append, mkdirp, names, readText, rmf } from '../lib/fsx.mjs';
 import { safe } from '../lib/text.mjs';
