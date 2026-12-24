@@ -3,10 +3,11 @@ import { hashFile } from './fingerprint.mjs';
 import { git } from './git.mjs';
 import { led } from './lifeutil.mjs';
 import { listNames } from './ledger.mjs';
-import { evidenceTargets, fieldOf, fileLines, fileText, ledgerRows, scopeMappings, sectionValue, textLines } from './records.mjs';
-import { testSidePath } from './testpaths.mjs';
+import { evidenceTargets, fieldOf, fileLines, fileText, ledgerRows, scopeMappings, sectionValue, siblingTestPaths, textLines } from './records.mjs';
+import { testCodePath, testSidePath } from './testpaths.mjs';
 import { parseDurations, reTestBullet } from './testmeasure.mjs';
 import { acceptedPlanHashes } from './siblingscope.mjs';
+import { dependenciesDeclaredInDiff } from './qarebind.mjs';
 import { fsAt } from './wirebytes.mjs';
 
 const encode = (value) => Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
@@ -33,6 +34,10 @@ function planParts(plan) {
     row.push(line);
     return false;
   }));
+  for (const sibling of siblingTestPaths(plan)) {
+    const bullets = (sections.get('Sibling tests') ?? []).filter((line) => /^\s*[-*]\s+`([^`]+)`/.exec(line)?.[1] === sibling);
+    scope.set(sibling, [...(scope.get(sibling) ?? []), ...bullets]);
+  }
   return { scope, sections };
 }
 
@@ -64,35 +69,48 @@ function changedLines(before, after) {
 
 const criterionId = (value) => value.toUpperCase().replace(/^AC-0+(?=\d)/, 'AC-');
 
-function planImpacts(before, after, scopePaths, amendment) {
-  const sections = new Set([...before.sections.keys(), ...after.sections.keys()]);
-  const affected = new Set();
-  const criteria = new Set();
-  const changed = [...new Set([...before.scope.keys(), ...after.scope.keys()])]
-    .flatMap((path) => changedLines(before.scope.get(path) ?? [], after.scope.get(path) ?? []));
-  let behaviour = false;
-  for (const section of sections) {
-    const lines = changedLines(before.sections.get(section) ?? [], after.sections.get(section) ?? []).filter((line) => line.trim() !== '');
-    if (lines.length === 0) continue;
-    changed.push(...lines);
-    if (section === 'Tests') {
-      for (const line of lines) {
-        const criterion = reTestBullet.exec(line)?.[0].match(/AC-\d+/i)?.[0];
-        if (criterion) criteria.add(criterionId(criterion));
-        else if (line !== '## Tests') behaviour = true;
-      }
-    // The review budget limits reviewer work. It does not define the implementation or what its tests assert.
-    } else if (section !== 'Verification commands' && section !== 'Test review budget') behaviour = true;
-  }
-  if (behaviour) {
-    const declarations = textLines(amendment).filter((line) => /^\s*Affected paths\s*:/i.test(line));
-    const paths = declarations.length === 1 && declarations[0].startsWith('Affected paths: ')
-      ? declarations[0].slice('Affected paths: '.length).split(',').map((path) => path.trim()) : [];
-    if (!paths.length || paths.some((path) => path === 'none' || !scopePaths.has(path))) return null;
-    for (const path of paths) affected.add(path);
-  }
+const localSections = new Set(['Test review budget', 'Test exceptions', 'Sibling tests']);
 
-  return { affected, criteria, changed };
+function planImpacts(ctx, dir, before, after) {
+  const protectedSections = ({ sections }) => [...sections.keys()].filter((section) =>
+    !localSections.has(section) && !['Tests', 'Verification commands', 'Dependencies'].includes(section));
+  if (JSON.stringify(protectedSections(before)) !== JSON.stringify(protectedSections(after))) {
+    return { reason: 'PLAN.md behaviour section layout changed' };
+  }
+  const criteria = new Set();
+  const bullets = [];
+  for (const section of new Set([...before.sections.keys(), ...after.sections.keys()])) {
+    const oldLines = before.sections.get(section) ?? [];
+    const newLines = after.sections.get(section) ?? [];
+    if (localSections.has(section)) continue;
+    if (section === 'Verification commands' || section === 'Dependencies') {
+      const body = (lines) => lines.slice(1).filter((line) => line.trim());
+      const old = body(oldLines);
+      const next = body(newLines);
+      if (section === 'Dependencies' && old.length === 1 && old[0] === 'none' && next.length && !next.includes('none')) old.shift();
+      const additions = [];
+      for (const line of next) {
+        if (line === old[0]) old.shift();
+        else additions.push(line);
+      }
+      if (old.length || (oldLines.length && oldLines[0] !== newLines[0])) return { reason: `PLAN.md ## ${section} removed or changed an entry` };
+      if (section === 'Dependencies' && !dependenciesDeclaredInDiff(ctx, dir, additions.map((line) => line.replace(/\r$/, '')))) return { reason: 'dependency declarations are not proven by the task diff' };
+      if (section === 'Verification commands' && additions.some((line) => !/^- +`[^`]+`[ \t\r]*$/.test(line))) return { reason: 'unrecognized verification command addition' };
+      continue;
+    }
+    const trimEnd = (lines) => lines.slice(0, lines.findLastIndex((line) => line.trim()) + 1);
+    const lines = changedLines(trimEnd(oldLines), trimEnd(newLines));
+    if (lines.length === 0) continue;
+    if (section !== 'Tests') return { reason: `PLAN.md ${section ? `## ${section}` : 'preamble'} changed` };
+    for (const line of lines) {
+      if (!line.trim() || line === '## Tests') continue;
+      const criterion = reTestBullet.exec(line)?.[0].match(/AC-\d+/i)?.[0];
+      if (!criterion) return { reason: 'changed test bullet has no criterion' };
+      criteria.add(criterionId(criterion));
+      bullets.push(line);
+    }
+  }
+  return { criteria, bullets };
 }
 
 // Runners sometimes report a qualified identifier while the source declares
@@ -105,7 +123,7 @@ function testNameMatches(name, text) {
   return new RegExp(`\\b${type}\\b`).test(text) && new RegExp(`\\b${member}\\s*\\(`).test(text);
 }
 
-function evidenceInventory(ctx, dir) {
+function evidenceInventory(ctx, dir, bullets) {
   const testFiles = new Map();
   const listing = git(ctx, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
   if (listing.status !== 0) return null;
@@ -135,10 +153,17 @@ function evidenceInventory(ctx, dir) {
       tests.set(name, matches);
     }
   }
-  return { records, eligible, folder, tests, testFiles };
+  const named = new Set([...tests.values()].flatMap((matches) => matches.map(([path]) => path)));
+  const helpers = [...testFiles].filter(([path]) => !named.has(path) && !bullets.some((line) => mentionsFile(line, path))
+    && (!testCodePath(ctx, path) || /(?:^|\/)(?:helpers?|fixtures?|(?:global[-_.])?setup|support|conftest)(?:[./]|$)/i.test(path)));
+  return { records, eligible, folder, tests, helpers };
 }
 
-export function selectiveEvidence(ctx, dir, oldPlan, amendment) {
+function mentionsFile(line, path) {
+  return line.includes(path) || line.includes(path.split('/').at(-1));
+}
+
+export function selectiveEvidence(ctx, dir, oldPlan) {
   const plan = fileText(ctx, `${dir}/PLAN.md`) ?? '';
   const mappings = scopeMappings(plan).rows;
   const reasons = new Map(mappings.map(([path]) => [path, 'no eligible RED/GREEN pair']));
@@ -150,24 +175,23 @@ export function selectiveEvidence(ctx, dir, oldPlan, amendment) {
   if (!baseline?.detail.startsWith(`plan=${oldPlan} data=`)) return reset('previous plan baseline unavailable');
   const before = planParts(decode(baseline.detail.split(' data=')[1]));
   const after = planParts(plan);
-  const impacts = planImpacts(before, after, new Set(reasons.keys()), fileText(ctx, `${dir}/amendments/${amendment}`) ?? '');
-  if (!impacts) return reset('missing or invalid Affected paths declaration');
-  const { affected, criteria, changed } = impacts;
+  const scopeExpanded = [...after.scope.keys()].some((path) => !before.scope.has(path));
+  if (scopeExpanded && [...before.scope].some(([path, entry]) => JSON.stringify(entry) !== JSON.stringify(after.scope.get(path)))) {
+    return reset('scope expansion also changes an existing entry');
+  }
+  const impacts = planImpacts(ctx, dir, before, after);
+  if (impacts.reason) return reset(impacts.reason);
+  const { criteria, bullets } = impacts;
 
-  const inventory = evidenceInventory(ctx, dir);
+  const inventory = evidenceInventory(ctx, dir, bullets);
   if (!inventory) return reset('test inventory unavailable');
-  const { records, eligible, folder, tests, testFiles } = inventory;
+  const { records, eligible, folder, tests, helpers } = inventory;
   /** @type {Array<[string, string, Array<[string, string]>]>} */
   const retained = [];
   for (const [path, ids] of mappings) {
     const previous = before.scope.get(path);
     if (!previous || JSON.stringify(previous) !== JSON.stringify(after.scope.get(path))) {
       reasons.set(path, 'scope entry changed');
-      continue;
-    }
-    const basename = path.split('/').at(-1);
-    if (affected.has(path) || changed.some((line) => line.includes(path) || line.includes(basename))) {
-      reasons.set(path, 'named by the amendment');
       continue;
     }
     if (ids.split(/[,\s]+/).some((id) => criteria.has(criterionId(id)))) {
@@ -178,28 +202,38 @@ export function selectiveEvidence(ctx, dir, oldPlan, amendment) {
     if (!hash) { reasons.set(path, 'scope file could not be hashed'); continue; }
     const bound = (entry) => entry.field('task_sha256') === sectionValue(ctx, dir, 'freeze', 'task_sha256')
       && entry.field('evidence_sha256') === sectionValue(ctx, dir, 'freeze', 'evidence_sha256');
-    const pairs = records.filter((green) => green.field('phase') === 'GREEN' && green.field('result') === 'pass'
-      && bound(green) && eligible(green, path) && green.targets.includes(path) && green.names.length && green.names.every((name) => tests.get(name)?.length)
-      && green.field('scope_snapshot').split(';').includes(`${path}=${hash}`));
-    for (const green of pairs) {
+    const candidates = records.filter((green) => green.field('phase') === 'GREEN' && green.field('result') === 'pass'
+      && bound(green) && eligible(green, path) && green.targets.includes(path));
+    for (const green of candidates) {
+      if (!green.field('scope_snapshot').split(';').includes(`${path}=${hash}`)) {
+        if (reasons.has(path)) reasons.set(path, 'product file differs from its GREEN snapshot');
+        continue;
+      }
+      if (!green.names.length || !green.names.every((name) => tests.get(name)?.length)) {
+        if (reasons.has(path)) reasons.set(path, 'GREEN test names could not all be located');
+        continue;
+      }
       const red = records.find((entry) => entry.field('phase') === 'RED' && entry.field('result') === 'fail'
         && entry.targets.includes(path) && bound(entry) && eligible(entry, path)
         && entry.field('timestamp') !== '' && entry.field('timestamp') <= green.field('timestamp')
-        && entry.field('plan_sha256') === green.field('plan_sha256') && entry.field('role') === green.field('role')
-        && entry.field('command') === green.field('command'));
+        && entry.field('plan_sha256') === green.field('plan_sha256') && entry.field('role') === green.field('role'));
       if (!red) continue;
-      /** @type {Array<[string, string]>} */
-      const snapshots = [[path, hash], ...green.names.flatMap((name) => tests.get(name))];
-      if (!snapshots.slice(1).every(([file, digest]) => green.field('scope_snapshot').split(';').includes(`${file}=${digest}`))) {
-        if (reasons.has(path)) reasons.set(path, 'named test file differs from the GREEN snapshot');
+      const namedFiles = green.names.flatMap((name) => tests.get(name));
+      if (bullets.some((line) => green.names.some((name) => testNameMatches(name, line))
+        || namedFiles.some(([file]) => mentionsFile(line, file)))) {
+        if (reasons.has(path)) reasons.set(path, 'recorded test appears in a changed bullet');
         continue;
       }
+      if (namedFiles.some(([file]) => JSON.stringify(before.scope.get(file)) !== JSON.stringify(after.scope.get(file)))) {
+        if (reasons.has(path)) reasons.set(path, 'test file scope entry changed');
+        continue;
+      }
+      /** @type {Array<[string, string]>} */
+      const snapshots = [...new Map([[path, hash], ...namedFiles])];
       for (const entry of [red, green]) retained.push([path, hashFile(`${folder}/${entry.name}`), snapshots]);
       reasons.delete(path);
     }
   }
-  const named = new Set(retained.flatMap(([, , snapshots]) => snapshots.slice(1).map(([path]) => path)));
-  const helpers = [...testFiles].filter(([path]) => !named.has(path));
   return { records: retained, helpers, reasons };
 }
 
@@ -222,8 +256,9 @@ export function carriedEvidence(ctx, dir, file, path) {
   const row = ledgerRows(ctx, dir, 'evidence-path-carry').at(-1);
   if (row?.event !== 'evidence-path-carry') return false;
   const carry = ctx.once(`evidence-carry:${dir}:${row.seq}`, () => decode(row.detail));
-  if (!acceptedPlanHashes(ctx, dir).has(carry.to)) return false;
-  const unchanged = ([name, hash]) => filenameHash(ctx, name) === hash;
+  // Rows written under the retired declaration rule cannot establish mechanical carry.
+  if (!carry.files || !acceptedPlanHashes(ctx, dir).has(carry.to)) return false;
+  const unchanged = (name) => Object.hasOwn(carry.files, name) && filenameHash(ctx, name) === carry.files[name];
   if (!ctx.once(`evidence-helpers:${dir}:${row.seq}`, () => carry.helpers.every(unchanged))) return false;
   const digest = hashFile(file);
   return carry.records.some(([name, hash, snapshots]) => name === path && hash === digest && snapshots.every(unchanged));
@@ -231,5 +266,8 @@ export function carriedEvidence(ctx, dir, file, path) {
 
 export function recordSelectiveEvidence(ctx, id, dir, carry) {
   const to = sectionValue(ctx, dir, 'freeze', 'plan_sha256');
-  led(ctx, id, 'evidence-path-carry', '-', '-', encode({ to, records: carry.records, helpers: carry.helpers }));
+  const files = Object.fromEntries([...carry.helpers, ...carry.records.flatMap(([, , snapshots]) => snapshots)]);
+  const records = carry.records.map(([path, hash, snapshots]) => [path, hash, snapshots.map(([file]) => file)]);
+  const helpers = carry.helpers.map(([file]) => file);
+  led(ctx, id, 'evidence-path-carry', '-', '-', encode({ to, files, records, helpers }));
 }

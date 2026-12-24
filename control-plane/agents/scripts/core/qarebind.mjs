@@ -116,11 +116,18 @@ function packagesInDiff(ctx, dir, packages) {
   if (result.status !== 0) return false;
   try {
     const { changes, manifests } = JSON.parse(result.stdout.toString('utf8'));
-    return packages.every((p) => p !== null && changes.some((/** @type {any} */ c) => c.name === p.name && c.role === 'manifest'
+    return packages.every((p) => p !== null
+      && !changes.some((/** @type {any} */ c) => c.name === p.name && c.group === 'PackageVersion' && c.kind === 'changed')
+      && changes.some((/** @type {any} */ c) => c.name === p.name && c.role === 'manifest'
       && (p.version === undefined || c.to.includes(p.version) || c.resolvedVersion === p.version)
-      && c.direct && c.kind !== 'removed' && !/^(scripts|index)([.:]|$)/.test(c.name)
+      && c.group !== 'PackageVersion' && c.direct && c.kind !== 'removed' && !/^(scripts|index)([.:]|$)/.test(c.name)
       && manifests.some((/** @type {any} */ m) => m.file === c.file && m.parsed && !m.partial)));
   } catch { return false; }
+}
+
+/** @param {Context} ctx @param {string} dir @param {string[]} lines */
+export function dependenciesDeclaredInDiff(ctx, dir, lines) {
+  return packagesInDiff(ctx, dir, lines.map(dependencyBullet));
 }
 
 /** Record the baseline for additions only. @param {Context} ctx @param {string} id @param {string} dir */

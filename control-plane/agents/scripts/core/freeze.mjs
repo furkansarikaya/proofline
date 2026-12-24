@@ -722,9 +722,14 @@ function freezeBody(ctx, id, word, amendment, rebindQa, st) {
   const afterFreeze = freezeValues(next);
   const sameBindings = [...new Set([...beforeFreeze.keys(), ...afterFreeze.keys()])]
     .every((key) => key === 'plan_sha256' || key === 'qa_plan_sha256' || beforeFreeze.get(key) === afterFreeze.get(key));
+  const beforePaths = (beforeFreeze.get('scope_paths') ?? '').split(',').filter(Boolean);
+  const afterPaths = new Set((afterFreeze.get('scope_paths') ?? '').split(','));
+  const selectiveBindings = beforePaths.every((path) => afterPaths.has(path))
+    && [...new Set([...beforeFreeze.keys(), ...afterFreeze.keys()])].every((key) =>
+      ['plan_sha256', 'qa_plan_sha256', 'scope_paths'].includes(key) || beforeFreeze.get(key) === afterFreeze.get(key));
   if (st.rb?.retainEvidence) st.rb.retainEvidence = sameBindings;
-  const selective = mode === 'refreeze' && gatesEnforced(ctx, dir) && sameBindings && !sib.ok && !st.rb?.retainEvidence
-    && oldPlan !== afterFreeze.get('plan_sha256') ? selectiveEvidence(ctx, dir, oldPlan, amendment) : null;
+  const selective = mode === 'refreeze' && gatesEnforced(ctx, dir) && selectiveBindings && !sib.ok && !st.rb?.retainEvidence
+    && oldPlan !== afterFreeze.get('plan_sha256') ? selectiveEvidence(ctx, dir, oldPlan) : null;
   const dependencyGateBinding = st.rb?.retainEvidence && st.rb.dependenciesOnly
     ? { tree: fullFingerprint(ctx), gateTree: gateFingerprint(ctx), qa: sectionValue(ctx, dir, 'freeze', 'qa_plan_sha256') }
     : null;
@@ -768,6 +773,7 @@ function freezeBody(ctx, id, word, amendment, rebindQa, st) {
       const evidence = workerEvidenceMissing(ctx, id);
       if (evidence.enforced) {
         ctx.out(`refreeze: ${evidence.keptPaths.length} scope path(s) keep RED/GREEN\n`);
+        for (const path of evidence.keptPaths) ctx.out(`  keep: ${path}\n`);
         for (const path of evidence.missingPaths) {
           const reason = selective?.reasons.get(path) ?? (sameBindings || sib.ok ? 'no valid RED/GREEN pair' : 'other freeze bindings changed');
           ctx.out(`  ask again: ${path} (${reason})\n`);

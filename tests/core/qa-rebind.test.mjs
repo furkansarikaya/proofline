@@ -259,6 +259,11 @@ test('A492: a central package pin keeps worker evidence and only the tree-bound 
   const centralPlan = path.join(central, RUN, 'PLAN.md');
   writeFileSync(centralPlan, old + '\n## Dependencies\n- Fixture.Central@1.2.4 — AC-1\n');
   refused(A(central, amendment), 'an unlisted upgrade is refused', 'the amendment changes PLAN.md ## Dependencies');
+  const props = path.join(central, 'Directory.Packages.props');
+  const originalPin = readFileSync(props, 'utf8');
+  writeFileSync(props, originalPin.replace('1.2.3', '1.2.4'));
+  refused(A(central, amendment), 'a changed central pin cannot establish a narrow carry', 'the amendment changes PLAN.md ## Dependencies');
+  writeFileSync(props, originalPin);
   writeFileSync(centralPlan, old + '\n## Dependencies\n- Fixture.Central@1.2.3 — AC-1\n');
   approveAsUser(central, 'plan', 'approve plan LC');
   accepted(A(central, amendment), 'an unchanged central pin supplies the added reference version');
@@ -267,63 +272,116 @@ test('A492: a central package pin keeps worker evidence and only the tree-bound 
 
   assert.equal(bind('SECRETS', 'secret-scan'), true);
   assert.equal(bind('SECURITY', 'security_reviewer'), false);
+  assert.equal(bind('SECURITY', 'secret-scan'), false);
+  ledgerAppend(path.join(central, RUN), 'lead', 'refreeze', '-', '-', 'an intervening refreeze without carry');
+  assert.equal(bind('SECRETS', 'secret-scan'), false);
+  const rows = ledger(central).split('\n');
+  writeFileSync(path.join(central, RUN, 'LEDGER.log'), rows.slice(0, -2).join('\n') + '\n');
+  assert.equal(bind('SECRETS', 'secret-scan'), true);
   appendFileSync(path.join(central, 'impl.txt'), 'changed after dependency refreeze\n');
   assert.equal(bind('SECRETS', 'secret-scan'), false);
 
 });
 
-test('A492: selective evidence validity follows scope, criteria, files and prior resets', () => {
-  const d = runWithDependencyDiff();
-  const old = read(d, 'PLAN.md');
-  const selective = copyOf(d);
-  mkdirSync(path.join(selective, 'tests'));
-  writeFileSync(path.join(selective, 'tests/helper.js'), '// helper at refreeze\n');
-  writeFileSync(path.join(selective, RUN, 'PLAN.md'), old + '\n## Data\ndestructive: no\nChange the dependency manifest metadata.\n');
-  writeFileSync(path.join(selective, RUN, 'amendments/001.md'), 'Affected paths: package.json\n');
-  const currentPlan = tsha(path.join(selective, RUN, 'PLAN.md'));
-  writeFileSync(path.join(selective, RUN, 'QA_PLAN.md'), read(selective, 'QA_PLAN.md').replace(/^Plan sha256: .*$/m, `Plan sha256: ${currentPlan}`));
-  approveAsUser(selective, 'plan', 'approve plan LC');
-  const carried = accepted(A(selective, ['refreeze', 'LC', '001.md']), 'refreeze with a declared affected manifest');
-  assert.match(carried.text, /scope path\(s\) keep RED\/GREEN/);
-  accepted(A(selective, ['verify-worker-evidence', 'LC']), 'unaffected lookup evidence survives');
-  for (const file of ['impl.txt', 'impl_test.txt', 'tests/helper.js']) {
-    const changed = copyOf(selective);
-    appendFileSync(path.join(changed, file), 'changed after refreeze\n');
-    refused(A(changed, ['verify-worker-evidence', 'LC']), file, 'missing valid RED+GREEN implementation evidence');
-  }
-
-  appendFileSync(path.join(selective, RUN, 'PLAN.md'), '## Dependencies\n- fixture-package\n');
-  writeFileSync(path.join(selective, RUN, 'amendments/002.md'), 'List the existing package.\n');
-  approveAsUser(selective, 'plan', 'approve plan LC');
-  accepted(A(selective, ['refreeze', 'LC', '002.md', '--rebind-qa']), 'narrow refreeze follows selective carry');
-  accepted(A(selective, ['verify-worker-evidence', 'LC']), 'selective carry remains valid through the narrow link');
-
-  for (const [label, declaration, modify] of [
-    ['missing declaration', '', (plan) => plan],
-    ['changed scope entry', 'Affected paths: package.json\n', (plan) =>
-      plan.replace('  - path: impl.txt\n    criteria: [AC-1]', '  - path: impl.txt\n    criteria: [AC-1]\n    kind: code')],
-    ['changed criterion test', 'Affected paths: package.json\n', (plan) =>
-      plan + '\n## Tests\n- AC-1: `impl_test.txt` "lookup returns the stored value" -- checks the result (test_kind: unit)\n'],
-  ]) {
-    const rejected = copyOf(d);
-    const text = modify(old + '\n## Data\ndestructive: no\nChange the dependency manifest metadata.\n');
-    const file = path.join(rejected, RUN, 'PLAN.md');
-    writeFileSync(file, text);
-    writeFileSync(path.join(rejected, RUN, 'amendments/001.md'), declaration + 'Describe the metadata change.\n');
-    const qaFile = path.join(rejected, RUN, 'QA_PLAN.md');
-    writeFileSync(qaFile, read(rejected, 'QA_PLAN.md').replace(/^Plan sha256: .*$/m, `Plan sha256: ${tsha(file)}`));
-    approveAsUser(rejected, 'plan', 'approve plan LC');
-    assert.match(accepted(A(rejected, ['refreeze', 'LC', '001.md']), label).text, /ask again: impl\.txt/);
-    refused(A(rejected, ['verify-worker-evidence', 'LC']), label, 'missing valid RED+GREEN implementation evidence');
-    if (label === 'missing declaration') {
-      writeFileSync(path.join(rejected, RUN, 'amendments/002.md'), 'List the existing package.\n');
-      appendFileSync(file, '## Dependencies\n- fixture-package\n');
-      approveAsUser(rejected, 'plan', 'approve plan LC');
-      accepted(A(rejected, ['refreeze', 'LC', '002.md', '--rebind-qa']), 'later narrow refreeze');
-      refused(A(rejected, ['verify-worker-evidence', 'LC']), 'later refreeze does not revive reset records', 'missing valid RED+GREEN implementation evidence');
+test('A492: mechanical carry preserves only unaffected paths and never revives old records', () => {
+  const root = newRepo();
+  writeFileSync(path.join(root, 'second.js'), '// initial implementation\n');
+  mkdirSync(path.join(root, 'tests'));
+  writeFileSync(path.join(root, 'tests/first.test.js'), '');
+  writeFileSync(path.join(root, 'tests/second.test.js'), '');
+  const d = scaffold({ dir: root, cls: 'STANDARD', autonomy: 'supervised', testCrit: 'AC-2', taskExtra: '- AC-2: second behavior',
+    planExtra: '\n## Verification commands\n- `npm test`' });
+  const file = (dir, name) => path.join(dir, RUN, name);
+  const old = read(d, 'PLAN.md').replace('  - path: impl_test.txt', [
+    '  - path: second.js', '    criteria: [AC-2]',
+    '  - path: tests/first.test.js', '    criteria: [AC-1]',
+    '  - path: tests/second.test.js', '    criteria: [AC-2]',
+    '  - path: impl_test.txt',
+  ].join('\n'));
+  writeFileSync(file(d, 'PLAN.md'), old);
+  refused(A(d, ['freeze', 'LC'], { bind: true }), 'plan approval required', /plan approval/);
+  approveAsUser(d, 'plan', 'approve plan LC');
+  accepted(A(d, ['freeze', 'LC']), 'freeze both product paths');
+  accepted(A(d, ['handoff', 'LC', 'IMPLEMENTING']), 'start implementation');
+  buildState(() => {
+    const window = wopen(d);
+    writeFileSync(path.join(d, 'tests/first.test.js'), '// first works\n');
+    writeFileSync(path.join(d, 'tests/second.test.js'), '// second works\n');
+    writeFileSync(path.join(d, 'tests/helper.js'), '// shared setup\n');
+    for (const [target, name] of [['impl.txt', 'first works'], ['second.js', 'second works']]) {
+      accepted(A(d, ['worker-evidence', 'LC', 'RED', 'fail'], { role: 'implementer',
+        input: `command: npm test -- --filter=${target}\ntarget: ${target}\nexpected_failure: The new behavior is absent\n` }), 'filtered RED');
+      appendFileSync(path.join(d, target), 'implement the behavior\n');
+      accepted(A(d, ['worker-evidence', 'LC', 'GREEN', 'pass'], { role: 'implementer',
+        input: `command: npm test\ntarget: ${target}\ntest_durations: ${name}=1\n` }), 'full GREEN');
     }
+    wclose(d, window);
+  });
+  mkdirSync(file(d, 'amendments'), { recursive: true });
+  const amend = (dir, text, number = '001.md', addScope = false) => {
+    writeFileSync(file(dir, 'PLAN.md'), text);
+    writeFileSync(file(dir, `amendments/${number}`), 'Amend the plan.\n');
+    const qa = read(dir, 'QA_PLAN.md').replace(/^Plan sha256: .*$/m, `Plan sha256: ${tsha(file(dir, 'PLAN.md'))}`);
+    writeFileSync(file(dir, 'QA_PLAN.md'), qa);
+    approveAsUser(dir, 'plan', 'approve plan LC');
+    if (addScope) {
+      refused(A(dir, ['refreeze', 'LC', number]), 'approval required', /scope approval/);
+      approveAsUser(dir, 'scope', 'approve scope LC');
+    }
+    return accepted(A(dir, ['refreeze', 'LC', number]), 'refreeze').text;
+  };
+  const extraCommand = old + '- `npm test -- --verbose`\n';
+  const kept = copyOf(d);
+  assert.match(amend(kept, extraCommand), /keep: impl\.txt[\s\S]*keep: second\.js/);
+  for (const [changed, missing] of [['impl.txt', 'impl.txt'], ['tests/first.test.js', 'impl.txt'], ['tests/helper.js', 'second.js']]) {
+    const dir = copyOf(kept);
+    appendFileSync(path.join(dir, changed), 'edited after refreeze\n');
+    const result = A(dir, ['verify-worker-evidence', 'LC']);
+    assert.notEqual(result.status, 0);
+    assert.ok(result.text.includes(missing));
   }
 
+  const editedRecord = copyOf(kept);
+  appendFileSync(file(editedRecord, 'worker-evidence/RED-1.yaml'), '# edited later\n');
+  refused(A(editedRecord, ['verify-worker-evidence', 'LC']), 'the record digest is bound', /missing valid RED\+GREEN.*impl\.txt/);
+  const changedProduct = copyOf(d);
+  appendFileSync(path.join(changedProduct, 'impl.txt'), 'edited before refreeze\n');
+  assert.match(amend(changedProduct, extraCommand), /ask again: impl\.txt \(product file differs/);
+
+  for (const [plan, keptPath, resetPath] of [
+    [old + '\n## Tests\n- AC-2: exercises another result\n', 'impl.txt', 'second.js'],
+    [old + '\n## Tests\n- AC-2: `tests/first.test.js`\n', '', 'impl.txt'],
+    [old + '\n## Tests\n- AC-2: "first works"\n', '', 'impl.txt'],
+    [old.replace('  - path: tests/first.test.js\n    criteria: [AC-1]', '  - path: tests/first.test.js\n    criteria: [AC-2]'), 'second.js', 'impl.txt'],
+    [old.replace('one storage map; no new module', 'use another storage map'), '', 'impl.txt'],
+    [old + '\n## Data\ndestructive: no\nUse an updated mapping.\n', '', 'impl.txt'],
+    [old.replace('- `npm test`\n', ''), '', 'impl.txt'],
+  ]) {
+    const dir = copyOf(d);
+    writeFileSync(path.join(dir, 'tests/second.test.js'), '// updated second works\n');
+    const output = amend(dir, plan);
+    assert.ok(output.includes(`ask again: ${resetPath}`), output);
+    if (keptPath) assert.ok(output.includes(`keep: ${keptPath}`), output);
+    else assert.doesNotMatch(output, /  keep:/);
+  }
+
+  const added = copyOf(d);
+  writeFileSync(path.join(added, 'new.js'), '');
+  const expanded = old.replace('  - path: second.js', '  - path: new.js\n    criteria: [AC-2]\n  - path: second.js');
+  assert.match(amend(added, expanded, '001.md', true), /keep: impl\.txt[\s\S]*keep: second\.js[\s\S]*ask again: new\.js/);
+  const returned = copyOf(d);
+  amend(returned, old.replace('one storage map; no new module', 'use another storage map'));
+  assert.doesNotMatch(amend(returned, old, '002.md'), /  keep:/);
+  refused(A(returned, ['verify-worker-evidence', 'LC']), 'the original hash cannot revive records', 'missing valid RED+GREEN implementation evidence');
+
+  for (const [field, value] of [['timestamp', '"2099-01-01T00:00:00Z"'], ['task_sha256', '"wrong"'], ['evidence_sha256', '"wrong"'], ['test_durations', '']]) {
+    const dir = copyOf(d);
+    const record = file(dir, `worker-evidence/${field === 'timestamp' ? 'RED' : 'GREEN'}-1.yaml`);
+    writeFileSync(record, readFileSync(record, 'utf8').replace(new RegExp(`^${field}: .*$`, 'm'), `${field}: ${value}`));
+    const output = amend(dir, extraCommand);
+    assert.match(output, /ask again: impl\.txt/);
+    assert.match(output, /keep: second\.js/);
+  }
 });
 
 test('A484: an unstamped run cannot add a verification segment from a listed chain', () => {
