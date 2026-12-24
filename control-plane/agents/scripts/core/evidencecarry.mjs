@@ -8,6 +8,7 @@ import { testCodePath, testSidePath } from './testpaths.mjs';
 import { parseDurations, reTestBullet } from './testmeasure.mjs';
 import { acceptedPlanHashes, siblingTestLine } from './siblingscope.mjs';
 import { dependenciesDeclaredInDiff } from './qarebind.mjs';
+import { testTitles } from './greenrun.mjs';
 import { fsAt } from './wirebytes.mjs';
 
 const encode = (value) => Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
@@ -174,12 +175,20 @@ function evidenceInventory(ctx, dir, mappings) {
       tests.set(name, matches);
     }
   }
-  const named = new Set([...tests.values()].flatMap((matches) => matches.map(([path]) => path)));
+  const currentNames = records.filter((record) => boundGreen(ctx, dir, record)
+    && record.targets.some((path) => eligible(record, path))).flatMap((record) => record.names);
+  const named = new Set(currentNames.flatMap((name) => (tests.get(name) ?? []).map(([path]) => path)));
   const scoped = new Set(mappings.map(([path]) => path));
-  const helpers = [...testFiles].filter(([path]) => !named.has(path) && !(scoped.has(path) && testCodePath(ctx, path)));
+  const helpers = [...testFiles].filter(([path]) => !named.has(path) && !(scoped.has(path) && declaresTests(ctx, path)));
   const helperPaths = new Set(helpers.map(([path]) => path));
   const knownTests = [...testFiles].filter(([path]) => !helperPaths.has(path));
   return { records, eligible, folder, tests, helpers, knownTests };
+}
+
+function declaresTests(ctx, path) {
+  if (!testCodePath(ctx, path)) return false;
+  const text = fileText(ctx, fsAt(ctx.root, path));
+  return text !== null && (testTitles(text)?.size ?? 0) > 0;
 }
 
 function bulletMentionsTest(line, token) {
@@ -204,7 +213,7 @@ function helpersUnchanged(ctx, dir, carry, unchanged) {
   const current = inventory.records.filter((record) => boundGreen(ctx, dir, record)
     && record.field('plan_sha256') === plan && !revisitedEvidence(ctx, dir, `${inventory.folder}/${record.name}`));
   return [...inventory.testFiles.keys()].every((path) => helpers.has(path) || (knownTests.has(path) && unchanged(path))
-    || (scoped.has(path) && testCodePath(ctx, path))
+    || (scoped.has(path) && declaresTests(ctx, path))
     || current.some((record) => record.names.some((name) => testNameMatches(name, fileText(ctx, fsAt(ctx.root, path))))));
 }
 
@@ -231,6 +240,7 @@ export function selectiveEvidence(ctx, dir, oldPlan) {
   const inventory = evidenceInventory(ctx, dir, mappings);
   if (!inventory) return reset('test inventory unavailable');
   const { records, eligible, folder, tests, helpers, knownTests } = inventory;
+  const scopedHelpers = helpers.filter(([file]) => before.scope.has(file) || after.scope.has(file));
   /** @type {Array<[string, string, Array<[string, string]>]>} */
   const retained = [];
   for (const [path, ids] of mappings) {
@@ -278,6 +288,12 @@ export function selectiveEvidence(ctx, dir, oldPlan) {
         if (reasons.has(path)) reasons.set(path, 'named test bytes lack a matching GREEN snapshot');
         continue;
       }
+      if (!scopedHelpers.every(([file, hash]) => hash && witnesses.some((record) =>
+        green.names.every((name) => record.names.includes(name))
+          && record.field('scope_snapshot').split(';').includes(`${file}=${hash}`)))) {
+        if (reasons.has(path)) reasons.set(path, 'scoped helper bytes lack a matching GREEN snapshot');
+        continue;
+      }
       if (namedFiles.some(([file]) => JSON.stringify(before.scope.get(file)) !== JSON.stringify(after.scope.get(file)))) {
         if (reasons.has(path)) reasons.set(path, 'test file scope entry changed');
         continue;
@@ -311,7 +327,7 @@ export function carriedEvidence(ctx, dir, file, path) {
   if (row?.event !== 'evidence-path-carry') return false;
   const carry = ctx.once(`evidence-carry:${dir}:${row.seq}`, () => decode(row.detail));
   // Earlier rows lack the GREEN test snapshot and full helper inventory checks.
-  if (carry.version !== 2 || !carry.files || !acceptedPlanHashes(ctx, dir).has(carry.to)) return false;
+  if (carry.version !== 3 || !carry.files || !acceptedPlanHashes(ctx, dir).has(carry.to)) return false;
   const unchanged = (name) => Object.hasOwn(carry.files, name) && filenameHash(ctx, name) === carry.files[name];
   if (!ctx.once(`evidence-helpers:${dir}:${row.seq}`, () => helpersUnchanged(ctx, dir, carry, unchanged))) return false;
   const digest = hashFile(file);
@@ -324,5 +340,5 @@ export function recordSelectiveEvidence(ctx, id, dir, carry) {
   const files = Object.fromEntries([...carry.helpers, ...knownTests, ...carry.records.flatMap(([, , snapshots]) => snapshots)]);
   const records = carry.records.map(([path, hash, snapshots]) => [path, hash, snapshots.map(([file]) => file)]);
   const helpers = carry.helpers.map(([file]) => file);
-  led(ctx, id, 'evidence-path-carry', '-', '-', encode({ version: 2, to, files, records, helpers, knownTests: knownTests.map(([file]) => file) }));
+  led(ctx, id, 'evidence-path-carry', '-', '-', encode({ version: 3, to, files, records, helpers, knownTests: knownTests.map(([file]) => file) }));
 }

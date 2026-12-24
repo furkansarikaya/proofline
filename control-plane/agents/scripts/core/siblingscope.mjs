@@ -33,7 +33,7 @@ const SIB_HEAD = new RegExp(`^## Sibling tests${WS}*$`);
 
 /** @param {string} line */
 export function siblingTestLine(line) {
-  return !line.trim() || line.trim() === 'none' || /^\s*[-*]\s+`[^`]+`(?:\s|$)/.test(line);
+  return !line.trim() || line.trim() === 'none' || /^\s*[-*]\s+`[^`]+`(?:[\s:]|$)/.test(line);
 }
 
 /**

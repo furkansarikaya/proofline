@@ -289,6 +289,7 @@ function twoPathEvidenceRun() {
   mkdirSync(path.join(root, 'tests'));
   writeFileSync(path.join(root, 'tests/OrderTests.cs'), '');
   writeFileSync(path.join(root, 'tests/second.test.js'), '');
+  writeFileSync(path.join(root, 'tests/common.js'), '// shared setup\n');
   const d = scaffold({ dir: root, cls: 'STANDARD', autonomy: 'supervised', testCrit: 'AC-2', taskExtra: '- AC-2: second behavior',
     planExtra: '\n## Verification commands\n- `npm test`' });
   const file = (dir, name) => path.join(dir, RUN, name);
@@ -296,6 +297,7 @@ function twoPathEvidenceRun() {
     '  - path: second.js', '    criteria: [AC-2]',
     '  - path: tests/OrderTests.cs', '    criteria: [AC-1]',
     '  - path: tests/second.test.js', '    criteria: [AC-2]',
+    '  - path: tests/common.js', '    criteria: [AC-2]',
     '  - path: impl_test.txt',
   ].join('\n')).replace('## Verification commands', '## Behavior\n- AC-1: returns the original result\n\n## Verification commands');
   writeFileSync(file(d, 'PLAN.md'), old);
@@ -306,7 +308,7 @@ function twoPathEvidenceRun() {
   buildState(() => {
     const window = wopen(d);
     writeFileSync(path.join(d, 'tests/OrderTests.cs'), '// Billing.OrderTests.Total_is_rounded\n');
-    writeFileSync(path.join(d, 'tests/second.test.js'), '// second works\n');
+    writeFileSync(path.join(d, 'tests/second.test.js'), "import { test } from 'node:test';\ntest('second works', () => {});\n");
     writeFileSync(path.join(d, 'tests/common.js'), '// shared setup\n');
     for (const [target, name] of [['impl.txt', 'Billing.OrderTests.Total_is_rounded'], ['second.js', 'second works']]) {
       accepted(A(d, ['worker-evidence', 'LC', 'RED', 'fail'], { role: 'implementer',
@@ -368,6 +370,7 @@ test('A492: carried files require GREEN snapshots and unchanged shared test code
   const mentionedHelper = copyOf(d);
   assert.match(amend(mentionedHelper, old + '\n## Tests\n- AC-2: uses `tests/common.js`\n'), /keep: impl\.txt/);
   appendFileSync(path.join(mentionedHelper, 'tests/common.js'), '// changed shared setup\n');
+  appendFileSync(path.join(mentionedHelper, 'tests/second.test.js'), '// reworked alongside shared setup\n');
   refused(A(mentionedHelper, ['verify-worker-evidence', 'LC']), 'mentioning shared code does not exempt it',
     /missing valid RED\+GREEN.*impl\.txt/);
 
@@ -376,6 +379,16 @@ test('A492: carried files require GREEN snapshots and unchanged shared test code
   const remaining = A(reworked, ['verify-worker-evidence', 'LC']);
   assert.match(remaining.text, /missing valid RED\+GREEN.*second\.js/);
   assert.doesNotMatch(remaining.text, /for:.*impl\.txt/);
+
+  const weakenedHelper = copyOf(d);
+  appendFileSync(path.join(weakenedHelper, 'tests/common.js'), '// changed before refreeze\n');
+  const helperReport = amend(weakenedHelper, extraCommand);
+  assert.doesNotMatch(helperReport, /  keep:/);
+  assert.match(helperReport, /scoped helper bytes lack a matching GREEN snapshot/);
+
+  const colon = copyOf(d);
+  const colonPlan = old + '\n## Sibling tests\n- `tests/OrderTests.cs`: pins the original result.\n';
+  assert.match(amend(colon, colonPlan), /keep: second\.js/);
 
   const editedRecord = copyOf(kept);
   appendFileSync(file(editedRecord, 'worker-evidence/RED-1.yaml'), '# edited later\n');
