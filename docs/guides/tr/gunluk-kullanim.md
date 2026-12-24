@@ -91,6 +91,8 @@ Daha fazla örnek: [prompt-katalogu.md](prompt-katalogu.md). Kavramlar: [workflo
 
 Bir refreeze `## Test exceptions` bölümünü değiştirirse, proofline değişen satırları gösteren ve yeni PLAN.md içeriğine bağlı bir `scope` onay isteği açar. Aynı planla tekrar denemek ikinci bir istek açmaz. Planda belirtilen mevcut bir test dosyasında konteyner kütüphanesi tespit edilirse, plan doğrulayıcısı, önerilen süre geçerli entegrasyon testi bütçesini aşıyorsa bir `## Test budgets` satırı önerir. `## Test budgets` değerleri yalnızca denetimli modda plan onayıyla, `## Test exceptions` satırları ise yalnızca kullanıcının kapsam onayıyla onaylanır.
 
+Plan doğrulayıcısı, tanıdığı test komutlarında eksik test süresi seçeneğini gösterir. Ölçüm etkinse ve kontrol düzlemi süreyi IMPLEMENTED adımında üretemiyorsa, uygulayıcının DONE sonucu için plandaki testin süresi GREEN kaydında bulunmalıdır. Ayrıca çalıştırılan bir test için ayrı doğrulama komutu ve GREEN kaydı kullanın. Paralel test paketinin bütçesi komutun ölçülen çalışma süresine göre değerlendirilir.
+
 Kapsam sınırı nedeniyle plan dondurulamazsa, freeze sayılan her yolu ve sayılma gerekçesini listeler. Doğrulama komutu basit bir `&&` zinciriyse ve test adımından önceki tüm adımlar tanınan kurulum komutlarıysa uygulayıcı, test adımını aynen kullanarak GREEN kaydı oluşturabilir.
 
 Uzmanlar raporu `--report-file <yol>`, bulgu satırlarını da `--findings-file <yol>` ile gönderebilir. Bu dosyalar çalışma klasörünün içinde bulunmalı ve her biri en fazla 1 MiB olmalıdır. PASS veya FAIL raporundaki bulgu tablosunda veri satırı varsa bulgular ayrı bir girdi olarak verilmelidir. Test incelemesi mutasyon bütçesine ulaştığında yeni mutasyon çalıştırılmaz ve sonuçta `not measured: budget` bilgi satırı yer alır.

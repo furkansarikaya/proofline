@@ -2,6 +2,8 @@
 
 This page lists which tests cover which capability of proofline, how proofline's own CI reports test time, and how a run measures the speed and determinism of the tests it adds. It is for contributors and for anyone who wants to know how far a claim in the README is tested. The README links here.
 
+For commands marked parallel in trusted ecosystem data, the control plane bounds individual and aggregate test durations using measured wall time and available CPUs. Parallel suite budgets cap each kind's recorded sum at the measured command wall time when available. Plan validation and freeze name missing per-test reporter options for recognized commands. In measured runs, implementer DONE requires durations for plan-named tests outside automatic handoff recovery.
+
 ## Fast, deterministic tests (A273, issue 265 package A)
 
 - **The rules are given before the test is written.** tdd-proof (`skills/tdd-proof/SKILL.md`, Hard rule 10, detail in `references/FAST.md`) tells the implementer: a test is fast and takes the same time on every run; no real waiting; time-dependent code takes an injectable clock and the test uses fake time; no direct system-clock read and no wall-clock assertion; fixed seeds; external calls faked; a concurrency test waits on an event; parallelism is not a fix for a slow test. The per-ecosystem facilities are data (`fast_tests` in `ecosystems.json`, see [ecosystems](ecosystems.md)). `tests/skills/fast-tests-rules.test.mjs` asserts the text sits before the Flow, where RED is recorded.

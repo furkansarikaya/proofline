@@ -613,3 +613,48 @@ test("standalone scope warning falls back when the classifier or ecosystem data 
       'scope: 16 code paths (0 content or document paths are not counted) exceed the STANDARD limit of 15 (this validator cannot read the ecosystem data and counts a generated file, which the freeze does not, A455)');
   }
 });
+
+test("plan validation names duration options for matching commands", () => {
+  const path = join(base, "duration-plan.md");
+  const task = join(base, "duration-task.md");
+  writeFileSync(task, TASK);
+  for (const [command, warns] of [
+    ["dotnet test", true],
+    ["dotnet test --output Detailed", false],
+    ['dotnet test --logger "console;verbosity=normal"', false],
+    ['dotnet test -l:"console;verbosity=D"', false],
+    ["dotnet test --verbosity:n", false],
+    ["dotnet test -v 'normal'", false],
+    ['dotnet test -v:"d"', false],
+    ["dotnet test --verbosity detailed", false],
+    ["dotnet test -v=diag", false],
+    ['dotnet test --output:"dEtAiLeD"', false],
+    ['dotnet test "--output" "DeTaIlEd"', false],
+    ['dotnet test "--output=DETAILED"', false],
+    ['dotnet test "-l:console;verbosity=Normal"', false],
+    ["dotnet test -v quiet", true],
+    ["go test ./...", true],
+    ["go test -v ./...", false],
+    ["pytest -vv", true],
+    ["pytest --durations=0", true],
+    ["pytest -vv --durations=0", false],
+    ["pytest -xvs --durations=0", false],
+    ["pytest -svv --durations=0", false],
+    ["pytest -xs --durations=0", true],
+    ["pytest -kvalue --durations=0", true],
+    ["python -m unittest --durations 0", true],
+    ["python -m unittest -v", true],
+    ["python -m unittest -v --durations 0", false],
+    ["ruby -rminitest/autorun test/example_test.rb", true],
+    ["ruby -rminitest/autorun test/example_test.rb -v", false],
+    ["ruby -Itest test/example_test.rb", false],
+    ["mvn test", false],
+    ["cargo test", false],
+    ["unrelated test", false],
+  ]) {
+    writeFileSync(path, plan({ body: { ...BODY, "Verification commands": [`- \`${command}\``] } }));
+    const result = spawnSync(process.execPath, [script, path, task, "--repo", repo], { encoding: "utf8" });
+    assert.equal(result.stdout.includes("needs per-test durations"), warns, result.stdout);
+    if (warns && command.startsWith("dotnet")) assert.match(result.stdout, /--output Detailed/);
+  }
+});

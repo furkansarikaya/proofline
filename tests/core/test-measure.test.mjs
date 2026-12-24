@@ -13,8 +13,8 @@ import { Context } from '../../control-plane/agents/scripts/core/context.mjs';
 import { Config, configLines } from '../../control-plane/agents/scripts/core/config.mjs';
 import { ledgerAppend } from '../../control-plane/agents/scripts/core/lock.mjs';
 import { DEFAULTS, KINDS, budgetCheck, budgetTable, doubleRun, durationsExceedWall, greenCommandRule, greenRecords, kindOf, parseDurations, planKinds, realRunner, testCmdPin, toleranceOf, withinTolerance } from '../../control-plane/agents/scripts/core/testmeasure.mjs';
-import { A, accepted, cached, codeKey, copyOf, gfail, must, plantGreen, project, refused, sha256, tmp, wclose, wev, wopen, worker } from '../lib/harness.mjs';
-import { supersededGreens } from '../../control-plane/agents/scripts/core/testmeasure.mjs';
+import { A, accepted, cached, codeKey, copyOf, gfail, must, plantGreen, project, refused, scaffold, sha256, tmp, wclose, wev, wopen, worker } from '../lib/harness.mjs';
+import { measureRun, supersededGreens } from '../../control-plane/agents/scripts/core/testmeasure.mjs';
 import { missingFindings } from '../../control-plane/agents/scripts/core/testreview.mjs';
 import { posix } from '../lib/winpath.mjs';
 import { setCmd } from './helper-lib.mjs';
@@ -831,4 +831,129 @@ test('GREEN requires a full verification entry or pinned test when install data 
   assert.equal(rule.allowed('npx playwright test'), false);
   assert.equal(rule.allowed(chain), true);
   assert.equal(rule.allowed(pinned), true);
+});
+
+test('parallel duration bound accepts overlap and rejects oversized tests and sums', () => {
+  const tol = { floorMs: 2000, ratio: 4 };
+  const wall = 27388;
+  assert.equal(durationsExceedWall(199423, wall, tol, 8, 16000), false);
+  assert.equal(durationsExceedWall(199423, wall, tol), true);
+  assert.equal(durationsExceedWall(199423, wall, tol, 8, 30000), true);
+  assert.equal(durationsExceedWall(230000, wall, tol, 8, 16000), true);
+  assert.equal(durationsExceedWall(3 * wall, wall, tol, 1, 16000), false);
+  assert.equal(durationsExceedWall(5 * wall, wall, tol, 1, 16000), true);
+});
+
+test('parallel suite budget charges command wall time once per kind', () => {
+  const command = 'fixture test';
+  const durations = Array.from({ length: 20 }, (_, index) => ({ name: `test ${index}`, ms: 9000, command }));
+  durations.push({ name: 'quick unit', ms: 5, command });
+  const names = durations.filter(({ name }) => name !== 'quick unit').map(({ name }) => ({ name, kind: 'integration' }));
+  const parallelCommands = new Set([command]);
+  const result = (wall) => budgetCheck(durations, names, SHIPPED, new Map(), {
+    parallelCommands, walls: wall === undefined ? new Map() : new Map([[command, wall]]),
+  });
+  assert.deepEqual(result(27388).findings, []);
+  assert.deepEqual(result(130000).findings, [
+    'BUDGET suite integration took 130000 ms for 20 test(s), over its 120000 ms suite budget (config)',
+  ]);
+  assert.match(result(undefined).findings[0], /BUDGET suite integration took 180000 ms/);
+});
+
+test('measured DONE names a missing plan test and the reporter option, then accepts recorded evidence', () => {
+  const command = 'node -e 0';
+  const named = '\n## Tests\n\n- AC-1: "lookup returns the stored value" — returns it (test_kind: unit)\n';
+  const { d, w } = seeded({ scaffold: { planExtra: named + verif(command), scopeNamed: 'Fixture.csproj' } });
+  accepted(green(d, command, 'test_durations: another test=1\n'), 'GREEN for another test');
+  wclose(d, w);
+  const report = 'reports/001-impl.md';
+  mkdirSync(path.join(d, '.agents/runs/LC/reports'), { recursive: true });
+  writeFileSync(path.join(d, '.agents/runs/LC', report), '# Implementation\n\nUpdated lookup.\n');
+  const submit = () => A(d, ['submit', 'LC', '--result', 'DONE', '--confidence', 'high', '--artifact', report], { role: 'implementer' });
+  const missing = submit();
+  refused(missing, 'DONE without the named duration', 'DONE needs recorded GREEN durations for "lookup returns the stored value"');
+  assert.match(missing.text, /--output Detailed/);
+  assert.match(missing.text, /plan-listed command or the project test command/);
+  assert.match(missing.text, /NEEDS_INPUT or BLOCKED.*plan amendment or a measurement exception/);
+  const handoff = A(d, ['handoff', 'LC', 'IMPLEMENTED']);
+  refused(handoff, 'IMPLEMENTED without the named duration', 'no recorded GREEN duration matches');
+  assert.match(handoff.text, /--output Detailed/);
+  const window = wopen(d);
+  accepted(green(d, command, 'test_durations: lookup returns the stored value=1\n'), 'GREEN from the test output');
+  wclose(d, window);
+  accepted(submit(), 'DONE with the named duration');
+});
+
+test('measurement uses the recorded command for both parallel bounds and opt-in suite time', () => {
+  const parallel = 'dotnet test --output Detailed';
+  const explicit = 'dotnet test --output Detailed --filter OptIn';
+  const planExtra = verif(parallel).trimEnd() + `\n- \`${explicit}\`\n`;
+  const { d, w } = seeded({ scaffold: { planExtra: '\n' + planExtra } });
+  accepted(green(d, parallel, 'test_durations: ordinary=1000\n'), 'ordinary GREEN');
+  accepted(green(d, explicit, 'test_durations: opt-in=16000\n'), 'opt-in GREEN');
+  wclose(d, w);
+  const ctx = new Context({ env: {}, cwd: d, stdout: { write: () => true }, stderr: { write: () => true }, scriptPath: `${d}/.agents/scripts/agent.sh` }, `${d}/.agents/scripts/agent.sh`);
+  const result = measureRun(ctx, 'LC', {
+    runner: (command) => ({ status: 0, ms: command === parallel ? 1000 : 16000 }),
+  });
+  assert.deepEqual(result.ran, [parallel, explicit]);
+  assert.deepEqual(result.durationBlocks, []);
+  assert.equal(result.budgetFindings.some((finding) => finding.startsWith('BUDGET suite')), false);
+  const invented = measureRun(ctx, 'LC', { runner: () => ({ status: 0, ms: 1000 }) });
+  assert.equal(invented.durationBlocks.length, 1);
+  assert.ok(invented.durationBlocks[0].includes(explicit));
+});
+
+test('measureRun allows overlap only for a trusted parallel command and bounds each test', () => {
+  const parallel = 'dotnet test';
+  const unmarked = 'node fixture.mjs';
+  const serial = [
+    'dotnet test -- MaxParallelThreads=1',
+    'dotnet test -- -parallel none',
+    'dotnet test -- xUnit.ParallelizeTestCollections=false',
+  ];
+  // -m:1 limits MSBuild nodes, not the tests in an assembly; 1.5x is a multiplier, not one thread
+  const stillParallel = [
+    'dotnet test -m:1',
+    'dotnet test -maxcpucount:1',
+    'dotnet test -- MaxParallelThreads=1.5x',
+    'dotnet test -- MaxParallelThreads=1x',
+    'dotnet test -- xUnit.ParallelizeTestCollections=true',
+  ];
+  const commands = [parallel, ...stillParallel, unmarked, ...serial];
+  const planExtra = commands.map((command) => `- \`${command}\``).join('\n');
+  const { d, w } = seeded({ scaffold: { planExtra: '\n## Verification commands\n\n' + planExtra + '\n' } });
+  const overlap = Array.from({ length: 5 }, (_, i) => `test ${i}=1000`).join('; ');
+  for (const command of commands) accepted(green(d, command, `test_durations: ${overlap}\n`), command);
+  wclose(d, w);
+  const ctx = new Context({ env: {}, cwd: d, stdout: { write: () => true }, stderr: { write: () => true }, scriptPath: `${d}/.agents/scripts/agent.sh` }, `${d}/.agents/scripts/agent.sh`);
+  const measure = () => measureRun(ctx, 'LC', { runner: () => ({ status: 0, ms: 1000 }), cpuCount: () => 8 });
+  assert.deepEqual(measure().durationBlocks.map((line) => line.split('`')[1]), [unmarked, ...serial]);
+  const window = wopen(d);
+  accepted(green(d, parallel, 'test_durations: test 0=3001\n'), 'GREEN with one oversized duration');
+  wclose(d, window);
+  assert.equal(measure().durationBlocks[0].split('`')[1], parallel);
+});
+
+test('freeze shows the missing reporter option before the plan approval', () => {
+  const d = scaffold({ autonomy: 'supervised', planExtra: verif('dotnet test') + '- `unused test`\n' });
+  cpSync(path.join(import.meta.dirname, '../../skills/plan-contract'), path.join(d, '.agents/skills/plan-contract'), { recursive: true });
+  const result = A(d, ['freeze', 'LC']);
+  assert.match(result.text, /warning: Verification command \`dotnet test\` needs per-test durations.*--output Detailed/);
+  assert.doesNotMatch(result.text, /Verification command \`unused test\` needs per-test durations/);
+});
+
+test('measureRun charges the measured wall time for a parallel unit suite', () => {
+  const command = 'dotnet test --output Detailed';
+  const { d, w } = seeded({ scaffold: { planExtra: verif(command) } });
+  const durations = Array.from({ length: 40 }, (_, i) => `unit case ${i}=1900`).join('; ');
+  accepted(green(d, command, `test_durations: ${durations}\n`), 'GREEN for the parallel unit suite');
+  wclose(d, w);
+  const ctx = new Context({ env: {}, cwd: d, stdout: { write: () => true }, stderr: { write: () => true }, scriptPath: `${d}/.agents/scripts/agent.sh` }, `${d}/.agents/scripts/agent.sh`);
+  const result = measureRun(ctx, 'LC', { runner: () => ({ status: 0, ms: 20000 }), cpuCount: () => 8 });
+  assert.deepEqual(result.ran, [command]);
+  assert.equal(result.tests.length, 40);
+  assert.ok(result.tests.every(({ kind }) => kind === 'unit'));
+  assert.deepEqual(result.durationBlocks, []);
+  assert.deepEqual(result.budgetFindings, []);
 });

@@ -438,14 +438,30 @@ function integrationBudget(root) {
   } catch { return INTEGRATION_DEFAULT; }
 }
 
-// A479: inspect existing repo-local test files only. Library signatures are literal ecosystem data.
-async function containerBudgetWarnings(plan, root) {
+/** Warn about known commands whose default output omits per-test durations. */
+function testOutputWarnings(commands, ecosystems) {
+  const warnings = [];
+  for (const command of commands) {
+    for (const { test_output: output } of ecosystems) {
+      const rules = [output?.test_command].flat();
+      for (const rule of rules) {
+        if (!output?.per_test_hint || typeof rule?.command !== "string" || typeof rule.duration_option !== "string") continue;
+        try {
+          if (!new RegExp(rule.command, "i").test(command) || new RegExp(rule.duration_option, "i").test(command)) continue;
+          warnings.push(`Verification command \`${command}\` needs per-test durations. ${output.per_test_hint}`);
+        } catch { continue; }
+      }
+    }
+  }
+  return warnings;
+}
+
+async function ecosystemWarnings(plan, root) {
   const fm = parseFrontMatter(plan);
   const secs = sections(plan.split(/\r?\n/).slice(fm.bodyStart || 0));
   const lines = secs.get("Tests") ?? [];
   const budgets = secs.get("Test budgets") ?? [];
   const paths = new Set(lines.map((line) => /^\s*[-*]\s+AC-\d+:\s*`([^`]+)`/i.exec(line)?.[1]).filter(Boolean));
-  if (paths.size === 0) return [];
   let ecosystems;
   try {
     const { loadEcosystems, validate: validateEcosystems } = await import("./ecosystems.mjs");
@@ -453,12 +469,19 @@ async function containerBudgetWarnings(plan, root) {
     if (validateEcosystems(data).length !== 0) return [];
     ({ ecosystems } = data);
   } catch { return []; }
+  const commands = (secs.get("Verification commands") ?? []).flatMap((line) => {
+    const match = /^[^`]*`([^`]+)`/.exec(line);
+    return match ? [match[1].trim()] : [];
+  });
+  const warnings = testOutputWarnings(commands, ecosystems);
+  if (paths.size === 0) return warnings;
+  // A479: inspect existing repo-local test files only. Library signatures are literal ecosystem data.
   const current = budgets.map((line) => /^\s*-\s*integration:\s*test (\d+) ms; suite (\d+) ms\s*$/.exec(line)).filter(Boolean).at(-1);
   const effective = current ? { test: Number(current[1]), suite: Number(current[2]) } : integrationBudget(root);
   let repo;
   // Native realpaths use the filesystem's casing for both sides of the containment check.
-  try { repo = realpathSync.native(root); } catch { return []; }
-  const out = [];
+  try { repo = realpathSync.native(root); } catch { return warnings; }
+  const out = warnings;
   for (const path of paths) {
     const normalized = path.replace(/\\/g, "/");
     if (isAbsolute(normalized) || /^[A-Za-z]:/.test(normalized) || normalized.split("/").includes("..")) continue;
@@ -700,7 +723,7 @@ async function main(argv) {
   try { plan = readFileSync(args[0], "utf8"); task = readFileSync(args[1], "utf8"); realpathSync(root); } catch (e) { console.error(`error: ${e.message}`); return 2; }
   const errors = validate(plan, task, { root, cls, entryWords });
   for (const w of lint(plan, task, { root, cls })) console.log(`warning: ${w}`);
-  for (const w of await containerBudgetWarnings(plan, root)) console.log(`warning: ${w}`);
+  for (const w of await ecosystemWarnings(plan, root)) console.log(`warning: ${w}`);
   for (const e of errors) console.log(e);
   if (errors.length === 0) console.log("valid");
   return errors.length ? 1 : 0;

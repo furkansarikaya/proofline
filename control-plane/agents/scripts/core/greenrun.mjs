@@ -225,6 +225,16 @@ export function runFiles(root, commands) {
   return [...found].filter((f) => inside(f));
 }
 
+/** Find declarations eligible for automatic GREEN recovery. @param {Context} ctx @param {string[]} commands */
+export function recoverableTestTitles(ctx, commands) {
+  const files = runFiles(ctx.root, commands);
+  const parsed = files.map((f) => testTitles(fileText(ctx, fsAt(ctx.root, f)) ?? ''));
+  // any file the command runs that the scanner cannot read with certainty (or that shadows the runner, or does not import it) makes the whole run record nothing
+  const sound = files.length > 0 && parsed.every((m) => m !== null);
+  const titled = (/** @type {string} */ n) => sound && parsed.reduce((k, m) => k + (m?.get(asciiLower(n)) ?? 0), 0) === 1;
+  return { sound, titled };
+}
+
 /**
  * Run the plan-listed commands once and record the durations of the plan-named tests. Returns true when the control plane's own GREEN covers this content (recorded now or before).
  * Returns false (nothing changed) when the run does not take part: no measurement stamp, no plan-named test, no plan-listed command, no earlier GREEN record to take the target from, or an
@@ -244,11 +254,7 @@ export function controlPlaneGreen(ctx, id, patch) {
   if (want.length === 0) return false;
   // a plan name counts only when it is DECLARED as a test (the first argument of a test call, exactly one declaration) in the files the command runs: a line a test prints, a quoted word or a
   // comment in a file, or a title in another file is no test
-    const files = runFiles(ctx.root, commands);
-  const parsed = files.map((f) => testTitles(fileText(ctx, fsAt(ctx.root, f)) ?? ''));
-  // any file the command runs that the scanner cannot read with certainty (or that shadows the runner, or does not import it) makes the whole run record nothing
-  const sound = files.length > 0 && parsed.every((m) => m !== null);
-  const titled = (/** @type {string} */ n) => sound && parsed.reduce((k, m) => k + (m?.get(asciiLower(n)) ?? 0), 0) === 1;
+  const { sound, titled } = recoverableTestTitles(ctx, commands);
   const greens = greenRecords(ctx, id);
   const last = greens[greens.length - 1];
   const target = last === undefined ? '' : fieldOf(fileLines(ctx, `${dir}/worker-evidence/${last.file}`), 'target');

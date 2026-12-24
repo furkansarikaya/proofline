@@ -2,6 +2,9 @@
 // Stage 4, package 4C: `submit` (agent.sh 0.0.47 `submit_result`): a specialist hands its result over; this builds the result document (header, findings
 // table, evidence lines, reasons), checks what it can before recording, snapshots the artifact and calls `record` IN PROCESS (there is no nested
 // `sh agent.sh record`). Every refusal is the shell's "submit rejected: ..." text, exit 1.
+import { approvedMeasureTargets, perTestHintText } from './evidencerepair.mjs';
+import { recoverableTestTitles } from './greenrun.mjs';
+import { greenRecords, measureRequired } from './testmeasure.mjs';
 import { skillDir, skillFile, skillMissingNote, skillScript, skillsHome } from './paths.mjs';
 import { asciiLower } from './shellglob.mjs';
 import { FINDING_RULE_IDS, findingRuleId } from './findingrules.mjs';
@@ -17,13 +20,13 @@ import { languageFailText, languageScanFiles } from './language.mjs';
 import { oneLine, readStdin } from './lifeutil.mjs';
 import { evidenceExemptNotes, pipelineClass, riskFocusRole } from './signals.mjs';
 import { recordText } from './record.mjs';
-import { fileText, gateField, ledgerRows, textLines } from './records.mjs';
+import { fileText, gateField, gatesEnforced, ledgerRows, textLines } from './records.mjs';
 import { NOT_MUTATED_EVIDENCE, NOT_MUTATED_TEXT, carriedWaiversForRows, gatesDir, taskPatchFingerprint, testReviewClock, testReviewMinutesCap } from './gates.mjs';
 import { readMutationSlots, spentMutationSlots } from './testreviewresults.mjs';
 import { narrowClaimsDispatched, reviewMinutesUsed } from './testreviewbudget.mjs';
 import { listNames } from './ledger.mjs';
 import {
-  artifactAllowed, artifactPaths, canonRel, evidenceCiteCheck, findingPrefix, gateOf, otherFocusMaxId, isGateRole, normalizeArtifact, plainFile, reproduceRecheck,
+  artifactAllowed, artifactPaths, canonRel, evidenceCiteCheck, findingPrefix, gateOf, otherFocusMaxId, isGateRole, normalizeArtifact, plainFile, planVerificationCommands, reproduceRecheck,
   resultKind, riskFocusReport, skillValidator,
 } from './resultutil.mjs';
 import { gateDefaultArtifact } from './gatewrite.mjs';
@@ -33,7 +36,7 @@ import { inside, notRunRelative, posixForm, reportNamesAgent } from './pathin.mj
 import { requireRun, runDir } from './runs.mjs';
 import { inKnowledgeScope } from './scope.mjs';
 import { now } from './clock.mjs';
-import { missingFindings } from './testreview.mjs';
+import { missingFindings, planTestsWithoutDurationOf } from './testreview.mjs';
 import { unapprovedClearings } from './exceptionsapproval.mjs';
 import { correctQaScenario } from './qacorrect.mjs';
 
@@ -569,6 +572,17 @@ export function submitResult(ctx, id, args) {
       if (w && w.enforced && w.expected === 'implementer' && w.missing !== '') {
         const note = evidenceExemptNotes(w.exempt);
         submitFail(`DONE needs worker evidence first: no valid RED+GREEN record for:${w.missing}. ${workerEvidenceHowTo(id, w.missing.trim().split(' ').join(','))}. Then submit DONE again (a TDD exemption in PLAN.md replaces it for an exempt path)${note === '' ? '' : `; ${note.trim().split('\n').join('; ')}`}`);
+      }
+      if (measureRequired(ctx, id)) {
+        const excused = approvedMeasureTargets(ctx, id);
+        const missing = planTestsWithoutDurationOf(ctx, id).filter((name) => !excused.includes(name));
+        if (missing.length > 0) {
+          const canRecover = gatesEnforced(ctx, d) && greenRecords(ctx, id).length > 0;
+          const commands = canRecover ? planVerificationCommands(ctx, id) : [];
+          const { titled } = recoverableTestTitles(ctx, commands);
+          const owed = missing.filter((name) => name.includes('=') || name.includes(';') || !titled(name));
+          if (owed.length > 0) submitFail(`DONE needs recorded GREEN durations for ${owed.map((name) => JSON.stringify(name)).join(', ')}. ${perTestHintText(ctx)}. Run the command that executes those tests and record its durations with agent.sh worker-evidence ${id} GREEN pass, using a plan-listed command or the project test command. If the plan names the wrong test or the test cannot be measured, submit NEEDS_INPUT or BLOCKED for a plan amendment or a measurement exception.`);
+        }
       }
     }
     if (role === 'verifier' && res !== 'BLOCKED' && res !== 'NEEDS_INPUT') { const m = verifyDesignSync(ctx, id); if (m !== '') submitFail(m); }

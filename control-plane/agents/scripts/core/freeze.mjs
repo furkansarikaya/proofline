@@ -67,7 +67,9 @@ export function requireAcCoverage(ctx, id) {
   if (!isFile(script)) { const n = skillMissingNote(home, 'plan-contract', 'validate-plan.mjs'); ctx.out(`note: AC coverage not checked (the plan-contract skill is not installed)\n${n !== '' ? `${n}\n` : ''}`); return; }
   if (cls === '') { ctx.out('note: AC coverage not checked (the run has no pipeline classification)\n'); return; }
   const r = proc.run(process.execPath, [skillScript(home, 'plan-contract', 'validate-plan.mjs'), `${dir}/PLAN.md`, `${dir}/TASK.md`, '--class', cls, '--repo', ctx.root, '--config', ctx.configFile], { cwd: ctx.cwd, env: ctx.childEnv(), stdio: ['ignore', 'pipe', 'ignore'] });
-  const hits = textLines(r.stdout.toString('latin1')).filter((l) => /: maps to no scope path and no explicit test$|: maps to no criterion$/.test(l));
+  const output = textLines(r.stdout.toString('latin1'));
+  for (const line of output) if (line.startsWith('warning: Verification command ')) ctx.out(`${line}\n`);
+  const hits = output.filter((l) => /: maps to no scope path and no explicit test$|: maps to no criterion$/.test(l));
   if (hits.length === 0) return;
   const joined = hits.map((h) => `${h};`).join('').replace(/;$/, '');
   fail(`plan defect: ${joined} -- add AC-n to \`criteria:\` of the PLAN.md scope entries (front matter) that implement it, or name an explicit test for it in \`## Tests\`; freeze again (A129)`);
