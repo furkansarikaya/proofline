@@ -399,23 +399,9 @@ test('A492: carried files require GREEN snapshots and unchanged shared test code
 
 });
 
-test('A492: mechanical plan changes reset affected paths and never revive old records', () => {
-  const { d, old, file, amend } = twoPathEvidenceRun();
-  const extraCommand = old + '- `npm test -- --verbose`\n';
-  for (const [plan, keptPath, resetPath] of [
-    [old + '\n## Tests\n- AC-2: exercises another result\n', 'impl.txt', 'second.js'],
-    [old + '\n## Tests\n- AC-2: `tests/OrderTests.cs`\n', '', 'impl.txt'],
-    [old + '\n## Tests\n- AC-2: "Billing.OrderTests.Total_is_rounded"\n', '', 'impl.txt'],
-    [old.replace('  - path: tests/OrderTests.cs\n    criteria: [AC-1]', '  - path: tests/OrderTests.cs\n    criteria: [AC-2]'), 'second.js', 'impl.txt'],
-    ...['OrderTests.Total_is_rounded', 'Total_is_rounded', 'OrderTests'].map((name) =>
-      [old + `\n## Tests\n- AC-2: "${name}"\n`, '', 'impl.txt']),
-    [old + '\n## Tests\n- AC-2: also exercises AC-1\n', '', 'impl.txt'],
-    [old + '\n## Sibling tests\nChange the shared setup for all tests.\n', '', 'impl.txt'],
-    [old.replace('- AC-1: returns the original result', '- AC-1: returns the new result'), '', 'impl.txt'],
-    [old.replace('one storage map; no new module', 'use another storage map'), '', 'impl.txt'],
-    [old + '\n## Data\ndestructive: no\nUse an updated mapping.\n', '', 'impl.txt'],
-    [old.replace('- `npm test`\n', ''), '', 'impl.txt'],
-  ]) {
+/** @param {ReturnType<typeof twoPathEvidenceRun>} run @param {string[][]} cases */
+function expectPlanResets({ d, amend }, cases) {
+  for (const [plan, keptPath, resetPath] of cases) {
     const dir = copyOf(d);
     if (keptPath === 'impl.txt') writeFileSync(path.join(dir, 'tests/second.test.js'), '// updated second works\n');
     const output = amend(dir, plan);
@@ -423,7 +409,37 @@ test('A492: mechanical plan changes reset affected paths and never revive old re
     if (keptPath) assert.ok(output.includes(`keep: ${keptPath}`), output);
     else assert.doesNotMatch(output, /  keep:/);
   }
+}
 
+test('A492: test bullet and test-file scope changes reset the affected paths', () => {
+  const run = twoPathEvidenceRun();
+  const { old } = run;
+  expectPlanResets(run, [
+    [old + '\n## Tests\n- AC-2: exercises another result\n', 'impl.txt', 'second.js'],
+    [old + '\n## Tests\n- AC-2: `tests/OrderTests.cs`\n', '', 'impl.txt'],
+    [old + '\n## Tests\n- AC-2: "Billing.OrderTests.Total_is_rounded"\n', '', 'impl.txt'],
+    [old.replace('  - path: tests/OrderTests.cs\n    criteria: [AC-1]', '  - path: tests/OrderTests.cs\n    criteria: [AC-2]'), 'second.js', 'impl.txt'],
+    ...['OrderTests.Total_is_rounded', 'Total_is_rounded', 'OrderTests'].map((name) =>
+      [old + `\n## Tests\n- AC-2: "${name}"\n`, '', 'impl.txt']),
+    [old + '\n## Tests\n- AC-2: also exercises AC-1\n', '', 'impl.txt'],
+  ]);
+});
+
+test('A492: behaviour changes and removed verification commands reset all paths', () => {
+  const run = twoPathEvidenceRun();
+  const { old } = run;
+  expectPlanResets(run, [
+    [old + '\n## Sibling tests\nChange the shared setup for all tests.\n', '', 'impl.txt'],
+    [old.replace('- AC-1: returns the original result', '- AC-1: returns the new result'), '', 'impl.txt'],
+    [old.replace('one storage map; no new module', 'use another storage map'), '', 'impl.txt'],
+    [old + '\n## Data\ndestructive: no\nUse an updated mapping.\n', '', 'impl.txt'],
+    [old.replace('- `npm test`\n', ''), '', 'impl.txt'],
+  ]);
+});
+
+test('A492: scope additions preserve evidence and invalid records stay reset', () => {
+  const { d, old, file, amend } = twoPathEvidenceRun();
+  const extraCommand = old + '- `npm test -- --verbose`\n';
   const added = copyOf(d);
   writeFileSync(path.join(added, 'new.js'), '');
   const expanded = old.replace('  - path: second.js', '  - path: new.js\n    criteria: [AC-2]\n  - path: second.js');

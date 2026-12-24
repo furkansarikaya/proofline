@@ -1,3 +1,4 @@
+// @ts-check
 import { lstatSync } from 'node:fs';
 import { hashFile } from './fingerprint.mjs';
 import { git } from './git.mjs';
@@ -9,6 +10,7 @@ import { parseDurations, reTestBullet } from './testmeasure.mjs';
 import { acceptedPlanHashes, siblingTestLine } from './siblingscope.mjs';
 import { dependenciesDeclaredInDiff } from './qarebind.mjs';
 import { testTitles } from './greenrun.mjs';
+import { asciiUpper } from './shellglob.mjs';
 import { fsAt } from './wirebytes.mjs';
 
 const encode = (value) => Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
@@ -68,7 +70,7 @@ function changedLines(before, after) {
   return [...left, ...added].length ? [...left, ...added] : [...before, ...after];
 }
 
-const criterionId = (value) => value.toUpperCase().replace(/^AC-0+(?=\d)/, 'AC-');
+const criterionId = (value) => asciiUpper(value).replace(/^AC-0+(?=\d)/, 'AC-');
 
 const localSections = new Set(['Test review budget', 'Test exceptions', 'Sibling tests']);
 
