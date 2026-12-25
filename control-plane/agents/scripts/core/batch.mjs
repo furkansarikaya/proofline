@@ -47,7 +47,6 @@ import { dependencyNeed, packageSourceConfig, probeWithoutLocks, restoreAsked, r
 import { sha256 } from './hash.mjs';
 import { afterFrontMatter, scopeEntryCovers } from './taskfile.mjs';
 
-/** @typedef {import('./context.mjs').Context} Context */
 /** @typedef {{ id: string, state: string, detail: string, question: string, pr: string, epoch: string }} Row */
 
 export const PLUG_LINE = 'Keep the computer awake (plugged in, lid open) and this session open.';

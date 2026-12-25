@@ -397,7 +397,7 @@ function tokenList(tokens) {
   return [...tokens.slice(0, MAX_FINDINGS), ...(tokens.length > MAX_FINDINGS ? [`and-${tokens.length - MAX_FINDINGS}-more`] : [])].join(',');
 }
 
-/** @param {Def} def @param {ReturnType<typeof proc.run>} r @param {boolean} offline @param {boolean} local */
+/** @param {Def} def @param {ReturnType<typeof proc.run>} r @param {boolean} offline @param {boolean} local @returns {Result} */
 function restoreResult(def, r, offline, local) {
   const problem = r.timedOut ? 'timeout' : r.overflow ? 'output-too-large' : !r.started || r.status === 127 ? 'program-not-available' : '';
   /** @type {Result} */ const failed = { status: 'failed', found: problem };
@@ -419,10 +419,10 @@ function restoreResult(def, r, offline, local) {
     return { ...failed, found: tokenList(combined) || `exit-${r.status}` };
   }
   if (offline && resolution.length > 0) return { ...failed, found: tokenList(resolution) };
-  if (!offline && findings.length > 0) return /** @type {Result} */ ({ status: 'attention', found: tokenList(vulnerable) });
+  if (!offline && findings.length > 0) return { status: 'attention', found: tokenList(vulnerable) };
   const unchecked = tokens('unchecked');
-  if (!offline && unchecked.length > 0) return /** @type {Result} */ ({ status: 'unchecked', found: tokenList(unchecked) });
-  return /** @type {Result} */ ({ status: 'ok', found: '-' });
+  if (!offline && unchecked.length > 0) return { status: 'unchecked', found: tokenList(unchecked) };
+  return { status: 'ok', found: '-' };
 }
 
 /** @param {Context} ctx @param {string} id @param {Need} need */
@@ -474,8 +474,13 @@ export function runRestore(ctx, id, need, mode, sources = [], beforeCache = () =
     writeFileSync(path.join(dir, def.one('neutral_file')), `${def.one('neutral_text')}\n`);
     const env = { ...projectCommandEnv(ctx) };
     for (const [k, v] of def.env) env[k] = fill(v, { root: ctx.root });
-    const execute = (/** @type {string[]} */ args, /** @type {boolean} */ offline) => (ctx.io.restore ?? proc.run)(def.one('program'), args,
-      { cwd: dir, env, input: '', timeoutMs: offline ? PROBE_MS : TIMEOUT_MS, killSignal: 'SIGKILL', group: true, guard: true, maxBuffer: MAX_OUTPUT });
+    const program = def.one('program');
+    const execute = (/** @type {string[]} */ args, /** @type {boolean} */ offline) => {
+      /** @type {proc.ProcOptions} */
+      const options = { cwd: dir, env, input: '', timeoutMs: offline ? PROBE_MS : TIMEOUT_MS, killSignal: 'SIGKILL', group: true, guard: true, maxBuffer: MAX_OUTPUT };
+      return ctx.io.restore ? ctx.io.restore(program, args, options) : proc.run(program, args, options);
+    };
+    /** @returns {Result} */
     const run = (/** @type {string[]} */ args, /** @type {boolean} */ offline) =>
       restoreResult(def, execute([...def.all('args').map((a) => fill(a, { file })), ...args], offline), offline, mode === 'local');
     if (mode === 'interactive') {
