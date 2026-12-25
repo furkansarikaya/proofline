@@ -4,7 +4,7 @@
 // order of the delivery steps, each with its own locks and its own context (nothing is shared between the targets, as when each was a process).
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
 import { now } from '../clock.mjs';
-import { approvalConsume, approvalPart, approvalScanLatest, closeInapplicable, closeRejectedBatch, approvalScanReport, approveInChild, approveKinds, approveReasonedWaive, forgetFiles, inChild, requestApproval, requestApprovals, requireLead, splitWaiveMessage, waiveCanon } from '../approve.mjs';
+import { approvalConsume, approvalPart, approvalScanLatest, closeInapplicable, closeRejectedBatch, approvalScanReport, approveInChild, approveKinds, approveReasonedWaive, forgetFiles, inChild, requestApprovals, requireLead, splitWaiveMessage, waiveCanon } from '../approve.mjs';
 import { approvalFiles, approvalWords, latestCapture, namesRequest, projectRuns } from '../approvals.mjs';
 import { gateField, sectionValue } from '../records.mjs';
 import { sha256 } from '../hash.mjs';
@@ -23,7 +23,7 @@ import { latin1Buf } from '../wirebytes.mjs';
 function requestApprovalCommand(ctx, args) {
   ctx.fpMode = 'refresh';
   // A424 (issue 428): several kinds of one run are asked in one question turn (`request-approval ID plan scope`)
-  return args.length > 2 ? requestApprovals(ctx, args[0] ?? '', args.slice(1)) : requestApproval(ctx, args[0] ?? '', args[1] ?? '');
+  return requestApprovals(ctx, args[0] ?? '', args.length > 2 ? args.slice(1) : [args[1] ?? ''], true);
 }
 
 /** @param {Ctx} ctx @param {string[]} args */

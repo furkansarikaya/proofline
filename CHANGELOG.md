@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.316 — 2026-12-25
+
+- Freeze probes .NET dependencies offline and checks cached packages for known vulnerabilities. Downloads join the supervised plan or autonomous scope approval. A batch can authorize downloads from its listed sources, stages and audits them before filling the cache, and reports direct and transitive downloads in the morning (#560, A499).
+
 ## 0.0.315 — 2026-12-24
 
 - Fix (A498, issue #551). The delivery commit holds exactly the paths the approved summary lists. A control-plane change the plan scope does not name (a value raised in `.agents/config.yaml` during the run, uncommitted `proofline upgrade` files) is left out, stays in the working tree and is named in the summary as a separate decision. A control-plane file the plan scope names is delivered as before, and the commands block is still carried and now named. The commit steps, CI-fix rounds and batches included, print `git add` with a file of literal paths instead of `git add -A`. The hook requires the summary recorded by the commit approval and verifies the carried config in the index. The push step checks the committed blob. CI-fix rounds stop before carrying a changed commands block. Staging removes tracked deletions first and includes tracked changes inside ignored directories.

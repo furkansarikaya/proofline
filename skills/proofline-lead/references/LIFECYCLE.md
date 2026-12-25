@@ -127,6 +127,8 @@ Sibling tests, Risk, Assumptions, Test exceptions, Test review budget) is refroz
 `A refreeze <ID> <AMENDMENT> --rebind-qa`: the control plane compares TASK.md, the criterion ids and every
 other PLAN.md section with what the last freeze recorded, rewrites only the QA plan's `Plan sha256:` line and
 runs the coverage check above.
+For an ecosystem with a restore definition, freeze probes the dependency set offline before asking for a download (A499). Relay a download with the supervised plan question or the autonomous scope question. If the cache is complete, relay any advisory finding or unchecked advisory result from freeze before IMPLEMENT. Use the existing batch plan coverage only when the user answered yes to the summary's package download question.
+
 For A484 additions only, `--rebind-qa` can keep RED and GREEN when dependency bullets name packages in the manifest diff or verification bullets list an existing GREEN segment after the install steps in a retained chain. Obtain plan approval for the amended hash in supervised runs. Any other change outside the A392 free-text sections is refused and QA is dispatched again, as before.
 Refreeze reports which paths keep RED/GREEN. Behaviour-text changes reset all paths. A kept path edited later needs fresh evidence (A492).
 Before that, `freeze` refuses a plan whose `## Contracts` lists an entry point that takes external input (HTTP

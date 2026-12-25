@@ -5,7 +5,7 @@
 // this code only reads the state from the records and answers "what is next". Each task runs in a git worktree of its own,
 // .agents/local/worktrees/<ID> (A169): a parked task, one waiting for merge or one in a CI-fix round blocks no independent task.
 // Files under .agents/local/batch/: SUMMARY.md, order.tsv (ID class depends_on), state.tsv (ID parked reason question: only the lead's own parks),
-// merged.tsv (ID PR epoch, written by deliver-step merge), ci.tsv (ID sha epoch: the CI of its merge commit was checked), answers.tsv, lint.tsv, paths.tsv,
+// merged.tsv (ID PR epoch, written by deliver-step merge), ci.tsv (ID sha epoch: the CI of its merge commit was checked), answers.tsv, lint.tsv, paths.tsv, downloads.tsv,
 // accept.tsv, owner (pid epoch of the session that works the batch), awake.pid / awake (the sleep inhibitor), history/<batch id>/.
 // Test seams (PROOFLINE_TEST=1 only): PROOFLINE_UNAME replaces the system name, PROOFLINE_BATCH_INHIBIT=none says no sleep inhibitor is installed,
 // PROOFLINE_SESSION_PID names the session process.
@@ -16,9 +16,10 @@ import { realpathPosix, relUnder } from './pathin.mjs';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { approvedBatchTask, batchApproval, pendingRequest, sharedDirOf } from './approvals.mjs';
+import { APPROVAL_PHRASES_DEFAULT, approvedBatchTask, batchApproval, pendingRequest, safeStateFile, sharedDirOf, sortedNames } from './approvals.mjs';
 import { approvalBound, mutantNeedFor, nextNum, requireLead, requireOpenRun, rationaleLine, rationaleSource } from './approve.mjs';
 import { bytes } from './config.mjs';
+import { Context, copyIo } from './context.mjs';
 import { prView, deliverDir, sumVal } from './deliver.mjs';
 import { ProoflineError, fail } from './errors.mjs';
 import { asciiLower } from './shellglob.mjs';
@@ -29,7 +30,7 @@ import { ledgerIf } from './lifecycle.mjs';
 import { shellChild } from './lifeutil.mjs';
 import { isDir, isFile } from './paths.mjs';
 import * as proc from './proc.mjs';
-import { gateField, readBytes, textLines } from './records.mjs';
+import { gateField, ledgerRows, readBytes, textLines } from './records.mjs';
 import { requireRun, runDir } from './runs.mjs';
 import { pipelineClass, pipelineClassValid } from './signals.mjs';
 import { CHECK_HANDLERS } from './commands/checks.mjs';
@@ -42,6 +43,7 @@ import { batchAnswerRow } from './knownissues.mjs';
 import { now } from './clock.mjs';
 import { limitRows } from './outputshape.mjs';
 import { DOC_PREF_FP, DOC_PREF_RULE, SPLIT_PREF_RULE, addStanding, preferenceMessageId, splitPrefFp, splitPrefSurface } from './standing.mjs';
+import { dependencyNeed, packageSourceConfig, probeWithoutLocks, restoreAsked, restoreApprovalNeeded, restoreBlockReason, restoreState, sourceList } from './deprestore.mjs';
 import { sha256 } from './hash.mjs';
 import { afterFrontMatter, scopeEntryCovers } from './taskfile.mjs';
 
@@ -159,7 +161,7 @@ function openQuestion(ctx, id) {
   }
   return '';
 }
-/** `pending_approval ID`: the kind of an approval request nobody answered, or null. @param {Context} ctx @param {string} id */
+/** `pending_approval ID`: the approval request nobody answered, or null. @param {Context} ctx @param {string} id */
 function pendingApproval(ctx, id) {
   const d = `${rroot(ctx, id)}/.agents/runs/${id}/approvals`;
   /** @type {string[]} */ let names = [];
@@ -170,7 +172,7 @@ function pendingApproval(ctx, id) {
     const n = Number(m[1]); const k = m[2];
     let answered = false;
     for (const a of names) { const am = /^([0-9]{3})-(.*)\.yaml$/.exec(a); if (am && am[2] === k && !(Number(am[1]) < n)) answered = true; }
-    if (!answered) return k;
+    if (!answered) return { kind: k, seq: m[1] };
   }
   return null;
 }
@@ -193,6 +195,107 @@ export function ansRow(ctx, id, kind) {
   return r;
 }
 
+export const DOWNLOAD_QUESTION = 'May the packages the plans of these tasks name, with all their dependencies, be downloaded from the package sources the project configures?';
+export const DOWNLOAD_OPTIONS = 'a) no [recommended]|b) yes';
+export const DOWNLOAD_REQUIRED = 'runs only with answer b to the batch download question';
+const NO_DOWNLOAD_YES = 'the batch has no typed yes to the download question';
+
+/** @param {Context} ctx @param {string} eco @param {import('./deprestore.mjs').Def} def */
+export function downloadSourceLines(ctx, eco, def) {
+  return sourceLines(eco, packageSourceConfig(ctx, def));
+}
+
+/** @param {string} eco @param {ReturnType<typeof packageSourceConfig>} config */
+function sourceLines(eco, { sources, digest }) {
+  return [`- Package sources (${eco}): ${sources === null ? 'could not be read fully; downloads require individual approval' : sourceList(sources) || 'none'}`,
+    `- Package-source configuration (${eco}): ${digest}`];
+}
+
+/** The explicit answer to the question in the current summary, checked against the original user message. @param {Context} ctx @param {string} id @param {'download' | 'deprun'} kind */
+function typedYesProof(ctx, id, kind) {
+  const bd = bdOf(ctx);
+  const answers = rows(`${bd}/answers.tsv`).filter((f) => f[0] === bid(ctx) && f[1] === id && f[3] === kind);
+  const latest = answers.at(-1);
+  const a = kind === 'download' ? answers.findLast((f) => f[4] === 'b') : latest;
+  if (a?.[4] !== 'b') return null;
+  const m = /^([0-9]+)-([0-9a-f]{8})\.txt$/.exec(a[6] ?? '');
+  if (m === null || Number(m[1]) < Math.floor(statSync(`${bd}/SUMMARY.md`).mtimeMs / 1000)) return null;
+  const file = `${sharedDirOf(ctx, 'prompts')}/history/${a[6]}`;
+  if (!safeStateFile(ctx, file)) return null;
+  const raw = readBytes(file);
+  if (raw === null || !sha256(raw).startsWith(m[2]) || raw.startsWith('<task-notification>')) return null;
+  const question = rows(`${bd}/lint.tsv`).find((f) => f[0] === a[2] && f[1] === id && f[2] === kind);
+  if (question === undefined || !/^Q[1-9][0-9]*$/.test(question[0])) return null;
+  const summary = textLines(rd(`${bd}/SUMMARY.md`));
+  if (!summary.includes(`- ${question[0]} [${id}, ${kind}] ${question[3]}`)) return null;
+  if (kind === 'download' && (question[3] !== DOWNLOAD_QUESTION || question[4] !== DOWNLOAD_OPTIONS || question[5] !== 'a' ||
+      !DOWNLOAD_OPTIONS.split('|').every((opt) => summary.includes(`    ${opt}`)) || a[7] !== sha256(raw))) return null;
+  if (answerLetter(answerText(raw), false, question) !== 'b') return null;
+  return { file, epoch: Number(m[1]), question, current: a === latest };
+}
+
+/** @param {string} raw */
+const answerText = (raw) => asciiLower(raw).replace(/[\r\n]/g, ' ').replace(/ +/g, ' ');
+
+/** @param {Context} ctx @param {string} file @param {number} epoch @param {string[]} question */
+function downloadWithdrawal(ctx, file, epoch, question) {
+  const dir = path.posix.dirname(file);
+  let recorded;
+  try { recorded = statSync(file).mtimeMs; } catch { return null; }
+  return sortedNames(dir, /^[0-9]+-[0-9a-f]{8}\.txt$/).findLast((name) => {
+    const newer = `${dir}/${name}`;
+    const [time, digest] = name.slice(0, -4).split('-');
+    if (name === path.basename(file) || Number(time) < epoch || !safeStateFile(ctx, newer)) return false;
+    if (Number(time) === epoch) {
+      try { if (statSync(newer).mtimeMs < recorded) return false; } catch { return false; }
+    }
+    const raw = readBytes(newer);
+    if (raw === null || raw.startsWith('<task-notification>') || !sha256(raw).startsWith(digest)) return false;
+    const low = answerText(raw);
+    return segmentOf(low, question[0], DOWNLOAD_QUESTION_TOKEN).trim() !== '' && answerLetter(low, false, question) !== 'b';
+  }) ?? '';
+}
+
+/** Empty reason means the user currently approves batch downloads. @param {Context} ctx @param {string} id */
+function downloadDenial(ctx, id) {
+  const proof = approvedBatchTask(ctx, id).why === '' ? typedYesProof(ctx, 'batch', 'download') : null;
+  const withdrawal = proof === null ? null : downloadWithdrawal(ctx, proof.file, proof.epoch, proof.question);
+  if (withdrawal) return `batch download consent was withdrawn by the user's message ${withdrawal}`;
+  return proof?.current && withdrawal === '' ? '' : NO_DOWNLOAD_YES;
+}
+
+/** @param {Context} ctx @param {string} id */
+export function batchDownloadYes(ctx, id) {
+  return downloadDenial(ctx, id) === '';
+}
+
+/** @param {Context} ctx @param {string} id @param {import('./deprestore.mjs').Need} need */
+export function batchDownloadSources(ctx, id, need) {
+  if (!batchDownloadYes(ctx, id) || restoreState(ctx, id, need).batchBlocked) return null;
+  const summary = textLines(rd(`${bdOf(ctx)}/SUMMARY.md`));
+  const config = packageSourceConfig(ctx, need.def);
+  return config.sources?.length && config.digest === need.config && sourceLines(need.eco, config).every((line) => summary.includes(line)) ? config.sources : null;
+}
+
+/** @param {Context} ctx @param {string} id @param {string} kind @param {string} seq */
+function pendingRestorePark(ctx, id, kind, seq) {
+  if (kind !== 'plan' && kind !== 'scope') return null;
+  const root = rroot(ctx, id);
+  const dir = `${root}/.agents/runs/${id}`;
+  const bound = hashFile(`${dir}/PLAN.md`);
+  const binding = `${kind} bound=${bound}${kind === 'plan' ? ' covers=sibling-tests' : ''} request=${seq} restore_set=`;
+  if (!ledgerRows(ctx, dir, 'approval-request').some((r) => r.detail.startsWith(binding))) return null;
+  const run = root === ctx.root ? ctx : new Context(copyIo(ctx.io, { cwd: root, mainRoot: ctx.root }), `${root}/.agents/scripts/agent.sh`);
+  let need = null;
+  try { need = dependencyNeed(run, id); } catch (e) { if (!(e instanceof ProoflineError)) throw e; }
+  const blocked = need === null ? null : restoreState(run, id, need).lastBlock;
+  if (blocked) return { ds: 'parked', dd: 'dependency restore', dq: restoreBlockReason(blocked) };
+  const dq = downloadDenial(ctx, id) ||
+    (kind === 'plan' && (!need || batchDownloadSources(run, id, need) === null) ? 'the package sources or restore history need individual approval' : '');
+  if (kind === 'scope' && dq === NO_DOWNLOAD_YES) return null;
+  return dq === '' ? null : { ds: 'parked', dd: 'dependency download approval', dq };
+}
+
 /**
  * `own_state ID`: open or parked, the detail (the action of an open task, the reason of a parked one) and the question, from the lead's own parks and the
  * task's run records. A run with an unanswered question, a FAILED or BLOCKED run, an approval request the batch does not cover and an open pull request park
@@ -203,6 +306,14 @@ function ownState(ctx, id) {
   if (stGet(ctx, id, 2) === 'parked') return { ds: 'parked', dd: stGet(ctx, id, 3), dq: stGet(ctx, id, 4) };
   // A200: a task whose pre-flight answer is "park until it is decided or written" never starts; the answer is the user's own
   if (!hasRun(ctx, id)) {
+    if (textLines(rd(`${bdOf(ctx)}/SUMMARY.md`)).includes(`- ${id}: ${DOWNLOAD_REQUIRED}`)) {
+      const answer = ansRow(ctx, id, 'deprun');
+      if (answer?.[0] === 'a') return { ds: 'parked', dd: 'new dependency', dq: `you answered ${answer[1]} with a: park this task` };
+      const denied = downloadDenial(ctx, id);
+      if (denied !== '' && !typedYesProof(ctx, id, 'deprun')) {
+        return { ds: 'parked', dd: 'new dependency', dq: denied === NO_DOWNLOAD_YES ? DOWNLOAD_REQUIRED : denied };
+      }
+    }
     for (const k of ['dep', 'ac', 'scope', 'type']) {
       const a = ansRow(ctx, id, k);
       if (a === null) continue;
@@ -217,8 +328,11 @@ function ownState(ctx, id) {
   if (es === 'FAILED' || es === 'BLOCKED') return { ds: 'parked', dd: es, dq: '' };
   const q = openQuestion(ctx, id);
   if (q !== '') return { ds: 'parked', dd: 'question', dq: q };
-  const ak = pendingApproval(ctx, id);
-  if (ak !== null) {
+  const pending = pendingApproval(ctx, id);
+  if (pending !== null) {
+    const { kind: ak, seq } = pending;
+    const restorePark = pendingRestorePark(ctx, id, ak, seq);
+    if (restorePark !== null) return restorePark;
     if (ak === 'plan' || ak === 'mutation_budget') return { ds: 'open', dd: `cover ${ak}`, dq: '' };
     if (/^(commit|push|pr|merge|cleanup)$/.test(ak)) return { ds: 'open', dd: 'cover delivery', dq: '' };
     return { ds: 'parked', dd: 'approval request', dq: ak };
@@ -579,6 +693,18 @@ export function batchStatus(ctx) {
     const note = unapprovedNote(ctx, `${rroot(ctx, r.id)}/.agents/runs/${r.id}`, r.id);
     if (note !== '') ctx.keep(`${note}\n`);
   }
+  const downloads = rows(`${bd}/downloads.tsv`).filter((f) => f[0] === bid(ctx));
+  if (downloads.length > 0) {
+    ctx.out('Dependency downloads:\n');
+    for (const [, id, name, version, source, outcome] of downloads) {
+      if (outcome === 'incomplete') ctx.out(`  ${id}: staged package list incomplete\n`);
+      else {
+        const note = outcome === 'rejected' ? ' (staged only, rejected)' : outcome === 'cache-failed' ? ' (cache restore failed)' : '';
+        ctx.out(`  ${id}: ${name}@${version} (${source})${note}\n`);
+      }
+    }
+    ctx.out('\n');
+  }
   // A291: what the knowledge step of a task proposed instead of asking (the user decides; nothing was written for it)
   const sug = rows(`${bd}/suggestions.tsv`).filter((f) => f.length >= 2 && f[0] !== '');
   // a task that took the batch default but has no suggestion row (the process died between two writes) still shows the fixed line
@@ -599,20 +725,34 @@ export function batchStatus(ctx) {
 
 const NEG_RE = new RegExp(`(^|[^a-z])(not|never|no|nope|n.t|dont|do not|without|degil|${bytes('değil')}|hayir|${bytes('hayır')}|bolme|${bytes('bölme')})([^a-z]|$)`);
 const ONE = /(^|[^a-z0-9])q[0-9]+/;
+const DOWNLOAD_QUESTION_TOKEN = /(?<![a-z0-9])q[0-9]+(?![a-z0-9])/;
+const BATCH_APPROVAL_WORDS = APPROVAL_PHRASES_DEFAULT.split(', ').filter((phrase) => /^(?:onay|evet$|tamam$|olur$)/.test(phrase)).join('|');
+const BATCH_APPROVAL_SUFFIX = new RegExp(`^(?:approve batch|batch (?:${BATCH_APPROVAL_WORDS})|(?:${BATCH_APPROVAL_WORDS}) batch)$`);
 
-/** The segment of a lower-cased message after the token of question QN, up to the next question token. @param {string} low @param {string} qn */
-function segmentOf(low, qn) {
+/** The segment of a lower-cased message after the token of question QN, up to the next question token. @param {string} low @param {string} qn @param {RegExp} token */
+function segmentOf(low, qn, token = ONE) {
   let s = low;
   const q = asciiLower(qn);
   for (;;) {
-    const m = ONE.exec(s);
+    const m = token.exec(s);
     if (!m) return '';
     const tok = m[0].replace(/^[^q]*/, '');
     s = s.slice(m.index + m[0].length);
-    const n = ONE.exec(s);
+    const n = token.exec(s);
     const seg = n ? s.slice(0, n.index) : s;
     if (tok === q) return seg;
   }
+}
+
+/** @param {string} seg */
+function downloadLetter(seg) {
+  const text = Buffer.from(seg, 'latin1').toString('utf8');
+  if (/[?？]/u.test(text)) return '';
+  const [choice, ...tail] = text.replace(/[\p{P}=]+/gu, ' ').trim().split(/\s+/);
+  const suffix = tail.join(' ').replace(/^(?:please|lütfen|lutfen)(?: |$)/, '').replace(/ (?:please|lütfen|lutfen)$/, '');
+  if (suffix !== '' && !BATCH_APPROVAL_SUFFIX.test(suffix)) return '';
+  if (/^(?:b|yes|evet)$/.test(choice)) return 'b';
+  return /^(?:a|no|hayır|hayir|recommended|önerilen|onerilen)$/.test(choice) ? 'a' : '';
 }
 
 /** Does the lower-cased message say "all recommended"? @param {string} low */
@@ -627,6 +767,11 @@ export function saysAllRecommended(low) {
  */
 export function answerLetter(low, all, row) {
   const [qn, , qkind, , qopts, qrec] = row;
+  if (qkind === 'download') {
+    const seg = segmentOf(low, qn, DOWNLOAD_QUESTION_TOKEN);
+    const letter = seg === '' && all ? qrec : downloadLetter(seg);
+    return letter !== '' && qopts.includes(`${letter})`) ? letter : '';
+  }
   const O = bytes('önerilen');
   const seg = segmentOf(low, qn);
   let l = '';
@@ -678,7 +823,7 @@ export function batchAnswer(ctx) {
     pick = n;
   }
   if (pick === '') fail("batch: no captured user message since the summary answers a question (the user answers Q1, Q2 ... or says 'all recommended'; then run this again)");
-  const low = asciiLower(rd(`${hist}/${Buffer.from(pick, 'latin1').toString('utf8')}`)).replace(/\n/g, ' ').replace(/ +/g, ' ');
+  const low = answerText(rd(`${hist}/${Buffer.from(pick, 'latin1').toString('utf8')}`));
   const all = saysAllRecommended(low);
   let count = 0;
   for (const row of textLines(rd(`${bd}/lint.tsv`)).map((l) => l.split('\t'))) {
@@ -686,7 +831,8 @@ export function batchAnswer(ctx) {
     const l = answerLetter(low, all, row);
     if (l === '') continue;
     const param = qkind === 'split' && (l === 'b' || l === 'c') ? qparam : '-';
-    appendFileSync(`${bd}/answers.tsv`, `${b}\t${qid}\t${qn}\t${qkind}\t${l}\t${param}\t${pick}\n`);
+    const proof = qkind === 'download' ? preferenceMessageId(ctx, pick).split('#')[1] ?? '' : '';
+    appendFileSync(`${bd}/answers.tsv`, `${b}\t${qid}\t${qn}\t${qkind}\t${l}\t${param}\t${pick}${proof === '' ? '' : `\t${proof}`}\n`);
     count++;
     ctx.out(`batch: ${qn} (${qid}, ${qkind}): option ${l} recorded from the user's message ${pick}\n`);
     // A416 (issue 408 AC-3): option c of a document question is the user's standing preference, kept for the project from this typed message (never from a click or an agent)
@@ -805,14 +951,20 @@ export function batchPark(ctx, args) {
   if (attributionParkReason(reason) && plannedCommitDue(ctx, id)) {
     fail(`batch: ${id}'s commit attribution is settled by A224. Continue with agent.sh deliver-step ${id} commit after agent.sh batch-cover ${id} delivery if needed. If a hook, server or command refused the commit, park with its error alone. Park another issue with that reason alone.`);
   }
+  recordBatchPark(ctx, id, reason);
+  // A202: the task's one status block shows the park (or its end); best effort, the park itself is already recorded
+  if (agentCall(ctx, ['status-block', id, reason === '--clear' ? 'unparked' : 'parked']).status !== 0) ctx.err(`batch: note: the status block of ${id} was not updated\n`);
+  return 0;
+}
+
+/** Record a park without dispatching another locking command. @param {Context} ctx @param {string} id @param {string} reason */
+export function recordBatchPark(ctx, id, reason) {
+  const bd = bdOf(ctx);
   const keep = rows(`${bd}/state.tsv`).filter((f) => f[0] !== id).map((f) => f.join('\t'));
   if (reason !== '--clear') keep.push(`${id}\tparked\t${tsvText(reason)}\t`);
   writeFileSync(`${bd}/state.tsv.tmp`, keep.length > 0 ? `${keep.join('\n')}\n` : '');
   renameSync(`${bd}/state.tsv.tmp`, `${bd}/state.tsv`);
   ctx.out(reason === '--clear' ? `batch: ${id} is no longer parked by the lead\n` : `batch: ${id} parked: ${reason}\n`);
-  // A202: the task's one status block shows the park (or its end); best effort, the park itself is already recorded
-  if (agentCall(ctx, ['status-block', id, reason === '--clear' ? 'unparked' : 'parked']).status !== 0) ctx.err(`batch: note: the status block of ${id} was not updated\n`);
-  return 0;
 }
 
 // ---- batch-cover ---------------------------------------------------------------------------------------------------------------------------
@@ -850,6 +1002,11 @@ export function batchCover(ctx, args) {
   const id = args[0] ?? ''; const kind = args[1] ?? '';
   if (id === '' || kind === '') fail('usage: agent.sh batch-cover <ID> <plan|delivery|mutation_budget|rationale:PATTERN>');
   requireLead(ctx);
+  if (kind === 'plan' && approvedBatchTask(ctx, id).why === '' && hasRun(ctx, id) && pendingRequest(ctx, id, 'plan') !== null) {
+    requireOpenRun(ctx, id);
+    const need = dependencyNeed(ctx, id);
+    if (need !== null && !restoreState(ctx, id, need).batchBlocked) probeWithoutLocks(ctx, id, 'batch-cover', args);
+  }
   const bd = bdOf(ctx);
   if (!(kind === 'plan' || kind === 'delivery' || kind === 'mutation_budget')) {
     if (kind.startsWith('rationale:')) {
@@ -885,6 +1042,15 @@ export function batchCover(ctx, args) {
   const rq = pendingRequest(ctx, id, kind);
   if (rq === null) fail(`no pending ${kind} request for ${id}`);
   if (gateField(ctx, rq, 'bound') !== approvalBound(ctx, id, kind)) fail(`the content changed since the ${kind} request; request again`);
+  if (kind === 'plan') {
+    const need = dependencyNeed(ctx, id);
+    const blocked = need === null ? null : restoreState(ctx, id, need).lastBlock;
+    if (blocked) fail(restoreBlockReason(blocked));
+    if (need !== null && restoreApprovalNeeded(ctx, id)) {
+      if (!batchDownloadSources(ctx, id, need)?.length) fail('dependency download needs individual approval (batch answer or package sources)');
+      if (!restoreAsked(ctx, id, 'plan', rq, gateField(ctx, rq, 'bound'))) fail('the plan request did not name this package set and source configuration; request again');
+    }
+  }
   if (kind === 'mutation_budget') {
     let cap = ctx.config().get('batch.mutation_budget_cap', '40');
     if (!/^[0-9]+$/.test(cap)) cap = '40';
