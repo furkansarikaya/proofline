@@ -96,7 +96,7 @@ const elsewhere = (/** @type {PlanParts} */ plan, /** @type {string} */ section,
 const topLevelBullet = /^[-+*][ \t]+\S/;
 const dataLayout = /<!--|\||^\s*(?:(?:[-+*]\s+)?(?:#{1,6}(?:\s|$)|`{3,}|~{3,}|[<>]|\d+[.)]\s)|[-+*]\s+[-+*]\s|(?:={2,}|-{3,})\s*$)/;
 
-/** @param {string[]} oldLines @param {string[]} newLines */
+/** @param {string[]} oldLines @param {string[]} newLines @returns {import('./evidenceimpact.mjs').EditResult} */
 function dataEdits(oldLines, newLines) {
   const lines = changedLines(oldLines, newLines);
   const moved = oldLines.some((line, i) => line.trim() && newLines.includes(line) && line !== newLines[i]);
@@ -159,11 +159,11 @@ function planImpacts(ctx, dir, before, after) {
       const oldBody = trimEnd(oldLines).slice(1);
       const newBody = trimEnd(newLines).slice(1);
       const edits = section === 'Behavior' ? criterionEdits(oldBody, newBody) : dataEdits(oldBody, newBody);
-      if (edits.reason) return edits;
+      if (edits.reason) return { reason: edits.reason };
       if (edits.lines.some((line) => elsewhere(before, section, line) || elsewhere(after, section, line))) {
         return { reason: `PLAN.md ## ${section} changed on a line also found in another section` };
       }
-      textEdits.push(edits);
+      textEdits.push(/** @type {ContractEdit} */ (edits));
       continue;
     }
     if (section !== 'Tests') return { reason: `PLAN.md ${section ? `## ${section}` : 'preamble'} changed` };
@@ -410,7 +410,7 @@ export function selectiveEvidence(ctx, dir, oldPlan) {
     if (originalTask.endsWith('\n') !== task.endsWith('\n')) return reset('TASK.md line layout changed');
     const edits = criterionEdits(textLines(originalTask), textLines(task), true);
     if (edits.reason) return reset(edits.reason);
-    textEdits.push(edits);
+    textEdits.push(/** @type {ContractEdit} */ (edits));
   }
   if (textEdits.length && originalPlan.endsWith('\n') !== plan.endsWith('\n')) return reset('PLAN.md line layout changed');
 

@@ -2,13 +2,15 @@
 // A500: attribute both sides of a contract edit. An unrecognized edit has no path-level proof.
 import { fileText } from './records.mjs';
 import { persistencePath } from './plan-lint-rules.mjs';
+import { asciiLower, asciiUpper } from './shellglob.mjs';
 import { migrationFile } from './signals.mjs';
 import { fsAt } from './wirebytes.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 /** @typedef {{ section: string, lines: string[], primary?: Set<string>, criteria: Set<string> }} ContractEdit */
+/** Either `reason` (the edit cannot be attributed) or the edit. @typedef {Partial<ContractEdit> & { reason?: string }} EditResult */
 
-export const criterionId = (/** @type {string} */ value) => value.toUpperCase().replace(/^AC-0+(?=\d)/, 'AC-');
+export const criterionId = (/** @type {string} */ value) => asciiUpper(value).replace(/^AC-0+(?=\d)/, 'AC-');
 export const criterionIds = (/** @type {string} */ line) => (line.match(/\bAC-\d+\b/gi) ?? []).map(criterionId);
 const plainNumber = /^[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?$/;
 const planBullet = /^([-*][ \t]+(AC-\d+):)[ \t]*\S/i;
@@ -18,7 +20,7 @@ const taskBullet = /^((?:(?:[-*]|\d+\.)[ \t]*)?(AC-\d+):)[ \t]*\S/i;
 export const uncertainCitation = (/** @type {string} */ text) =>
   /\bAC-\d+[ \t]*(?:(?:\.{2,}|[-~]|[^\x00-\x7f]+|(?:to|through|until)\b)[ \t]*(?:AC-)?\d|(?:[/,&+]|(?:and|or)\b)[ \t]*\d)|\bAC[ _]?\d/i.test(text);
 
-/** @param {string[]} before @param {string[]} after @param {boolean} [task] */
+/** @param {string[]} before @param {string[]} after @param {boolean} [task] @returns {EditResult} */
 export function criterionEdits(before, after, task = false) {
   const pattern = task ? taskBullet : planBullet;
   const section = task ? 'TASK.md ## Acceptance criteria' : 'PLAN.md ## Behavior';
@@ -65,8 +67,8 @@ const dataSign = /[^\w$\s.,:;()+/\\-]/;
 
 const basename = (/** @type {string} */ path) => path.split('/').at(-1) ?? '';
 const stem = (/** @type {string} */ path) => basename(path).replace(/\.[^.]+$/, '');
-const wordParts = (/** @type {string} */ word) => word.replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')
-  .replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().match(/[a-z0-9]+/g) ?? [];
+const wordParts = (/** @type {string} */ word) => asciiLower(word.replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')
+  .replace(/([a-z0-9])([A-Z])/g, '$1 $2')).match(/[a-z0-9]+/g) ?? [];
 
 /** The word and every singular it can stand for; a wrong guess only resets more. @param {string} word */
 function wordForms(word) {
@@ -83,7 +85,7 @@ const sameWord = (/** @type {string} */ a, /** @type {string} */ b) => wordForms
 const holdsWord = (name, word) => sameWord(name, word) || (!/^(?:test|spec)s?$/.test(name)
   && wordForms(name).some((a) => wordForms(word).some((b) => (b.length > 3 && a.includes(b)) || (a.length > 3 && b.includes(a)))));
 
-const normalName = (/** @type {string} */ name) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
+const normalName = (/** @type {string} */ name) => asciiLower(name).replace(/[^a-z0-9]/g, '');
 // Prose and keywords that stand in nearly every file and name nothing. Every other plain word is looked up in the files.
 const commonWords = new Set(('a an the and or of in on to from with as by at for when if unless only except not no is are be has have it its this that these those ' +
   'then than into each every all any after before without must should shall will can may return new else while case do null true false').split(' '));
@@ -140,7 +142,7 @@ function mentions(line, data) {
   for (const word of words) {
     if (plainNumber.test(word)) continue;
     if (!data && /^(?:HTTP|JSON|null|true|false)$/.test(word)) continue;
-    if (data && dataVocabulary.words.has(word.toLowerCase())) {
+    if (data && dataVocabulary.words.has(asciiLower(word))) {
       plain.push(word);
       continue;
     }
@@ -194,7 +196,7 @@ export function attributedPaths(ctx, { lines, section }, scope, testFiles, known
   // Plain words are looked up in the files the evidence rests on. An unrelated test file that shares a word is no reason to reset.
   const evidenceFiles = [...new Set([...scope, ...knownTests])];
   const folderParts = new Map(evidenceFiles.map((path) => [path, path.split('/').slice(0, -1)
-    .filter((folder) => !rootFolders.has(folder.toLowerCase())).flatMap(wordParts)]));
+    .filter((folder) => !rootFolders.has(asciiLower(folder))).flatMap(wordParts)]));
   // A name with non-ASCII letters cannot be compared with the ASCII words of a line.
   for (const path of paths) if (/[^\x00-\x7f]/.test(stem(path))) affected.add(path);
   for (const line of lines) {
@@ -224,7 +226,7 @@ export function attributedPaths(ctx, { lines, section }, scope, testFiles, known
     for (const [path, parts] of folderParts) {
       if (parts.some((part) => [...words].some((word) => holdsWord(part, word)))) affected.add(path);
     }
-    const plain = refs.plain.map((word) => word.toLowerCase());
+    const plain = refs.plain.map((word) => asciiLower(word));
     const lookups = plain.flatMap((word) => word.split('-')).filter((word) => !wordForms(word).some((form) => commonWords.has(form) || (data && dataVocabulary.words.has(form))));
     // Two adjacent words can be one identifier: "order total" and `orderTotal`.
     for (let i = 1; i < plain.length; i++) lookups.push(plain[i - 1] + plain[i]);
@@ -246,7 +248,7 @@ function allowedDataWords(words, resolved) {
   return words.every((word) => {
     if (/^[-+*]$/.test(word)) return true;
     // Dashes can join prose words, but each component must be attributable.
-    return word.toLowerCase().split('-').every((part) => {
+    return asciiLower(word).split('-').every((part) => {
       return part && !dataVocabulary.ambiguous.has(part)
         && (wordForms(part).some((form) => dataVocabulary.words.has(form)) || wordParts(part).every((name) => resolved.has(name)));
     });
