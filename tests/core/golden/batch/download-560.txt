@@ -1,0 +1,6 @@
+## Package downloads (A499)
+
+- Package sources (dotnet): https://packages.example.test
+- Package-source configuration (dotnet): <digest>
+- LC: runs only with answer b to the batch download question
+If a task adds no dependency, you can answer b to its deprun question instead.

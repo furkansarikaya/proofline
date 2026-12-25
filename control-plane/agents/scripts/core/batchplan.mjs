@@ -12,7 +12,9 @@ import { batchApproval, sharedDirOf } from './approvals.mjs';
 import { requestApproval, requireLead, shown } from './approve.mjs';
 import { BATCH_EXC_HEADING } from './exceptionsapproval.mjs';
 import { exceptionLineHash, exceptionLineIssues, exceptionLines } from './testreview.mjs';
+import { ecosystemRowsOwn } from './ecodata.mjs';
 import { fail } from './errors.mjs';
+import { projectRestoreDefs, scopeEcosystems } from './deprestore.mjs';
 import { git } from './git.mjs';
 import { sha256File, sha256 as sha256Text } from './hash.mjs';
 import { isFile } from './paths.mjs';
@@ -20,7 +22,7 @@ import { PathKinds } from './pathkind.mjs';
 import { readBytes, textLines } from './records.mjs';
 import { asciiLower } from './shellglob.mjs';
 import { scopeEntries, scopeEntryCovers, taskType } from './taskfile.mjs';
-import { PLUG_LINE, agentCall, answerLetter, saysAllRecommended, bdOf, bid, deriveState, mdFiles, nextReport, tfile, tid } from './batch.mjs';
+import { DOWNLOAD_OPTIONS, DOWNLOAD_QUESTION, DOWNLOAD_REQUIRED, downloadSourceLines, PLUG_LINE, agentCall, answerLetter, saysAllRecommended, bdOf, bid, deriveState, mdFiles, nextReport, tfile, tid } from './batch.mjs';
 import { now } from './clock.mjs';
 import { latin1Buf, fsAt } from './wirebytes.mjs';
 import { lintState } from './configset.mjs';
@@ -421,6 +423,12 @@ function carryAnswers(ctx, prev, lintRows, bindings) {
   return out;
 }
 
+/** @param {Context} ctx @param {ReturnType<typeof projectRestoreDefs>} restoring @param {string} task */
+function downloadTaskCovered(ctx, restoring, task) {
+  const ecos = scopeEcosystems(ecosystemRowsOwn(ctx) ?? [], scopeList(task));
+  return ecos.length === 0 ? restoring.length > 0 : ecos.length === 1 && restoring.some(({ eco }) => eco === ecos[0]);
+}
+
 /** @param {string} m @returns {never} */
 const die = (m) => fail(`batch: ${m}`);
 /** @param {string} s */
@@ -586,12 +594,15 @@ function plan(ctx, argv, stage) {
   // A355: what the batch in force knew when it was planned, read before it is archived: the user's pre-flight answers and the scope list each was given for
   const prev = previousAnswers(ctx, bd);
   const inSel = new Set(sel);
+  const restoring = projectRestoreDefs(ctx);
+  const conditional = new Set();
   for (const x of info) {
     if (x.cls === 'CRITICAL') ex.set(x.id, 'class CRITICAL (keeps its per-task approvals)');
     else if (x.cls === '-') ex.set(x.id, 'class unknown (fail closed)');
     else if (lt(rd(/** @type {string} */ (tf(x.id)))).some(impliesDependency)) {
       const back = depOverride(ctx, prev, x.id);
       if (back !== '') depBack.set(x.id, back);
+      else if (downloadTaskCovered(ctx, restoring, rd(/** @type {string} */ (tf(x.id))))) conditional.add(x.id);
       else { ex.set(x.id, needsOwnRun(x.id)); ownRun.push(x.id); }
     }
   }
@@ -644,10 +655,10 @@ function plan(ctx, argv, stage) {
   // a batch that did work goes to history; an unworked plan is simply replaced
   mkdirSync(bd, { recursive: true });
   const nonEmpty = (/** @type {string} */ f) => { try { return statSync(f).size > 0; } catch { return false; } };
-  if (existsSync(`${bd}/state.tsv`) || nonEmpty(`${bd}/merged.tsv`) || existsSync(`${bd}/ci.tsv`) || existsSync(`${bd}/answers.tsv`)) {
+  if (existsSync(`${bd}/state.tsv`) || nonEmpty(`${bd}/merged.tsv`) || nonEmpty(`${bd}/downloads.tsv`) || existsSync(`${bd}/ci.tsv`) || existsSync(`${bd}/answers.tsv`)) {
     const hd = `${bd}/history/${isFile(`${bd}/SUMMARY.md`) ? bid(ctx) : 'previous'}`;
     mkdirSync(hd, { recursive: true });
-    for (const f of ['SUMMARY.md', 'order.tsv', 'state.tsv', 'merged.tsv', 'ci.tsv', 'lint.tsv', 'answers.tsv', 'paths.tsv', 'accept.tsv', 'scopes.tsv', 'suggestions.tsv', 'tasks.tsv', 'tasks']) if (existsSync(`${bd}/${f}`)) renameSync(`${bd}/${f}`, `${hd}/${f}`);
+    for (const f of ['SUMMARY.md', 'order.tsv', 'state.tsv', 'merged.tsv', 'ci.tsv', 'downloads.tsv', 'lint.tsv', 'answers.tsv', 'paths.tsv', 'accept.tsv', 'scopes.tsv', 'suggestions.tsv', 'tasks.tsv', 'tasks']) if (existsSync(`${bd}/${f}`)) renameSync(`${bd}/${f}`, `${hd}/${f}`);
   }
   const cap = ctx.config().get('batch.mutation_budget_cap', '40');
   // A200: plan-lint and the commands proposal, before the summary (the approval is bound to the summary's hash, so to both)
@@ -655,7 +666,12 @@ function plan(ctx, argv, stage) {
   /** @type {string[][]} */ const raw = [];
   for (const x of kept) raw.push(...lintTask(ctx, pk, x.id, /** @type {string} */ (tf(x.id)), x.cls));
   // A416 review round 1: the dependency reading is a word match and can be wrong; the user (only by a typed answer) can say so, and the next batch-plan takes the task back
+  if (restoring.length > 0) raw.push(['batch', 'download', DOWNLOAD_QUESTION, DOWNLOAD_OPTIONS, 'a', '-']);
   for (const t of ownRun) raw.push([t, 'deprun', DEP_QUESTION, depOptions(t), 'a', '-']);
+  for (const { id } of kept.filter((x) => conditional.has(x.id))) {
+    raw.push([id, 'deprun', 'The task text declares a new dependency. The task can run if the batch download answer is b. Should it park anyway, or does it add no dependency?',
+      'a) park this task even if batch downloads are allowed [recommended]|b) the task adds no dependency: allow it to start without the batch download answer', 'a', '-']);
+  }
   // lint_known (A202, item 27): blocking findings that runs on this machine recorded, whose run did not touch the place and that are not on the user's known-issues list
   const cand = tabRows(agentCall(ctx, ['known-issue-candidates']).out).slice(0, 8);
   for (const c of cand) {
@@ -748,6 +764,12 @@ function plan(ctx, argv, stage) {
     o('\n## Taken back in: you said no new dependency (A416)\n\n');
     for (const [t, m] of depBack) o(`- ${t}: its text reads as declaring a new dependency, but you answered b (no dependency) in your message ${m}; a dependency it does add is still asked in its run\n`);
   }
+  if (restoring.length > 0) {
+    o('\n## Package downloads (A499)\n\n');
+    for (const { eco, def } of restoring) for (const line of downloadSourceLines(ctx, eco, def)) o(`${line}\n`);
+    for (const x of kept) if (conditional.has(x.id)) o(`- ${x.id}: ${DOWNLOAD_REQUIRED}\n`);
+    if (conditional.size > 0) o('If a task adds no dependency, you can answer b to its deprun question instead.\n');
+  }
   o('\n## Pre-flight questions (plan-lint, A200)\n\n');
   if (lintRows.length > 0) {
     o('These are the questions the plan of each task would raise at freeze, asked now so that no task parks on them overnight. Answer with the letters ("Q1 a, Q2 b"), in your own words ("Q1: do not split", "Q3 hayir"), or "all recommended". Your message is recorded as it is (agent.sh batch-answer) and applied when each plan freezes; a question you leave open is asked again at freeze, as before. An answer is never an approval of anything else.\n\n');
@@ -791,7 +813,7 @@ function plan(ctx, argv, stage) {
   o(`- after every merge the lead checks the CI run of the merge commit itself (not the latest run, agent.sh batch-ci): the batch stops when that run is red, still running after batch.ci_wait_minutes (${cfgv('batch.ci_wait_minutes', '30')}), or when no run for it appears within batch.ci_appear_minutes (${cfgv('batch.ci_appear_minutes', '10')})\n`);
   o('- the batch stops when the session closes, a usage limit is hit or the computer sleeps; the same approved batch continues with /proofline batch and never runs a merged task again\n');
   o('\n## NOT covered (each stays a question the batch parks on)\n\n');
-  o('- a waiver of a finding, any other scope expansion, a new dependency, a reopen of a FAILED or BLOCKED run\n');
+  o(`- a waiver of a finding, any other scope expansion, a new dependency${restoring.length > 0 ? ' outside the approved batch download terms' : ''}, a reopen of a FAILED or BLOCKED run\n`);
   o('- a destructive or single_step data change, a rule promotion, sending the friction report, a new fix-round budget\n');
   o('- a mutation budget above the cap, and any CRITICAL task\n');
   o('\n## Not in this batch\n\n');

@@ -8,12 +8,12 @@ import { advisoryDue } from './advisory.mjs';
 import { buildRecord } from './buildrecord.mjs';
 import { asciiLower } from './shellglob.mjs';
 import { existsSync, lstatSync, readdirSync, statSync } from 'node:fs';
-import { batchApproval } from './approvals.mjs';
+import { batchApproval, pendingRequest } from './approvals.mjs';
 import { ciProgress } from './deliver.mjs';
 import { contractProblem, contractWay, movedContractDocs } from './contractdocs.mjs';
 import { knowledgeProblems } from './knowledge.mjs';
 import { evidenceGapNotice, implementerUnfinished, unfinishedNotice, workerEvidenceHowTo, workerEvidenceMissing } from './commands/verify.mjs';
-import { approvalWaitO, effectiveMutationBudget, reviewMutantTarget } from './approve.mjs';
+import { approvalWaitO, effectiveMutationBudget, restoreApprovalKind, reviewMutantTarget } from './approve.mjs';
 import { readMutationSlots } from './testreviewresults.mjs';
 import { amendAccepts } from './reopen.mjs';
 import { ProoflineError } from './errors.mjs';
@@ -36,7 +36,7 @@ import { assumptionBlocked, assumptionShapeErrors, planMigrationShape, scopeTest
 import * as proc from './proc.mjs';
 import { fileLines, fileText, gateField, gatesEnforced, ledgerRows, planDestructive, planScope, planSectionPresent, sectionKeyPresent, sectionValue, textLines, WS } from './records.mjs';
 import { activeRun, knownControlArtifact, requireRun, runDir } from './runs.mjs';
-import { restoreApprovalNeeded, restoreAsked } from './deprestore.mjs';
+import { dependencyNeed, displayRestoreProbe, restoreAsked, restoreState } from './deprestore.mjs';
 import { evidenceExemptNotes, pipelineClass, pipelineClassValid, pipelineNeeds, pipelineValue, riskGateFocuses, riskMissingFlags, runAutonomy, tierEffective } from './signals.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
@@ -427,15 +427,28 @@ function preFreeze(ctx, id, d, cls, emit, o, r) {
   // A419: existing tests outside the scope that name a file the plan changes, listed before the plan approval and the freeze (one scope question instead of a BLOCKED round and an amendment)
   emit(scopeTestReadersLine(ctx, d, id));
   // A424 (issue 428 AC-1): the plan and the scope approval the freeze needs are asked in ONE question turn (`request-approval ID plan scope`), both bound to this PLAN.md
-  let packages = false;   // A495: the freeze downloads packages on the scope approval; a malformed item is named here, before the user is asked
-  try { packages = restoreApprovalNeeded(ctx, id); } catch (e) {
+  let packages = '';
+  let restore = '';
+  try {
+    const need = dependencyNeed(ctx, id);
+    if (need !== null) {
+      const { settled, last } = restoreState(ctx, id, need);
+      if (!settled) {
+        const kind = restoreApprovalKind(ctx, id);
+        restore = `restore_set=${need.set} restore_config=${need.config}`;
+        const open = [findApproval(ctx, id, kind, ph), pendingRequest(ctx, id, kind)];
+        if (last !== null || open.some((f) => f && gateField(ctx, f, 'bound') === ph && restoreAsked(ctx, id, kind, f, ph, restore)) ||
+            displayRestoreProbe(ctx, id, need, ph)) packages = kind;
+      }
+    }
+  } catch (e) {
     if (!(e instanceof ProoflineError)) throw e;
     o('fix PLAN.md ## Dependencies (plan-contract)'); r(e.message); return;
   }
   /** @type {string[]} */ const want = [];
-  if (runAutonomy(ctx, d) === 'supervised') want.push('plan');
-  if (taskDefectFixes(fileText(ctx, `${d}/TASK.md`)).length > 0 || reviewBudgetAboveDefaults(ctx, plan ?? '') !== '' || packages) want.push('scope');
-  const current = (/** @type {string} */ k, /** @type {string} */ f) => k !== 'scope' || restoreAsked(ctx, id, f, ph);
+  if (runAutonomy(ctx, d) === 'supervised' || packages === 'plan') want.push('plan');
+  if (taskDefectFixes(fileText(ctx, `${d}/TASK.md`)).length > 0 || reviewBudgetAboveDefaults(ctx, plan ?? '') !== '' || packages === 'scope') want.push('scope');
+  const current = (/** @type {string} */ k, /** @type {string} */ f) => k !== packages || restoreAsked(ctx, id, k, f, ph, restore);
   const missing = want.filter((k) => { const a = findApproval(ctx, id, k, ph); return a === '' || !current(k, a); });
   if (missing.length > 0) {
     const unasked = missing.filter((k) => { const rq = latestRequest(ctx, id, k); return !(rq !== '' && gateField(ctx, rq, 'bound') === ph && current(k, rq)); });

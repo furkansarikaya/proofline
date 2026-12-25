@@ -38,7 +38,7 @@ import path from 'node:path';
 import { WS, fileLines, gateField, ledgerRows, planScope, readBytes, scopePaths, sectionValue, textLines, validTaskId } from './records.mjs';
 import { taskDefectFixes } from './plancheck.mjs';
 import { requireRun, runDir } from './runs.mjs';
-import { pipelineClass, pipelineClassValid, riskGateFocuses } from './signals.mjs';
+import { pipelineClass, pipelineClassValid, riskGateFocuses, runAutonomy } from './signals.mjs';
 import { weightProfile } from './weight.mjs';
 import { exceptionLines, exceptionsBaseLines, exceptionsBaseline, exceptionsHash, exceptionsRow } from './testreview.mjs';
 import { asciiLower } from './shellglob.mjs';
@@ -49,7 +49,8 @@ import { COVERS_MARK, PLAN_SIBLING_COVER, PLAN_SIBLING_COVER_TR } from './siblin
 import { boundNames, listNames } from './ledger.mjs';
 import { deviationCover, planDesignGapRows } from './deviations.mjs';
 import { followupCover } from './edgecases.mjs';
-import { dependencyNeed, restoreAsk, restoreBinding, restoreUnsupported } from './deprestore.mjs';
+import { batchDownloadYes } from './batch.mjs';
+import { dependencyNeed, probeWithoutLocks, restoreAsk, restoreBinding, restoreUnsupported } from './deprestore.mjs';
 
 
 const bs = (/** @type {string} */ s) => Buffer.from(s, 'utf8').toString('latin1');
@@ -470,9 +471,14 @@ export function scopeTriggers(ctx, id) {
   else if (exceptionLines(plan).length > 0 && (exceptionsRow(ctx, dir)?.approval ?? '') === '') out.push([`PLAN ## Test exceptions has ${exceptionLines(plan).length} line(s) that clear a finding only with your approval`, bs(`PLAN ## Test exceptions bölümündeki ${exceptionLines(plan).length} satır bir bulguyu yalnızca sizin onayınızla geçirir`)]);
   const above = reviewBudgetAboveDefaults(ctx, plan);
   if (above !== '') out.push([`PLAN ## Test review budget sets a cap above the defaults (${above})`, `${bs('PLAN ## Test review budget varsayılanların üstünde sınır koyuyor (')}${above})`]);
-  const packages = restoreAsk(ctx, id);   // A495: the packages the approval lets the freeze download
+  const packages = restoreApprovalKind(ctx, id) === 'scope' ? restoreAsk(ctx, id) : null;
   if (packages !== null) out.push([packages[0], bs(packages[1])]);
   return out;
+}
+
+/** The download joins the supervised plan decision or the autonomous scope decision. @param {Context} ctx @param {string} id */
+export function restoreApprovalKind(ctx, id) {
+  return runAutonomy(ctx, runDir(ctx, id)) === 'supervised' || batchDownloadYes(ctx, id) ? 'plan' : 'scope';
 }
 
 /** What a `decision: fix` defect line names: the text before its first ": " (the A105 form `- <path:symbol>: <what> -- decision: fix`), backticks dropped, at most 80 bytes. @param {string} line */
@@ -709,14 +715,22 @@ export function requestApproval(ctx, id0, kind0) { return requestApprovals(ctx, 
  * (bound as for one kind: a plan and a scope request are both bound to the PLAN.md hash, so a changed plan makes both stale), and the questions end with ONE line naming every open
  * phrase. One kind prints exactly what it printed before. @param {Context} ctx @param {string} id @param {string[]} kinds0
  */
-export function requestApprovals(ctx, id, kinds0) {
+export function requestApprovals(ctx, id, kinds0, unlockProbe = false) {
   requireLead(ctx);
   if (kinds0.length === 0) fail(`invalid approval kind:  (want ${KINDS_TEXT})`);
   for (const k of kinds0) approvalTarget(ctx, id, k);
   const kinds = [...new Set(kinds0.map((k) => canonKind(ctx, id, k)))];
   for (const kind of kinds) if (kind.startsWith('waive:') && id !== '-') waiveAlreadyDecided(ctx, id, kind.slice(6));
   for (const kind of kinds) approvalBound(ctx, id, kind);   // a kind that cannot be bound refuses before the first request is written
-  if (id !== '-' && kinds.some((k) => k === 'plan' || k === 'scope')) dependencyNeed(ctx, id);   // A495: a malformed item of `## Dependencies` is named before the user is asked
+  if (id !== '-' && kinds.some((k) => k === 'plan' || k === 'scope')) {
+    if (unlockProbe && kinds.includes(restoreApprovalKind(ctx, id))) {
+      probeWithoutLocks(ctx, id, 'request-approval', [id, ...kinds]);
+      for (const kind of kinds) {
+        approvalTarget(ctx, id, kind);
+        approvalBound(ctx, id, kind);
+      }
+    } else dependencyNeed(ctx, id);
+  }
   const tr = runLanguage(ctx, id) === 'tr';
   // issue 448 (AC-2): an earlier request a record made unanswerable is closed first, so the list of open requests below never names it
   let out = closeInapplicable(ctx, id);
@@ -754,7 +768,7 @@ function requestOne(ctx, id, kind, qn, tr, runSfx) {
     }
   }
   // A495: the packages and the package sources the question names; the sealed row is what the freeze compares
-  const restore = kind === 'scope' && id !== '-' ? restoreBinding(ctx, id) : '';
+  const restore = id !== '-' && (kind === 'plan' || kind === 'scope') && kind === restoreApprovalKind(ctx, id) ? restoreBinding(ctx, id) : '';
   const n = nextNum(ad);
   const { epoch } = now();
   writeFileSync(`${ad}/${n}-request-${kindSlug(kind)}.yaml`, latin1Buf(`kind: "${kind}"\nbound: "${bound}"\nrequested_at: ${epoch}\n${target === null ? '' : `mutation_target: "${target}"\n`}${restore === '' ? '' : `${restore.replace(/(\w+)=(\w+) ?/g, '$1: "$2"\n')}`}`));
@@ -799,6 +813,10 @@ function requestOne(ctx, id, kind, qn, tr, runSfx) {
   if (kind === 'scope' && plan !== null) rows = scopeExceptionRows(ctx, id, plan);
   if (kind === 'scope' && plan !== null && rows === '' && exceptionLines(plan).length > 0 && exceptionsRow(ctx, runDir(ctx, id))?.approval === '') rows = unapprovedExceptionRows(plan);
   if (kind === 'plan' && id !== '-' && plan !== null) rows = planApprovalRows(ctx, id, plan);
+  if (kind === 'plan' && restore !== '') {
+    const ask = restoreAsk(ctx, id);
+    if (ask !== null) rows += `${rows === '' ? '' : '\n'}   ${tr ? bs(ask[1]) : ask[0]}`;
+  }
   if (kind === 'plan' && id !== '-') { const un = restoreUnsupported(ctx, id); if (un !== '') rows += `${rows === '' ? '' : '\n'}   ${un}`; }
   if (kind === 'plan' && id !== '-') rows = `${rows === '' ? '' : `${rows}\n`}${tr ? bs(PLAN_SIBLING_COVER_TR) : PLAN_SIBLING_COVER}`;
   if (kind === 'mutation_budget') {

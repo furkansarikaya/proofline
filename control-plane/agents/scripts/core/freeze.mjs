@@ -9,12 +9,13 @@ import { runtimeScope } from './ctlcheck.mjs';
 import { appendFileSync, existsSync, lstatSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { SPLIT_PREF_RULE, docPreference, docPreferenceCovers, splitPreferenceBound } from './standing.mjs';
 import { fail } from './errors.mjs';
-import { approvedBatchTask, findApproval, latestRequest, pendingRequest, seq3 } from './approvals.mjs';
-import { configDigest, dependencyNeed, restoreApprovalNeeded, restoreAsked, restoreState, restoreUnsupported, runRestore } from './deprestore.mjs';
+import { approvalsDirOf, approvedBatchTask, findApproval, latestRequest, pendingRequest, seq3 } from './approvals.mjs';
+import { batchDownloadSources, bdOf, bid } from './batch.mjs';
+import { dependencyNeed, probeWithoutLocks, restoreApprovalNeeded, restoreAsked, restoreBlockReason, restoreState, restoreUnsupported, runRestore, withEarlierAdvisories } from './deprestore.mjs';
 import { takeCommandLocks } from './lock.mjs';
 import { lintWarning } from './commandsprop.mjs';
 import { batchAnswerRow } from './knownissues.mjs';
-import { approvalBound, consumeApproval, mutantNeedFor, mutationBudget, planTestAcs, requestApproval, requestApprovals, requireOpenRun, runLanguage, scopeExceptionRows, scopeTriggers } from './approve.mjs';
+import { restoreApprovalKind, approvalBound, consumeApproval, mutantNeedFor, mutationBudget, nextNum, planTestAcs, requestApproval, requestApprovals, requireOpenRun, runLanguage, scopeExceptionRows, scopeTriggers } from './approve.mjs';
 import { applyApprovedBudget } from './gatecmd.mjs';
 import { dbGuardCheck } from './dbguard.mjs';
 import { fullFingerprint, gateFingerprint, hashFile } from './fingerprint.mjs';
@@ -402,13 +403,12 @@ function addedScopePaths(ctx, dir) {
 /**
  * A424 (issue 428): does this freeze (MODE) refuse without the user's scope approval? The same conditions `freezeApprovals` checks one by one below: a `decision: fix` defect, a changed
  * `## Test exceptions` at a refreeze, a test review budget cap above the defaults, scope paths an amendment adds (not when the sibling-test class covers them).
- * @param {Context} ctx @param {string} id @param {string} dir @param {string} mode @param {boolean} inClass
+ * @param {Context} ctx @param {string} dir @param {string} mode @param {boolean} inClass
  */
-function scopeRequired(ctx, id, dir, mode, inClass) {
+function scopeRequired(ctx, dir, mode, inClass) {
   if (taskDefectFixes(fileText(ctx, `${dir}/TASK.md`) ?? '').length > 0) return true;
   if (mode === 'refreeze' && exceptionsChanged(ctx, dir)) return true;
   if (reviewBudgetAboveDefaults(ctx, fileText(ctx, `${dir}/PLAN.md`) ?? '') !== '') return true;
-  if (restoreApprovalNeeded(ctx, id)) return true;
   return mode === 'refreeze' && !inClass && addedScopePaths(ctx, dir) !== '';
 }
 
@@ -423,10 +423,19 @@ function freezeApprovals(ctx, id, mode, inClass = false) {
   requireTaskDefects(ctx, id);
   const exceptionChange = mode === 'refreeze' && exceptionsChanged(ctx, dir);
   /** @type {string[]} */ const out = [];
+  const need = dependencyNeed(ctx, id);
+  const state = need === null ? null : restoreState(ctx, id, need);
+  const download = restoreApprovalNeeded(ctx, id) ? restoreApprovalKind(ctx, id) : '';
+  const batchPlan = findApproval(ctx, id, 'plan', plan);
+  if (batchPlan !== null && gateField(ctx, batchPlan, 'source') === 'batch' && state?.lastBlock) {
+    consumeApproval(ctx, id, batchPlan);
+    requestApproval(ctx, id, restoreApprovalKind(ctx, id));
+    parkRestore(restoreBlockReason(state.lastBlock));
+  }
   if (runAutonomy(ctx, dir) === 'supervised' && !inClass) {
     const a = findApproval(ctx, id, 'plan', plan);
     // A424 (issue 428 AC-1): the scope approval this freeze also needs is named in the same refusal, to be asked in the same question turn as the plan approval
-    if (a === null && scopeRequired(ctx, id, dir, mode, inClass) && findApproval(ctx, id, 'scope', plan) === null) {
+    if (a === null && scopeRequired(ctx, dir, mode, inClass) && findApproval(ctx, id, 'scope', plan) === null) {
       const why = scopeTriggers(ctx, id).map((x) => x[0]).join('; ');
       const rows = exceptionChange ? scopeExceptionRows(ctx, id, fileText(ctx, `${dir}/PLAN.md`) ?? '') : '';
       if (exceptionChange || (mode === 'refreeze' && addedScopePaths(ctx, dir) !== '')) {
@@ -436,8 +445,8 @@ function freezeApprovals(ctx, id, mode, inClass = false) {
       }
       fail(`supervised freeze requires the plan approval and the scope approval for this PLAN.md (${why}): ask both in one question turn: 'agent.sh request-approval ${id} plan scope', relay it; the user answers both in one message ("approve plan, approve scope")${rows === '' ? '' : `\n${rows}`}`);
     }
-    if (a === null) fail(`supervised freeze requires a plan approval for this PLAN.md: run 'agent.sh request-approval ${id} plan', relay it, then 'agent.sh approve ${id} plan'`);
-    out.push(a);
+    if (a === null && download !== 'plan') fail(`supervised freeze requires a plan approval for this PLAN.md: run 'agent.sh request-approval ${id} plan', relay it, then 'agent.sh approve ${id} plan'`);
+    if (a !== null) out.push(a);
   }
   if (planDestructive(fileText(ctx, `${dir}/PLAN.md`)) === 'yes') {
     const shape = planMigrationShape(ctx, dir);
@@ -498,77 +507,150 @@ function freezeApprovals(ctx, id, mode, inClass = false) {
       if (!out.includes(a)) out.push(a);
     }
   }
-  // A495 (issue 546): the packages of `## Dependencies` are downloaded only on the user's own scope approval of this PLAN.md; the refusal writes the request, so a batch parks on it
-  if (restoreApprovalNeeded(ctx, id)) {
-    const a = findApproval(ctx, id, 'scope', plan);
-    // an approval whose question named other packages or other package sources is no approval of this download
-    if (a === null || !restoreAsked(ctx, id, a, plan)) {
-      const r = pendingRequest(ctx, id, 'scope');
-      if (!(r !== null && gateField(ctx, r, 'bound') === plan && restoreAsked(ctx, id, r, plan))) requestApproval(ctx, id, 'scope');
-      fail(`${a === null ? '' : 'the package-source configuration changed since the scope request. '}PLAN.md ## Dependencies names packages the freeze restores before IMPLEMENT: your scope approval for this PLAN.md and these package sources is required ('agent.sh request-approval ${id} scope'); nothing was downloaded (A495)`);
+  if (download !== '') {
+    const a = findApproval(ctx, id, download, plan);
+    if (a !== null && state?.unresolved && !restoreAnswered(ctx, a, state.unresolved)) {
+      requestApproval(ctx, id, download);
+      fail(`PLAN.md ## Dependencies requires a new ${download} approval after the restore result (${state.unresolved.found}); nothing was downloaded (A499)`);
+    }
+    if (a === null || !restoreAsked(ctx, id, download, a, plan)) {
+      askRestore(ctx, id, download, plan);
+      fail(`${a === null ? '' : 'the package set or package-source configuration changed since the request. '}PLAN.md ## Dependencies requires your ${download} approval for these packages and sources; nothing was downloaded (A499)`);
     }
     if (!out.includes(a)) out.push(a);
   }
   return out;
 }
 
-/** @typedef {{ need: import('./deprestore.mjs').Need, scope: string }} RestoreJob the download an approved freeze still needs, and the scope approval that allows it */
+/** @param {Context} ctx @param {string} id @param {string} kind @param {string} plan */
+function askRestore(ctx, id, kind, plan) {
+  const r = pendingRequest(ctx, id, kind);
+  if (r === null || gateField(ctx, r, 'bound') !== plan || !restoreAsked(ctx, id, kind, r, plan)) requestApproval(ctx, id, kind);
+}
+
+/** @typedef {{ need: import('./deprestore.mjs').Need, approval: string, kind: string, plan: string, mode: 'local' | 'interactive' | 'batch', sources: string[] }} RestoreJob */
 const restoreRow = (/** @type {Context} */ ctx, /** @type {string} */ id, /** @type {string} */ detail) => led(ctx, id, 'dependency-restore', '-', '-', detail);
 
-/**
- * A495 (issue 546): the download this freeze still needs, or null. Asked after every other check of the freeze has passed and before anything is written or consumed. A reported vulnerability the
- * user has approved since is accepted here, without a second download.
- * @param {Context} ctx @param {string} id @param {string[]} approvals the approvals this freeze will consume @returns {RestoreJob | null}
- */
+/** @param {Context} ctx @param {string} id @param {string[]} approvals @returns {RestoreJob | null} */
 function restoreNeeded(ctx, id, approvals) {
   const need = dependencyNeed(ctx, id);
   if (need === null) return null;
   if (need.unsupported !== '') { ctx.err(`warning: ${restoreUnsupported(ctx, id)}\n`); restoreRow(ctx, id, `status=unsupported eco=${need.eco === '' ? '-' : need.eco}`); return null; }
   const { settled, last } = restoreState(ctx, id, need);
   if (settled) return null;
-  const scope = approvals.find((f) => gateField(ctx, f, 'kind') === 'scope');
-  if (scope === undefined) fail('internal: a dependency restore without the scope approval');
-  if (last?.status === 'attention' && restoreAnswered(ctx, id, scope, last)) {
-    restoreRow(ctx, id, `set=${need.set} status=accepted after=${Number(seq3(scope))} config=${need.config} found=${last.found}`);
+  const kind = restoreApprovalKind(ctx, id);
+  const plan = hashFile(`${runDir(ctx, id)}/PLAN.md`);
+  const approval = approvals.find((f) => gateField(ctx, f, 'kind') === kind) ?? '';
+  if (!restoreApprovalNeeded(ctx, id)) return { need, approval, kind, plan, mode: 'local', sources: [] };
+  const source = gateField(ctx, approval, 'source');
+  if (gateField(ctx, approval, 'answered_by') !== 'user' || !['prompt_capture', 'tty', 'batch'].includes(source)) {
+    fail(`dependency restore requires your typed ${kind} approval`);
+  }
+  if (source === 'batch') {
+    const sources = batchSources(ctx, id, need, approval);
+    if (sources === null) {
+      consumeApproval(ctx, id, approval);
+      askRestore(ctx, id, kind, plan);
+      parkRestore('batch download answer, approved sources or restore history no longer allows this download');
+    }
+    return { need, approval, kind, plan, mode: 'batch', sources };
+  }
+  if (last?.status === 'attention' && last.config === need.config && restoreAnswered(ctx, approval, last)) {
+    restoreRow(ctx, id, `set=${need.set} status=accepted after=${Number(seq3(approval))} config=${need.config} found=${last.found}`);
     return null;
   }
-  return { need, scope };
+  return { need, approval, kind, plan, mode: 'interactive', sources: [] };
 }
 
-/** Does the approval answer the LAST result: did it and its request come after that result? @param {Context} ctx @param {string} id @param {string} scope @param {{ after: number }} last */
-function restoreAnswered(ctx, id, scope, last) {
-  const asked = latestRequest(ctx, id, 'scope');
-  return Number(seq3(scope) || '0') > last.after && asked !== null && Number(seq3(asked) || '0') > last.after;
+/** @param {Context} ctx @param {string} id @param {import('./deprestore.mjs').Need} need @param {string} approval */
+function batchSources(ctx, id, need, approval) {
+  return gateField(ctx, approval, 'via_batch') === hashFile(`${bdOf(ctx)}/SUMMARY.md`) ? batchDownloadSources(ctx, id, need) : null;
 }
 
-/**
- * The download itself, WITHOUT the command locks (it can take longer than another command waits for them). Afterwards the locks are taken again and the plan, the approval and the package sources are
- * checked again: when one moved, nothing is recorded and nothing is frozen. A result that is not clean spends the scope approval and asks again with the result in the question.
- * @param {Context} ctx @param {string} id @param {string} word @param {RestoreJob} job
- */
-function restoreUnlocked(ctx, id, word, { need, scope }) {
-  ctx.err(`dependencies: restoring ${need.packages.map((p) => `${p.name}@${p.version}`).join(' ')} (${need.eco}) and the packages they depend on, approved by the user (${scope.slice(scope.lastIndexOf('/') + 1)})\n`);
+/** Batch status derives the park from the pending request. @param {string} reason @returns {never} */
+function parkRestore(reason) {
+  return fail(`dependency restore parked: ${reason}. The plan is not frozen (A499)`);
+}
+
+/** The approval and its own request must both follow the last result. @param {Context} ctx @param {string} approval @param {{ after: number }} last */
+function restoreAnswered(ctx, approval, last) {
+  return Number(seq3(approval)) > last.after && Number(seq3(gateField(ctx, approval, 'request'))) > last.after;
+}
+
+/** @param {Context} ctx @param {string} id @param {string} word @param {RestoreJob} job */
+function restoreUnlocked(ctx, id, word, { need, approval, kind, plan, mode, sources }) {
+  ctx.err(`dependencies: ${mode === 'local' ? 'checking cached' : 'restoring approved'} ${need.packages.map((p) => `${p.name}@${p.version}`).join(' ')} (${need.eco}) and the packages they depend on\n`);
   ctx.flush();
+  const command = word === '' ? 'freeze' : word;
+  const summaryId = mode === 'batch' ? bid(ctx) : '';
+  const lock = (/** @type {() => void} */ record = () => {}) => {
+    if (ctx.locks) takeCommandLocks(/** @type {import('./lock.mjs').LockSet} */ (ctx.locks), ctx, command, [id]);
+    ctx.forget('');
+    record();
+    requireOpenRun(ctx, id);
+    const current = dependencyNeed(ctx, id);
+    if (hashFile(`${runDir(ctx, id)}/PLAN.md`) !== plan || current?.set !== need.set || current.config !== need.config ||
+        (approval !== '' && findApproval(ctx, id, kind, plan) !== approval)) {
+      fail(`PLAN.md, its approval or the package sources changed while the packages were restored: the result does not count and the plan is not frozen. Run agent.sh ${command} again (A499)`);
+    }
+    if (mode === 'batch' && JSON.stringify(batchSources(ctx, id, need, approval)) !== JSON.stringify(sources)) {
+      consumeApproval(ctx, id, approval);
+      askRestore(ctx, id, restoreApprovalKind(ctx, id), plan);
+      parkRestore('the batch download approval or package sources changed during restore');
+    }
+  };
+  const record = (/** @type {import('./deprestore.mjs').Download[]} */ downloads, /** @type {string} */ outcome, incomplete = false) => {
+    for (const { name, version, source } of downloads) {
+      led(ctx, id, 'dependency-download', '-', '-', `batch=${summaryId} package=${name} version=${version} source=${source} outcome=${outcome}`);
+      appendFileSync(`${bdOf(ctx)}/downloads.tsv`, `${summaryId}\t${id}\t${name}\t${version}\t${source}\t${outcome}\n`);
+    }
+    if (incomplete) appendFileSync(`${bdOf(ctx)}/downloads.tsv`, `${summaryId}\t${id}\t-\t-\t-\tincomplete\n`);
+  };
   ctx.locks?.releaseAll();
-  const r = runRestore(ctx, id, need);
-  if (ctx.locks) takeCommandLocks(/** @type {import('./lock.mjs').LockSet} */ (ctx.locks), ctx, word === '' ? 'freeze' : word, [id]);
-  ctx.forget('');
-  requireOpenRun(ctx, id);
-  if (findApproval(ctx, id, 'scope', hashFile(`${runDir(ctx, id)}/PLAN.md`)) !== scope || dependencyNeed(ctx, id)?.set !== need.set || configDigest(ctx, need.def) !== need.config) {
-    fail(`PLAN.md, its scope approval or the package sources changed while the packages were restored: the result does not count and the plan is not frozen. Run agent.sh ${word === '' ? 'freeze' : word} again (A495)`);
-  }
-  const { last } = restoreState(ctx, id, need);
-  const n = Number(seq3(scope));
-  const row = (/** @type {string} */ status) => restoreRow(ctx, id, `set=${need.set} status=${status} after=${n} config=${need.config} found=${r.found}`);
+  const r = runRestore(ctx, id, need, mode, sources, (downloads) => {
+    try { lock(); } catch (e) { record(downloads, 'rejected'); throw e; }
+    ctx.locks?.releaseAll();
+  });
+  lock(() => record(r.downloads ?? [], r.cacheOutcome ?? 'rejected', r.incomplete));
+  return recordRestoreResult(ctx, id, { need, approval, kind, plan, mode, sources }, r);
+}
+
+/** @param {Context} ctx @param {string} id @param {RestoreJob} job @param {ReturnType<typeof runRestore>} r */
+function recordRestoreResult(ctx, id, { need, approval, kind, plan, mode }, r) {
+  const { last, unresolved } = restoreState(ctx, id, need);
+  const n = Number(nextNum(approvalsDirOf(ctx, id))) - 1;
+  const row = (/** @type {string} */ status, found = r.found) => restoreRow(ctx, id, `set=${need.set} status=${status} after=${n} config=${need.config} found=${found}`);
+  const askAgain = () => {
+    for (let open = findApproval(ctx, id, kind, plan); open !== null; open = findApproval(ctx, id, kind, plan)) {
+      consumeApproval(ctx, id, open);
+    }
+    requestApproval(ctx, id, kind);
+  };
   if (r.status === 'ok') { row('ok'); return 'dependencies: restored; no known vulnerability was reported\n'; }
-  if (r.status === 'failed' && last?.status === 'failed' && r.found === last.found && restoreAnswered(ctx, id, scope, last)) {
-    row('accepted');
-    return `warning: the dependency restore failed again (${r.found}); the user approved going on: the implementer may stop BLOCKED on a missing package (A495)\n`;
+  if (mode === 'local' && r.status === 'unchecked') {
+    row('unchecked');
+    if (unresolved !== null) {
+      askAgain();
+      parkRestore(`vulnerabilities could not be checked (${r.found}); ${restoreBlockReason(unresolved)}`);
+    }
+    return `warning: dependency vulnerabilities could not be checked (${r.found})\n`;
   }
-  row(r.status);
-  consumeApproval(ctx, id, scope);
-  requestApproval(ctx, id, 'scope');
-  return fail(`${r.status === 'failed' ? 'the dependency restore failed' : 'the dependency restore reported known vulnerabilities or an incomplete check'}: ${r.found.replace(/,/g, ', ')}. The plan is not frozen: relay the scope request above, or change the plan (a changed PLAN.md is approved again) (A495)`);
+  if (r.status === 'download') {
+    row('download');
+    askRestore(ctx, id, kind, plan);
+    return fail(`dependency download needs your ${kind} approval; nothing was downloaded to the package cache (A499)`);
+  }
+  const found = withEarlierAdvisories(need, r.found, unresolved?.found);
+  if (mode === 'interactive' && r.status === 'failed' && last?.status === 'failed' && last.config === need.config && found === last.found && restoreAnswered(ctx, approval, last)) {
+    row('accepted', found);
+    return `warning: the dependency restore failed again (${found}); vulnerabilities could not be checked; the user approved going on (A495)\n`;
+  }
+  row(mode === 'batch' ? 'batchfailed' : r.status, found);
+  askAgain();
+  const description = r.status === 'failed' ? 'the dependency restore failed' : r.status === 'unchecked' ? 'dependency vulnerabilities could not be checked' : 'the dependency restore reported known vulnerabilities or an incomplete check';
+  const reason = `${description}: ${found.replace(/,/g, ', ')}`;
+  if (mode === 'batch') parkRestore(reason);
+  return fail(`${reason}. The plan is not frozen: relay the ${kind} request above, or change the plan (A499)`);
 }
 
 /** The values of the freeze section of RUN.yaml lines (`  key: "value"`). @param {string[]} lines @returns {Map<string, string>} */
@@ -672,6 +754,7 @@ export function freezeRun(ctx, id, word, amendment, rebindQa = false) {
   let rc;
   const said = ctx.chunks.length;
   try {
+    if (gatesEnforced(ctx, runDir(ctx, id))) probeWithoutLocks(ctx, id, word === '' ? 'freeze' : word, [id]);
     rc = freezeBody(ctx, id, word, amendment, rebindQa, st);
     if (st.job !== null) {
       // A495: nothing is written yet; the packages are restored without the locks, then every check runs again under them
@@ -680,7 +763,7 @@ export function freezeRun(ctx, id, word, amendment, rebindQa = false) {
       ctx.chunks.length = said;
       ctx.out(st.forced);
       ctx.err(restoreUnlocked(ctx, id, word, job));
-      st.restored = job.scope;
+      st.restored = job.approval;
       rc = freezeBody(ctx, id, word, amendment, rebindQa, st);
       if (st.job !== null) fail(`the packages of PLAN.md changed while the plan was frozen; run agent.sh ${word === '' ? 'freeze' : word} again (A495)`);
     }
@@ -692,7 +775,7 @@ export function freezeRun(ctx, id, word, amendment, rebindQa = false) {
   return rc;
 }
 
-/** @typedef {{ rb: ReturnType<typeof rebindQaPlan>, job: RestoreJob | null, restored: string, forced: string }} FreezeState `job`: the body stopped before its first write because packages must be restored; `restored`: the scope approval spent on that; `forced`: the line only the first pass prints */
+/** @typedef {{ rb: ReturnType<typeof rebindQaPlan>, job: RestoreJob | null, restored: string, forced: string }} FreezeState `job`: the body stopped before its first write because packages must be restored; `restored`: the approval spent on that; `forced`: the line only the first pass prints */
 /** @param {Context} ctx @param {string} id @param {string} word @param {string} amendment @param {boolean} rebindQa @param {FreezeState} st */
 function freezeBody(ctx, id, word, amendment, rebindQa, st) {
   ctx.fpMode = 'refresh';

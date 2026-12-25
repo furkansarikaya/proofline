@@ -256,6 +256,10 @@
       "test_ms": 20000,
       "suite_ms": 120000
     },
+    "tests/core/deliver-paths-551.test.mjs": {
+      "test_ms": 40000,
+      "suite_ms": 70000
+    },
     "tests/core/evidence-repair.test.mjs": {
       "test_ms": 15000,
       "suite_ms": 120000

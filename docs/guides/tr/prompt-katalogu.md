@@ -97,7 +97,7 @@ Değişmemiş ağaçtaki tüm engelleyici bulgular için waiver verildiyse `next
 
 | Amaç | Prompt |
 |---|---|
-| Batch'i planla: tek özet, bağımlılık sırasıyla | `/proofline batch TASK-001 TASK-002` veya `/proofline batch all` |
+| Batch'i planla: bağımlılık sırasıyla tek özet ve varsa paket indirme sorusu | `/proofline batch TASK-001 TASK-002` veya `/proofline batch all` |
 | Tracker issue'larından batch planla (her issue planlanırken bir kez yerel kopyaya çekilir) | `/proofline batch 12 13` (GitHub), `/proofline batch GL-7` (GitLab), `/proofline batch PROJ-4` (Jira) |
 | Özetin tamamını onayla (task'larının plan ve teslim onayları, başka hiçbir şey) ya da reddet (istek kapanır, bir daha sorulmaz) | `approve batch` veya `reject` |
 | Özetteki ön kontrol sorularını cevapla | `Q1 a, Q2 b` veya `all recommended` (beklenen bilinen sorunlar listesi için asla); her soru yazarak cevaplanır (issue 420) |
