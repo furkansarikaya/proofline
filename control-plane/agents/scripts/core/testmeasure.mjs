@@ -17,7 +17,7 @@ import * as proc from './proc.mjs';
 import { evidenceTargets, fieldOf, fileLines, fileText, ledgerLines, ledgerRows, sectionValue, textLines } from './records.mjs';
 import { planVerificationCommands, reproduceAllowed } from './resultutil.mjs';
 import { runDir } from './runs.mjs';
-import { carriedEvidence, revisitedEvidence } from './evidencecarry.mjs';
+import { workerEvidenceBound } from './evidencecarry.mjs';
 import { acceptedPlanHashes } from './siblingscope.mjs';
 import { asciiLower, pathMatches } from './shellglob.mjs';
 import { importedModules, runFiles, testTitles } from './greenrun.mjs';
@@ -64,15 +64,19 @@ export function parseDurations(line) {
  * @param {Context} ctx @param {string} id @returns {Array<{ file: string, command: string, durations: Array<{ name: string, ms: number }>, genuine: boolean }>}
  */
 export function greenRecords(ctx, id) {
-  const evdir = `${runDir(ctx, id)}/worker-evidence`;
+  const dir = runDir(ctx, id);
+  const evdir = `${dir}/worker-evidence`;
   // the plan hash the run is frozen on, or (A403) one written before an in-class sibling refreeze: a chain of sealed sibling-scope rows leads from its plan to the frozen one
-  const plans = acceptedPlanHashes(ctx, runDir(ctx, id));
+  const plans = acceptedPlanHashes(ctx, dir);
   // numeric order of the recorder's sequence (GREEN-2 before GREEN-10): "the latest record wins" must not follow the text order
   const seq = (/** @type {string} */ n) => Number(/^GREEN-0*([0-9]+)/.exec(n)?.[1] ?? Number.MAX_SAFE_INTEGER);
   return listNames(evdir, /^GREEN-.*\.yaml$/).sort((a, b) => seq(a) - seq(b) || (a < b ? -1 : a > b ? 1 : 0)).map((n) => {
     const lines = fileLines(ctx, `${evdir}/${n}`);
-    const genuine = !revisitedEvidence(ctx, runDir(ctx, id), `${evdir}/${n}`) && fieldOf(lines, 'task_id') === id && fieldOf(lines, 'phase') === 'GREEN' && fieldOf(lines, 'result') === 'pass' && (plans.has(fieldOf(lines, 'plan_sha256')) || evidenceTargets(lines.find((line) => line.startsWith('target:')) ?? '')
-      .some((path) => carriedEvidence(ctx, runDir(ctx, id), `${evdir}/${n}`, path)));
+    const field = (/** @type {string} */ key) => fieldOf(lines, key);
+    const genuine = field('task_id') === id && field('phase') === 'GREEN' && field('result') === 'pass'
+      && field('evidence_sha256') === sectionValue(ctx, dir, 'freeze', 'evidence_sha256')
+      && (workerEvidenceBound(ctx, dir, `${evdir}/${n}`, '', field, plans) || evidenceTargets(lines.find((line) => line.startsWith('target:')) ?? '')
+        .some((path) => workerEvidenceBound(ctx, dir, `${evdir}/${n}`, path, field, plans)));
     return { file: n, command: fieldOf(lines, 'command'), durations: parseDurations(fieldOf(lines, 'test_durations')), genuine };
   });
 }

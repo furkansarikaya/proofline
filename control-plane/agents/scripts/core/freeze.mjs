@@ -900,10 +900,11 @@ function freezeBody(ctx, id, word, amendment, rebindQa, st) {
   const afterPaths = new Set((afterFreeze.get('scope_paths') ?? '').split(','));
   const selectiveBindings = beforePaths.every((path) => afterPaths.has(path))
     && [...new Set([...beforeFreeze.keys(), ...afterFreeze.keys()])].every((key) =>
-      ['plan_sha256', 'qa_plan_sha256', 'scope_paths'].includes(key) || beforeFreeze.get(key) === afterFreeze.get(key));
+      ['plan_sha256', 'qa_plan_sha256', 'scope_paths', 'task_sha256'].includes(key) || beforeFreeze.get(key) === afterFreeze.get(key));
+  const workerContractChanged = ['plan_sha256', 'task_sha256'].some((key) => beforeFreeze.get(key) !== afterFreeze.get(key));
   if (st.rb?.retainEvidence) st.rb.retainEvidence = sameBindings;
   const selective = mode === 'refreeze' && gatesEnforced(ctx, dir) && selectiveBindings && !sib.ok && !st.rb?.retainEvidence
-    && oldPlan !== afterFreeze.get('plan_sha256') ? selectiveEvidence(ctx, dir, oldPlan) : null;
+    && workerContractChanged ? selectiveEvidence(ctx, dir, oldPlan) : null;
   const dependencyGateBinding = st.rb?.retainEvidence && st.rb.dependenciesOnly
     ? { tree: fullFingerprint(ctx), gateTree: gateFingerprint(ctx), qa: sectionValue(ctx, dir, 'freeze', 'qa_plan_sha256') }
     : null;

@@ -13,6 +13,8 @@ import { gateBoundToContract } from '../../control-plane/agents/scripts/core/gat
 import { ledgerAppend } from '../../control-plane/agents/scripts/core/lock.mjs';
 import { A, accepted, approveAsUser, buildState, copyOf, newRepo, project, refused, rv, scaffold, tsha, useCoreRun, wclose, wev, wopen } from '../lib/harness.mjs';
 
+import { twoPathEvidenceRun } from './evidence-carry-fixture.mjs';
+
 useCoreRun(runCore);
 const RUN = '.agents/runs/LC';
 const read = (/** @type {string} */ d, /** @type {string} */ f) => readFileSync(path.join(d, RUN, f), 'utf8');
@@ -68,6 +70,10 @@ test('A392: a change to anything the QA plan rests on (criteria, contracts, vali
     { what: 'a ## Contracts line', part: 'PLAN.md ## Contracts', change: (/** @type {string} */ d) => appendFileSync(path.join(d, RUN, 'PLAN.md'), '\n## Contracts\n\n- `lookup(key)` returns the stored value or the default\n') },
     { what: 'the scope criterion ids', part: 'the criterion ids of the PLAN.md scope', change: (/** @type {string} */ d) => writeFileSync(path.join(d, RUN, 'PLAN.md'), read(d, 'PLAN.md').replace('    criteria: [AC-1]\n  - path: impl_test.txt', '    criteria: [AC-1, AC-2]\n  - path: impl_test.txt')) },
     { what: 'a TASK.md acceptance criterion', part: 'TASK.md', change: (/** @type {string} */ d) => { architectureOnly(d); appendFileSync(path.join(d, RUN, 'TASK.md'), '- AC-1b: an empty key is refused\n'); } },
+    { what: 'a TASK.md-only criterion edit', part: 'TASK.md', change: (/** @type {string} */ d) => {
+      const task = path.join(d, RUN, 'TASK.md');
+      writeFileSync(task, read(d, 'TASK.md').replace('lookup behavior', 'amended lookup behavior'));
+    } },
   ];
   for (const c of cases) {
     const d = amended(c.change);
@@ -283,58 +289,6 @@ test('A492: a central package pin keeps worker evidence and only the tree-bound 
 
 });
 
-function twoPathEvidenceRun() {
-  const root = newRepo();
-  writeFileSync(path.join(root, 'second.js'), '// initial implementation\n');
-  mkdirSync(path.join(root, 'tests'));
-  writeFileSync(path.join(root, 'tests/OrderTests.cs'), '');
-  writeFileSync(path.join(root, 'tests/second.test.js'), '');
-  writeFileSync(path.join(root, 'tests/common.js'), '// shared setup\n');
-  const d = scaffold({ dir: root, cls: 'STANDARD', autonomy: 'supervised', testCrit: 'AC-2', taskExtra: '- AC-2: second behavior',
-    planExtra: '\n## Verification commands\n- `npm test`' });
-  const file = (dir, name) => path.join(dir, RUN, name);
-  const old = read(d, 'PLAN.md').replace('  - path: impl_test.txt', [
-    '  - path: second.js', '    criteria: [AC-2]',
-    '  - path: tests/OrderTests.cs', '    criteria: [AC-1]',
-    '  - path: tests/second.test.js', '    criteria: [AC-2]',
-    '  - path: tests/common.js', '    criteria: [AC-2]',
-    '  - path: impl_test.txt',
-  ].join('\n')).replace('## Verification commands', '## Behavior\n- AC-1: returns the original result\n\n## Verification commands');
-  writeFileSync(file(d, 'PLAN.md'), old);
-  refused(A(d, ['freeze', 'LC'], { bind: true }), 'plan approval required', /plan approval/);
-  approveAsUser(d, 'plan', 'approve plan LC');
-  accepted(A(d, ['freeze', 'LC']), 'freeze both product paths');
-  accepted(A(d, ['handoff', 'LC', 'IMPLEMENTING']), 'start implementation');
-  buildState(() => {
-    const window = wopen(d);
-    writeFileSync(path.join(d, 'tests/OrderTests.cs'), '// Billing.OrderTests.Total_is_rounded\n');
-    writeFileSync(path.join(d, 'tests/second.test.js'), "import { test } from 'node:test';\ntest('second works', () => {});\n");
-    writeFileSync(path.join(d, 'tests/common.js'), '// shared setup\n');
-    for (const [target, name] of [['impl.txt', 'Billing.OrderTests.Total_is_rounded'], ['second.js', 'second works']]) {
-      accepted(A(d, ['worker-evidence', 'LC', 'RED', 'fail'], { role: 'implementer',
-        input: `command: npm test -- --filter=${target}\ntarget: ${target}\nexpected_failure: The new behavior is absent\n` }), 'filtered RED');
-      appendFileSync(path.join(d, target), 'implement the behavior\n');
-      accepted(A(d, ['worker-evidence', 'LC', 'GREEN', 'pass'], { role: 'implementer',
-        input: `command: npm test\ntarget: ${target}\ntest_durations: ${name}=1\n` }), 'full GREEN');
-    }
-    wclose(d, window);
-  });
-  mkdirSync(file(d, 'amendments'), { recursive: true });
-  const amend = (dir, text, number = '001.md', addScope = false) => {
-    writeFileSync(file(dir, 'PLAN.md'), text);
-    writeFileSync(file(dir, `amendments/${number}`), 'Amend the plan.\n');
-    const qa = read(dir, 'QA_PLAN.md').replace(/^Plan sha256: .*$/m, `Plan sha256: ${tsha(file(dir, 'PLAN.md'))}`);
-    writeFileSync(file(dir, 'QA_PLAN.md'), qa);
-    approveAsUser(dir, 'plan', 'approve plan LC');
-    if (addScope) {
-      refused(A(dir, ['refreeze', 'LC', number]), 'approval required', /scope approval/);
-      approveAsUser(dir, 'scope', 'approve scope LC');
-    }
-    return accepted(A(dir, ['refreeze', 'LC', number]), 'refreeze').text;
-  };
-  return { d, old, file, amend };
-}
-
 test('A492: carried files require GREEN snapshots and unchanged shared test code', () => {
   const { d, old, file, amend } = twoPathEvidenceRun();
   const weaken = copyOf(d);
@@ -430,11 +384,77 @@ test('A492: behaviour changes and removed verification commands reset all paths'
   const { old } = run;
   expectPlanResets(run, [
     [old + '\n## Sibling tests\nChange the shared setup for all tests.\n', '', 'impl.txt'],
-    [old.replace('- AC-1: returns the original result', '- AC-1: returns the new result'), '', 'impl.txt'],
+    [old.replace('- AC-1: returns the original result', 'Returns the new result.'), '', 'impl.txt'],
     [old.replace('one storage map; no new module', 'use another storage map'), '', 'impl.txt'],
     [old + '\n## Data\ndestructive: no\nUse an updated mapping.\n', '', 'impl.txt'],
     [old.replace('- `npm test`\n', ''), '', 'impl.txt'],
   ]);
+});
+
+test('A500: storage and criterion amendments keep unrelated evidence', () => {
+  const { d, old, amend, file } = twoPathEvidenceRun(true);
+  const behavior = old.replace('returns the original result', 'returns the revised result');
+  const task = read(d, 'TASK.md').replace('lookup behavior', 'revised lookup behavior');
+  for (const [plan, taskText, reason] of [
+    [old.replace('nullable column', 'nullable index'), '', 'PLAN.md ## Data'],
+    [behavior, '', 'AC-1'],
+    [behavior, task, 'AC-1'],
+    [old, task, 'AC-1'],
+  ]) {
+    const dir = copyOf(d);
+    if (taskText) writeFileSync(file(dir, 'TASK.md'), taskText);
+    const output = amend(dir, plan);
+    assert.match(output, /keep: OrderProcessor\.js/);
+    assert.match(output, /ask again: db\/model\.js/);
+    assert.ok(output.includes(reason), output);
+    const evidence = A(dir, ['verify-worker-evidence', 'LC']);
+    refused(evidence, 'the path covering AC-1 and AC-2 needs new evidence', /missing valid RED\+GREEN.*db\/model\.js/);
+    assert.doesNotMatch(evidence.text, /for:.*OrderProcessor\.js/);
+  }
+});
+
+test('A500: uncertain behaviour, moved or renamed criteria, and a changed helper reset every path', () => {
+  const { d, old, amend, file } = twoPathEvidenceRun(true);
+  const data = (line) => old.replace('- Add a nullable column to the model table.', line);
+  const behavior = old.replace('returns the original result', 'returns the revised result');
+  for (const [label, plan, change, reason] of [
+    ['named non-persistence file', data('- Add a nullable column in `OrderProcessor.js`.'), '', 'affects this path'],
+    ['named non-persistence identifier', data('- Add a nullable column beside prepareOrder.'), '', 'affects this path'],
+    ['unnamed behaviour obligation', data('- A nullable column must block empty values.'), '', 'cannot be attributed safely'],
+    ['unresolved file', data('- Add a nullable column in OtherProcessor.js.'), '', 'unresolved code reference'],
+    ['outside-scope relative path with a matching basename', data('- Add a nullable column in `./model.js`.'), '', 'unresolved code reference'],
+    ['plural scope stem component', data('- Add a nullable column in the processors.'), '', 'affects this path'],
+    ['non-ASCII prose', data('- Add a nullable column named café.'), '', 'cannot be attributed safely'],
+    ['changed scoped helper', behavior, 'tests/common.js', 'scoped helper bytes'],
+    ['changed unscoped helper', behavior, 'tests/unscoped-helper.js', 'test-side files outside the scope changed'],
+    ['moved bullet', old.replace(/(- AC-1:.*)\n(- AC-2:.*)/, '$2\n$1'), '', 'moved or was renamed'],
+    ['renamed bullet', old.replace('- AC-1: returns the original result', '- AC-2: returns the original result'), '', 'moved or was renamed'],
+    ['changed TASK.md line outside criteria', old, 'TASK.md', 'TASK.md ## Acceptance criteria'],
+  ]) {
+    const dir = copyOf(d);
+    if (change === 'TASK.md') writeFileSync(file(dir, change), read(dir, change).replace(' — lookup', ' — new goal'));
+    else if (change) appendFileSync(path.join(dir, change), '// changed test helper\n');
+    const output = amend(dir, plan);
+    assert.doesNotMatch(output, /  keep:/, label);
+    assert.match(output, /ask again: db\/model\.js/, label);
+    assert.match(output, /ask again: OrderProcessor\.js/, label);
+    assert.ok(output.includes(reason), `${label}\n${output}`);
+  }
+});
+
+test('A500: changing only TASK.md needs the sealed record digest and revisiting the original task cannot revive reset evidence', () => {
+  const { d, old, amend, file } = twoPathEvidenceRun(true);
+  const task = read(d, 'TASK.md');
+  writeFileSync(file(d, 'TASK.md'), task.replace('lookup behavior', 'revised lookup behavior'));
+  assert.match(amend(d, old), /keep: OrderProcessor\.js/);
+  const edited = copyOf(d);
+  appendFileSync(file(edited, 'worker-evidence/RED-2.yaml'), '# a different record\n');
+  refused(A(edited, ['verify-worker-evidence', 'LC']), 'the previous task hash alone proves nothing',
+    /missing valid RED\+GREEN.*db\/model\.js.*OrderProcessor\.js/);
+  writeFileSync(file(d, 'TASK.md'), task);
+  const returned = amend(d, old, '002.md');
+  assert.match(returned, /keep: OrderProcessor\.js/);
+  assert.match(returned, /ask again: db\/model\.js.*AC-1/);
 });
 
 test('A492: scope additions preserve evidence and invalid records stay reset', () => {

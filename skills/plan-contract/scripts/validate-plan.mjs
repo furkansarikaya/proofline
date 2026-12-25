@@ -11,7 +11,7 @@
 import { readFileSync, realpathSync, statSync, existsSync } from "node:fs";
 import { resolve, sep, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { countedScope, dependenciesStated, dependencyItems, planRiskProblem } from "./plan-lint-rules.mjs";
+import { countedScope, dependenciesStated, dependencyItems, persistencePath, planRiskProblem } from "./plan-lint-rules.mjs";
 
 // A172: ids compare by key (case-insensitive, leading zeros ignored); every message and record keeps the spelling its author wrote.
 const idKey = (s) => String(s).toUpperCase().replace(/-0+(?=\d)/g, "-");
@@ -204,7 +204,7 @@ export function validationMissing(contractLines, validationLines, words = ENTRY)
 export const SCOPE_KEYS = ["path", "criteria", "new", "tdd_exemption", "kind"];
 export const SCOPE_KINDS = ["code", "test", "content", "doc"];   // A202: the optional kind column; a claim, the script derives the kind itself
 // Paths that mean persistence or UI changed; the plan then needs `## Data` / `## UI`.
-export const DATA_PATH = /(^|\/)(migrations?|schema|db|database|prisma|sql)(\/|\.|$)|\.sql$/i;
+export { DATA_PATH } from "./plan-lint-rules.mjs";
 export const UI_PATH = /\.(html?|css|scss|less|jsx|tsx|vue|svelte)$|(^|\/)(ui|views|components|pages|templates)\//i;
 // Phrases that say "no reason" in many words; stripped before the 20-character minimum is measured.
 export const STOCK_PHRASES = [
@@ -636,7 +636,7 @@ export function validate(planMd, taskMd, { root, cls, entryWords } = {}) {
   const scopePaths = fm.scope.map((e) => e.path);
   const required = [...BASE_SECTIONS];
   if (ARCHITECTURE_CLASSES.includes(klass)) required.push("Architecture");
-  if (scopePaths.some((p) => !/\.d\.[mc]?ts$/i.test(p) && DATA_PATH.test(p))) required.push("Data");
+  if (scopePaths.some(persistencePath)) required.push("Data");
   // A TRIVIAL change is text or configuration: a copy edit in a UI file needs no `## UI` section (and no designer).
   if (klass !== "TRIVIAL" && scopePaths.some((p) => UI_PATH.test(p))) required.push("UI");
   for (const s of required) if (!body.has(s)) errors.push(`section "## ${s}" is required${s === "Architecture" ? ` for ${klass}` : s === "Data" ? " (scope touches persistence)" : s === "UI" ? " (scope touches UI)" : ""}`);

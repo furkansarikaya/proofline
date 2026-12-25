@@ -35,6 +35,7 @@ import { evidenceGapNotice, exemptedPath, verifyFreeze } from './commands/verify
 import { cQuote, git, headSha, trackedSet, untrackedPaths } from './git.mjs';
 import { greenCommandRule, greenRecords, measureRequired } from './testmeasure.mjs';
 import { evidenceRepairPlan, evidenceRepairRun } from './evidencerepair.mjs';
+import { workerEvidenceBound } from './evidencecarry.mjs';
 import { notRunRelative } from './pathin.mjs';
 import { latin1Buf, fsAt } from './wirebytes.mjs';
 import { bytes } from './config.mjs';
@@ -143,8 +144,9 @@ function implUnchangedSince(prev, snapshot, mig, side) {
   return impl;
 }
 
-/** `latest_evidence EVDIR PHASE PATH`: the highest numbered PHASE record covering PATH. @param {Context} ctx @param {string} evdir @param {string} phase @param {string} p */
-function latestEvidence(ctx, evdir, phase, p) {
+/** The highest numbered current PHASE record covering PATH. @param {Context} ctx @param {string} dir @param {string} phase @param {string} p */
+function latestEvidence(ctx, dir, phase, p) {
+  const evdir = `${dir}/worker-evidence`;
   let best = '';
   let bestN = 0;
   let names = [];
@@ -152,8 +154,11 @@ function latestEvidence(ctx, evdir, phase, p) {
   for (const n of names) {
     if (!n.startsWith(`${phase}-`) || !n.endsWith('.yaml')) continue;
     const f = `${evdir}/${n}`;
-    const target = fileLines(ctx, f).find((l) => l.startsWith('target:'));
+    const lines = fileLines(ctx, f);
+    const target = lines.find((l) => l.startsWith('target:'));
     if (target === undefined || !evidenceTargets(target).includes(p)) continue;
+    const field = (/** @type {string} */ key) => fieldOf(lines, key);
+    if (field('evidence_sha256') !== sectionValue(ctx, dir, 'freeze', 'evidence_sha256') || !workerEvidenceBound(ctx, dir, f, p, field)) continue;
     const s = n.slice(phase.length + 1, -'.yaml'.length);
     if (!/^[0-9]+$/.test(s)) continue;
     if (Number(s) > bestN) { bestN = Number(s); best = f; }
@@ -270,15 +275,15 @@ function recordEvidence(ctx, id, dir, topology, phase, result, stdin, quiet = fa
   if (phase === 'GREEN' || phase === 'REFACTOR') {
     for (const p of targets) {
       if (exemptedPath(plan, p) !== '' || kind(p) !== '') continue;
-      const red = latestEvidence(ctx, evdir, 'RED', p);
+      const red = latestEvidence(ctx, dir, 'RED', p);
       if (red === '') fail(`${phase} evidence rejected: no RED evidence for ${p} yet; record RED (the failing test, before the fix) first`);
       if (phase === 'GREEN') {
         const old = fieldOf(fileLines(ctx, red), 'scope_snapshot');
-        const sinceGreen = (/** @type {string} */ ph) => { const f = latestEvidence(ctx, evdir, ph, p); return f !== '' && implUnchangedSince(fieldOf(fileLines(ctx, f), 'scope_snapshot'), snapshot, mig, side); };
+        const sinceGreen = (/** @type {string} */ ph) => { const f = latestEvidence(ctx, dir, ph, p); return f !== '' && implUnchangedSince(fieldOf(fileLines(ctx, f), 'scope_snapshot'), snapshot, mig, side); };
         if (old !== '' && !greenAfterChange(old, snapshot, mig, side) && !sinceGreen('GREEN') && !sinceGreen('FIX')) {
           fail(`GREEN evidence rejected: no implementation file changed since the RED record for ${p}; make the fix, then record GREEN. Your own work: record RED before the fix next time. A change that someone else left in the tree before you started: save the file to scratch, put it back to the base content (git show <base>:<path>, or a failing stub for a new file; never delete a file), record RED, restore it, record GREEN, all in one turn (A198)${migNote === '' ? '' : `; a migration file is no implementation file here: ${migNote.trim()}`}`);
         }
-      } else if (latestEvidence(ctx, evdir, 'GREEN', p) === '' && latestEvidence(ctx, evdir, 'FIX', p) === '') fail(`REFACTOR evidence rejected: no GREEN evidence for ${p} yet`);
+      } else if (latestEvidence(ctx, dir, 'GREEN', p) === '' && latestEvidence(ctx, dir, 'FIX', p) === '') fail(`REFACTOR evidence rejected: no GREEN evidence for ${p} yet`);
     }
   }
   // #265 package B (A275): a run started with the measure=1 stamp (sealed in its ledger) must report the duration of the new tests with every GREEN that

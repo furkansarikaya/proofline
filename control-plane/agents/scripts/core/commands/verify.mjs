@@ -28,8 +28,7 @@ import { inKnowledgeScope } from '../scope.mjs';
 import { asciiLower, expandWords, pathMatches, scopeWords } from '../shellglob.mjs';
 import { taskType } from '../taskfile.mjs';
 import { codexSessionsDir } from '../codexsandbox.mjs';
-import { carriedEvidence, revisitedEvidence } from '../evidencecarry.mjs';
-import { acceptedPlanHashes } from '../siblingscope.mjs';
+import { workerEvidenceBound } from '../evidencecarry.mjs';
 import { stageProblems } from '../postdelivery.mjs';
 import { fsAt } from '../wirebytes.mjs';
 
@@ -530,10 +529,8 @@ export function checkTypeExemptions(ctx, dir, given) {
 function validEvidenceFile(ctx, id, dir, file, role, path, sessions = true) {
   const f = (/** @type {string} */ k) => fieldOf(fileLines(ctx, file), k);
   if (f('task_id') !== id) return false;
-  for (const k of ['task_sha256', 'evidence_sha256']) if (f(k) !== sectionValue(ctx, dir, 'freeze', k)) return false;
-  // A403: the plan the record was written under is the frozen one, or one an in-class sibling refreeze (sealed sibling-scope rows) led from to it; the added files need records of their own
-  if (revisitedEvidence(ctx, dir, file)) return false;
-  if (!acceptedPlanHashes(ctx, dir).has(f('plan_sha256')) && !carriedEvidence(ctx, dir, file, path)) return false;
+  if (f('evidence_sha256') !== sectionValue(ctx, dir, 'freeze', 'evidence_sha256')) return false;
+  if (!workerEvidenceBound(ctx, dir, file, path, f)) return false;
   const r = f('role');
   const canon = { full_lifecycle: 'lead', implementation_worker: 'implementer', independent_reviewer: 'reviewer', independent_qa: 'qa', independent_verifier: 'verifier' }[/** @type {'lead'} */ (r)] ?? r;
   if (canon !== role) return false;

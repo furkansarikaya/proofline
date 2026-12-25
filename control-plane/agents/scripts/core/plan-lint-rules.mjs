@@ -2,6 +2,10 @@
 const WS = '[ \\t\\n\\v\\f\\r]';
 export const RISK_PLAN_FLAGS = 'contract_change concurrency performance_critical';
 
+// Paths that require a ## Data section. Declarations alone do not imply persistence.
+export const DATA_PATH = /(^|\/)(migrations?|schema|db|database|prisma|sql)(\/|\.|$)|\.sql$/i;
+export const persistencePath = (path) => !/\.d\.[mc]?ts$/i.test(path) && DATA_PATH.test(path);
+
 /** `plan_risk_invalid PLAN`: the first `## Risk` line that is not a flag line or the rollback note. @param {string} text */
 export function planRiskProblem(text) {
   let inside = false; let rb = false;

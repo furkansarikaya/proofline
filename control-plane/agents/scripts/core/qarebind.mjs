@@ -202,7 +202,13 @@ export function rebindQaPlan(ctx, id) {
   if (at < 0) fail(`qa rebind refused (A392): QA_PLAN.md has no 'Plan sha256: <64 hex>' line; ${redo}`);
   const cited = lines[at].slice('Plan sha256: '.length, 'Plan sha256: '.length + 64);
   const now = hashFile(`${dir}/PLAN.md`);
-  if (cited === now) { ctx.out(`QA plan already bound to PLAN.md: ${id} (nothing to rebind)\n`); return null; }
+  if (cited === now) {
+    if (hashFile(`${dir}/TASK.md`) !== sectionValue(ctx, dir, 'freeze', 'task_sha256')) {
+      fail(`qa rebind refused (A392): the amendment changes TASK.md; the QA scenarios rest on it, so ${redo}`);
+    }
+    ctx.out(`QA plan already bound to PLAN.md: ${id} (nothing to rebind)\n`);
+    return null;
+  }
   // the row of the plan the QA plan was derived from (the one it was frozen with); the newest one wins when the same plan was frozen twice
   const row = ledgerRows(ctx, dir, 'qa-bind').filter((r) => r.detail.startsWith(`plan=${cited} `)).pop();
   if (row === undefined) fail(`qa rebind refused (A392): no qa-bind record for the plan the QA plan cites (${cited.slice(0, 12)}...): it was not frozen with this QA plan, or the run was frozen before A392; ${redo}`);
