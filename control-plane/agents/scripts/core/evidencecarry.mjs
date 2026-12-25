@@ -12,7 +12,7 @@ import { acceptedPlanHashes, siblingTestLine } from './siblingscope.mjs';
 import { dependenciesDeclaredInDiff } from './qarebind.mjs';
 import { testTitles } from './greenrun.mjs';
 import { fsAt } from './wirebytes.mjs';
-import { attributedPaths, criterionEdits, criterionId, criterionIds, namesCode, uncertainCitation } from './evidenceimpact.mjs';
+import { attributedPaths, criterionEdits, criterionId, criterionIds, htmlComment, namesCode, uncertainCitation } from './evidenceimpact.mjs';
 
 /** @typedef {import('./context.mjs').Context} Context */
 /** @typedef {import('./evidenceimpact.mjs').ContractEdit} ContractEdit */
@@ -93,6 +93,7 @@ const localSections = new Set(['Test review budget', 'Test exceptions', 'Sibling
 const trimEnd = (/** @type {string[]} */ lines) => lines.slice(0, lines.findLastIndex((line) => line.trim()) + 1);
 const elsewhere = (/** @type {PlanParts} */ plan, /** @type {string} */ section, /** @type {string} */ line) => [...plan.sections].some(([name, body]) => name !== section && body.includes(line));
 
+const testsLine = /^[-*][ \t]+(?:AC-\d+|regression):[ \t]*\S/i;
 const topLevelBullet = /^[-+*][ \t]+\S/;
 const dataLayout = /<!--|\||^\s*(?:(?:[-+*]\s+)?(?:#{1,6}(?:\s|$)|`{3,}|~{3,}|[<>]|\d+[.)]\s)|[-+*]\s+[-+*]\s|(?:={2,}|-{3,})\s*$)/;
 
@@ -167,10 +168,15 @@ function planImpacts(ctx, dir, before, after) {
       continue;
     }
     if (section !== 'Tests') return { reason: `PLAN.md ${section ? `## ${section}` : 'preamble'} changed` };
+    // A continuation, a subheading, a sentence or a lead-in can give a bullet its meaning, and moving a bullet below one changes no line of it.
+    if ([oldLines, newLines].some((body) => body.slice(1).some((line) => (line.trim() && !testsLine.test(line)) || /:\s*$/.test(line) || htmlComment(line)))) {
+      return { reason: 'PLAN.md ## Tests changed and holds more than one-line `AC-n:` and `regression:` bullets' };
+    }
     for (const line of lines) {
       if (!line.trim() || line === '## Tests') continue;
       const criterion = reTestBullet.exec(line)?.[0].match(/AC-\d+/i)?.[0];
       if (!criterion) return { reason: 'changed test bullet has no criterion' };
+      if (uncertainCitation(line)) return { reason: 'a criterion citation in a changed test bullet cannot be read' };
       for (const id of line.match(/AC-\d+/gi) ?? []) criteria.add(criterionId(id));
       bullets.push(line);
     }
@@ -332,8 +338,11 @@ function criterionReferences(documents, changed) {
       const lines = body.filter((line) => !/^visual_proof:/.test(line));
       const start = name === 'Acceptance criteria' ? /^\s*(?:(?:[-+*]|\d+[.)])\s*)?AC-\d+:/i : topLevelBullet;
       // Keep continuation lines with the criterion or bullet that owns them.
-      const entries = referenceGroups(lines, start).map((entry) => entry.replace(/\n[ \t]*/g, ' '));
-      if (entries.some(uncertainCitation)) return null;
+      const owned = referenceGroups(lines, start);
+      // A numbered list below a heading such as `## Exit criteria` is no citation, so headings are read on their own.
+      if (lines.some((line) => /^#/.test(line) && uncertainCitation(line))
+        || owned.some((entry) => uncertainCitation(entry.replace(/^#.*$/gm, '')))) return null;
+      const entries = owned.map((entry) => entry.replace(/\n[ \t]*/g, ' '));
       groups.push(...entries);
     }
   }
@@ -417,24 +426,33 @@ export function selectiveEvidence(ctx, dir, oldPlan) {
   const inventory = evidenceInventory(ctx, dir, mappings);
   if (!inventory) return reset('test inventory unavailable');
   const { records, eligible, folder, tests, helpers, knownTests } = inventory;
+  // A scope file the plan creates may be missing, so no path counts as unavailable here. A bullet may name shared test support (A492).
+  const testEdit = { section: 'PLAN.md ## Tests', lines: [...bullets], criteria };
+  const testImpact = !bullets.length ? { paths: new Set() } : attributedPaths(ctx, testEdit, [...new Set([...before.scope.keys(), ...after.scope.keys()])],
+    inventory.testFiles.keys(), knownTests.map(([path]) => path), new Set());
+  if (testImpact.reason) return reset(testImpact.reason);
   const textImpact = textEditImpacts(ctx, dir, before, after, textEdits, inventory);
   if (textImpact.reason) return reset(textImpact.reason);
   const { byPath, criteria: changedCriteria } = textImpact;
+  for (const path of testImpact.paths) if (!byPath.has(path)) byPath.set(path, 'named by a changed test bullet');
   const scopeCriteria = new Map(mappings.map(([path]) => {
     const entries = after.scope.get(path)?.filter((line) => /^ {4}criteria:/.test(line)) ?? [];
     const ids = entries.length === 1 ? /^ {4}criteria: \[(.*)\][ \t\r]*$/.exec(entries[0])?.[1] ?? '' : '';
     return [path, mappedCriteria(ids)];
   }));
+  // A Tests edit needs readable scope mappings as much as a criterion edit does.
+  const mapped = new Set([...scopeCriteria.values()].flat());
+  if ([...criteria].some((id) => !mapped.has(id))) return reset('criterion of a changed test bullet has no scope mapping');
   /** @type {string[]} */ let citing = [];
   if (changedCriteria.size) {
     const references = criterionReferences([before, after, planParts(originalTask), planParts(task)], changedCriteria);
     if (!references) return reset('a criterion citation cannot be read');
     bullets.push(...references);
     citing = references;
-    const mapped = new Set([...scopeCriteria.values()].flat());
     if ([...changedCriteria].some((id) => !mapped.has(id))) return reset('changed criterion has no scope mapping');
   }
   bullets.push(...textEdits.flatMap((edit) => edit.lines));
+  const touched = new Set([...changedCriteria, ...criteria]);
   const scopedHelpers = helpers.filter(([file]) => before.scope.has(file) || after.scope.has(file));
   /** @type {Array<[string, string, Array<[string, string]>]>} */
   const retained = [];
@@ -453,6 +471,10 @@ export function selectiveEvidence(ctx, dir, oldPlan) {
       reasons.set(path, 'named by an entry that cites a changed criterion');
       continue;
     }
+    if (criteria.size > 0 && !scopeCriteria.get(path)?.length) {
+      reasons.set(path, 'criterion test bullet changed and path has no criterion mapping');
+      continue;
+    }
     if (criterionIds(ids).some((id) => criteria.has(id))) {
       reasons.set(path, 'criterion test bullet changed');
       continue;
@@ -462,6 +484,18 @@ export function selectiveEvidence(ctx, dir, oldPlan) {
     const bound = (/** @type {EvidenceRecord} */ entry) => entry.field('task_id') === dir.split(/[\\/]/).at(-1)
       && entry.field('evidence_sha256') === sectionValue(ctx, dir, 'freeze', 'evidence_sha256');
     const candidates = records.filter((green) => boundGreen(ctx, dir, green) && eligible(green, path) && green.targets.includes(path));
+    // A later GREEN can add a test that an earlier one does not name, so every GREEN of the path is checked.
+    const affected = candidates.map((green) => {
+      const namedFiles = green.names.flatMap((name) => tests.get(name) ?? []);
+      if (namedFiles.some(([file]) => {
+        const mapping = scopeCriteria.get(file);
+        return byPath.has(file) || (touched.size > 0 && mapping !== undefined && (!mapping.length || mapping.some((id) => touched.has(id))));
+      })) return 'recorded test file is affected by a changed contract line';
+      const testNames = green.names.flatMap((name) => [name, name.split('.').at(-1)]);
+      return bullets.some((line) => testNames.some((name) => bulletMentionsTest(line, name))
+        || namedFiles.some(([file]) => testFileMention(line, file))) ? 'recorded test appears in a changed bullet' : '';
+    }).find(Boolean);
+    if (affected) { reasons.set(path, affected); continue; }
     for (const green of candidates) {
       if (!green.field('scope_snapshot').split(';').includes(`${path}=${hash}`)) {
         if (reasons.has(path)) reasons.set(path, 'product file differs from its GREEN snapshot');
@@ -478,20 +512,6 @@ export function selectiveEvidence(ctx, dir, oldPlan) {
         && entry.field('plan_sha256') === green.field('plan_sha256') && entry.field('role') === green.field('role'));
       if (!red) continue;
       const namedFiles = green.names.flatMap((name) => tests.get(name) ?? []);
-      if (namedFiles.some(([file]) => {
-        const mapped = scopeCriteria.get(file);
-        return byPath.has(file) || (changedCriteria.size > 0 && mapped !== undefined
-          && (!mapped.length || mapped.some((id) => changedCriteria.has(id))));
-      })) {
-        reasons.set(path, 'recorded test file is affected by a changed contract line');
-        continue;
-      }
-      const testNames = green.names.flatMap((name) => [name, name.split('.').at(-1)]);
-      if (bullets.some((line) => testNames.some((name) => bulletMentionsTest(line, name))
-        || namedFiles.some(([file]) => testFileMention(line, file)))) {
-        if (reasons.has(path)) reasons.set(path, 'recorded test appears in a changed bullet');
-        continue;
-      }
       const timestamp = green.field('timestamp');
       const witnesses = records.filter((record) => boundGreen(ctx, dir, record)
         && record.field('role') === green.field('role') && record.field('timestamp') >= timestamp

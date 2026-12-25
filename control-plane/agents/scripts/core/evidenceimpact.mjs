@@ -1,5 +1,6 @@
 // @ts-check
-// A500: attribute both sides of a contract edit. An unrecognized edit has no path-level proof.
+// A500: attribute both sides of a contract edit. Every changed line must name its target as `path` or `path:symbol`;
+// an unrecognized edit has no path-level proof. The word and name rules below only add paths to the reset.
 import { fileText } from './records.mjs';
 import { persistencePath } from './plan-lint-rules.mjs';
 import { asciiLower, asciiUpper } from './shellglob.mjs';
@@ -16,9 +17,31 @@ const plainNumber = /^[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?$/;
 const planBullet = /^([-*][ \t]+(AC-\d+):)[ \t]*\S/i;
 // An indented criterion belongs to the one above it, so it is no criterion of its own here.
 const taskBullet = /^((?:(?:[-*]|\d+\.)[ \t]*)?(AC-\d+):)[ \t]*\S/i;
-// `AC-1..AC-3`, `AC-1 to 3`, `AC-1, 2` and `AC 1` cite criteria that criterionIds does not list.
-export const uncertainCitation = (/** @type {string} */ text) =>
-  /\bAC-\d+[ \t]*(?:(?:\.{2,}|[-~]|[^\x00-\x7f]+|(?:to|through|until)\b)[ \t]*(?:AC-)?\d|(?:[/,&+]|(?:and|or)\b)[ \t]*\d)|\bAC[ _]?\d/i.test(text);
+// `AC-1..AC-3`, `AC-1 to 3`, `AC-1, 2`, `AC 1`, `ACs 1-2`, `AC no. 1` and `criteria 1 and 2` cite criteria that criterionIds does not list.
+const citationShorthand = new RegExp([
+  /\bAC-\d+[ \t]*(?:\.{2,}|[-~]|[^\x00-\x7f]+|(?:to|through|thru|until|till|up to|ile)\b)[ \t]*(?:AC-)?\d/,
+  /\bAC-\d+[ \t]*(?:[/,;&+]|(?:and|or|plus)\b)[ \t]*-?\d/,
+  /\bAC-\d+[a-z_]/,
+  /\bAC(?:\d|s-?\d|s?(?:[^a-z\d-]|-(?!\d))[^a-z\d]{0,4}\d)/,
+  /\b(?:ACs?|crit(?:eria|erion)?)(?![a-z])[^a-z\d]{0,4}(?:(?:nos?|numbers?)\b[^a-z\d]{0,4})?(?<!AC-)\d/,
+].map((part) => part.source).join('|'), 'i');
+const unmarked = (/** @type {string} */ text) => text.replace(/[`*_()[\]"']/g, ' ');
+
+/** Does the text cite a criterion that criterionIds does not list? Two ids in one statement that a plain list does not join
+ * can be the ends of a range in any wording. A list item, a table cell, `: `, `;` or a full stop ends a statement. @param {string} text */
+export function uncertainCitation(text) {
+  const joined = text.replace(/\n[ \t]*/g, ' ');
+  if (citationShorthand.test(joined) || citationShorthand.test(unmarked(joined))) return true;
+  const statements = unmarked(text.replace(/\n[ \t]*(?=(?:[-+*]|\d+[.)])[ \t]|\|)/g, '|').replace(/\n[ \t]*/g, ' '))
+    .split(/[|;]|:[ \t]|(?<!\.)\.(?:[ \t]|$)/);
+  return statements.some((statement) => {
+    const ids = criterionIds(statement);
+    return statement.split(/\bAC-\d+\b/i).slice(1, -1).some((gap, i) => ids[i] !== ids[i + 1] && !/^[\s,/&+]*(?:(?:and|or)\b[\s,/&+]*)*$/i.test(gap));
+  });
+}
+
+// The text of a comment is no contract, and a comment can span bullets.
+export const htmlComment = (/** @type {string} */ line) => /<!--|-->/.test(line);
 
 /** @param {string[]} before @param {string[]} after @param {boolean} [task] @returns {EditResult} */
 export function criterionEdits(before, after, task = false) {
@@ -30,6 +53,7 @@ export function criterionEdits(before, after, task = false) {
   if (task && (start < 0 || before.filter((line) => /^## Acceptance criteria[ \t\r]*$/.test(line)).length !== 1)) return failure;
   const sectionEnd = before.findIndex((line, i) => i > start && line.startsWith('## '));
   const end = sectionEnd < 0 ? before.length : sectionEnd;
+  if ([before, after].some((body) => body.slice(start + 1, end).some(htmlComment))) return { reason: `${section} has an HTML comment` };
   const bullets = before.slice(start + 1, end).filter((line) => line.trim());
   const ids = bullets.flatMap((line) => {
     const match = pattern.exec(line);
@@ -81,8 +105,8 @@ function wordForms(word) {
 }
 
 const sameWord = (/** @type {string} */ a, /** @type {string} */ b) => wordForms(a).some((form) => wordForms(b).includes(form));
-/** Joined names such as `orderservice` hold the word without a separator. @param {string} name @param {string} word */
-const holdsWord = (name, word) => sameWord(name, word) || (!/^(?:test|spec)s?$/.test(name)
+/** Joined names such as `orderservice` hold the word without a separator, and `error404` holds the number 404. @param {string} name @param {string} word */
+const holdsWord = (name, word) => sameWord(name, word) || (/^\d+$/.test(word) && name.split(/\D+/).includes(word)) || (!/^(?:test|spec)s?$/.test(name)
   && wordForms(name).some((a) => wordForms(word).some((b) => (b.length > 3 && a.includes(b)) || (a.length > 3 && b.includes(a)))));
 
 const normalName = (/** @type {string} */ name) => asciiLower(name).replace(/[^a-z0-9]/g, '');
@@ -139,9 +163,13 @@ function mentions(line, data) {
   const firstWord = words.find((word) => /[A-Za-z]/.test(word));
   const tokens = new Set(spans.map((span) => span[1].trim()));
   const plain = [];
+  // Literals need no file, but a file can carry one in its name.
+  const literals = [];
   for (const word of words) {
-    if (plainNumber.test(word)) continue;
-    if (!data && /^(?:HTTP|JSON|null|true|false)$/.test(word)) continue;
+    if (plainNumber.test(word) || (!data && /^(?:HTTP|JSON|null|true|false)$/.test(word))) {
+      literals.push(word);
+      continue;
+    }
     if (data && dataVocabulary.words.has(asciiLower(word))) {
       plain.push(word);
       continue;
@@ -154,17 +182,38 @@ function mentions(line, data) {
       plain.push(word);
     }
   }
-  return { tokens, plain };
+  return { tokens, plain, literals };
 }
+
+/** Splits `name` or `name:symbol`; `path` is the name as a repository-relative path. @param {string} token */
+function codeReference(token) {
+  const [name, symbol, extra] = token.split(':');
+  if (extra !== undefined || !name || (symbol !== undefined && !/^[A-Za-z_$][\w$]*(?:\.[\w$]+)*$/.test(symbol))) return null;
+  return { name, symbol, path: name.replace(/^\.[/\\]/, '').replaceAll('\\', '/') };
+}
+
+/** The files a line names in full, as `path` or `path:symbol`. A basename, a stem, a symbol, a prose word or a double-quoted text
+ * names none; a root file without an extension reads like a word, so it counts only as `./name`. @param {string} line @param {string[]} paths @returns {string[]} */
+export function namedPaths(line, paths) {
+  const text = line.replace(/"[^"]*"/g, '"');
+  const tokens = [...text.matchAll(/`+([^`]+)`+/g)].map((span) => span[1].trim());
+  // Only ASCII blanks split: run text is latin1, where a byte of a non-ASCII letter can look like a space.
+  for (const word of text.replace(/`+[^`]+`+/g, '`').split(/[ \t\r]+/)) tokens.push(word.replace(/^['(]+|['),.;:!?]+$/g, ''));
+  const named = new Set(tokens.flatMap((token) => {
+    const reference = codeReference(token);
+    return reference && /[./\\]/.test(reference.name) ? [reference.path] : [];
+  }));
+  return paths.filter((path) => named.has(path));
+}
+
+export const noReference = (/** @type {string} */ section) => `${section} changed on a line that names no scope or test file as \`path\` or \`path:symbol\``;
 
 /** @param {Context} ctx @param {string} token @param {string[]} paths */
 function resolveToken(ctx, token, paths) {
-  const [name, symbol, extra] = token.split(':');
-  if (extra !== undefined || !name || (symbol !== undefined && !/^[A-Za-z_$][\w$]*(?:\.[\w$]+)*$/.test(symbol))) return [];
-  if (/[/\\]/.test(name)) {
-    const path = name.replace(/^\.[/\\]/, '').replaceAll('\\', '/');
-    return paths.filter((file) => file === path);
-  }
+  const reference = codeReference(token);
+  if (!reference) return [];
+  const { name, symbol } = reference;
+  if (/[/\\]/.test(name)) return paths.filter((file) => file === reference.path);
   const matches = paths.filter((file) => file === name || basename(file) === name || stem(file) === name);
   if (symbol !== undefined) return matches;
   if (!/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(name)) return matches;
@@ -175,6 +224,22 @@ function resolveToken(ctx, token, paths) {
   return paths.filter((file) => matches.includes(file) || identifier.test(fileText(ctx, fsAt(ctx.root, file)) ?? ''));
 }
 
+/** Does `name:symbol` name a symbol that none of the matched files holds? Each part of a dotted symbol must stand in the file. @param {Context} ctx @param {string} token @param {string[]} matches */
+function symbolMissing(ctx, token, matches) {
+  const symbol = codeReference(token)?.symbol;
+  return symbol !== undefined && !matches.some((path) => {
+    const names = new Set((fileText(ctx, fsAt(ctx.root, path)) ?? '').replace(/\0/g, '').match(/[\w$]+/g));
+    return symbol.split('.').every((part) => names.has(part));
+  });
+}
+
+/** A Tests bullet without its quoted test titles and its `test_kind`, and the names in those titles, which need not exist yet. @param {string} line */
+function testMentions(line) {
+  const titles = [...line.matchAll(/"([^"]*)"/g)].map((title) => title[1].replace(/[^\w$\s./\\:+-]/g, ' '));
+  const refs = mentions(line.replace(/"[^"]*"/g, ' ').replace(/\(test_kind:[ \t]*(?:unit|integration|e2e)[ \t]*\)/g, ' '), false);
+  return refs && { ...refs, titles: mentions(titles.join(' '), false) };
+}
+
 // Folders that hold every file of a project say nothing about one of them.
 const rootFolders = new Set(['src', 'lib', 'app', 'test', 'tests']);
 
@@ -182,9 +247,12 @@ const rootFolders = new Set(['src', 'lib', 'app', 'test', 'tests']);
  * @param {Iterable<string>} testFiles @param {string[]} knownTests test files that declare or prove a scope path @param {Set<string>} unavailable */
 export function attributedPaths(ctx, { lines, section }, scope, testFiles, knownTests, unavailable) {
   const data = section === 'PLAN.md ## Data';
+  const tests = section === 'PLAN.md ## Tests';
   const paths = [...new Set([...scope, ...testFiles])];
   const persistence = new Set(data ? scope.filter((path) => persistencePath(path) || migrationFile(ctx, path)) : []);
   const affected = new Set(persistence);
+  const named = lines.map((line) => namedPaths(line, paths));
+  if (named.some((targets) => !targets.length)) return { reason: noReference(section) };
   const failure = { reason: `${section} changed on a line that cannot be attributed safely` };
   if (data && !persistence.size) return failure;
   if (data) {
@@ -199,22 +267,32 @@ export function attributedPaths(ctx, { lines, section }, scope, testFiles, known
     .filter((folder) => !rootFolders.has(asciiLower(folder))).flatMap(wordParts)]));
   // A name with non-ASCII letters cannot be compared with the ASCII words of a line.
   for (const path of paths) if (/[^\x00-\x7f]/.test(stem(path))) affected.add(path);
+  for (const path of named.flat()) affected.add(path);
   for (const line of lines) {
     // Run text is stored in latin1 byte strings. Treat all non-ASCII bytes in Data as uncertain.
     if (data && /[^\x09\x0d\x20-\x7e]/.test(line)) return failure;
-    const refs = mentions(line, data);
+    const bullet = tests ? testMentions(line) : null;
+    const refs = tests ? bullet : mentions(line, data);
     if (!refs) return failure;
     const explicit = new Set();
     for (const token of refs.tokens) {
       const matches = resolveToken(ctx, token, paths);
       if (!matches.length || matches.some((path) => unavailable.has(path))) return { reason: `${section} changed with an unresolved code reference` };
-      for (const path of matches) explicit.add(path);
+      if (symbolMissing(ctx, token, matches)) return { reason: `${section} changed with a symbol that its file does not hold (${token})` };
+      for (const path of matches) { explicit.add(path); affected.add(path); }
       // The strict match above shows that the name is known. Every file that uses it in any spelling is reset.
       const names = tokenNames(token, paths, data);
       for (const path of paths) if (names.some((name) => holdsName(ctx, path, name, true))) affected.add(path);
     }
+    for (const token of bullet?.titles?.tokens ?? []) {
+      for (const path of resolveToken(ctx, token, paths)) affected.add(path);
+      for (const path of paths) if (tokenNames(token, paths).some((name) => holdsName(ctx, path, name, true))) affected.add(path);
+    }
     const resolvedWords = new Set();
-    const words = new Set([...wordParts(refs.plain.join(' ')), ...wordParts([...refs.tokens].join(' '))]);
+    // A Tests bullet names a test file, whose folder and `test` suffix every other test file shares: its full paths are no words.
+    const spoken = [refs, ...(bullet?.titles ? [bullet.titles] : [])].flatMap((text) => [...text.plain, ...text.tokens, ...text.literals])
+      .filter((word) => !tests || !namedPaths(word, paths).length);
+    const words = new Set(wordParts(spoken.join(' ')).filter((word) => !tests || !/^(?:test|spec)s?$/.test(word)));
     for (const [path, parts] of nameParts) {
       for (const part of parts) {
         for (const word of words) {
@@ -226,6 +304,8 @@ export function attributedPaths(ctx, { lines, section }, scope, testFiles, known
     for (const [path, parts] of folderParts) {
       if (parts.some((part) => [...words].some((word) => holdsWord(part, word)))) affected.add(path);
     }
+    // Test files share ordinary words, so the prose of a Tests bullet is compared with file and folder names only.
+    if (tests) continue;
     const plain = refs.plain.map((word) => asciiLower(word));
     const lookups = plain.flatMap((word) => word.split('-')).filter((word) => !wordForms(word).some((form) => commonWords.has(form) || (data && dataVocabulary.words.has(form))));
     // Two adjacent words can be one identifier: "order total" and `orderTotal`.
@@ -234,11 +314,6 @@ export function attributedPaths(ctx, { lines, section }, scope, testFiles, known
     for (const path of evidenceFiles) if (names.some((name) => holdsName(ctx, path, name, data))) affected.add(path);
     if (data && (!allowedDataWords(refs.plain, resolvedWords)
       || (!dataVocabulary.storage.test(refs.plain.join(' ')) && ![...explicit].some((path) => persistence.has(path))))) return failure;
-    // Without a named table, column or file nothing says which readers the edit reaches. A storage word alone names none.
-    if (data && ![...explicit].some((path) => evidenceFiles.includes(path)) && !plain.flatMap((word) => word.split('-')).some((word) =>
-      !wordForms(word).some((form) => dataVocabulary.words.has(form))
-      && evidenceFiles.some((path) => nameParts.get(path)?.some((part) => sameWord(part, word))))) return { reason: `${section} changed on a line that names no storage target` };
-    for (const path of explicit) affected.add(path);
   }
   return { paths: affected };
 }

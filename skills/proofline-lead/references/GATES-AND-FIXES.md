@@ -48,7 +48,7 @@ re-run it on a weaker model (D7).
    commands` do not cover an AC) -> `next` prints `amend PLAN.md ## Verification commands` instead of a fix
    round: write `amendments/<NNN>.md`, edit PLAN.md (the lead owns both; `amend` works from CODE_DONE only),
    `agent.sh refreeze <ID> <AMENDMENT>`. A plan test name that still has no duration after GREEN is re-recorded with the project test command (`handoff IMPLEMENTED` says the plan wording is probably wrong) has the same remedy, also from IMPLEMENTING (the `amend` command is CODE_DONE only; the `GREEN rerun` applies only after a REVIEW_TESTS failure): put the real quoted test title before the dash. (A358: at `handoff IMPLEMENTED` the control plane runs the plan-listed Verification commands itself and records the durations under the plan's test names; you re-record GREEN by hand only when a plan test still has no duration after that, and a listed command that fails is a normal fix.) A `scope` approval is needed only if the amendment adds scope
-   paths. Attributable storage and single-criterion edits can retain unrelated RED/GREEN. Uncertain changes reset all records (A500).
+   paths. Attributable storage and single-criterion edits can retain unrelated RED/GREEN when every changed line names its target as `path` or `path:symbol`. Uncertain changes reset all records (A500).
    Use refreeze's evidence report to send the implementer only paths that need fresh RED/GREEN. Run
    `handoff <ID> IMPLEMENTED` and follow `next` for gates still due (A492). A commands-only amendment on a non-exempt path has no honest RED: complete `## Verification
    commands` before freeze. If the verifier merely failed to cite a configured or planned command (A107

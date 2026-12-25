@@ -1,7 +1,21 @@
 // @ts-check
+import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { A, accepted, approveAsUser, buildState, newRepo, refused, scaffold, tsha, wclose, wopen } from '../lib/harness.mjs';
+
+/** Every record is reset, and not only because a changed line lacks a reference: a guard tested with this must do its own work. @param {string} output @param {string} reason */
+export function resetAll(output, reason) {
+  assert.doesNotMatch(output, /  keep:/, reason);
+  assert.match(output, /refreeze: 0 scope path\(s\) keep RED\/GREEN/, reason);
+  assert.doesNotMatch(output, /names no scope or test file/, reason);
+}
+
+/** Every record is reset because a changed line of the section names no file. @param {string} output @param {string} section @param {string} reason */
+export function resetUnnamed(output, section, reason) {
+  assert.doesNotMatch(output, /  keep:/, reason);
+  assert.ok(output.includes(`${section} changed on a line that names no scope or test file as \`path\` or \`path:symbol\``), `${reason}\n${output}`);
+}
 
 const RUN = '.agents/runs/LC';
 const read = (/** @type {string} */ d, /** @type {string} */ f) => readFileSync(path.join(d, RUN, f), 'utf8');
@@ -19,7 +33,7 @@ export function twoPathEvidenceRun(attribution = false, options = {}) {
     mkdirSync(path.dirname(path.join(root, first)), { recursive: true });
     mkdirSync(path.dirname(path.join(root, second)), { recursive: true });
     writeFileSync(path.join(root, first), (options.firstText ?? '') + 'export const OrderTable = {};\n');
-    writeFileSync(path.join(root, second), (options.secondText ?? '') + 'export const prepareOrder = () => {};\n');
+    writeFileSync(path.join(root, second), (options.secondText ?? '') + 'export const prepareBatch = () => {};\n');
   }
   writeFileSync(path.join(root, 'second.js'), '// initial implementation\n');
   mkdirSync(path.join(root, 'tests'));
@@ -29,6 +43,8 @@ export function twoPathEvidenceRun(attribution = false, options = {}) {
   const d = scaffold({ dir: root, cls: 'STANDARD', autonomy: 'supervised', testCrit: 'AC-2', taskExtra: options.taskExtra ?? '- AC-2: second behavior',
     planExtra: '\n## Verification commands\n- `npm test`' });
   const file = (/** @type {string} */ dir, /** @type {string} */ name) => path.join(dir, RUN, name);
+  // A500: a changed criterion line keeps unrelated records only when it names its file.
+  if (attribution) writeFileSync(file(d, 'TASK.md'), read(d, 'TASK.md').replace('lookup behavior', `lookup behavior in ${first}`));
   const base = read(d, 'PLAN.md').replace('  - path: impl.txt\n    criteria: [AC-1]', `  - path: ${first}\n    criteria: ${attribution ? '[AC-1, AC-2]' : '[AC-1]'}`).replace('  - path: impl_test.txt', [
     `  - path: ${second}`, '    criteria: [AC-2]',
     `  - path: ${firstTest}`, '    criteria: [AC-1]',
@@ -36,7 +52,7 @@ export function twoPathEvidenceRun(attribution = false, options = {}) {
     '  - path: tests/common.js', '    criteria: [AC-2]',
     '  - path: impl_test.txt',
   ].join('\n')).replace('## Verification commands', attribution
-    ? '## Behavior\n- AC-1: returns the original result\n- AC-2: completes the calculation\n\n## Data\ndestructive: no\n- Add a nullable column to the model table.\n\n## Verification commands'
+    ? `## Behavior\n- AC-1: ${first} returns the original result\n- AC-2: ${second} completes the calculation\n\n## Data\ndestructive: no\n- Add a nullable column to the model table in ${first}.\n\n## Verification commands`
     : '## Behavior\n- AC-1: returns the original result\n\n## Verification commands');
   const old = options.plan?.(base) ?? base;
   writeFileSync(file(d, 'PLAN.md'), old);

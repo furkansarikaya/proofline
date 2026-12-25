@@ -369,13 +369,13 @@ test('A492: test bullet and test-file scope changes reset the affected paths', (
   const run = twoPathEvidenceRun();
   const { old } = run;
   expectPlanResets(run, [
-    [old + '\n## Tests\n- AC-2: exercises another result\n', 'impl.txt', 'second.js'],
+    [old + '\n## Tests\n- AC-2: `tests/second.test.js` exercises another result\n', 'impl.txt', 'second.js'],
     [old + '\n## Tests\n- AC-2: `tests/OrderTests.cs`\n', '', 'impl.txt'],
-    [old + '\n## Tests\n- AC-2: "Billing.OrderTests.Total_is_rounded"\n', '', 'impl.txt'],
+    [old + '\n## Tests\n- AC-2: `second.js` "Billing.OrderTests.Total_is_rounded"\n', '', 'impl.txt'],
     [old.replace('  - path: tests/OrderTests.cs\n    criteria: [AC-1]', '  - path: tests/OrderTests.cs\n    criteria: [AC-2]'), 'second.js', 'impl.txt'],
     ...['OrderTests.Total_is_rounded', 'Total_is_rounded', 'OrderTests'].map((name) =>
-      [old + `\n## Tests\n- AC-2: "${name}"\n`, '', 'impl.txt']),
-    [old + '\n## Tests\n- AC-2: also exercises AC-1\n', '', 'impl.txt'],
+      [old + `\n## Tests\n- AC-2: \`second.js\` "${name}"\n`, '', 'impl.txt']),
+    [old + '\n## Tests\n- AC-2: `second.js` also exercises AC-1\n', '', 'impl.txt'],
   ]);
 });
 
@@ -397,9 +397,9 @@ test('A500: storage and criterion amendments keep unrelated evidence', () => {
   const task = read(d, 'TASK.md').replace('lookup behavior', 'revised lookup behavior');
   for (const [plan, taskText, reason] of [
     [old.replace('nullable column', 'nullable index'), '', 'PLAN.md ## Data'],
-    [behavior, '', 'AC-1'],
-    [behavior, task, 'AC-1'],
-    [old, task, 'AC-1'],
+    [behavior, '', 'PLAN.md ## Behavior'],
+    [behavior, task, 'TASK.md ## Acceptance criteria'],
+    [old, task, 'TASK.md ## Acceptance criteria'],
   ]) {
     const dir = copyOf(d);
     if (taskText) writeFileSync(file(dir, 'TASK.md'), taskText);
@@ -411,24 +411,26 @@ test('A500: storage and criterion amendments keep unrelated evidence', () => {
     refused(evidence, 'the path covering AC-1 and AC-2 needs new evidence', /missing valid RED\+GREEN.*db\/model\.js/);
     assert.doesNotMatch(evidence.text, /for:.*OrderProcessor\.js/);
   }
+  assert.match(amend(copyOf(d), old.replace('completes the calculation', 'completes the revised calculation')),
+    /ask again: db\/model\.js \(criterion changed \(AC-2\)/, 'a path mapped to the changed criterion is reset although the line names another file');
 });
 
 test('A500: uncertain behaviour, moved or renamed criteria, and a changed helper reset every path', () => {
   const { d, old, amend, file } = twoPathEvidenceRun(true);
-  const data = (line) => old.replace('- Add a nullable column to the model table.', line);
+  const data = (line) => old.replace('- Add a nullable column to the model table in db/model.js.', line);
   const behavior = old.replace('returns the original result', 'returns the revised result');
   for (const [label, plan, change, reason] of [
     ['named non-persistence file', data('- Add a nullable column in `OrderProcessor.js`.'), '', 'affects this path'],
-    ['named non-persistence identifier', data('- Add a nullable column beside prepareOrder.'), '', 'affects this path'],
-    ['unnamed behaviour obligation', data('- A nullable column must block empty values.'), '', 'cannot be attributed safely'],
-    ['unresolved file', data('- Add a nullable column in OtherProcessor.js.'), '', 'unresolved code reference'],
-    ['outside-scope relative path with a matching basename', data('- Add a nullable column in `./model.js`.'), '', 'unresolved code reference'],
-    ['plural scope stem component', data('- Add a nullable column in the processors.'), '', 'affects this path'],
-    ['non-ASCII prose', data('- Add a nullable column named café.'), '', 'cannot be attributed safely'],
+    ['named non-persistence identifier', data('- Add a nullable column in db/model.js beside prepareBatch.'), '', 'affects this path'],
+    ['unnamed behaviour obligation', data('- A nullable column in db/model.js must block empty values.'), '', 'cannot be attributed safely'],
+    ['unresolved file', data('- Add a nullable column in db/model.js and OtherProcessor.js.'), '', 'unresolved code reference'],
+    ['outside-scope relative path with a matching basename', data('- Add a nullable column in db/model.js and `./model.js`.'), '', 'unresolved code reference'],
+    ['plural scope stem component', data('- Add a nullable column in db/model.js and the processors.'), '', 'affects this path'],
+    ['non-ASCII prose', data('- Add a nullable column in db/model.js named café.'), '', 'cannot be attributed safely'],
     ['changed scoped helper', behavior, 'tests/common.js', 'scoped helper bytes'],
     ['changed unscoped helper', behavior, 'tests/unscoped-helper.js', 'test-side files outside the scope changed'],
     ['moved bullet', old.replace(/(- AC-1:.*)\n(- AC-2:.*)/, '$2\n$1'), '', 'moved or was renamed'],
-    ['renamed bullet', old.replace('- AC-1: returns the original result', '- AC-2: returns the original result'), '', 'moved or was renamed'],
+    ['renamed bullet', old.replace('- AC-1: db/model.js returns', '- AC-2: db/model.js returns'), '', 'moved or was renamed'],
     ['changed TASK.md line outside criteria', old, 'TASK.md', 'TASK.md ## Acceptance criteria'],
   ]) {
     const dir = copyOf(d);
@@ -454,7 +456,7 @@ test('A500: changing only TASK.md needs the sealed record digest and revisiting 
   writeFileSync(file(d, 'TASK.md'), task);
   const returned = amend(d, old, '002.md');
   assert.match(returned, /keep: OrderProcessor\.js/);
-  assert.match(returned, /ask again: db\/model\.js.*AC-1/);
+  assert.match(returned, /ask again: db\/model\.js \(TASK\.md ## Acceptance criteria/);
 });
 
 test('A492: scope additions preserve evidence and invalid records stay reset', () => {

@@ -10,14 +10,14 @@ import { carriedEvidence, workerEvidenceBound } from '../../control-plane/agents
 import { ledgerAppend } from '../../control-plane/agents/scripts/core/lock.mjs';
 import { fieldOf, ledgerRows, sectionValue, textLines } from '../../control-plane/agents/scripts/core/records.mjs';
 import { A, accepted, copyOf, refused, useCoreRun } from '../lib/harness.mjs';
-import { twoPathEvidenceRun } from './evidence-carry-fixture.mjs';
+import { resetAll, twoPathEvidenceRun } from './evidence-carry-fixture.mjs';
 
 useCoreRun(runCore);
 
-const data = '- Add a nullable column to the model table.';
-const behavior = '- AC-1: returns the original result';
-const otherBehavior = '- AC-2: completes the calculation';
-const reviseBehavior = (/** @type {string} */ plan) => plan.replace(behavior, '- AC-1: returns the revised result');
+const data = '- Add a nullable column to the model table in db/model.js.';
+const behavior = '- AC-1: db/model.js returns the original result';
+const otherBehavior = '- AC-2: OrderProcessor.js completes the calculation';
+const reviseBehavior = (/** @type {string} */ plan) => plan.replace(behavior, '- AC-1: db/model.js returns the revised result');
 const read = (/** @type {string} */ file) => readFileSync(file, 'utf8');
 
 /** @param {string} root */
@@ -26,29 +26,27 @@ function context(root) {
   return new Context({ env: { PATH: process.env.PATH ?? '', LC_ALL: 'C' }, cwd: root, scriptPath, stdout: { write() {} }, stderr: { write() {} } }, scriptPath);
 }
 
-/** @param {string} output @param {string} reason */
-function resetAll(output, reason) {
-  assert.doesNotMatch(output, /  keep:/, reason);
-  assert.match(output, /refreeze: 0 scope path\(s\) keep RED\/GREEN/);
-}
-
 test('A500: Data prose that can change behaviour resets all evidence', () => {
   const { d, old, amend } = twoPathEvidenceRun(true);
   for (const line of [
-    '- Rows of the model table with a null total column are skipped by the export.',
-    '- Add a model column that holds the net amount rounded down.',
-    '- Add a model column that stores paid for an empty total.',
-    '- A null model column fails the purchase.',
-    '- Create a model integer.',
-  ]) resetAll(amend(copyOf(d), old.replace(data, line)), line);
+    '- Rows of the model table in db/model.js with a null total column are skipped by the export.',
+    '- Add a model column in db/model.js that holds the net amount rounded down.',
+    '- Add a model column in db/model.js that stores paid for an empty total.',
+    '- A null model column in db/model.js fails the purchase.',
+    '- Create a model integer in OrderProcessor.js.',
+  ]) {
+    const output = amend(copyOf(d), old.replace(data, line));
+    resetAll(output, line);
+    assert.match(output, /cannot be attributed safely/, line);
+  }
 });
 
 test('A500: moved Data lines and contract edits shared with another section reset all', () => {
   const { d, old, amend } = twoPathEvidenceRun(true, {
-    plan: (plan) => plan.replace(data, data + '\n- Create a table.').replace('## Data', '## Architecture appendix\n- Add a nullable index to the model table.\n\n## Data'),
+    plan: (plan) => plan.replace(data, data + '\n- Create a table.').replace('## Data', '## Architecture appendix\n- Add a nullable index to the model table in db/model.js.\n\n## Data'),
   });
-  resetAll(amend(copyOf(d), old.replace(data + '\n- Create a table.', '- Create a table.\n- Drop a nullable constraint from the model table.')), 'move one Data line during a storage edit');
-  resetAll(amend(copyOf(d), old.replace(data, '- Add a nullable index to the model table.')), 'the changed Data line also occurs in Architecture');
+  resetAll(amend(copyOf(d), old.replace(data + '\n- Create a table.', '- Create a table.\n- Drop a nullable constraint from the model table in db/model.js.')), 'move one Data line during a storage edit');
+  resetAll(amend(copyOf(d), old.replace(data, '- Add a nullable index to the model table in db/model.js.')), 'the changed Data line also occurs in Architecture');
   resetAll(amend(copyOf(d), reviseBehavior(old).replace('criteria: [AC-1, AC-2]', 'criteria: [AC-2, AC-1]')), 'scope row changed alongside Behavior');
   resetAll(amend(copyOf(d), reviseBehavior(old).replace('\n## Data', '\n\n## Data')), 'layout changed alongside Behavior');
 });
@@ -59,7 +57,7 @@ test('A500: changed criteria absent from scope or encoded as a range reset all',
       .replace(/^ {4}criteria: \[AC-1\]$/gm, '    criteria: [AC-2]') + '\n## Tests\n- AC-1: exercises lookup\n',
   });
   resetAll(amend(copyOf(d), reviseBehavior(old)), 'unmapped Behavior criterion');
-  resetAll(amend(copyOf(d), old.replace(data, '- Add a nullable index to the model table (AC-1).')), 'unmapped Data criterion');
+  resetAll(amend(copyOf(d), old.replace(data, '- Add a nullable index to the model table in db/model.js (AC-1).')), 'unmapped Data criterion');
   writeFileSync(file(d, 'TASK.md'), read(file(d, 'TASK.md')).replace('lookup behavior', 'revised lookup behavior'));
   resetAll(amend(d, old), 'unmapped TASK.md criterion');
 
@@ -75,7 +73,7 @@ test('A500: test bullets citing affected criteria invalidate the recorded test n
       plan: (plan) => plan + '\n## Tests\n- AC-1: exercises\n  ' + testReference + '\n',
     });
     resetAll(amend(copyOf(d), reviseBehavior(old)), testReference);
-    resetAll(amend(copyOf(d), old.replace(data, '- Add a nullable index to the model table (AC-1).')), 'Data adds AC-1');
+    resetAll(amend(copyOf(d), old.replace(data, '- Add a nullable index to the model table in db/model.js (AC-1).')), 'Data adds AC-1');
     writeFileSync(file(d, 'TASK.md'), read(file(d, 'TASK.md')).replace('lookup behavior', 'revised lookup behavior'));
     resetAll(amend(d, old), 'TASK.md changes AC-1');
   }
@@ -86,7 +84,7 @@ test('A500: PLAN and TASK criteria follow unchanged transitive references', () =
   const planChain = twoPathEvidenceRun(true, {
     plan: (plan) => mapMiddle(plan).replace(otherBehavior, otherBehavior + ' with the AC-3 result\n- AC-3: completes with the AC-1 result'),
   });
-  resetAll(planChain.amend(copyOf(planChain.d), planChain.old.replace(data, '- Add a nullable index to the model table (AC-2).')), 'Data names an affected criterion');
+  resetAll(planChain.amend(copyOf(planChain.d), planChain.old.replace(data, '- Add a nullable index to the model table in db/model.js (AC-2).')), 'Data names an affected criterion');
   resetAll(planChain.amend(planChain.d, reviseBehavior(planChain.old)), 'unchanged PLAN criteria cite AC-1 through AC-3');
 
   const { d, old, amend, file } = twoPathEvidenceRun(true, {
@@ -108,26 +106,28 @@ test('A500: unchanged references in Tests and Data extend the criterion reset', 
 
 test('A500: scope names match singular prose', () => {
   const plural = twoPathEvidenceRun(true, { second: 'orders.js' });
-  resetAll(plural.amend(plural.d, plural.old.replace(data, '- Add a nullable index to the order table.')), 'order matches orders.js');
+  const output = plural.amend(plural.d, plural.old.replace(data, '- Add a nullable index to the order table in db/model.js.'));
+  resetAll(output, 'order matches orders.js');
+  assert.match(output, /ask again: orders\.js \(PLAN\.md ## Data affects this path\)/, 'not reset as an unknown word');
 });
 
 for (const second of ['Persistence/Configurations/OrderConfiguration.js', 'OrderDbContext.js', 'OrderRepository.js']) {
   test(`A500: a storage edit resets ${second}`, () => {
     const { d, old, amend } = twoPathEvidenceRun(true, { second });
-    resetAll(amend(d, old.replace(data, '- Add a nullable index to the model table.')), second);
+    resetAll(amend(d, old.replace(data, '- Add a nullable index to the model table in db/model.js.')), second);
   });
 }
 
 test('A500: ordinary Behaviour numbers and literals preserve unrelated records', () => {
   const { d, old, amend } = twoPathEvidenceRun(true);
   for (const line of [
-    '- AC-1: returns HTTP 404 and JSON null',
-    '- AC-1: returns true for 2.5 and false for 0',
-    '- AC-1: returns true for +2.5e+3',
+    '- AC-1: db/model.js returns HTTP 404 and JSON null',
+    '- AC-1: db/model.js returns true for 2.5 and false for 0',
+    '- AC-1: db/model.js returns true for +2.5e+3',
   ]) assert.match(amend(copyOf(d), old.replace(behavior, line)), /keep: OrderProcessor\.js/);
   for (const line of [
-    '- AC-1: returns MissingResult', '- AC-1: returns src/missing.js', '- AC-1: returns `404`',
-    '- AC-1: returns "ready"', '- AC-1: returns []',
+    '- AC-1: db/model.js returns MissingResult', '- AC-1: db/model.js returns src/missing.js', '- AC-1: db/model.js returns `404`',
+    '- AC-1: db/model.js returns "ready"', '- AC-1: db/model.js returns []',
   ]) {
     resetAll(amend(copyOf(d), old.replace(behavior, line)), line);
   }
@@ -135,10 +135,10 @@ test('A500: ordinary Behaviour numbers and literals preserve unrelated records',
 
 test('A500: uncertain criterion edits and references to shared test support reset all evidence', () => {
   const { d, old, amend, file } = twoPathEvidenceRun(true);
-  const several = amend(copyOf(d), reviseBehavior(old).replace(otherBehavior, '- AC-2: completes the revised calculation'));
+  const several = amend(copyOf(d), reviseBehavior(old).replace(otherBehavior, '- AC-2: OrderProcessor.js completes the revised calculation'));
   resetAll(several, 'several PLAN criteria changed');
   assert.match(several, /changed outside a single one-line criterion/);
-  resetAll(amend(copyOf(d), old.replace(behavior, '- AC-1: uses `common.js`')), 'shared test support referenced');
+  resetAll(amend(copyOf(d), old.replace(behavior, '- AC-1: db/model.js uses `common.js`')), 'shared test support referenced');
   writeFileSync(file(d, 'TASK.md'), read(file(d, 'TASK.md')).replace('second behavior', 'revised second behavior'));
   const different = amend(d, reviseBehavior(old));
   resetAll(different, 'different criteria changed across PLAN and TASK');
@@ -149,7 +149,7 @@ test('A500: uncertain criterion edits and references to shared test support rese
   resetAll(multi.amend(multi.d, multi.old), 'multi-line TASK criterion');
 
   const nonStorage = twoPathEvidenceRun(true, { first: 'src/Record.js' });
-  resetAll(nonStorage.amend(nonStorage.d, nonStorage.old.replace(data, '- Add a nullable index to the model table.')), 'no recognized persistence path');
+  resetAll(nonStorage.amend(nonStorage.d, nonStorage.old.replace(data.replace('db/model.js', 'src/Record.js'), '- Add a nullable index to the model table in src/Record.js.')), 'no recognized persistence path');
 });
 
 test('A500: unmapped scope rows and recorded test files with changed criteria reset their dependent evidence', () => {
