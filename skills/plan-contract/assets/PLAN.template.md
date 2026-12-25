@@ -17,7 +17,7 @@ scope:
 
 ## Data
 
-<Only when persistence changes. First line: destructive: yes|no. destructive: yes needs the step table with expand/backfill/switch steps before the contract steps (or `single_step: yes` with the user's approval). Delete the section otherwise.>
+<Only when persistence changes. First line: destructive: yes|no. Name each changed code element as `path:symbol` or its full path. destructive: yes needs the step table with expand/backfill/switch steps before the contract steps (or `single_step: yes` with the user's approval). Delete the section otherwise.>
 
 ## UI
 
@@ -25,13 +25,13 @@ scope:
 
 ## Behavior
 
-- AC-1: <trigger, input → observable result; `path:symbol` that changes>
+- AC-1: <trigger, input → observable result; every changed element as `path:symbol` or its full path>
 
 ## Tests
 
 - AC-1: `<test file>` "<test name>" — <what it asserts> (test_kind: unit|integration|e2e)
 
-Every bullet MUST start with the quoted test name (the title in the test file) before the first dash: `"<test name>" — <what it asserts>`. The names are the quoted strings before the first dash outside code spans; the text after the dash is description. A bullet with a test_kind and no quoted name is a freeze error (A343).
+Every bullet MUST start with the quoted test name (the title in the test file) before the first dash: `"<test name>" — <what it asserts>`. The names are the quoted strings before the first dash outside code spans; the text after the dash is description. A bullet with a test_kind and no quoted name is a freeze error (A343). Delete this paragraph: a Tests section with more than one-line bullets resets all evidence when an amendment edits it (A500).
 
 ## Test budgets
 

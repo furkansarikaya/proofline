@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.317 — 2026-12-25
+
+- Refreeze explains which paths need new RED/GREEN. It can keep unrelated evidence after a storage-only or a single-criterion amendment, including a criterion edit in TASK.md. It does so only when every changed `## Behavior`, `## Data`, `## Tests` and criterion line names its target as `path` or `path:symbol`. Refreeze follows criterion and test references. Ambiguous changes reset all worker evidence (#561, A500).
+
 ## 0.0.316 — 2026-12-25
 
 - Freeze probes .NET dependencies offline and checks cached packages for known vulnerabilities. Downloads join the supervised plan or autonomous scope approval. A batch can authorize downloads from its listed sources, stages and audits them before filling the cache, and reports direct and transitive downloads in the morning (#560, A499).
